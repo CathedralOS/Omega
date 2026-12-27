@@ -80,680 +80,545 @@ pub struct InstructionEffect {
     pub rematerialization: RematerializationClass,
 }
 
+const NONE: InstructionEffect = InstructionEffect {
+    memory: MemoryEffect::None,
+    may_trap: false,
+    touches_flags: false,
+    pure_scalar_dce: false,
+    pure_packed_dce: false,
+    licm_hoistable: false,
+    if_convert_pure: false,
+    pure_flag_setter: false,
+    call_or_barrier: false,
+    control_flow: false,
+    rematerialization: RematerializationClass::None,
+};
+
+macro_rules! effect_presets {
+    ($( $name:ident : { $($field:ident : $value:expr),+ $(,)? } .. $base:ident; )+) => {
+        $( const $name: InstructionEffect = InstructionEffect { $($field: $value,)+ ..$base }; )+
+    };
+}
+
+effect_presets! {
+    CALL_BARRIER: { memory: MemoryEffect::CallOrBarrier, touches_flags: true, call_or_barrier: true } .. NONE;
+    CALL_BARRIER_FLOW: { control_flow: true } .. CALL_BARRIER;
+    TRAP_BARRIER: { may_trap: true } .. CALL_BARRIER;
+    TRAP_BARRIER_FLOW: { control_flow: true } .. TRAP_BARRIER;
+    WRITE_MEM: { memory: MemoryEffect::Write } .. NONE;
+    WRITE_FLOW: { control_flow: true } .. WRITE_MEM;
+    WRITE_FLAGS: { touches_flags: true } .. WRITE_MEM;
+    WRITE_FLAGS_BARRIER: { call_or_barrier: true } .. WRITE_FLAGS;
+    READ_MEM: { memory: MemoryEffect::Read } .. NONE;
+    READ_FLAGS: { touches_flags: true } .. READ_MEM;
+    READ_INCOMING_FRAME: { rematerialization: RematerializationClass::IncomingFrameLoad } .. READ_MEM;
+    READ_PACKED_RO: { rematerialization: RematerializationClass::ReadOnlyPackedLoad } .. READ_MEM;
+    PURE_PACKED: { pure_packed_dce: true } .. NONE;
+    PURE_PACKED_LICM: { licm_hoistable: true } .. PURE_PACKED;
+    PACKED_ZERO_128: { rematerialization: RematerializationClass::PackedMaterializeZero } .. PURE_PACKED_LICM;
+    PACKED_ZERO_256: { rematerialization: RematerializationClass::PackedMaterializeZero256 } .. PURE_PACKED_LICM;
+    PACKED_ZERO_512: { rematerialization: RematerializationClass::PackedMaterializeZero512 } .. PURE_PACKED_LICM;
+    PURE_FLOAT_IMM: { rematerialization: RematerializationClass::MaterializeScalarFloatImmediate } .. PURE_PACKED_LICM;
+    PURE_BROADCAST_LICM: { rematerialization: RematerializationClass::PackedBroadcastGpr } .. PURE_PACKED_LICM;
+    PURE_BROADCAST_NO_LICM: { licm_hoistable: false } .. PURE_BROADCAST_LICM;
+    PURE_SCALAR_LICM: { pure_scalar_dce: true, licm_hoistable: true } .. NONE;
+    PURE_SCALAR_IF: { if_convert_pure: true } .. PURE_SCALAR_LICM;
+    PURE_I64_IMM: { rematerialization: RematerializationClass::MaterializeI64 } .. PURE_SCALAR_IF;
+    PURE_SCALAR_FLAGS_LICM: { touches_flags: true } .. PURE_SCALAR_LICM;
+    PURE_SCALAR_FLAGS_IF: { if_convert_pure: true } .. PURE_SCALAR_FLAGS_LICM;
+    PURE_IMAGE_ADDR: { rematerialization: RematerializationClass::ByteLiteralImageAddress } .. PURE_SCALAR_LICM;
+    PURE_LOCAL_ADDR: { rematerialization: RematerializationClass::LocalFrameAddress } .. PURE_SCALAR_LICM;
+    PURE_INCOMING_ADDR: { rematerialization: RematerializationClass::IncomingFrameAddress } .. PURE_SCALAR_LICM;
+    LICM_IF_ONLY: { licm_hoistable: true, if_convert_pure: true } .. NONE;
+    FLAGS_ONLY: { touches_flags: true } .. NONE;
+    FLAGS_FLOW: { control_flow: true } .. FLAGS_ONLY;
+    FLAGS_LICM_IF: { licm_hoistable: true, if_convert_pure: true } .. FLAGS_ONLY;
+    PURE_FLAG_SETTER: { pure_flag_setter: true } .. FLAGS_ONLY;
+    FLOW_ONLY: { control_flow: true } .. NONE;
+    MAY_TRAP: { may_trap: true } .. NONE;
+    MAY_TRAP_FLAGS: { touches_flags: true } .. MAY_TRAP;
+}
+
+// Single source of truth for non-slot, non-pointer, non-field-dispatched
+// `SelectedInstructionKind` variants. Shared by `effect()`,
+// `pointer_access()`, `scheduling_class()`, and `slot_introspection`.
+macro_rules! with_plain_instruction_groups {
+    ($callback:ident $(, $arg:tt)*) => {
+        $callback! {
+            $($arg;)*
+            (TRAP_BARRIER, CallOrBarrier) => [
+                AccessorScalarAccess { .. }, InstalledInterruptCpuCheck { .. },
+                InstalledInterruptTablePublication { .. }, InstalledInterruptTaskCommit { .. },
+                PortWrite { .. }, RegisterAccess { .. },
+            ];
+            (READ_FLAGS, ScalarLoad) => [
+                AddMemI64 { .. }, CompareMemI64 { .. }, CompareMemI64Immediate { .. },
+            ];
+            (PURE_SCALAR_LICM, ScalarLea) => [AddShiftedLeftI64 { .. }];
+            (PURE_SCALAR_IF, ScalarLea) => [AddressOffset { .. }];
+            (CALL_BARRIER, CallOrBarrier) => [
+                AtomicAccess { .. }, AtomicFence, CallAggregate { .. }, CallScalar { .. },
+                CallUnit { .. }, NormalizedForeignCall { .. },
+            ];
+            (PURE_SCALAR_LICM, ScalarFpMove) => [
+                BitsToFloat32, BitsToFloat64, Float32ToBits, Float64ToBits,
+            ];
+            (PURE_SCALAR_FLAGS_IF, ScalarAlu) => [
+                BitwiseAndI64, BitwiseAndI64Immediate { .. }, BitwiseOrI64,
+                BitwiseOrI64Immediate { .. }, BitwiseXorI64, BitwiseXorI64Immediate { .. },
+                Bmi1AndnI64, Bmi1BlsrI64, Bmi1TrailingZerosU32, Bmi1TrailingZerosU64, Bmi2BzhiU64,
+                CountOnesU32, CountOnesU64, ExactAddI64 { .. }, ExactAddI64Immediate { .. },
+                ExactSubtractI64 { .. }, ExactSubtractI64Immediate { .. }, LeadingZerosU32,
+                LeadingZerosU64, Sse42CountOnesU32, Sse42CountOnesU64, TrailingZerosU32,
+                TrailingZerosU64, WrappingAddI64, WrappingAddI64Immediate { .. },
+                WrappingSubtractI64, WrappingSubtractI64Immediate { .. },
+            ];
+            (PURE_SCALAR_FLAGS_IF, ScalarShift) => [
+                BitwiseAndI64Mask { .. }, ExtractBitsU64 { .. }, RotateRightI32Immediate { .. },
+                RotateRightI64Immediate { .. }, ShiftLeftI64Immediate { .. },
+                ShiftRightI64Immediate { .. }, ShiftRightU64Immediate { .. },
+                WrappingShiftLeftI64, WrappingShiftRightI64, WrappingShiftRightU64,
+            ];
+            (PURE_SCALAR_IF, ScalarAlu) => [
+                BitwiseNotI64, ExtendIntegerWord(..), SignExtendI16, SignExtendI32, SignExtendI8,
+                SwapBytesU32, SwapBytesU64, ZeroExtendU16, ZeroExtendU32, ZeroExtendU8,
+            ];
+            (LICM_IF_ONLY, ScalarShift) => [Bmi2ExactShiftI64 { .. }];
+            (PURE_SCALAR_IF, ScalarShift) => [Bmi2WrappingShiftI64 { .. }];
+            (FLAGS_FLOW, Branch) => [
+                BranchIfNonZeroI64, BranchIfZeroI64, ConditionalBranchI64GreaterOrEqual,
+                ConditionalBranchI64LessThan, ConditionalBranchNonZero,
+                ConditionalBranchU64GreaterOrEqual, ConditionalBranchU64GreaterThan,
+                ConditionalBranchU64LessOrEqual, ConditionalBranchU64LessThan,
+                ConditionalBranchZero,
+            ];
+            (PURE_SCALAR_LICM, ScalarMove) => [ByteViewAddress];
+            (READ_FLAGS, CallOrBarrier) => [CompareByteSequences, ScanByteSequence { .. }];
+            (PURE_FLAG_SETTER, ScalarAlu) => [
+                CompareI64, CompareI64Immediate { .. }, CompareI64Zero,
+            ];
+            (PURE_FLAG_SETTER, ScalarShiftedAlu) => [
+                CompareShiftedI32 { .. }, CompareShiftedI64 { .. }, TestShiftedI32 { .. },
+                TestShiftedI64 { .. },
+            ];
+            (FLAGS_ONLY, ScalarSelect) => [
+                ConditionalCompareI64 { .. }, ConditionalCompareI64Immediate { .. },
+                MaterializeBooleanEqual, MaterializeBooleanI64LessOrEqual,
+                MaterializeBooleanI64LessThan, MaterializeBooleanNotEqual,
+                MaterializeBooleanU64LessOrEqual, MaterializeBooleanU64LessThan, SelectI64 { .. },
+                SelectTransformedI64 { .. },
+            ];
+            (WRITE_FLAGS, CallOrBarrier) => [
+                CopyBytes, VectorCopyBytes, VectorZeroBytes, ZeroBytes,
+            ];
+            (PURE_PACKED, ScalarFpMove) => [CopyFloat64];
+            (PURE_SCALAR_IF, ScalarMove) => [CopyI64];
+            (TRAP_BARRIER_FLOW, CallOrBarrier) => [Crash, HostedExitProcessI32, PrivilegedCrash];
+            (MAY_TRAP_FLAGS, ScalarDiv) => [
+                ExactDivideI64 { .. }, ExactDivideU64 { .. }, ExactRemainderI64 { .. },
+                ExactRemainderU64 { .. }, SaturatingDivide { .. }, SaturatingRemainder { .. },
+                WrappingDivideI64 { .. }, WrappingRemainderI64 { .. },
+            ];
+            (FLAGS_LICM_IF, ScalarMul) => [ExactMultiplyI64 { .. }];
+            (PURE_SCALAR_FLAGS_IF, ScalarMul) => [
+                ExactMultiplyI64Immediate { .. }, WrappingMultiplyI64,
+                WrappingMultiplyI64Immediate { .. },
+            ];
+            (FLAGS_LICM_IF, ScalarShift) => [
+                ExactShiftLeftI64 { .. }, ExactShiftRightI64 { .. }, ExactShiftRightU64 { .. },
+            ];
+            (PURE_PACKED_LICM, ScalarFpMove) => [Float64ToVector128, Vector128ToFloat64];
+            (MAY_TRAP, CallOrBarrier) => [FloatResultPolicy { .. }];
+            (CALL_BARRIER_FLOW, CallOrBarrier) => [InvokeNoNormal { .. }, TailCall { .. }];
+            (FLOW_ONLY, Branch) => [Jump];
+            (READ_MEM, ScalarLoad) => [
+                Load16Indexed, Load32Indexed, Load64Indexed, Load8Indexed, LoadEncodedScalar,
+                LoadIndexed { .. }, LoadPacked { .. },
+            ];
+            (PURE_I64_IMM, ScalarMove) => [MaterializeI64 { .. }];
+            (PURE_FLOAT_IMM, ScalarFpMove) => [MaterializeScalarFloatImmediate { .. }];
+            (PURE_SCALAR_LICM, ScalarMadd) => [MultiplyAddI64];
+            (PURE_SCALAR_FLAGS_LICM, ScalarMul) => [MultiplyHighI64, MultiplyHighU64];
+            (PURE_PACKED, VecIntAlu) => [
+                PackedAbsDiffI16x16Reg, PackedAbsDiffI16x8Reg, PackedAbsI16x16Reg,
+                PackedAbsI16x8Reg, PackedAbsI32x4Reg, PackedAbsI32x8Reg, PackedAbsI8x16Reg,
+                PackedAbsI8x32Reg, PackedAddI16x16Reg, PackedAddI16x8Reg, PackedAddI32x8Reg,
+                PackedAddI64x4Reg, PackedAddU32x4Reg, PackedAddU64x2Reg, PackedAddU8x16Reg,
+                PackedAddU8x32Reg, PackedAndNotU8x32Reg, PackedAndU8x32Reg, PackedAvgU16x8Reg,
+                PackedAvgU8x16Reg, PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg,
+                PackedBitAndNotU32x4Reg, PackedBitAndU32x4Reg, PackedBitAndU8x16Reg,
+                PackedBitOrU32x4Reg, PackedBitOrU8x16Reg, PackedBitSelectI16x8Reg,
+                PackedBitXorU32x4Reg, PackedBitXorU64x2Reg, PackedCmpEqI16x16Reg,
+                PackedCmpEqI16x8Reg, PackedCmpEqI64x4Reg, PackedCmpEqU32x4Reg,
+                PackedCmpEqU64x2Reg, PackedCmpEqU8x16Reg, PackedCmpGeU16x8Reg,
+                PackedCmpGtI16x16Reg, PackedCmpGtI16x8Reg, PackedCmpGtI32x4Reg,
+                PackedCmpGtI64x2Reg, PackedCmpGtI64x4Reg, PackedCmpGtI8x16Reg,
+                PackedCmpGtI8x32Reg, PackedCmpGtU16x8Reg, PackedDifferenceReg { .. },
+                PackedEqualU8x32Reg, PackedMaxI16x16Reg, PackedMaxI16x8Reg, PackedMaxI32x4Reg,
+                PackedMaxI32x8Reg, PackedMaxI8x16Reg, PackedMaxI8x32Reg, PackedMaxU16x16Reg,
+                PackedMaxU16x8Reg, PackedMaxU32x4Reg, PackedMaxU32x8Reg, PackedMaxU8x16Reg,
+                PackedMaxU8x32Reg, PackedMinI16x16Reg, PackedMinI16x8Reg, PackedMinI32x4Reg,
+                PackedMinI32x8Reg, PackedMinI8x16Reg, PackedMinI8x32Reg, PackedMinU16x16Reg,
+                PackedMinU16x8Reg, PackedMinU32x4Reg, PackedMinU32x8Reg, PackedMinU8x16Reg,
+                PackedMinU8x32Reg, PackedOrU8x32Reg, PackedSadU8x32Reg, PackedSubHalvingU16x8Reg,
+                PackedSubI16x16Reg, PackedSubI16x8Reg, PackedSubI32x4Reg, PackedSubI32x8Reg,
+                PackedSubI64x4Reg, PackedSubU64x2Reg, PackedSubU8x16Reg, PackedSubU8x32Reg,
+                PackedXorU8x32Reg,
+            ];
+            (WRITE_MEM, VecIntAlu) => [
+                PackedAbsDiffI16x8, PackedAbsI16x8, PackedAbsI32x4, PackedAbsI8x16,
+                PackedAddI16x8, PackedAddU32x4, PackedAddU64x2, PackedAddU8x16, PackedAvgU16x8,
+                PackedAvgU8x16, PackedBitAndI16x8, PackedBitAndNotI16x8, PackedBitAndNotU32x4,
+                PackedBitAndU32x4, PackedBitAndU8x16, PackedBitOrU32x4, PackedBitOrU8x16,
+                PackedBitXorU32x4, PackedBitXorU64x2, PackedCmpEqI16x8, PackedCmpEqU32x4,
+                PackedCmpEqU64x2, PackedCmpEqU8x16, PackedCmpGtI16x8, PackedCmpGtI32x4,
+                PackedCmpGtI64x2, PackedCmpGtI8x16, PackedMaxI16x8, PackedMaxI32x4,
+                PackedMaxI8x16, PackedMaxU16x8, PackedMaxU32x4, PackedMaxU8x16, PackedMinI16x8,
+                PackedMinI32x4, PackedMinI8x16, PackedMinU16x8, PackedMinU32x4, PackedMinU8x16,
+                PackedSubI16x8, PackedSubI32x4, PackedSubU64x2, PackedSubU8x16,
+            ];
+            (PURE_PACKED, VecF32Alu) => [
+                PackedAbsF32x4Reg, PackedAddF32x16, PackedAddF32x4Reg, PackedAddF32x8Reg,
+                PackedBitSelectF32x4Reg, PackedCmpEqF32x4Reg, PackedCmpF32x8Reg { .. },
+                PackedCmpLeF32x4Reg, PackedCmpLtF32x4Reg, PackedMaxF32x4Reg, PackedMaxF32x8Reg,
+                PackedMinF32x4Reg, PackedMinF32x8Reg, PackedNegF32x4Reg, PackedSubF32x4Reg,
+                PackedSubF32x8Reg,
+            ];
+            (PURE_PACKED, VecF64Alu) => [
+                PackedAbsF64x2Reg, PackedAddF64x2Reg, PackedCmpEqF64x2Reg, PackedCmpLeF64x2Reg,
+                PackedCmpLtF64x2Reg, PackedMaxF64x2Reg, PackedMinF64x2Reg, PackedNegF64x2Reg,
+                PackedSubF64x2Reg,
+            ];
+            (WRITE_MEM, VecF32Alu) => [
+                PackedAddF32x4, PackedBitSelectF32x4, PackedCmpEqF32x4, PackedCmpLeF32x4,
+                PackedCmpLtF32x4, PackedMaxF32x4, PackedMinF32x4, PackedNegF32x4, PackedSubF32x4,
+            ];
+            (WRITE_MEM, VecF64Alu) => [
+                PackedAddF64x2, PackedCmpEqF64x2, PackedCmpLeF64x2, PackedCmpLtF64x2,
+                PackedMaxF64x2, PackedMinF64x2, PackedSubF64x2,
+            ];
+            (WRITE_MEM, VecCrypto) => [
+                PackedAesDecryptLastRound, PackedAesDecryptRound, PackedAesEncryptLastRound,
+                PackedAesEncryptRound, PackedClmulStepU64x2, PackedSha256Message1,
+                PackedSha256Message2, PackedSha256Rounds2,
+            ];
+            (WRITE_MEM, VecShuffleInLane) => [
+                PackedAlignRightBytesU8x16 { .. }, PackedConcatU8x8, PackedDeinterleave3U8x16,
+                PackedDeinterleave4U8x16, PackedInterleave3U8x16, PackedInterleave4U8x16,
+                PackedInterleave4U8x8, PackedShiftLeftBytesU8x16 { .. },
+                PackedShiftRightBytesU8x16 { .. }, PackedShuffleGeneralI16x8 { .. },
+                PackedShuffleI16x8 { .. }, PackedShuffleU32x4 { .. }, PackedTableLookup2U8x16,
+                PackedTblU8x16,
+            ];
+            (PURE_PACKED, VecShuffleInLane) => [
+                PackedAlignRightBytesU8x16Reg { .. }, PackedAlignRightBytesU8x32Reg { .. },
+                PackedBlendHalvesI256Reg, PackedConcatU8x8Reg, PackedSanitizeTblIndicesU8x16Reg,
+                PackedShiftLeftBytesU8x16Reg { .. }, PackedShiftRightBytesU8x16Reg { .. },
+                PackedShuffleBytesU8x32Reg, PackedShuffleGeneralI16x8Reg { .. },
+                PackedShuffleI16x8Reg { .. }, PackedShuffleU32x4Reg { .. }, PackedSplatF32x8Reg,
+                PackedTableLookup2U8x16Reg, PackedTblU8x16RawReg, PackedTblU8x16Reg,
+                PackedUnpackHighBytesU8x16Reg, PackedUnpackHighBytesU8x32Reg,
+                PackedUnpackHighDoublewordsI16x16Reg, PackedUnpackHighQuadwordsI16x16Reg,
+                PackedUnpackHighWordsI16x16Reg, PackedUnpackLowBytesU8x16Reg,
+                PackedUnpackLowBytesU8x32Reg, PackedUnpackLowDoublewordsI16x16Reg,
+                PackedUnpackLowQuadwordsI16x16Reg, PackedUnpackLowWordsI16x16Reg,
+            ];
+            (PURE_PACKED, VecMlaI16) => [
+                PackedAvxVnniDotAddU8I8x32Reg { .. }, PackedMaddI16x16ToI32x8Reg,
+                PackedMulAddBytesU8I8SatToI16x16Reg, PackedMulAddBytesU8I8SatToI16x8Reg,
+                PackedMulAddI16x8Reg, PackedMulAddWordsToI32x4Reg, PackedMulSubI16x8Reg,
+                PackedSdotAddI8x16ToI32x4Reg, PackedSdotAddI8x32ToI32x8Reg { .. },
+                PackedUdotAddU8x16ToU32x4Reg, PackedUdotU8x16ToU32x4Reg,
+                PackedUsdotAddU8I8x16ToI32x4Reg, PackedUsdotAddU8I8x32ToI32x8Reg,
+                PackedUsdotAddU8I8x64ToI32x16, PackedWidenMulAddHighI16x8ToI32x4Reg,
+                PackedWidenMulAddHighI32x4ToI64x2Reg, PackedWidenMulAddHighU32x4ToU64x2Reg,
+                PackedWidenMulAddHighU8x16ToU16x8Reg, PackedWidenMulAddI16x4ToI32x4Reg,
+                PackedWidenMulAddI32x2ToI64x2Reg, PackedWidenMulAddU32x2ToU64x2Reg,
+                PackedWidenMulAddU8x8ToU16x8Reg,
+            ];
+            (PURE_PACKED, VecCrypto) => [PackedClmulStepU64x2Reg, PackedClmulXorU64x2Reg];
+            (PURE_PACKED, VecConvert) => [
+                PackedConvertF16x4ToF32x4Reg, PackedConvertF16x8ToF32x8Reg,
+                PackedConvertF32x4ToF16x4Reg, PackedConvertF32x4ToI32x4SaturatingReg,
+                PackedConvertF32x8ToF16x8Reg, PackedConvertF32x8ToI32x8SaturatingReg,
+                PackedConvertI32x4ToF32x4Reg, PackedConvertI32x8ToF32x8Reg,
+            ];
+            (WRITE_MEM, VecConvert) => [
+                PackedConvertF32x4ToI32x4Saturating, PackedConvertI32x4ToF32x4,
+            ];
+            (PURE_PACKED, VecCopy) => [PackedCopy128Reg, PackedCopy256Reg, PackedCopy512Reg];
+            (READ_MEM, VecLoad) => [
+                PackedDeinterleave3U8x16MemToRegs, PackedDeinterleave4U8x16MemToRegs,
+                PackedLoad128Indexed { .. }, PackedLoad256Indexed { .. },
+                PackedLoad32ScaledIndexed { .. }, PackedLoad32ZeroExtendIndexed,
+                PackedLoad64ZeroExtendIndexed { .. }, PackedLoadI16x4ZeroExtend,
+            ];
+            (WRITE_MEM, VecFpDiv) => [
+                PackedDivF32x4, PackedDivF64x2, PackedSqrtF32x4, PackedSqrtF64x2,
+            ];
+            (PURE_PACKED, VecFpDiv) => [
+                PackedDivF32x4Reg, PackedDivF64x2Reg, PackedSqrtF32x4Reg, PackedSqrtF64x2Reg,
+            ];
+            (PURE_PACKED, VecLaneExtractReg) => [
+                PackedExtract256Of512Reg { .. }, PackedExtractHigh128Of256Reg,
+                PackedExtractLow128Of256Reg,
+            ];
+            (PURE_PACKED, VecFpFma) => [
+                PackedFmaF32x16, PackedFmaF32x4Reg, PackedFmaF32x8Reg, PackedFmaF64x2Reg,
+            ];
+            (WRITE_MEM, VecFpFma) => [PackedFmaF32x4, PackedFmaF64x2];
+            (PURE_PACKED_LICM, VecGprTransfer) => [
+                PackedFromGpr64Pair, PackedFromGpr64ZeroExtend, PackedHighToGpr64,
+                PackedLaneToGpr { .. }, PackedMovemaskU32x4Reg, PackedMovemaskU64x2Reg,
+                PackedMovemaskU8x16Reg, PackedMovemaskU8x32Reg, PackedToGpr64,
+            ];
+            (PURE_PACKED, VecReduce) => [
+                PackedHsumF32x8ToF32Reg, PackedReduceFloatReg { .. }, PackedReduceIntReg { .. },
+            ];
+            (PURE_PACKED, VecLaneInsertReg) => [
+                PackedInsertHigh128Of256Reg, PackedInsertHigh256Of512Reg,
+            ];
+            (WRITE_MEM, VecStore) => [
+                PackedInterleave3U8x16RegsToMem, PackedInterleave4U8x16RegsToMem,
+                PackedInterleave4U8x8RegsToMem, PackedStore128Indexed { .. },
+                PackedStore256Indexed { .. }, PackedStore32Indexed, PackedStore64Indexed { .. },
+            ];
+            (PACKED_ZERO_128, VecZero) => [PackedMaterializeZero];
+            (PACKED_ZERO_256, VecZero) => [PackedMaterializeZero256];
+            (PACKED_ZERO_512, VecZero) => [PackedMaterializeZero512];
+            (WRITE_MEM, VecGprTransfer) => [
+                PackedMovemaskU32x4, PackedMovemaskU64x2, PackedMovemaskU8x16,
+            ];
+            (WRITE_MEM, VecMlaI16) => [
+                PackedMulAddBytesU8I8SatToI16x8, PackedMulAddWordsToI32x4,
+                PackedSdotAddI8x16ToI32x4, PackedUdotAddU8x16ToU32x4, PackedUdotU8x16ToU32x4,
+                PackedUsdotAddU8I8x16ToI32x4,
+            ];
+            (PURE_PACKED, VecMlaI32) => [PackedMulAddI32x4Reg, PackedMulSubI32x4Reg];
+            (PURE_PACKED, VecF32Mul) => [PackedMulF32x16, PackedMulF32x4Reg, PackedMulF32x8Reg];
+            (WRITE_MEM, VecF32Mul) => [PackedMulF32x4];
+            (WRITE_MEM, VecF64Mul) => [PackedMulF64x2];
+            (PURE_PACKED, VecF64Mul) => [PackedMulF64x2Reg];
+            (PURE_PACKED, VecMulI16) => [
+                PackedMulHighI16x16Reg, PackedMulHighI16x8Reg,
+                PackedMulHighRoundScaleI16x16RawReg, PackedMulHighRoundScaleI16x16Reg,
+                PackedMulHighRoundScaleI16x8RawReg, PackedMulHighRoundScaleI16x8Reg,
+                PackedMulHighU16x8Reg, PackedMulI16x16Reg, PackedMulI16x8Reg,
+                PackedWidenMulHighI16x8ToI32x4Reg, PackedWidenMulHighI32x4ToI64x2Reg,
+                PackedWidenMulHighU32x4ToU64x2Reg, PackedWidenMulHighU8x16ToU16x8Reg,
+                PackedWidenMulI16x4ToI32x4Reg, PackedWidenMulI32x2ToI64x2Reg,
+                PackedWidenMulU32x2ToU64x2Reg, PackedWidenMulU8x8ToU16x8Reg,
+            ];
+            (WRITE_MEM, VecMulI16) => [
+                PackedMulHighI16x8, PackedMulHighRoundScaleI16x8, PackedMulHighU16x8,
+                PackedMulI16x8,
+            ];
+            (WRITE_MEM, VecMulI32) => [PackedMulI32x4];
+            (PURE_PACKED, VecMulI32) => [PackedMulI32x4Reg, PackedMulI32x8Reg];
+            (PURE_PACKED, VecNarrow) => [
+                PackedNarrowI16x16ToU8x32Reg, PackedNarrowI16x8ToU8x8SaturatingReg,
+                PackedNarrowI32x4ToI16x4SaturatingReg, PackedNarrowI32x4ToI16x4WrappingReg,
+                PackedNarrowPairI16x8ToU8x16SaturatingReg,
+                PackedNarrowPairInLanesI16x16ToU8x32Reg, PackedPackI32x4PairToI16x8SaturatingReg,
+                PackedPackI32x8ToI16x16Reg, PackedPackInLanesI32x8ToI16x16Reg,
+                PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. },
+                PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. },
+                PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. },
+                PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. },
+                PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. },
+                PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. },
+            ];
+            (WRITE_MEM, VecNarrow) => [
+                PackedNarrowI16x8ToU8x4Saturating, PackedNarrowI16x8ToU8x8Saturating,
+                PackedNarrowI32x4ToI16x4Saturating, PackedNarrowPairI16x8ToU8x16Saturating,
+                PackedPackI32x4PairToI16x8Saturating,
+            ];
+            (PURE_PACKED, VecPermuteCrossLane) => [
+                PackedPermute2x128I16x16Reg { .. }, PackedPermuteVarI32x8Reg,
+            ];
+            (WRITE_MEM, VecShift) => [
+                PackedRoundingShiftRightArithmeticI32x4 { .. }, PackedShiftLeftI16x8 { .. },
+                PackedShiftLeftU32x4 { .. }, PackedShiftLeftU64x2 { .. },
+                PackedShiftRightArithmeticI16x8 { .. }, PackedShiftRightArithmeticI32x4 { .. },
+                PackedShiftRightLogicalI16x8 { .. }, PackedShiftRightLogicalU32x4 { .. },
+                PackedShiftRightLogicalU64x2 { .. },
+            ];
+            (PURE_PACKED, VecShift) => [
+                PackedRoundingShiftRightArithmeticI32x4Reg { .. }, PackedShiftLanesI16x8Reg,
+                PackedShiftLanesU16x8Reg, PackedShiftLeftI16x8Reg { .. },
+                PackedShiftLeftU32x4Reg { .. }, PackedShiftLeftU64x2Reg { .. },
+                PackedShiftLeftUniformI16x8Reg, PackedShiftRightArithmeticI16x8Reg { .. },
+                PackedShiftRightArithmeticI32x4Reg { .. }, PackedShiftRightLogicalI16x8Reg { .. },
+                PackedShiftRightLogicalU32x4Reg { .. }, PackedShiftRightLogicalU64x2Reg { .. },
+                PackedSllI16x16Reg { .. }, PackedSllI32x8Reg { .. }, PackedSraI16x16Reg { .. },
+                PackedSraI32x8Reg { .. }, PackedSrlI16x16Reg { .. }, PackedSrlI32x8Reg { .. },
+                PackedVexShiftLeftU32x4Reg { .. }, PackedVexShiftLeftUniformI16x8Reg,
+                PackedVexShiftRightArithmeticI32x4Reg { .. },
+            ];
+            (PURE_PACKED, VecSatAlu) => [
+                PackedSaturatingAddI16x16Reg, PackedSaturatingAddI16x8Reg,
+                PackedSaturatingAddI8x16Reg, PackedSaturatingAddI8x32Reg,
+                PackedSaturatingAddU16x16Reg, PackedSaturatingAddU16x8Reg,
+                PackedSaturatingAddU8x16Reg, PackedSaturatingAddU8x32Reg,
+                PackedSaturatingSubI16x16Reg, PackedSaturatingSubI16x8Reg,
+                PackedSaturatingSubI8x16Reg, PackedSaturatingSubI8x32Reg,
+                PackedSaturatingSubU16x16Reg, PackedSaturatingSubU16x8Reg,
+                PackedSaturatingSubU8x16Reg, PackedSaturatingSubU8x32Reg,
+            ];
+            (WRITE_MEM, VecSatAlu) => [
+                PackedSaturatingAddI16x8, PackedSaturatingAddI8x16, PackedSaturatingAddU16x8,
+                PackedSaturatingAddU8x16, PackedSaturatingSubI16x8, PackedSaturatingSubI8x16,
+                PackedSaturatingSubU16x8, PackedSaturatingSubU8x16,
+            ];
+            (PURE_PACKED, VecZero) => [PackedSseMaterializeZero];
+            (WRITE_MEM, VecWidenHigh) => [
+                PackedWidenAddHighU8x16ToI16x8, PackedWidenHighI16x8ToI32x4,
+            ];
+            (PURE_PACKED, VecWidenHigh) => [
+                PackedWidenAddHighU8x16ToI16x8Reg, PackedWidenHighI16x8ToI32x4Reg,
+                PackedWidenHighInLanesU8x32Reg, PackedWidenHighU8x16ToI16x8Reg,
+            ];
+            (WRITE_MEM, VecWiden) => [
+                PackedWidenAddLowU8x16ToI16x8, PackedWidenAddU8x8ToI16x8,
+                PackedWidenDupU8x4ToI16x8, PackedWidenI16x4ToI32x4, PackedWidenLowI16x8ToI32x4,
+                PackedWidenU8x4ToI16x8, PackedWidenU8x8ToI16x8,
+            ];
+            (PURE_PACKED, VecWiden) => [
+                PackedWidenAddU8x8ToI16x8Reg, PackedWidenDupU8x4ToI16x8Reg,
+                PackedWidenI16x4ToI32x4Reg, PackedWidenI16x8ToI32x8Reg,
+                PackedWidenLowI16x8ToI32x4Reg, PackedWidenLowInLanesU8x32Reg,
+                PackedWidenU8x16ToI16x16Reg, PackedWidenU8x32ToI16x32Reg,
+                PackedWidenU8x8ToI16x8Reg, PackedWidenU8x8ToI32x8Reg,
+            ];
+            (WRITE_FLOW, Branch) => [ReturnAggregate { .. }, ReturnScalar, ReturnUnit];
+            (FLAGS_ONLY, ScalarAlu) => [SaturatingAdd { .. }, SaturatingSubtract { .. }];
+            (FLAGS_ONLY, ScalarMul) => [SaturatingMultiply { .. }];
+            (PURE_FLAG_SETTER, ScalarFpAlu) => [ScalarFloatCompareFlags { .. }];
+            (PURE_SCALAR_FLAGS_IF, ScalarShiftedAlu) => [
+                ShiftedAluI32 { .. }, ShiftedAluI64 { .. },
+            ];
+            (WRITE_MEM, ScalarStore) => [
+                StoreEncodedScalar, StoreIndexed { .. }, StorePacked { .. },
+            ];
+            (MAY_TRAP_FLAGS, CallOrBarrier) => [TrappingInteger { .. }];
+            (NONE, CallOrBarrier) => [VZeroUpper];
+            (PURE_PACKED, VecTernlog) => [
+                Vpternlogd128 { .. }, Vpternlogd256 { .. }, Vpternlogd512 { .. },
+            ];
+        }
+    };
+}
+pub(crate) use with_plain_instruction_groups;
+
+macro_rules! expand_plain_patterns {
+    ($( ($eff:ident, $sched:ident) => [ $( $variant:ident $({ $($br:tt)* })? $(( $($tp:tt)* ))? ),+ $(,)? ]; )+) => {
+        $( $( SelectedInstructionKind::$variant $({ $($br)* })? $(( $($tp)* ))? )|+ )|+
+    };
+}
+pub(crate) use expand_plain_patterns;
+
+macro_rules! plain_instruction_patterns {
+    () => {
+        with_plain_instruction_groups!(expand_plain_patterns)
+            | SelectedInstructionKind::ImageAddress { .. }
+            | SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
+            | SelectedInstructionKind::PackedBroadcastGpr { .. }
+            | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+            | SelectedInstructionKind::PackedBroadcastGpr512 { .. }
+            | SelectedInstructionKind::PackedIntegerBinary512 { .. }
+            | SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | SelectedInstructionKind::PackedSseBinary128Reg { .. }
+            | SelectedInstructionKind::PackedSseUnary128Reg { .. }
+            | SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+            | SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+            | SelectedInstructionKind::StreamingCopy
+    };
+}
+pub(crate) use plain_instruction_patterns;
+
+macro_rules! pointer_instruction_patterns {
+    () => {
+        SelectedInstructionKind::Load8 { .. }
+            | SelectedInstructionKind::Load16 { .. }
+            | SelectedInstructionKind::Load32 { .. }
+            | SelectedInstructionKind::Load64 { .. }
+            | SelectedInstructionKind::Load64Pair { .. }
+            | SelectedInstructionKind::PackedLoadInteger512 { .. }
+            | SelectedInstructionKind::PackedStoreInteger512 { .. }
+            | SelectedInstructionKind::PackedLoad512 { .. }
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
+            | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+            | SelectedInstructionKind::PackedLoad128Pair { .. }
+            | SelectedInstructionKind::PackedLoad128 { .. }
+            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+            | SelectedInstructionKind::Store { .. }
+            | SelectedInstructionKind::Store64Pair { .. }
+            | SelectedInstructionKind::PackedStore512 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::PackedStore128Pair { .. }
+            | SelectedInstructionKind::PackedStore128 { .. }
+            | SelectedInstructionKind::PackedStore128Streaming { .. }
+            | SelectedInstructionKind::PackedStore64 { .. }
+            | SelectedInstructionKind::PackedStore32 { .. }
+    };
+}
+pub(crate) use pointer_instruction_patterns;
+
+macro_rules! match_plain_effect {
+    ($value:expr; $($extra:tt)*) => {
+        with_plain_instruction_groups!(match_plain_effect_inner, $value, { $($extra)* })
+    };
+}
+macro_rules! match_plain_effect_inner {
+    ($value:expr; { $($extra:tt)* }; $( ($eff:ident, $sched:ident) => [ $( $variant:ident $({ $($br:tt)* })? $(( $($tp:tt)* ))? ),+ $(,)? ]; )+) => {
+        match $value {
+            $($extra)*
+            $( $( SelectedInstructionKind::$variant $({ $($br)* })? $(( $($tp)* ))? => $eff, )+ )+
+        }
+    };
+}
+
 impl SelectedInstructionKind {
     /// Exhaustive static effect summary for this instruction kind.
     ///
     /// Matched exhaustively with no wildcard arm so adding a new instruction kind
     /// requires classifying its effects at compile time.
     pub const fn effect(&self) -> InstructionEffect {
-        match *self {
-            Self::InvokeNoNormal { .. } | Self::TailCall { .. } => InstructionEffect {
-                memory: MemoryEffect::CallOrBarrier,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: true,
-                control_flow: true,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::AtomicFence
-            | Self::AtomicAccess { .. }
-            | Self::HostedWriteByteI32 { .. }
-            | Self::CallUnit { .. }
-            | Self::CallScalar { .. }
-            | Self::NormalizedForeignCall { .. }
-            | Self::CallAggregate { .. }
-            | Self::SaveFloatingControl { .. }
-            | Self::RestoreFloatingControl { .. } => InstructionEffect {
-                memory: MemoryEffect::CallOrBarrier,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: true,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::Crash | Self::PrivilegedCrash | Self::HostedExitProcessI32 => InstructionEffect {
-                memory: MemoryEffect::CallOrBarrier,
-                may_trap: true,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: true,
-                control_flow: true,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::RegisterAccess { .. }
-            | Self::InstalledInterruptCpuCheck { .. }
-            | Self::InstalledInterruptTaskCommit { .. }
-            | Self::InstalledInterruptTablePublication { .. }
-            | Self::PortWrite { .. }
-            | Self::AccessorScalarAccess { .. } => InstructionEffect {
-                memory: MemoryEffect::CallOrBarrier,
-                may_trap: true,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: true,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::PackedAddI16x8
-            | Self::PackedSubI16x8
-            | Self::PackedShuffleI16x8 { .. }
-            | Self::PackedShuffleGeneralI16x8 { .. }
-            | Self::PackedShiftRightArithmeticI16x8 { .. }
-            | Self::PackedWidenU8x8ToI16x8
-            | Self::PackedNarrowI16x8ToU8x8Saturating
-            | Self::PackedWidenU8x4ToI16x8
-            | Self::PackedNarrowI16x8ToU8x4Saturating
-            | Self::PackedAddU8x16
-            | Self::PackedMinI16x8
-            | Self::PackedCmpGtI16x8
-            | Self::PackedBitAndI16x8
-            | Self::PackedBitAndNotI16x8
-            | Self::PackedAddU32x4
-            | Self::PackedUdotU8x16ToU32x4
-            | Self::PackedUdotAddU8x16ToU32x4
-            | Self::PackedSdotAddI8x16ToI32x4
-            | Self::PackedUsdotAddU8I8x16ToI32x4
-            | Self::PackedBitXorU64x2
-            | Self::PackedClmulStepU64x2
-            | Self::PackedAesEncryptRound
-            | Self::PackedAesEncryptLastRound
-            | Self::PackedAesDecryptRound
-            | Self::PackedAesDecryptLastRound
-            | Self::PackedSha256Message1
-            | Self::PackedSha256Message2
-            | Self::PackedAddF32x4
-            | Self::PackedSubF32x4
-            | Self::PackedMulF32x4
-            | Self::PackedFmaF32x4
-            | Self::PackedSha256Rounds2
-            | Self::PackedFmaF64x2
-            | Self::PackedTableLookup2U8x16
-            | Self::PackedAbsDiffI16x8
-            | Self::PackedMulI16x8
-            | Self::PackedTblU8x16
-            | Self::PackedBitOrU8x16
-            | Self::PackedMulI32x4
-            | Self::PackedShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenI16x4ToI32x4
-            | Self::PackedNarrowI32x4ToI16x4Saturating
-            | Self::PackedSubI32x4
-            | Self::PackedPackI32x4PairToI16x8Saturating
-            | Self::PackedDeinterleave3U8x16
-            | Self::PackedInterleave3U8x16
-            | Self::PackedDeinterleave4U8x16
-            | Self::PackedInterleave4U8x16
-            | Self::PackedInterleave4U8x8
-            | Self::PackedConcatU8x8
-            | Self::PackedWidenAddU8x8ToI16x8
-            | Self::PackedWidenAddLowU8x16ToI16x8
-            | Self::PackedWidenAddHighU8x16ToI16x8
-            | Self::PackedNarrowPairI16x8ToU8x16Saturating
-            | Self::PackedWidenDupU8x4ToI16x8
-            | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenLowI16x8ToI32x4
-            | Self::PackedWidenHighI16x8ToI32x4
-            | Self::PackedCmpEqU8x16
-            | Self::PackedCmpGtI8x16
-            | Self::PackedBitAndU8x16
-            | Self::PackedMovemaskU8x16
-            | Self::PackedMovemaskU32x4
-            | Self::PackedMovemaskU64x2
-            | Self::PackedShiftLeftU32x4 { .. }
-            | Self::PackedShiftRightLogicalU32x4 { .. }
-            | Self::PackedShiftLeftI16x8 { .. }
-            | Self::PackedShiftRightLogicalI16x8 { .. }
-            | Self::PackedShiftLeftU64x2 { .. }
-            | Self::PackedShiftRightLogicalU64x2 { .. }
-            | Self::PackedShiftLeftBytesU8x16 { .. }
-            | Self::PackedShiftRightBytesU8x16 { .. }
-            | Self::PackedAlignRightBytesU8x16 { .. }
-            | Self::PackedShuffleU32x4 { .. }
-            | Self::PackedBitAndU32x4
-            | Self::PackedBitAndNotU32x4
-            | Self::PackedBitXorU32x4
-            | Self::PackedBitOrU32x4
-            | Self::PackedSubU8x16
-            | Self::PackedMinU8x16
-            | Self::PackedMaxU8x16
-            | Self::PackedCmpEqU32x4
-            | Self::PackedCmpGtI32x4
-            | Self::PackedDivF32x4
-            | Self::PackedAddF64x2
-            | Self::PackedSubF64x2
-            | Self::PackedMulF64x2
-            | Self::PackedDivF64x2
-            | Self::PackedMinF32x4
-            | Self::PackedMaxF32x4
-            | Self::PackedMinF64x2
-            | Self::PackedMaxF64x2
-            | Self::PackedNegF32x4
-            | Self::PackedBitSelectF32x4
-            | Self::PackedCmpEqF32x4
-            | Self::PackedCmpLtF32x4
-            | Self::PackedCmpLeF32x4
-            | Self::PackedCmpEqF64x2
-            | Self::PackedCmpLtF64x2
-            | Self::PackedCmpLeF64x2
-            | Self::PackedMulHighI16x8
-            | Self::PackedMulHighRoundScaleI16x8
-            | Self::PackedAddU64x2
-            | Self::PackedSubU64x2
-            | Self::PackedMaxI16x8
-            | Self::PackedCmpEqI16x8
-            | Self::PackedSaturatingAddU8x16
-            | Self::PackedSaturatingSubU8x16
-            | Self::PackedSaturatingAddI8x16
-            | Self::PackedSaturatingSubI8x16
-            | Self::PackedSaturatingAddI16x8
-            | Self::PackedSaturatingSubI16x8
-            | Self::PackedSaturatingAddU16x8
-            | Self::PackedSaturatingSubU16x8
-            | Self::PackedMinI8x16
-            | Self::PackedMaxI8x16
-            | Self::PackedMinU16x8
-            | Self::PackedMaxU16x8
-            | Self::PackedMinI32x4
-            | Self::PackedMaxI32x4
-            | Self::PackedMinU32x4
-            | Self::PackedMaxU32x4
-            | Self::PackedAvgU8x16
-            | Self::PackedAvgU16x8
-            | Self::PackedMulHighU16x8
-            | Self::PackedMulAddWordsToI32x4
-            | Self::PackedMulAddBytesU8I8SatToI16x8
-            | Self::PackedCmpEqU64x2
-            | Self::PackedCmpGtI64x2
-            | Self::PackedAbsI16x8
-            | Self::PackedAbsI8x16
-            | Self::PackedAbsI32x4
-            | Self::PackedSqrtF32x4
-            | Self::PackedSqrtF64x2
-            | Self::PackedConvertI32x4ToF32x4
-            | Self::PackedConvertF32x4ToI32x4Saturating
-            | Self::PackedStore128 { .. }
-            | Self::PackedStore128Streaming { .. }
-            | Self::PackedStore64 { .. }
-            | Self::PackedStore32 { .. }
-            | Self::PackedStore32Indexed
-            | Self::PackedStore128Indexed { .. }
-            | Self::PackedStore256Indexed { .. }
-            | Self::PackedStore64Indexed { .. }
-            | Self::PackedStore128Pair { .. }
-            | Self::PackedStore512 { .. }
-            | Self::PackedStoreInteger512 { .. }
-            | Self::PackedStore256 { .. }
-            | Self::PackedInterleave3U8x16RegsToMem
-            | Self::PackedInterleave4U8x16RegsToMem
-            | Self::PackedInterleave4U8x8RegsToMem
-            | Self::StoreEncodedScalar
-            | Self::StorePacked { .. }
-            | Self::Store { .. }
-            | Self::StoreIndexed { .. }
-            | Self::Store64Pair { .. }
-            | Self::Store64 { .. }
-            | Self::Store8Frame { .. }
-            | Self::Store16Frame { .. }
-            | Self::Store32Frame { .. }
-            | Self::PackedStore256Frame { .. }
-            | Self::PackedStore512Frame { .. }
-            | Self::PackedStore128Frame { .. }
-            | Self::PackedStore128FramePair { .. }
-            | Self::StoreFloat64Frame { .. } => InstructionEffect {
-                memory: MemoryEffect::Write,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ReturnScalar | Self::ReturnAggregate { .. } | Self::ReturnUnit => {
-                InstructionEffect {
-                    memory: MemoryEffect::Write,
-                    may_trap: false,
-                    touches_flags: false,
-                    pure_scalar_dce: false,
-                    pure_packed_dce: false,
-                    licm_hoistable: false,
-                    if_convert_pure: false,
-                    pure_flag_setter: false,
-                    call_or_barrier: false,
-                    control_flow: true,
-                    rematerialization: RematerializationClass::None,
-                }
-            }
+        use crate::{FrameStorageSlotId, LocalStorageSlotId, SelectedImageAddressReference};
+        match_plain_effect! {
+            *self;
+            // Special plain variants with field-dependent effect or scheduling class.
+            Self::StreamingCopy => WRITE_FLAGS_BARRIER,
+            Self::PackedBroadcastGpr { .. } | Self::PackedBroadcastGpr256 { .. } => PURE_BROADCAST_LICM,
+            Self::PackedBroadcastGpr512 { .. } => PURE_BROADCAST_NO_LICM,
             Self::ScalarFloatBinaryReg { .. }
             | Self::ScalarFloatUnaryReg { .. }
             | Self::ScalarFloatCompareReg { .. }
-            | Self::CopyFloat64
-            | Self::PackedAddI16x8Reg
-            | Self::PackedSubI16x8Reg
-            | Self::PackedShiftRightArithmeticI16x8Reg { .. }
-            | Self::PackedShuffleI16x8Reg { .. }
-            | Self::PackedWidenU8x8ToI16x8Reg
-            | Self::PackedWidenHighU8x16ToI16x8Reg
-            | Self::PackedNarrowI16x8ToU8x8SaturatingReg
-            | Self::PackedAddU8x16Reg
-            | Self::PackedMinI16x8Reg
-            | Self::PackedCmpGtI16x8Reg
-            | Self::PackedBitAndI16x8Reg
-            | Self::PackedBitAndNotI16x8Reg
-            | Self::PackedAddU32x4Reg
-            | Self::PackedUdotU8x16ToU32x4Reg
-            | Self::PackedUdotAddU8x16ToU32x4Reg
-            | Self::PackedSdotAddI8x16ToI32x4Reg
-            | Self::PackedUsdotAddU8I8x16ToI32x4Reg
-            | Self::PackedBitXorU64x2Reg
-            | Self::PackedClmulStepU64x2Reg
-            | Self::PackedClmulXorU64x2Reg
-            | Self::PackedAddF32x4Reg
-            | Self::PackedSubF32x4Reg
-            | Self::PackedMulF32x4Reg
-            | Self::PackedFmaF32x4Reg
-            | Self::PackedFmaF64x2Reg
-            | Self::PackedTableLookup2U8x16Reg
-            | Self::PackedAbsDiffI16x8Reg
-            | Self::PackedDifferenceReg { .. }
-            | Self::PackedBitSelectI16x8Reg
-            | Self::PackedMulI16x8Reg
-            | Self::PackedTblU8x16Reg
-            | Self::PackedSanitizeTblIndicesU8x16Reg
-            | Self::PackedTblU8x16RawReg
-            | Self::PackedBitOrU8x16Reg
-            | Self::PackedMulI32x4Reg
-            | Self::PackedShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedVexShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedWidenI16x4ToI32x4Reg
-            | Self::PackedNarrowI32x4ToI16x4SaturatingReg
-            | Self::PackedNarrowI32x4ToI16x4WrappingReg
-            | Self::PackedSubI32x4Reg
-            | Self::PackedPackI32x4PairToI16x8SaturatingReg
-            | Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
-            | Self::PackedWidenDupU8x4ToI16x8Reg
-            | Self::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedWidenLowI16x8ToI32x4Reg
-            | Self::PackedWidenHighI16x8ToI32x4Reg
-            | Self::PackedCmpEqU8x16Reg
-            | Self::PackedCmpGtI8x16Reg
-            | Self::PackedBitAndU8x16Reg
-            | Self::PackedShiftLeftU32x4Reg { .. }
-            | Self::PackedVexShiftLeftU32x4Reg { .. }
-            | Self::PackedShiftRightLogicalU32x4Reg { .. }
-            | Self::PackedShiftLeftI16x8Reg { .. }
-            | Self::PackedShiftRightLogicalI16x8Reg { .. }
-            | Self::PackedShiftLeftU64x2Reg { .. }
-            | Self::PackedShiftRightLogicalU64x2Reg { .. }
-            | Self::PackedShiftLeftBytesU8x16Reg { .. }
-            | Self::PackedShiftRightBytesU8x16Reg { .. }
-            | Self::PackedAlignRightBytesU8x16Reg { .. }
-            | Self::PackedShuffleU32x4Reg { .. }
-            | Self::PackedBitAndU32x4Reg
-            | Self::PackedBitAndNotU32x4Reg
-            | Self::PackedBitXorU32x4Reg
-            | Self::PackedBitOrU32x4Reg
-            | Self::PackedSubU8x16Reg
-            | Self::PackedMinU8x16Reg
-            | Self::PackedMaxU8x16Reg
-            | Self::PackedCmpEqU32x4Reg
-            | Self::PackedCmpGtI32x4Reg
-            | Self::PackedDivF32x4Reg
-            | Self::PackedAddF64x2Reg
-            | Self::PackedSubF64x2Reg
-            | Self::PackedMulF64x2Reg
-            | Self::PackedDivF64x2Reg
-            | Self::PackedMinF32x4Reg
-            | Self::PackedMaxF32x4Reg
-            | Self::PackedMinF64x2Reg
-            | Self::PackedMaxF64x2Reg
-            | Self::PackedNegF32x4Reg
-            | Self::PackedBitSelectF32x4Reg
-            | Self::PackedCmpEqF32x4Reg
-            | Self::PackedCmpLtF32x4Reg
-            | Self::PackedCmpLeF32x4Reg
-            | Self::PackedCmpEqF64x2Reg
-            | Self::PackedCmpLtF64x2Reg
-            | Self::PackedCmpLeF64x2Reg
-            | Self::PackedMulHighI16x8Reg
-            | Self::PackedMulHighRoundScaleI16x8Reg
-            | Self::PackedMulHighRoundScaleI16x8RawReg
-            | Self::PackedAddU64x2Reg
-            | Self::PackedSubU64x2Reg
-            | Self::PackedMaxI16x8Reg
-            | Self::PackedCmpEqI16x8Reg
-            | Self::PackedSaturatingAddU8x16Reg
-            | Self::PackedSaturatingSubU8x16Reg
-            | Self::PackedSaturatingAddI8x16Reg
-            | Self::PackedSaturatingSubI8x16Reg
-            | Self::PackedSaturatingAddI16x8Reg
-            | Self::PackedSaturatingSubI16x8Reg
-            | Self::PackedSaturatingAddU16x8Reg
-            | Self::PackedSaturatingSubU16x8Reg
-            | Self::PackedMinI8x16Reg
-            | Self::PackedMaxI8x16Reg
-            | Self::PackedMinU16x8Reg
-            | Self::PackedMaxU16x8Reg
-            | Self::PackedMinI32x4Reg
-            | Self::PackedMaxI32x4Reg
-            | Self::PackedMinU32x4Reg
-            | Self::PackedMaxU32x4Reg
-            | Self::PackedAvgU8x16Reg
-            | Self::PackedAvgU16x8Reg
-            | Self::PackedMulHighU16x8Reg
-            | Self::PackedMulAddWordsToI32x4Reg
-            | Self::PackedMulAddBytesU8I8SatToI16x8Reg
-            | Self::PackedCmpEqU64x2Reg
-            | Self::PackedCmpGtI64x2Reg
-            | Self::PackedAbsI16x8Reg
-            | Self::PackedAbsI8x16Reg
-            | Self::PackedAbsI32x4Reg
-            | Self::PackedSqrtF32x4Reg
-            | Self::PackedSqrtF64x2Reg
-            | Self::PackedConvertI32x4ToF32x4Reg
-            | Self::PackedConvertF16x4ToF32x4Reg
-            | Self::PackedConvertF32x4ToF16x4Reg
-            | Self::PackedConvertF32x4ToI32x4SaturatingReg
-            | Self::PackedMulAddI32x4Reg
-            | Self::PackedMulSubI32x4Reg
-            | Self::PackedMulAddI16x8Reg
-            | Self::PackedMulSubI16x8Reg
-            | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
-            | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
-            | Self::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
-                ..
-            }
-            | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedCopy128Reg
             | Self::PackedIntegerBinary512 { .. }
             | Self::PackedIntegerUnary512 { .. }
-            | Self::PackedInsertHigh256Of512Reg
-            | Self::PackedExtract256Of512Reg { .. }
-            | Self::PackedWidenU8x32ToI16x32Reg
-            | Self::PackedAddF32x16
-            | Self::PackedMulF32x16
-            | Self::Vpternlogd128 { .. }
-            | Self::Vpternlogd256 { .. }
-            | Self::Vpternlogd512 { .. }
-            | Self::PackedFmaF32x16
-            | Self::PackedUsdotAddU8I8x64ToI32x16
-            | Self::PackedCopy512Reg
-            | Self::PackedCopy256Reg
-            | Self::PackedSplatF32x8Reg
-            | Self::PackedAddF32x8Reg
-            | Self::PackedSubF32x8Reg
-            | Self::PackedMulF32x8Reg
-            | Self::PackedFmaF32x8Reg
-            | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
-            | Self::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Self::PackedAvxVnniDotAddU8I8x32Reg { .. }
-            | Self::PackedConvertF16x8ToF32x8Reg
-            | Self::PackedConvertF32x8ToF16x8Reg
-            | Self::PackedHsumF32x8ToF32Reg
-            | Self::PackedAddI16x16Reg
-            | Self::PackedSubI16x16Reg
-            | Self::PackedMaddI16x16ToI32x8Reg
-            | Self::PackedAddI32x8Reg
-            | Self::PackedSubI32x8Reg
-            | Self::PackedMulI32x8Reg
-            | Self::PackedPackI32x8ToI16x16Reg
-            | Self::PackedNarrowI16x16ToU8x32Reg
-            | Self::PackedSraI16x16Reg { .. }
-            | Self::PackedSraI32x8Reg { .. }
-            | Self::PackedSllI32x8Reg { .. }
-            | Self::PackedMinI32x8Reg
-            | Self::PackedMaxI32x8Reg
-            | Self::PackedSrlI32x8Reg { .. }
-            | Self::PackedPermuteVarI32x8Reg
-            | Self::PackedMinI16x16Reg
-            | Self::PackedMaxI16x16Reg
-            | Self::PackedSllI16x16Reg { .. }
-            | Self::PackedSrlI16x16Reg { .. }
-            | Self::PackedMinF32x8Reg
-            | Self::PackedMaxF32x8Reg
-            | Self::PackedConvertF32x8ToI32x8SaturatingReg
-            | Self::PackedConvertI32x8ToF32x8Reg
-            | Self::PackedCmpGtI16x16Reg
-            | Self::PackedCmpF32x8Reg { .. }
-            | Self::PackedAndNotU8x32Reg
-            | Self::PackedAbsDiffI16x16Reg
-            | Self::PackedWidenU8x16ToI16x16Reg
-            | Self::PackedWidenI16x8ToI32x8Reg
-            | Self::PackedAddU8x32Reg
-            | Self::PackedSubU8x32Reg
-            | Self::PackedSaturatingAddU8x32Reg
-            | Self::PackedSaturatingSubU8x32Reg
-            | Self::PackedSaturatingAddI16x16Reg
-            | Self::PackedSaturatingSubI16x16Reg
-            | Self::PackedXorU8x32Reg
-            | Self::PackedAndU8x32Reg
-            | Self::PackedOrU8x32Reg
-            | Self::PackedSaturatingAddI8x32Reg
-            | Self::PackedSaturatingAddU16x16Reg
-            | Self::PackedSaturatingSubU16x16Reg
-            | Self::PackedCmpEqI16x16Reg
-            | Self::PackedAddI64x4Reg
-            | Self::PackedSubI64x4Reg
-            | Self::PackedCmpEqI64x4Reg
-            | Self::PackedCmpGtI64x4Reg
-            | Self::PackedSaturatingSubI8x32Reg
-            | Self::PackedMinI8x32Reg
-            | Self::PackedMaxI8x32Reg
-            | Self::PackedCmpGtI8x32Reg
-            | Self::PackedMinU8x32Reg
-            | Self::PackedShuffleBytesU8x32Reg
-            | Self::PackedMaxU8x32Reg
-            | Self::PackedEqualU8x32Reg
-            | Self::PackedUnpackLowWordsI16x16Reg
-            | Self::PackedUnpackHighWordsI16x16Reg
-            | Self::PackedPackInLanesI32x8ToI16x16Reg
-            | Self::PackedUnpackLowDoublewordsI16x16Reg
-            | Self::PackedUnpackHighDoublewordsI16x16Reg
-            | Self::PackedUnpackLowQuadwordsI16x16Reg
-            | Self::PackedUnpackHighQuadwordsI16x16Reg
-            | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
-            | Self::PackedBlendHalvesI256Reg
-            | Self::PackedInsertHigh128Of256Reg
-            | Self::PackedExtractLow128Of256Reg
-            | Self::PackedExtractHigh128Of256Reg
-            | Self::PackedWidenLowInLanesU8x32Reg
-            | Self::PackedWidenHighInLanesU8x32Reg
-            | Self::PackedMulI16x16Reg
-            | Self::PackedMulHighI16x16Reg
-            | Self::PackedMulHighRoundScaleI16x16Reg
-            | Self::PackedMulHighRoundScaleI16x16RawReg
-            | Self::PackedMulAddBytesU8I8SatToI16x16Reg
-            | Self::PackedAlignRightBytesU8x32Reg { .. }
-            | Self::PackedPermute2x128I16x16Reg { .. }
-            | Self::PackedWidenU8x8ToI32x8Reg
-            | Self::PackedUnpackLowBytesU8x32Reg
-            | Self::PackedUnpackHighBytesU8x32Reg
-            | Self::PackedUnpackLowBytesU8x16Reg
-            | Self::PackedUnpackHighBytesU8x16Reg
-            | Self::PackedConcatU8x8Reg
-            | Self::PackedWidenAddU8x8ToI16x8Reg
-            | Self::PackedWidenAddHighU8x16ToI16x8Reg
-            | Self::PackedWidenMulU8x8ToU16x8Reg
-            | Self::PackedWidenMulHighU8x16ToU16x8Reg
-            | Self::PackedWidenMulAddU8x8ToU16x8Reg
-            | Self::PackedWidenMulAddHighU8x16ToU16x8Reg
-            | Self::PackedWidenMulI16x4ToI32x4Reg
-            | Self::PackedWidenMulHighI16x8ToI32x4Reg
-            | Self::PackedWidenMulAddI16x4ToI32x4Reg
-            | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
-            | Self::PackedWidenMulI32x2ToI64x2Reg
-            | Self::PackedWidenMulHighI32x4ToI64x2Reg
-            | Self::PackedWidenMulU32x2ToU64x2Reg
-            | Self::PackedWidenMulHighU32x4ToU64x2Reg
-            | Self::PackedWidenMulAddI32x2ToI64x2Reg
-            | Self::PackedWidenMulAddHighI32x4ToI64x2Reg
-            | Self::PackedWidenMulAddU32x2ToU64x2Reg
-            | Self::PackedWidenMulAddHighU32x4ToU64x2Reg
-            | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedCmpGeU16x8Reg
-            | Self::PackedCmpGtU16x8Reg
-            | Self::PackedSubHalvingU16x8Reg
-            | Self::PackedShiftLanesI16x8Reg
-            | Self::PackedShiftLanesU16x8Reg
-            | Self::PackedShiftLeftUniformI16x8Reg
-            | Self::PackedVexShiftLeftUniformI16x8Reg
             | Self::PackedSseBinary128Reg { .. }
-            | Self::PackedSseUnary128Reg { .. }
-            | Self::PackedSseMaterializeZero
-            | Self::PackedSadU8x32Reg
-            | Self::PackedAbsI8x32Reg
-            | Self::PackedAbsI16x16Reg
-            | Self::PackedAbsI32x8Reg
-            | Self::PackedMinU16x16Reg
-            | Self::PackedMaxU16x16Reg
-            | Self::PackedMinU32x8Reg
-            | Self::PackedMaxU32x8Reg
-            | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedAbsF32x4Reg
-            | Self::PackedAbsF64x2Reg
-            | Self::PackedNegF64x2Reg
-            | Self::PackedReduceIntReg { .. }
-            | Self::PackedReduceFloatReg { .. }
-            | Self::PackedShuffleGeneralI16x8Reg { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ScalarFloatCompareFlags { .. }
-            | Self::CompareI64Zero
-            | Self::CompareI64
-            | Self::CompareShiftedI64 { .. }
-            | Self::CompareShiftedI32 { .. }
-            | Self::TestShiftedI64 { .. }
-            | Self::TestShiftedI32 { .. }
-            | Self::CompareI64Immediate { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: true,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::FloatResultPolicy { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: true,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::Load8Frame {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
+            | Self::PackedSseUnary128Reg { .. } => PURE_PACKED,
+            Self::ImageAddress {
+                reference:
+                    SelectedImageAddressReference::ByteLiteral { .. }
+                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
+            } => PURE_IMAGE_ADDR,
+            Self::NearestIeeeFloatArithmetic { .. } | Self::ImageAddress { .. } => NONE,
+            // Slot-bearing variants (22).
+            Self::HostedWriteByteI32 { .. }
+            | Self::SaveFloatingControl { .. }
+            | Self::RestoreFloatingControl { .. } => CALL_BARRIER,
+            Self::Load8Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
+            | Self::Load16Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
+            | Self::Load32Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
+            | Self::Load64Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
+            | Self::LoadFloat64Frame { slot: FrameStorageSlotId::Incoming { .. }, .. } => {
+                READ_INCOMING_FRAME
             }
-            | Self::Load16Frame {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
-            }
-            | Self::Load32Frame {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
-            }
-            | Self::Load64Frame {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
-            }
-            | Self::LoadFloat64Frame {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
-            } => InstructionEffect {
-                memory: MemoryEffect::Read,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::IncomingFrameLoad,
-            },
-            Self::PackedLoad128 { .. }
-            | Self::PackedLoad256 { .. }
-            | Self::PackedLoad512 { .. } => InstructionEffect {
-                memory: MemoryEffect::Read,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::ReadOnlyPackedLoad,
-            },
-            Self::PackedLoadI16x4ZeroExtend
-            | Self::PackedLoad64ZeroExtend { .. }
-            | Self::PackedLoad32ZeroExtend { .. }
-            | Self::PackedLoad32ZeroExtendIndexed
-            | Self::PackedLoad32ScaledIndexed { .. }
-            | Self::PackedLoad64ZeroExtendIndexed { .. }
-            | Self::PackedLoad128Indexed { .. }
-            | Self::PackedLoad256Indexed { .. }
-            | Self::PackedLoad128Pair { .. }
-            | Self::PackedLoadInteger512 { .. }
-            | Self::PackedBroadcastLoad64To256 { .. }
-            | Self::PackedBroadcastLoad128To256 { .. }
-            | Self::PackedDeinterleave3U8x16MemToRegs
-            | Self::PackedDeinterleave4U8x16MemToRegs
-            | Self::LoadEncodedScalar
-            | Self::LoadPacked { .. }
-            | Self::Load8Indexed
-            | Self::Load16Indexed
-            | Self::Load32Indexed
-            | Self::Load64Indexed
-            | Self::LoadIndexed { .. }
-            | Self::Load64 { .. }
-            | Self::Load64Pair { .. }
-            | Self::Load8 { .. }
-            | Self::Load16 { .. }
-            | Self::Load32 { .. }
-            | Self::Load8Frame { .. }
+            Self::Load8Frame { .. }
             | Self::Load16Frame { .. }
             | Self::Load32Frame { .. }
             | Self::Load64Frame { .. }
@@ -761,470 +626,45 @@ impl SelectedInstructionKind {
             | Self::PackedLoad512Frame { .. }
             | Self::PackedLoad128Frame { .. }
             | Self::PackedLoad128FramePair { .. }
-            | Self::LoadFloat64Frame { .. } => InstructionEffect {
-                memory: MemoryEffect::Read,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::PackedMaterializeZero => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::PackedMaterializeZero,
-            },
-            Self::PackedMaterializeZero256 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::PackedMaterializeZero256,
-            },
-            Self::PackedMaterializeZero512 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::PackedMaterializeZero512,
-            },
-            Self::MaterializeScalarFloatImmediate { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::MaterializeScalarFloatImmediate,
-            },
-            Self::PackedBroadcastGpr { .. }
-            | Self::PackedBroadcastGpr256 { .. }
-            | Self::PackedBroadcastGpr512 { .. } => InstructionEffect {
-                rematerialization: RematerializationClass::PackedBroadcastGpr,
-                licm_hoistable: !matches!(self, Self::PackedBroadcastGpr512 { .. }),
-                ..Self::PackedFromGpr64ZeroExtend.effect()
-            },
-            Self::PackedFromGpr64ZeroExtend
-            | Self::PackedToGpr64
-            | Self::PackedHighToGpr64
-            | Self::PackedLaneToGpr { .. }
-            | Self::PackedMovemaskU8x16Reg
-            | Self::PackedMovemaskU8x32Reg
-            | Self::PackedMovemaskU32x4Reg
-            | Self::PackedMovemaskU64x2Reg
-            | Self::Float64ToVector128
-            | Self::Vector128ToFloat64
-            | Self::PackedFromGpr64Pair => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: true,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ImageAddress {
-                reference:
-                    crate::SelectedImageAddressReference::ByteLiteral { .. }
-                    | crate::SelectedImageAddressReference::InlinedByteLiteral { .. },
-            } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::ByteLiteralImageAddress,
-            },
-            Self::Jump => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: true,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::NearestIeeeFloatArithmetic { .. }
-            | Self::VZeroUpper
-            | Self::ImageAddress { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::CopyBytes
-            | Self::VectorCopyBytes
-            | Self::StreamingCopy
-            | Self::ZeroBytes
-            | Self::VectorZeroBytes => InstructionEffect {
-                memory: MemoryEffect::Write,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: matches!(self, Self::StreamingCopy),
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ScanByteSequence { .. }
-            | Self::CompareByteSequences
-            | Self::CompareMemI64 { .. }
-            | Self::CompareMemI64Immediate { .. }
-            | Self::AddMemI64 { .. } => InstructionEffect {
-                memory: MemoryEffect::Read,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::MaterializeI64 { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::MaterializeI64,
-            },
-            Self::AddressOffset { .. } | Self::CopyI64 | Self::Bmi2WrappingShiftI64 { .. } => {
-                InstructionEffect {
-                    memory: MemoryEffect::None,
-                    may_trap: false,
-                    touches_flags: false,
-                    pure_scalar_dce: true,
-                    pure_packed_dce: false,
-                    licm_hoistable: true,
-                    if_convert_pure: true,
-                    pure_flag_setter: false,
-                    call_or_barrier: false,
-                    control_flow: false,
-                    rematerialization: RematerializationClass::None,
-                }
-            }
-            Self::Bmi2ExactShiftI64 { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ByteViewAddress | Self::AddShiftedLeftI64 { .. } | Self::MultiplyAddI64 => {
-                InstructionEffect {
-                    memory: MemoryEffect::None,
-                    may_trap: false,
-                    touches_flags: false,
-                    pure_scalar_dce: true,
-                    pure_packed_dce: false,
-                    licm_hoistable: true,
-                    if_convert_pure: false,
-                    pure_flag_setter: false,
-                    call_or_barrier: false,
-                    control_flow: false,
-                    rematerialization: RematerializationClass::None,
-                }
-            }
-            Self::ShiftedAluI32 { .. }
-            | Self::ShiftedAluI64 { .. }
-            | Self::WrappingAddI64
-            | Self::WrappingSubtractI64
-            | Self::WrappingMultiplyI64
-            | Self::ExactAddI64 { .. }
-            | Self::ExactSubtractI64 { .. }
-            | Self::ExactAddI64Immediate { .. }
-            | Self::ExactMultiplyI64Immediate { .. }
-            | Self::WrappingMultiplyI64Immediate { .. }
-            | Self::ExactSubtractI64Immediate { .. }
-            | Self::WrappingAddI64Immediate { .. }
-            | Self::WrappingSubtractI64Immediate { .. }
-            | Self::ShiftLeftI64Immediate { .. }
-            | Self::ShiftRightU64Immediate { .. }
-            | Self::ShiftRightI64Immediate { .. }
-            | Self::RotateRightI64Immediate { .. }
-            | Self::RotateRightI32Immediate { .. }
-            | Self::BitwiseAndI64Mask { .. }
-            | Self::BitwiseAndI64Immediate { .. }
-            | Self::BitwiseOrI64Immediate { .. }
-            | Self::BitwiseXorI64Immediate { .. }
-            | Self::ExtractBitsU64 { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::FrameAddress {
-                slot: crate::FrameStorageSlotId::Local(slot),
-                ..
-            } if !matches!(slot, crate::LocalStorageSlotId::Spill { .. }) => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::LocalFrameAddress,
-            },
-            Self::FrameAddress {
-                slot: crate::FrameStorageSlotId::Incoming { .. },
-                ..
-            } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::IncomingFrameAddress,
-            },
-            Self::FrameAddress { .. }
-            | Self::Float32ToBits
-            | Self::Float64ToBits
-            | Self::BitsToFloat32
-            | Self::BitsToFloat64 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::MultiplyHighU64 | Self::MultiplyHighI64 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ExactDivideU64 { .. }
-            | Self::ExactRemainderU64 { .. }
-            | Self::WrappingRemainderI64 { .. }
-            | Self::WrappingDivideI64 { .. }
-            | Self::ExactDivideI64 { .. }
-            | Self::ExactRemainderI64 { .. }
-            | Self::SaturatingDivide { .. }
-            | Self::SaturatingRemainder { .. }
-            | Self::TrappingInteger { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: true,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ConditionalBranchNonZero
-            | Self::ConditionalBranchZero
-            | Self::BranchIfNonZeroI64
-            | Self::BranchIfZeroI64
-            | Self::ConditionalBranchU64LessThan
-            | Self::ConditionalBranchI64LessThan
-            | Self::ConditionalBranchU64GreaterOrEqual
-            | Self::ConditionalBranchI64GreaterOrEqual
-            | Self::ConditionalBranchU64LessOrEqual
-            | Self::ConditionalBranchU64GreaterThan => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: true,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::SaturatingAdd { .. }
-            | Self::SaturatingSubtract { .. }
-            | Self::SaturatingMultiply { .. }
-            | Self::MaterializeBooleanEqual
-            | Self::MaterializeBooleanNotEqual
-            | Self::MaterializeBooleanU64LessThan
-            | Self::MaterializeBooleanI64LessThan
-            | Self::MaterializeBooleanU64LessOrEqual
-            | Self::MaterializeBooleanI64LessOrEqual
-            | Self::SelectTransformedI64 { .. }
-            | Self::SelectI64 { .. }
-            | Self::ConditionalCompareI64 { .. }
-            | Self::ConditionalCompareI64Immediate { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: false,
-                if_convert_pure: false,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::Bmi1AndnI64
-            | Self::Bmi1BlsrI64
-            | Self::Bmi2BzhiU64
-            | Self::BitwiseAndI64
-            | Self::BitwiseOrI64
-            | Self::BitwiseXorI64
-            | Self::Bmi1TrailingZerosU64
-            | Self::Bmi1TrailingZerosU32
-            | Self::CountOnesU64
-            | Self::CountOnesU32
-            | Self::Sse42CountOnesU64
-            | Self::Sse42CountOnesU32
-            | Self::TrailingZerosU64
-            | Self::TrailingZerosU32
-            | Self::LeadingZerosU64
-            | Self::LeadingZerosU32
-            | Self::WrappingShiftLeftI64
-            | Self::WrappingShiftRightI64
-            | Self::WrappingShiftRightU64 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::ExactShiftLeftI64 { .. }
-            | Self::ExactShiftRightI64 { .. }
-            | Self::ExactShiftRightU64 { .. }
-            | Self::ExactMultiplyI64 { .. } => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: true,
-                pure_scalar_dce: false,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
-            Self::BitwiseNotI64
-            | Self::SwapBytesU64
-            | Self::SwapBytesU32
-            | Self::ZeroExtendU8
-            | Self::ZeroExtendU32
-            | Self::ZeroExtendU16
-            | Self::ExtendIntegerWord(..)
-            | Self::SignExtendI8
-            | Self::SignExtendI16
-            | Self::SignExtendI32 => InstructionEffect {
-                memory: MemoryEffect::None,
-                may_trap: false,
-                touches_flags: false,
-                pure_scalar_dce: true,
-                pure_packed_dce: false,
-                licm_hoistable: true,
-                if_convert_pure: true,
-                pure_flag_setter: false,
-                call_or_barrier: false,
-                control_flow: false,
-                rematerialization: RematerializationClass::None,
-            },
+            | Self::LoadFloat64Frame { .. } => READ_MEM,
+            Self::Store64 { .. }
+            | Self::Store8Frame { .. }
+            | Self::Store16Frame { .. }
+            | Self::Store32Frame { .. }
+            | Self::PackedStore256Frame { .. }
+            | Self::PackedStore512Frame { .. }
+            | Self::PackedStore128Frame { .. }
+            | Self::PackedStore128FramePair { .. }
+            | Self::StoreFloat64Frame { .. } => WRITE_MEM,
+            Self::FrameAddress { slot: FrameStorageSlotId::Local(slot), .. }
+                if !matches!(slot, LocalStorageSlotId::Spill { .. }) => PURE_LOCAL_ADDR,
+            Self::FrameAddress { slot: FrameStorageSlotId::Incoming { .. }, .. } => PURE_INCOMING_ADDR,
+            Self::FrameAddress { .. } => PURE_SCALAR_LICM,
+            // Pointer-access variants (24).
+            Self::PackedLoad128 { .. }
+            | Self::PackedLoad256 { .. }
+            | Self::PackedLoad512 { .. } => READ_PACKED_RO,
+            Self::PackedLoad64ZeroExtend { .. }
+            | Self::PackedLoad32ZeroExtend { .. }
+            | Self::PackedLoad128Pair { .. }
+            | Self::PackedLoadInteger512 { .. }
+            | Self::PackedBroadcastLoad64To256 { .. }
+            | Self::PackedBroadcastLoad128To256 { .. }
+            | Self::Load64 { .. }
+            | Self::Load64Pair { .. }
+            | Self::Load8 { .. }
+            | Self::Load16 { .. }
+            | Self::Load32 { .. } => READ_MEM,
+            Self::PackedStore128 { .. }
+            | Self::PackedStore128Streaming { .. }
+            | Self::PackedStore64 { .. }
+            | Self::PackedStore32 { .. }
+            | Self::PackedStore128Pair { .. }
+            | Self::PackedStore512 { .. }
+            | Self::PackedStoreInteger512 { .. }
+            | Self::PackedStore256 { .. }
+            | Self::Store { .. }
+            | Self::Store64Pair { .. } => WRITE_MEM,
         }
     }
 
@@ -1355,643 +795,8 @@ impl SelectedInstructionKind {
             | Self::PackedStore128Streaming { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore64 { byte_offset } => Some((true, byte_offset, 8)),
             Self::PackedStore32 { byte_offset } => Some((true, byte_offset, 4)),
-            Self::InvokeNoNormal { .. }
-            | Self::TailCall { .. }
-            | Self::RegisterAccess { .. }
-            | Self::InstalledInterruptCpuCheck { .. }
-            | Self::InstalledInterruptTaskCommit { .. }
-            | Self::InstalledInterruptTablePublication { .. }
-            | Self::PortWrite { .. }
-            | Self::AccessorScalarAccess { .. }
-            | Self::AtomicFence
-            | Self::AtomicAccess { .. }
-            | Self::NearestIeeeFloatArithmetic { .. }
-            | Self::ScalarFloatBinaryReg { .. }
-            | Self::ScalarFloatUnaryReg { .. }
-            | Self::ScalarFloatCompareReg { .. }
-            | Self::CopyFloat64
-            | Self::ScalarFloatCompareFlags { .. }
-            | Self::FloatResultPolicy { .. }
-            | Self::Crash
-            | Self::PrivilegedCrash
-            | Self::PackedAddI16x8
-            | Self::PackedSubI16x8
-            | Self::PackedShuffleI16x8 { .. }
-            | Self::PackedShuffleGeneralI16x8 { .. }
-            | Self::PackedShiftRightArithmeticI16x8 { .. }
-            | Self::PackedWidenU8x8ToI16x8
-            | Self::PackedNarrowI16x8ToU8x8Saturating
-            | Self::PackedLoadI16x4ZeroExtend
-            | Self::PackedWidenU8x4ToI16x8
-            | Self::PackedNarrowI16x8ToU8x4Saturating
-            | Self::PackedAddU8x16
-            | Self::PackedMinI16x8
-            | Self::PackedCmpGtI16x8
-            | Self::PackedBitAndI16x8
-            | Self::PackedBitAndNotI16x8
-            | Self::PackedAddU32x4
-            | Self::PackedUdotU8x16ToU32x4
-            | Self::PackedUdotAddU8x16ToU32x4
-            | Self::PackedSdotAddI8x16ToI32x4
-            | Self::PackedUsdotAddU8I8x16ToI32x4
-            | Self::PackedBitXorU64x2
-            | Self::PackedClmulStepU64x2
-            | Self::PackedAesEncryptRound
-            | Self::PackedAesEncryptLastRound
-            | Self::PackedAesDecryptRound
-            | Self::PackedAesDecryptLastRound
-            | Self::PackedSha256Message1
-            | Self::PackedSha256Message2
-            | Self::PackedAddF32x4
-            | Self::PackedSubF32x4
-            | Self::PackedMulF32x4
-            | Self::PackedFmaF32x4
-            | Self::PackedSha256Rounds2
-            | Self::PackedFmaF64x2
-            | Self::PackedTableLookup2U8x16
-            | Self::PackedAbsDiffI16x8
-            | Self::PackedMulI16x8
-            | Self::PackedTblU8x16
-            | Self::PackedBitOrU8x16
-            | Self::PackedMulI32x4
-            | Self::PackedShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenI16x4ToI32x4
-            | Self::PackedNarrowI32x4ToI16x4Saturating
-            | Self::PackedSubI32x4
-            | Self::PackedPackI32x4PairToI16x8Saturating
-            | Self::PackedDeinterleave3U8x16
-            | Self::PackedInterleave3U8x16
-            | Self::PackedDeinterleave4U8x16
-            | Self::PackedInterleave4U8x16
-            | Self::PackedInterleave4U8x8
-            | Self::PackedConcatU8x8
-            | Self::PackedWidenAddU8x8ToI16x8
-            | Self::PackedWidenAddLowU8x16ToI16x8
-            | Self::PackedWidenAddHighU8x16ToI16x8
-            | Self::PackedNarrowPairI16x8ToU8x16Saturating
-            | Self::PackedWidenDupU8x4ToI16x8
-            | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenLowI16x8ToI32x4
-            | Self::PackedWidenHighI16x8ToI32x4
-            | Self::PackedCmpEqU8x16
-            | Self::PackedCmpGtI8x16
-            | Self::PackedBitAndU8x16
-            | Self::PackedMovemaskU8x16
-            | Self::PackedMovemaskU32x4
-            | Self::PackedMovemaskU64x2
-            | Self::PackedShiftLeftU32x4 { .. }
-            | Self::PackedShiftRightLogicalU32x4 { .. }
-            | Self::PackedShiftLeftI16x8 { .. }
-            | Self::PackedShiftRightLogicalI16x8 { .. }
-            | Self::PackedShiftLeftU64x2 { .. }
-            | Self::PackedShiftRightLogicalU64x2 { .. }
-            | Self::PackedShiftLeftBytesU8x16 { .. }
-            | Self::PackedShiftRightBytesU8x16 { .. }
-            | Self::PackedAlignRightBytesU8x16 { .. }
-            | Self::PackedShuffleU32x4 { .. }
-            | Self::PackedBitAndU32x4
-            | Self::PackedBitAndNotU32x4
-            | Self::PackedBitXorU32x4
-            | Self::PackedBitOrU32x4
-            | Self::PackedSubU8x16
-            | Self::PackedMinU8x16
-            | Self::PackedMaxU8x16
-            | Self::PackedCmpEqU32x4
-            | Self::PackedCmpGtI32x4
-            | Self::PackedDivF32x4
-            | Self::PackedAddF64x2
-            | Self::PackedSubF64x2
-            | Self::PackedMulF64x2
-            | Self::PackedDivF64x2
-            | Self::PackedMinF32x4
-            | Self::PackedMaxF32x4
-            | Self::PackedMinF64x2
-            | Self::PackedMaxF64x2
-            | Self::PackedNegF32x4
-            | Self::PackedBitSelectF32x4
-            | Self::PackedCmpEqF32x4
-            | Self::PackedCmpLtF32x4
-            | Self::PackedCmpLeF32x4
-            | Self::PackedCmpEqF64x2
-            | Self::PackedCmpLtF64x2
-            | Self::PackedCmpLeF64x2
-            | Self::PackedMulHighI16x8
-            | Self::PackedMulHighRoundScaleI16x8
-            | Self::PackedAddU64x2
-            | Self::PackedSubU64x2
-            | Self::PackedMaxI16x8
-            | Self::PackedCmpEqI16x8
-            | Self::PackedSaturatingAddU8x16
-            | Self::PackedSaturatingSubU8x16
-            | Self::PackedSaturatingAddI8x16
-            | Self::PackedSaturatingSubI8x16
-            | Self::PackedSaturatingAddI16x8
-            | Self::PackedSaturatingSubI16x8
-            | Self::PackedSaturatingAddU16x8
-            | Self::PackedSaturatingSubU16x8
-            | Self::PackedMinI8x16
-            | Self::PackedMaxI8x16
-            | Self::PackedMinU16x8
-            | Self::PackedMaxU16x8
-            | Self::PackedMinI32x4
-            | Self::PackedMaxI32x4
-            | Self::PackedMinU32x4
-            | Self::PackedMaxU32x4
-            | Self::PackedAvgU8x16
-            | Self::PackedAvgU16x8
-            | Self::PackedMulHighU16x8
-            | Self::PackedMulAddWordsToI32x4
-            | Self::PackedMulAddBytesU8I8SatToI16x8
-            | Self::PackedCmpEqU64x2
-            | Self::PackedCmpGtI64x2
-            | Self::PackedAbsI16x8
-            | Self::PackedAbsI8x16
-            | Self::PackedAbsI32x4
-            | Self::PackedSqrtF32x4
-            | Self::PackedSqrtF64x2
-            | Self::PackedConvertI32x4ToF32x4
-            | Self::PackedConvertF32x4ToI32x4Saturating
-            | Self::PackedLoad32ZeroExtendIndexed
-            | Self::PackedLoad32ScaledIndexed { .. }
-            | Self::PackedStore32Indexed
-            | Self::PackedLoad64ZeroExtendIndexed { .. }
-            | Self::PackedLoad128Indexed { .. }
-            | Self::PackedStore128Indexed { .. }
-            | Self::PackedLoad256Indexed { .. }
-            | Self::PackedStore256Indexed { .. }
-            | Self::PackedStore64Indexed { .. }
-            | Self::PackedMaterializeZero
-            | Self::PackedMaterializeZero256
-            | Self::PackedMaterializeZero512
-            | Self::PackedBroadcastGpr256 { .. }
-            | Self::PackedFromGpr64ZeroExtend
-            | Self::PackedBroadcastGpr { .. }
-            | Self::PackedToGpr64
-            | Self::PackedHighToGpr64
-            | Self::PackedLaneToGpr { .. }
-            | Self::PackedMovemaskU8x16Reg
-            | Self::PackedMovemaskU8x32Reg
-            | Self::PackedMovemaskU32x4Reg
-            | Self::PackedMovemaskU64x2Reg
-            | Self::Float64ToVector128
-            | Self::Vector128ToFloat64
-            | Self::MaterializeScalarFloatImmediate { .. }
-            | Self::PackedFromGpr64Pair
-            | Self::PackedAddI16x8Reg
-            | Self::PackedSubI16x8Reg
-            | Self::PackedShiftRightArithmeticI16x8Reg { .. }
-            | Self::PackedShuffleI16x8Reg { .. }
-            | Self::PackedWidenU8x8ToI16x8Reg
-            | Self::PackedWidenHighU8x16ToI16x8Reg
-            | Self::PackedNarrowI16x8ToU8x8SaturatingReg
-            | Self::PackedAddU8x16Reg
-            | Self::PackedMinI16x8Reg
-            | Self::PackedCmpGtI16x8Reg
-            | Self::PackedBitAndI16x8Reg
-            | Self::PackedBitAndNotI16x8Reg
-            | Self::PackedAddU32x4Reg
-            | Self::PackedUdotU8x16ToU32x4Reg
-            | Self::PackedUdotAddU8x16ToU32x4Reg
-            | Self::PackedSdotAddI8x16ToI32x4Reg
-            | Self::PackedUsdotAddU8I8x16ToI32x4Reg
-            | Self::PackedBitXorU64x2Reg
-            | Self::PackedClmulStepU64x2Reg
-            | Self::PackedClmulXorU64x2Reg
-            | Self::PackedAddF32x4Reg
-            | Self::PackedSubF32x4Reg
-            | Self::PackedMulF32x4Reg
-            | Self::PackedFmaF32x4Reg
-            | Self::PackedFmaF64x2Reg
-            | Self::PackedTableLookup2U8x16Reg
-            | Self::PackedAbsDiffI16x8Reg
-            | Self::PackedDifferenceReg { .. }
-            | Self::PackedBitSelectI16x8Reg
-            | Self::PackedMulI16x8Reg
-            | Self::PackedTblU8x16Reg
-            | Self::PackedSanitizeTblIndicesU8x16Reg
-            | Self::PackedTblU8x16RawReg
-            | Self::PackedBitOrU8x16Reg
-            | Self::PackedMulI32x4Reg
-            | Self::PackedShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedVexShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedWidenI16x4ToI32x4Reg
-            | Self::PackedNarrowI32x4ToI16x4SaturatingReg
-            | Self::PackedNarrowI32x4ToI16x4WrappingReg
-            | Self::PackedSubI32x4Reg
-            | Self::PackedPackI32x4PairToI16x8SaturatingReg
-            | Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
-            | Self::PackedWidenDupU8x4ToI16x8Reg
-            | Self::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
-            | Self::PackedWidenLowI16x8ToI32x4Reg
-            | Self::PackedWidenHighI16x8ToI32x4Reg
-            | Self::PackedCmpEqU8x16Reg
-            | Self::PackedCmpGtI8x16Reg
-            | Self::PackedBitAndU8x16Reg
-            | Self::PackedShiftLeftU32x4Reg { .. }
-            | Self::PackedVexShiftLeftU32x4Reg { .. }
-            | Self::PackedShiftRightLogicalU32x4Reg { .. }
-            | Self::PackedShiftLeftI16x8Reg { .. }
-            | Self::PackedShiftRightLogicalI16x8Reg { .. }
-            | Self::PackedShiftLeftU64x2Reg { .. }
-            | Self::PackedShiftRightLogicalU64x2Reg { .. }
-            | Self::PackedShiftLeftBytesU8x16Reg { .. }
-            | Self::PackedShiftRightBytesU8x16Reg { .. }
-            | Self::PackedAlignRightBytesU8x16Reg { .. }
-            | Self::PackedShuffleU32x4Reg { .. }
-            | Self::PackedBitAndU32x4Reg
-            | Self::PackedBitAndNotU32x4Reg
-            | Self::PackedBitXorU32x4Reg
-            | Self::PackedBitOrU32x4Reg
-            | Self::PackedSubU8x16Reg
-            | Self::PackedMinU8x16Reg
-            | Self::PackedMaxU8x16Reg
-            | Self::PackedCmpEqU32x4Reg
-            | Self::PackedCmpGtI32x4Reg
-            | Self::PackedDivF32x4Reg
-            | Self::PackedAddF64x2Reg
-            | Self::PackedSubF64x2Reg
-            | Self::PackedMulF64x2Reg
-            | Self::PackedDivF64x2Reg
-            | Self::PackedMinF32x4Reg
-            | Self::PackedMaxF32x4Reg
-            | Self::PackedMinF64x2Reg
-            | Self::PackedMaxF64x2Reg
-            | Self::PackedNegF32x4Reg
-            | Self::PackedBitSelectF32x4Reg
-            | Self::PackedCmpEqF32x4Reg
-            | Self::PackedCmpLtF32x4Reg
-            | Self::PackedCmpLeF32x4Reg
-            | Self::PackedCmpEqF64x2Reg
-            | Self::PackedCmpLtF64x2Reg
-            | Self::PackedCmpLeF64x2Reg
-            | Self::PackedMulHighI16x8Reg
-            | Self::PackedMulHighRoundScaleI16x8Reg
-            | Self::PackedMulHighRoundScaleI16x8RawReg
-            | Self::PackedAddU64x2Reg
-            | Self::PackedSubU64x2Reg
-            | Self::PackedMaxI16x8Reg
-            | Self::PackedCmpEqI16x8Reg
-            | Self::PackedSaturatingAddU8x16Reg
-            | Self::PackedSaturatingSubU8x16Reg
-            | Self::PackedSaturatingAddI8x16Reg
-            | Self::PackedSaturatingSubI8x16Reg
-            | Self::PackedSaturatingAddI16x8Reg
-            | Self::PackedSaturatingSubI16x8Reg
-            | Self::PackedSaturatingAddU16x8Reg
-            | Self::PackedSaturatingSubU16x8Reg
-            | Self::PackedMinI8x16Reg
-            | Self::PackedMaxI8x16Reg
-            | Self::PackedMinU16x8Reg
-            | Self::PackedMaxU16x8Reg
-            | Self::PackedMinI32x4Reg
-            | Self::PackedMaxI32x4Reg
-            | Self::PackedMinU32x4Reg
-            | Self::PackedMaxU32x4Reg
-            | Self::PackedAvgU8x16Reg
-            | Self::PackedAvgU16x8Reg
-            | Self::PackedMulHighU16x8Reg
-            | Self::PackedMulAddWordsToI32x4Reg
-            | Self::PackedMulAddBytesU8I8SatToI16x8Reg
-            | Self::PackedCmpEqU64x2Reg
-            | Self::PackedCmpGtI64x2Reg
-            | Self::PackedAbsI16x8Reg
-            | Self::PackedAbsI8x16Reg
-            | Self::PackedAbsI32x4Reg
-            | Self::PackedSqrtF32x4Reg
-            | Self::PackedSqrtF64x2Reg
-            | Self::PackedConvertI32x4ToF32x4Reg
-            | Self::PackedConvertF16x4ToF32x4Reg
-            | Self::PackedConvertF32x4ToF16x4Reg
-            | Self::PackedConvertF32x4ToI32x4SaturatingReg
-            | Self::PackedMulAddI32x4Reg
-            | Self::PackedMulSubI32x4Reg
-            | Self::PackedMulAddI16x8Reg
-            | Self::PackedMulSubI16x8Reg
-            | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
-            | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
-            | Self::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
-                ..
-            }
-            | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedCopy128Reg
-            | Self::VZeroUpper
-            | Self::PackedIntegerBinary512 { .. }
-            | Self::PackedIntegerUnary512 { .. }
-            | Self::PackedInsertHigh256Of512Reg
-            | Self::PackedExtract256Of512Reg { .. }
-            | Self::PackedWidenU8x32ToI16x32Reg
-            | Self::PackedBroadcastGpr512 { .. }
-            | Self::PackedAddF32x16
-            | Self::PackedMulF32x16
-            | Self::Vpternlogd128 { .. }
-            | Self::Vpternlogd256 { .. }
-            | Self::Vpternlogd512 { .. }
-            | Self::PackedFmaF32x16
-            | Self::PackedUsdotAddU8I8x64ToI32x16
-            | Self::PackedCopy512Reg
-            | Self::PackedCopy256Reg
-            | Self::PackedSplatF32x8Reg
-            | Self::PackedAddF32x8Reg
-            | Self::PackedSubF32x8Reg
-            | Self::PackedMulF32x8Reg
-            | Self::PackedFmaF32x8Reg
-            | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
-            | Self::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Self::PackedAvxVnniDotAddU8I8x32Reg { .. }
-            | Self::PackedConvertF16x8ToF32x8Reg
-            | Self::PackedConvertF32x8ToF16x8Reg
-            | Self::PackedHsumF32x8ToF32Reg
-            | Self::PackedAddI16x16Reg
-            | Self::PackedSubI16x16Reg
-            | Self::PackedMaddI16x16ToI32x8Reg
-            | Self::PackedAddI32x8Reg
-            | Self::PackedSubI32x8Reg
-            | Self::PackedMulI32x8Reg
-            | Self::PackedPackI32x8ToI16x16Reg
-            | Self::PackedNarrowI16x16ToU8x32Reg
-            | Self::PackedSraI16x16Reg { .. }
-            | Self::PackedSraI32x8Reg { .. }
-            | Self::PackedSllI32x8Reg { .. }
-            | Self::PackedMinI32x8Reg
-            | Self::PackedMaxI32x8Reg
-            | Self::PackedSrlI32x8Reg { .. }
-            | Self::PackedPermuteVarI32x8Reg
-            | Self::PackedMinI16x16Reg
-            | Self::PackedMaxI16x16Reg
-            | Self::PackedSllI16x16Reg { .. }
-            | Self::PackedSrlI16x16Reg { .. }
-            | Self::PackedMinF32x8Reg
-            | Self::PackedMaxF32x8Reg
-            | Self::PackedConvertF32x8ToI32x8SaturatingReg
-            | Self::PackedConvertI32x8ToF32x8Reg
-            | Self::PackedCmpGtI16x16Reg
-            | Self::PackedCmpF32x8Reg { .. }
-            | Self::PackedAndNotU8x32Reg
-            | Self::PackedAbsDiffI16x16Reg
-            | Self::PackedWidenU8x16ToI16x16Reg
-            | Self::PackedWidenI16x8ToI32x8Reg
-            | Self::PackedAddU8x32Reg
-            | Self::PackedSubU8x32Reg
-            | Self::PackedSaturatingAddU8x32Reg
-            | Self::PackedSaturatingSubU8x32Reg
-            | Self::PackedSaturatingAddI16x16Reg
-            | Self::PackedSaturatingSubI16x16Reg
-            | Self::PackedXorU8x32Reg
-            | Self::PackedAndU8x32Reg
-            | Self::PackedOrU8x32Reg
-            | Self::PackedSaturatingAddI8x32Reg
-            | Self::PackedSaturatingAddU16x16Reg
-            | Self::PackedSaturatingSubU16x16Reg
-            | Self::PackedCmpEqI16x16Reg
-            | Self::PackedAddI64x4Reg
-            | Self::PackedSubI64x4Reg
-            | Self::PackedCmpEqI64x4Reg
-            | Self::PackedCmpGtI64x4Reg
-            | Self::PackedSaturatingSubI8x32Reg
-            | Self::PackedMinI8x32Reg
-            | Self::PackedMaxI8x32Reg
-            | Self::PackedCmpGtI8x32Reg
-            | Self::PackedMinU8x32Reg
-            | Self::PackedShuffleBytesU8x32Reg
-            | Self::PackedMaxU8x32Reg
-            | Self::PackedEqualU8x32Reg
-            | Self::PackedUnpackLowWordsI16x16Reg
-            | Self::PackedUnpackHighWordsI16x16Reg
-            | Self::PackedPackInLanesI32x8ToI16x16Reg
-            | Self::PackedUnpackLowDoublewordsI16x16Reg
-            | Self::PackedUnpackHighDoublewordsI16x16Reg
-            | Self::PackedUnpackLowQuadwordsI16x16Reg
-            | Self::PackedUnpackHighQuadwordsI16x16Reg
-            | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
-            | Self::PackedBlendHalvesI256Reg
-            | Self::PackedInsertHigh128Of256Reg
-            | Self::PackedExtractLow128Of256Reg
-            | Self::PackedExtractHigh128Of256Reg
-            | Self::PackedWidenLowInLanesU8x32Reg
-            | Self::PackedWidenHighInLanesU8x32Reg
-            | Self::PackedMulI16x16Reg
-            | Self::PackedMulHighI16x16Reg
-            | Self::PackedMulHighRoundScaleI16x16Reg
-            | Self::PackedMulHighRoundScaleI16x16RawReg
-            | Self::PackedMulAddBytesU8I8SatToI16x16Reg
-            | Self::PackedAlignRightBytesU8x32Reg { .. }
-            | Self::PackedPermute2x128I16x16Reg { .. }
-            | Self::PackedWidenU8x8ToI32x8Reg
-            | Self::PackedUnpackLowBytesU8x32Reg
-            | Self::PackedUnpackHighBytesU8x32Reg
-            | Self::PackedUnpackLowBytesU8x16Reg
-            | Self::PackedUnpackHighBytesU8x16Reg
-            | Self::PackedConcatU8x8Reg
-            | Self::PackedWidenAddU8x8ToI16x8Reg
-            | Self::PackedWidenAddHighU8x16ToI16x8Reg
-            | Self::PackedWidenMulU8x8ToU16x8Reg
-            | Self::PackedWidenMulHighU8x16ToU16x8Reg
-            | Self::PackedWidenMulAddU8x8ToU16x8Reg
-            | Self::PackedWidenMulAddHighU8x16ToU16x8Reg
-            | Self::PackedWidenMulI16x4ToI32x4Reg
-            | Self::PackedWidenMulHighI16x8ToI32x4Reg
-            | Self::PackedWidenMulAddI16x4ToI32x4Reg
-            | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
-            | Self::PackedWidenMulI32x2ToI64x2Reg
-            | Self::PackedWidenMulHighI32x4ToI64x2Reg
-            | Self::PackedWidenMulU32x2ToU64x2Reg
-            | Self::PackedWidenMulHighU32x4ToU64x2Reg
-            | Self::PackedWidenMulAddI32x2ToI64x2Reg
-            | Self::PackedWidenMulAddHighI32x4ToI64x2Reg
-            | Self::PackedWidenMulAddU32x2ToU64x2Reg
-            | Self::PackedWidenMulAddHighU32x4ToU64x2Reg
-            | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedCmpGeU16x8Reg
-            | Self::PackedCmpGtU16x8Reg
-            | Self::PackedSubHalvingU16x8Reg
-            | Self::PackedShiftLanesI16x8Reg
-            | Self::PackedShiftLanesU16x8Reg
-            | Self::PackedShiftLeftUniformI16x8Reg
-            | Self::PackedVexShiftLeftUniformI16x8Reg
-            | Self::PackedSseBinary128Reg { .. }
-            | Self::PackedSseUnary128Reg { .. }
-            | Self::PackedSseMaterializeZero
-            | Self::PackedSadU8x32Reg
-            | Self::PackedAbsI8x32Reg
-            | Self::PackedAbsI16x16Reg
-            | Self::PackedAbsI32x8Reg
-            | Self::PackedMinU16x16Reg
-            | Self::PackedMaxU16x16Reg
-            | Self::PackedMinU32x8Reg
-            | Self::PackedMaxU32x8Reg
-            | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | Self::PackedAbsF32x4Reg
-            | Self::PackedAbsF64x2Reg
-            | Self::PackedNegF64x2Reg
-            | Self::PackedReduceIntReg { .. }
-            | Self::PackedReduceFloatReg { .. }
-            | Self::PackedShuffleGeneralI16x8Reg { .. }
-            | Self::PackedDeinterleave3U8x16MemToRegs
-            | Self::PackedInterleave3U8x16RegsToMem
-            | Self::PackedDeinterleave4U8x16MemToRegs
-            | Self::PackedInterleave4U8x16RegsToMem
-            | Self::PackedInterleave4U8x8RegsToMem
-            | Self::CopyBytes
-            | Self::VectorCopyBytes
-            | Self::StreamingCopy
-            | Self::ZeroBytes
-            | Self::VectorZeroBytes
-            | Self::LoadEncodedScalar
-            | Self::StoreEncodedScalar
-            | Self::ScanByteSequence { .. }
-            | Self::CompareByteSequences
-            | Self::LoadPacked { .. }
-            | Self::StorePacked { .. }
-            | Self::HostedExitProcessI32
-            | Self::HostedWriteByteI32 { .. }
-            | Self::AddressOffset { .. }
-            | Self::ByteViewAddress
-            | Self::AddShiftedLeftI64 { .. }
-            | Self::MultiplyAddI64
-            | Self::ShiftedAluI32 { .. }
-            | Self::ShiftedAluI64 { .. }
-            | Self::Load8Indexed
-            | Self::Load16Indexed
-            | Self::Load32Indexed
-            | Self::Load64Indexed
-            | Self::LoadIndexed { .. }
-            | Self::StoreIndexed { .. }
-            | Self::CompareMemI64 { .. }
-            | Self::CompareMemI64Immediate { .. }
-            | Self::AddMemI64 { .. }
-            | Self::Store64 { .. }
-            | Self::Load8Frame { .. }
-            | Self::Load16Frame { .. }
-            | Self::Load32Frame { .. }
-            | Self::Load64Frame { .. }
-            | Self::Store8Frame { .. }
-            | Self::Store16Frame { .. }
-            | Self::Store32Frame { .. }
-            | Self::PackedLoad256Frame { .. }
-            | Self::PackedLoad512Frame { .. }
-            | Self::PackedLoad128Frame { .. }
-            | Self::PackedStore256Frame { .. }
-            | Self::PackedStore512Frame { .. }
-            | Self::PackedStore128Frame { .. }
-            | Self::PackedLoad128FramePair { .. }
-            | Self::PackedStore128FramePair { .. }
-            | Self::LoadFloat64Frame { .. }
-            | Self::StoreFloat64Frame { .. }
-            | Self::FrameAddress { .. }
-            | Self::ImageAddress { .. }
-            | Self::CallUnit { .. }
-            | Self::CompareI64Zero
-            | Self::CompareI64
-            | Self::CompareShiftedI64 { .. }
-            | Self::CompareShiftedI32 { .. }
-            | Self::TestShiftedI64 { .. }
-            | Self::TestShiftedI32 { .. }
-            | Self::CompareI64Immediate { .. }
-            | Self::ConditionalCompareI64 { .. }
-            | Self::ConditionalCompareI64Immediate { .. }
-            | Self::MaterializeI64 { .. }
-            | Self::ExactDivideU64 { .. }
-            | Self::ExactRemainderU64 { .. }
-            | Self::WrappingRemainderI64 { .. }
-            | Self::WrappingDivideI64 { .. }
-            | Self::ExactDivideI64 { .. }
-            | Self::ExactRemainderI64 { .. }
-            | Self::MultiplyHighU64
-            | Self::MultiplyHighI64
-            | Self::SaturatingAdd { .. }
-            | Self::SaturatingSubtract { .. }
-            | Self::SaturatingDivide { .. }
-            | Self::SaturatingRemainder { .. }
-            | Self::SaturatingMultiply { .. }
-            | Self::TrappingInteger { .. }
-            | Self::WrappingAddI64
-            | Self::Bmi2WrappingShiftI64 { .. }
-            | Self::Bmi2ExactShiftI64 { .. }
-            | Self::WrappingSubtractI64
-            | Self::WrappingMultiplyI64
-            | Self::CopyI64
-            | Self::Bmi1AndnI64
-            | Self::Bmi1BlsrI64
-            | Self::Bmi2BzhiU64
-            | Self::BitwiseAndI64
-            | Self::BitwiseOrI64
-            | Self::BitwiseXorI64
-            | Self::BitwiseNotI64
-            | Self::Bmi1TrailingZerosU64
-            | Self::Bmi1TrailingZerosU32
-            | Self::CountOnesU64
-            | Self::CountOnesU32
-            | Self::Sse42CountOnesU64
-            | Self::Sse42CountOnesU32
-            | Self::TrailingZerosU64
-            | Self::TrailingZerosU32
-            | Self::LeadingZerosU64
-            | Self::LeadingZerosU32
-            | Self::SwapBytesU64
-            | Self::SwapBytesU32
-            | Self::WrappingShiftLeftI64
-            | Self::WrappingShiftRightI64
-            | Self::WrappingShiftRightU64
-            | Self::ExactShiftLeftI64 { .. }
-            | Self::ExactShiftRightI64 { .. }
-            | Self::ExactShiftRightU64 { .. }
-            | Self::Float32ToBits
-            | Self::Float64ToBits
-            | Self::BitsToFloat32
-            | Self::BitsToFloat64
-            | Self::ZeroExtendU8
-            | Self::ZeroExtendU32
-            | Self::ZeroExtendU16
-            | Self::ExtendIntegerWord(..)
-            | Self::SignExtendI8
-            | Self::SignExtendI16
-            | Self::SignExtendI32
-            | Self::ExactAddI64 { .. }
-            | Self::ExactSubtractI64 { .. }
-            | Self::ExactMultiplyI64 { .. }
-            | Self::ExactAddI64Immediate { .. }
-            | Self::ExactMultiplyI64Immediate { .. }
-            | Self::WrappingMultiplyI64Immediate { .. }
-            | Self::ExactSubtractI64Immediate { .. }
-            | Self::WrappingAddI64Immediate { .. }
-            | Self::WrappingSubtractI64Immediate { .. }
-            | Self::ShiftLeftI64Immediate { .. }
-            | Self::ShiftRightU64Immediate { .. }
-            | Self::ShiftRightI64Immediate { .. }
-            | Self::RotateRightI64Immediate { .. }
-            | Self::RotateRightI32Immediate { .. }
-            | Self::BitwiseAndI64Mask { .. }
-            | Self::BitwiseAndI64Immediate { .. }
-            | Self::BitwiseOrI64Immediate { .. }
-            | Self::BitwiseXorI64Immediate { .. }
-            | Self::ExtractBitsU64 { .. }
-            | Self::ConditionalBranchNonZero
-            | Self::ConditionalBranchZero
-            | Self::BranchIfNonZeroI64
-            | Self::BranchIfZeroI64
-            | Self::ConditionalBranchU64LessThan
-            | Self::ConditionalBranchI64LessThan
-            | Self::ConditionalBranchU64GreaterOrEqual
-            | Self::ConditionalBranchI64GreaterOrEqual
-            | Self::ConditionalBranchU64LessOrEqual
-            | Self::ConditionalBranchU64GreaterThan
-            | Self::Jump
-            | Self::ReturnScalar
-            | Self::ReturnAggregate { .. }
-            | Self::ReturnUnit
-            | Self::CallScalar { .. }
-            | Self::NormalizedForeignCall { .. }
-            | Self::CallAggregate { .. }
-            | Self::MaterializeBooleanEqual
-            | Self::MaterializeBooleanNotEqual
-            | Self::MaterializeBooleanU64LessThan
-            | Self::MaterializeBooleanI64LessThan
-            | Self::MaterializeBooleanU64LessOrEqual
-            | Self::MaterializeBooleanI64LessOrEqual
-            | Self::SelectTransformedI64 { .. }
-            | Self::SelectI64 { .. }
-            | Self::SaveFloatingControl { .. }
-            | Self::RestoreFloatingControl { .. } => None,
+            plain_instruction_patterns!()
+            | super::slot_introspection::slot_instruction_patterns!() => None,
         }
     }
 }
