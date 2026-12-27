@@ -381,15 +381,31 @@ machine entry_start()
         show(&conflict)
     );
 
+    // Truncating the final byte damages the appended Section 6 proof ledger commitment.
     let mut incomplete = fs::read(&saved).unwrap();
     incomplete.pop();
-    fs::write(&saved, incomplete).unwrap();
+    fs::write(&saved, &incomplete).unwrap();
     let rejected = inspect();
     assert!(!rejected.status.success(), "{}", show(&rejected));
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("unexpected end of Psi artifact"),
+        String::from_utf8_lossy(&rejected.stderr).contains("noncanonical Psi artifact sections"),
         "{}",
         show(&rejected)
+    );
+
+    // Truncating inside the framed artifact body fails closed with an unexpected-end error.
+    incomplete.truncate(64);
+    fs::write(&saved, &incomplete).unwrap();
+    let truncated_body = inspect();
+    assert!(
+        !truncated_body.status.success(),
+        "{}",
+        show(&truncated_body)
+    );
+    assert!(
+        String::from_utf8_lossy(&truncated_body.stderr).contains("unexpected end of Psi artifact"),
+        "{}",
+        show(&truncated_body)
     );
 }
 
