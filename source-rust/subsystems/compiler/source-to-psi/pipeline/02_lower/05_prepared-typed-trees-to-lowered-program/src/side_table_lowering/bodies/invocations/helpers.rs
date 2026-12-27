@@ -38,11 +38,8 @@ pub(super) fn lower_user_measure_ranking(
     if measure_def.lexicographic {
         let subject = lowerer.lower_expression(subject_handle)?;
         let unsupported = || {
-            refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Expression("lexicographic measure requires named scalar fields"),
-            )
+            Unserved::Expression("lexicographic measure requires named scalar fields")
+                .at_machine(lowerer.machine_id)
         };
         let Some(ValueType::Record(record, _, _)) = subject.result else {
             return Err(unsupported());
@@ -147,10 +144,8 @@ pub(super) fn lower_user_measure_ranking(
     let subject_expr = lowerer.lower_expression(subject_handle)?;
     let source = subject_expr.source;
     let callee_result = lowerer.signatures.get(callee_id).and_then(|sig| sig.result);
-    Ok(Some(vec![Expression {
-        call_context: None,
-        source,
-        kind: ExpressionKind::Call {
+    Ok(Some(vec![Expression::new(
+        ExpressionKind::Call {
             callee: CallTarget::Machine(callee_id),
             arguments: std::sync::Arc::from([subject_expr]),
             proof_arguments: std::sync::Arc::from([]),
@@ -160,8 +155,9 @@ pub(super) fn lower_user_measure_ranking(
             forwarded_binders: std::sync::Arc::from([]),
             designated: None,
         },
-        result: callee_result,
-    }]))
+        callee_result,
+        source,
+    )]))
 }
 
 pub(super) fn ranking_distance(lower: Expression, upper: Expression) -> Expression {
@@ -170,17 +166,16 @@ pub(super) fn ranking_distance(lower: Expression, upper: Expression) -> Expressi
         .and_then(ValueType::scalar)
         .map(ValueType::plain);
     let source = lower.source;
-    Expression {
-        call_context: None,
-        source,
-        kind: ExpressionKind::Strict {
+    Expression::new(
+        ExpressionKind::Strict {
             operation: Strict::Subtract,
             policy: Some(Policy::Saturating),
             left: std::sync::Arc::new(upper),
             right: std::sync::Arc::new(lower),
         },
         result,
-    }
+        source,
+    )
 }
 
 pub(super) fn conjoin_optional_expr(
@@ -190,16 +185,15 @@ pub(super) fn conjoin_optional_expr(
 ) -> Option<Expression> {
     match (left, right) {
         (None, other) | (other, None) => other,
-        (Some(lhs), Some(rhs)) => Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::ShortCircuit {
+        (Some(lhs), Some(rhs)) => Some(Expression::new(
+            ExpressionKind::ShortCircuit {
                 conjunction: true,
                 left: std::sync::Arc::new(lhs),
                 right: std::sync::Arc::new(rhs),
             },
-            result: Some(ValueType::plain(ScalarType::Boolean)),
-            source: origin,
-        }),
+            Some(ValueType::plain(ScalarType::Boolean)),
+            origin,
+        )),
     }
 }
 
@@ -214,25 +208,23 @@ pub(super) fn wrap_target_with_bindings(
     match target {
         Target::Value(value_expr) => {
             let result = value_expr.result;
-            Target::Value(Expression {
-                call_context: None,
-                kind: ExpressionKind::Block {
+            Target::Value(Expression::new(
+                ExpressionKind::Block {
                     statements: std::sync::Arc::from(bindings),
                     value: Some(std::sync::Arc::new(value_expr)),
                 },
                 result,
-                source: origin,
-            })
+                origin,
+            ))
         }
-        Target::Unit => Target::Value(Expression {
-            call_context: None,
-            kind: ExpressionKind::Block {
+        Target::Unit => Target::Value(Expression::new(
+            ExpressionKind::Block {
                 statements: std::sync::Arc::from(bindings),
                 value: None,
             },
-            result: None,
-            source: origin,
-        }),
+            None,
+            origin,
+        )),
         Target::Crash(cause) => Target::Crash(cause),
         Target::AssemblyReturn(view, expr) => Target::AssemblyReturn(view, expr),
     }
@@ -409,12 +401,11 @@ pub(super) fn builtin_integer_bound_expression(
     } else {
         IntegerValue::Unsigned(raw_val as u128)
     };
-    Some(Expression {
-        call_context: None,
-        kind: ExpressionKind::Integer(integer_val),
-        result: Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty)))),
+    Some(Expression::new(
+        ExpressionKind::Integer(integer_val),
+        Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty)))),
         source,
-    })
+    ))
 }
 
 pub(super) fn float_value_from_integer_literal(
@@ -664,12 +655,11 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
 // Guards and bindings read the exact subject evaluated by the match, even
 // when evaluating the source expression again would select another place.
 pub(super) fn saved_match_subject(operand: &MatchOperand) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::SavedSubject(operand.capture),
-        result: operand.value.result,
-        source: operand.value.source,
-    }
+    Expression::new(
+        ExpressionKind::SavedSubject(operand.capture),
+        operand.value.result,
+        operand.value.source,
+    )
 }
 
 pub(super) fn is_place_expression(expression: &Expression) -> bool {

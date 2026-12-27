@@ -83,14 +83,14 @@ use syntax_trees::item::{
 use syntax_trees::statement::{
     StatementNode, TransitionExit, TransitionGuardNode, TransitionTargetNode,
 };
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 use terminal_psi::ArrayExtent;
 use typed_trees::side_table::{TypeId, TypeKind};
 
 use super::context::SideTableContext;
 use super::declarations::substitute_generic_param_type;
+use crate::Unserved;
 use crate::body::{Regions, Signature, StorageShape, ValueType};
-use crate::{Unserved, refuse};
 use std::sync::Arc;
 
 /// Per-formal binding metadata stored contiguously in `ClauseScope::formals`.
@@ -714,13 +714,8 @@ fn bind_value_indices(
     clauses: &mut Vec<Proposition>,
 ) -> Checked<()> {
     use syntax_trees::types::TypeReferenceNode;
-    let invalid = || {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Contract("unresolved value index in signature"),
-        )
-    };
+    let invalid =
+        || Unserved::Contract("unresolved value index in signature").at_machine(scope.machine_id);
     let syntax = context.syntax;
     let mut reference = reference;
     while reference.is_valid() {
@@ -968,11 +963,10 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
             for param_handle in param_handles {
                 let param = context.syntax.items.state_parameter(param_handle);
                 let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Contract("theorem contract parameter missing type"),
-                    ));
+                    return Err(
+                        Unserved::Contract("theorem contract parameter missing type")
+                            .at_machine(machine_id),
+                    );
                 };
                 let Some(value_type) = context.lower_type_for_reference(
                     machine_id,
@@ -987,11 +981,8 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                     ValueType::Scalar(scalar_type, _) => {
                         let next_id =
                             ValueId::new((value_decls.len() + 1) as u64).ok_or_else(|| {
-                                refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Contract("theorem contract parameter count overflow"),
-                                )
+                                Unserved::Contract("theorem contract parameter count overflow")
+                                    .at_machine(machine_id)
                             })?;
                         value_decls.push(terminal_psi::ValueDeclaration {
                             id: next_id,
@@ -1003,13 +994,8 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                     ValueType::Record(structural_type, _, _) => {
                         let next_place = PlaceId::new((data_subjects.len() + 1) as u64)
                             .ok_or_else(|| {
-                                refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Contract(
-                                        "theorem contract sum subject count overflow",
-                                    ),
-                                )
+                                Unserved::Contract("theorem contract sum subject count overflow")
+                                    .at_machine(machine_id)
                             })?;
                         data_subjects.push(terminal_psi::TheoremDataSubject {
                             place: next_place,

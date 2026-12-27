@@ -238,7 +238,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
             methods: &flat_method_inputs[start..end],
         })
         .collect();
-    let unsupported = |reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason));
+    let unsupported = |reason| Unserved::Declaration(reason).at_machine(entry);
     // Storage needs provisional candidates, while policy evidence needs the
     // completed declarations, including the inferred write frames.
     attach_provider_contracts(elaboration, &provider_inputs).map_err(unsupported)?;

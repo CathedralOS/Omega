@@ -111,11 +111,10 @@ pub(super) fn lower_proposition(
                 }
                 lower_binary_comparison(context, scope, bin.operator, bin.left, bin.right)
             }
-            _ => Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported binary operator in contract proposition"),
-            )),
+            _ => Err(
+                Unserved::Expression("unsupported binary operator in contract proposition")
+                    .at_machine(scope.machine_id),
+            ),
         },
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
             let inner = lower_proposition(context, scope, unary.operand)?;
@@ -169,21 +168,17 @@ pub(super) fn lower_proposition(
             ) {
                 return Ok(prop);
             }
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unknown domain in contract membership expression"),
-            ))
+            Err(
+                Unserved::Expression("unknown domain in contract membership expression")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Call(call) => {
             if let Some(effect) = assembly_effect(context, expr_handle) {
                 use symbol_resolved_trees::side_table::AssemblyEffect;
                 let invalid = || {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("invalid checked assembly effect operands"),
-                    )
+                    Unserved::Expression("invalid checked assembly effect operands")
+                        .at_machine(scope.machine_id)
                 };
                 let [first, second] = context
                     .syntax
@@ -211,11 +206,10 @@ pub(super) fn lower_proposition(
                         index: unsigned(*first, 32)?,
                         value: unsigned(*second, 64)?,
                     }),
-                    AssemblyEffect::AtomicReleaseWritten { .. } => Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("atomic release effect in contract proposition"),
-                    )),
+                    AssemblyEffect::AtomicReleaseWritten { .. } => Err(Unserved::Expression(
+                        "atomic release effect in contract proposition",
+                    )
+                    .at_machine(scope.machine_id)),
                 };
             }
             if let Some(feature) =
@@ -257,11 +251,9 @@ pub(super) fn lower_proposition(
             if let Some(prop) = try_inline_proposition_call(context, scope, expr_handle, &call)? {
                 return Ok(prop);
             }
-            let mut error = refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported call expression in contract proposition"),
-            );
+            let mut error =
+                Unserved::Expression("unsupported call expression in contract proposition")
+                    .at_machine(scope.machine_id);
             error.source_span = Some(call.target.source_span());
             Err(error)
         }
@@ -278,20 +270,18 @@ pub(super) fn lower_proposition(
             if scalar_ty == ScalarType::Boolean {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
-                Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("non-boolean expression in contract proposition"),
-                ))
+                Err(
+                    Unserved::Expression("non-boolean expression in contract proposition")
+                        .at_machine(scope.machine_id),
+                )
             }
         }
         ExpressionNode::Block(block) => {
             if !block.statements.is_empty() || !block.tail.is_valid() {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported block expression in contract proposition"),
-                ));
+                return Err(Unserved::Expression(
+                    "unsupported block expression in contract proposition",
+                )
+                .at_machine(scope.machine_id));
             }
             lower_proposition(context, scope, block.tail)
         }
@@ -302,11 +292,10 @@ pub(super) fn lower_proposition(
             if scalar_ty == ScalarType::Boolean {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
-                Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("non-boolean expression in contract proposition"),
-                ))
+                Err(
+                    Unserved::Expression("non-boolean expression in contract proposition")
+                        .at_machine(scope.machine_id),
+                )
             }
         }
     }
@@ -544,11 +533,10 @@ fn lower_match_comparison(
 
     let captures = context.syntax.expressions.match_captures(match_expr);
     if captures.len() != 1 {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("contract match requires a single subject"),
-        ));
+        return Err(
+            Unserved::Expression("contract match requires a single subject")
+                .at_machine(scope.machine_id),
+        );
     }
     let subject_expr = context
         .syntax
@@ -557,11 +545,10 @@ fn lower_match_comparison(
         .subject;
     let arms = context.syntax.expressions.match_arms(match_expr.arms);
     if arms.is_empty() {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("contract match requires at least one arm"),
-        ));
+        return Err(
+            Unserved::Expression("contract match requires at least one arm")
+                .at_machine(scope.machine_id),
+        );
     }
     let subject = lower_contract_match_subject(context, scope, subject_expr)?;
     let mut prior_conditions = Vec::new();
@@ -569,11 +556,10 @@ fn lower_match_comparison(
     for arm in arms {
         let patterns = context.syntax.expressions.match_patterns(arm.patterns);
         if patterns.len() > 1 {
-            return Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("contract match arm requires a single pattern"),
-            ));
+            return Err(
+                Unserved::Expression("contract match arm requires a single pattern")
+                    .at_machine(scope.machine_id),
+            );
         }
         let mut arm_scope = scope.clone();
         let mut arm_premises: Vec<Proposition> = prior_conditions
@@ -593,11 +579,10 @@ fn lower_match_comparison(
             }
             Some(MatchPattern::Wildcard) | None => {}
             Some(MatchPattern::Destructure(_)) => {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("destructure pattern on scalar subject in contract match"),
-                ));
+                return Err(Unserved::Expression(
+                    "destructure pattern on scalar subject in contract match",
+                )
+                .at_machine(scope.machine_id));
             }
         }
         if arm.guard.is_valid() {
@@ -635,11 +620,7 @@ fn resolve_contract_match_case_index(
     pattern_expr: ExpressionHandle,
 ) -> Checked<usize> {
     let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
-        refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Expression("missing sum metadata in contract match"),
-        )
+        Unserved::Expression("missing sum metadata in contract match").at_machine(machine_id)
     })?;
     if let ExpressionNode::Name {
         members,
@@ -685,11 +666,7 @@ fn resolve_contract_match_case_index(
             return Ok(index);
         }
     }
-    Err(refuse(
-        machine_id,
-        Construct::Machine,
-        Unserved::Expression("unresolved sum variant in contract match"),
-    ))
+    Err(Unserved::Expression("unresolved sum variant in contract match").at_machine(machine_id))
 }
 
 fn lower_match_proposition(
@@ -701,11 +678,10 @@ fn lower_match_proposition(
 
     let captures = context.syntax.expressions.match_captures(match_expr);
     if captures.len() != 1 {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("contract match requires a single subject"),
-        ));
+        return Err(
+            Unserved::Expression("contract match requires a single subject")
+                .at_machine(scope.machine_id),
+        );
     }
     let subject_expr = context
         .syntax
@@ -714,42 +690,36 @@ fn lower_match_proposition(
         .subject;
     let arms = context.syntax.expressions.match_arms(match_expr.arms);
     if arms.is_empty() {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("contract match requires at least one arm"),
-        ));
+        return Err(
+            Unserved::Expression("contract match requires at least one arm")
+                .at_machine(scope.machine_id),
+        );
     }
     let mut clauses = Vec::new();
     if let Some((subject_place, subject_path, subject_record_id)) =
         resolve_structural_place(context, scope, subject_expr)
     {
         let record = context.records.get(subject_record_id).ok_or_else(|| {
-            refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("missing record definition in contract match"),
-            )
+            Unserved::Expression("missing record definition in contract match")
+                .at_machine(scope.machine_id)
         })?;
         let metadata = context.record_metadata_for(subject_record_id);
         let mut covered_cases = Vec::new();
         for arm in arms {
             let patterns = context.syntax.expressions.match_patterns(arm.patterns);
             if patterns.len() != 1 {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("contract match arm requires a single pattern"),
-                ));
+                return Err(
+                    Unserved::Expression("contract match arm requires a single pattern")
+                        .at_machine(scope.machine_id),
+                );
             }
             match &patterns[0] {
                 MatchPattern::Destructure(destructure) => {
                     if !destructure.proof_selectors.is_empty() {
-                        return Err(refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("unsupported proof selector in contract match"),
-                        ));
+                        return Err(Unserved::Expression(
+                            "unsupported proof selector in contract match",
+                        )
+                        .at_machine(scope.machine_id));
                     }
                     let mut arm_scope = scope.clone();
                     let mut arm_premises = Vec::new();
@@ -759,23 +729,17 @@ fn lower_match_proposition(
                             .expressions
                             .expression(destructure.subject_binding)
                         else {
-                            return Err(refuse(
-                                scope.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "unsupported subject binding in contract match",
-                                ),
-                            ));
+                            return Err(Unserved::Expression(
+                                "unsupported subject binding in contract match",
+                            )
+                            .at_machine(scope.machine_id));
                         };
                         let idents = context.syntax.expressions.identifier_path_members(*members);
                         if idents.len() != 1 {
-                            return Err(refuse(
-                                scope.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "unsupported subject binding in contract match",
-                                ),
-                            ));
+                            return Err(Unserved::Expression(
+                                "unsupported subject binding in contract match",
+                            )
+                            .at_machine(scope.machine_id));
                         }
                         arm_scope.pattern_place_bindings.push((
                             Arc::from(idents[0].as_str(context.syntax)),
@@ -794,13 +758,10 @@ fn lower_match_proposition(
                                 )?;
                                 covered_cases.push(case_index);
                                 let case = cases.get(case_index).ok_or_else(|| {
-                                    refuse(
-                                        scope.machine_id,
-                                        Construct::Machine,
-                                        Unserved::Expression(
-                                            "sum case index out of bounds in contract match",
-                                        ),
+                                    Unserved::Expression(
+                                        "sum case index out of bounds in contract match",
                                     )
+                                    .at_machine(scope.machine_id)
                                 })?;
                                 let membership = Proposition::StructuralCaseMembership {
                                     subject: semantic_vocabulary::StructuralCaseSubject::new(
@@ -824,13 +785,10 @@ fn lower_match_proposition(
                                 (None, names, fields.as_ref())
                             }
                             _ => {
-                                return Err(refuse(
-                                    scope.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Expression(
-                                        "destructure match on non-aggregate subject in contract",
-                                    ),
-                                ));
+                                return Err(Unserved::Expression(
+                                    "destructure match on non-aggregate subject in contract",
+                                )
+                                .at_machine(scope.machine_id));
                             }
                         };
                         let match_fields =
@@ -842,25 +800,19 @@ fn lower_match_proposition(
                                     .iter()
                                     .position(|name| name.as_ref() == member_name)
                                     .ok_or_else(|| {
-                                        refuse(
-                                            scope.machine_id,
-                                            Construct::Machine,
-                                            Unserved::Expression(
-                                                "unknown field in contract match pattern",
-                                            ),
+                                        Unserved::Expression(
+                                            "unknown field in contract match pattern",
                                         )
+                                        .at_machine(scope.machine_id)
                                     })?
                             } else {
                                 ordinal
                             };
                             let record_field = fields.get(field_index).ok_or_else(|| {
-                                refuse(
-                                    scope.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Expression(
-                                        "field index out of bounds in contract match pattern",
-                                    ),
+                                Unserved::Expression(
+                                    "field index out of bounds in contract match pattern",
                                 )
+                                .at_machine(scope.machine_id)
                             })?;
                             let mut field_path = subject_path.clone();
                             if let Some(case_id) = case_opt {
@@ -879,13 +831,10 @@ fn lower_match_proposition(
                                 MatchFieldAction::Waive => {}
                                 MatchFieldAction::Equal(val_expr) => {
                                     let Some(scalar_ty) = record_field.value_type.scalar() else {
-                                        return Err(refuse(
-                                            scope.machine_id,
-                                            Construct::Machine,
-                                            Unserved::Expression(
-                                                "non-scalar equality pattern in contract match",
-                                            ),
-                                        ));
+                                        return Err(Unserved::Expression(
+                                            "non-scalar equality pattern in contract match",
+                                        )
+                                        .at_machine(scope.machine_id));
                                     };
                                     let (val_term, _) = lower_scalar_term(
                                         context,
@@ -979,13 +928,10 @@ fn lower_match_proposition(
                     }
                 }
                 MatchPattern::Value(_) => {
-                    return Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "value pattern on structural subject in contract match",
-                        ),
-                    ));
+                    return Err(Unserved::Expression(
+                        "value pattern on structural subject in contract match",
+                    )
+                    .at_machine(scope.machine_id));
                 }
             }
         }
@@ -997,11 +943,10 @@ fn lower_match_proposition(
     for arm in arms {
         let patterns = context.syntax.expressions.match_patterns(arm.patterns);
         if patterns.len() != 1 {
-            return Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("contract match arm requires a single pattern"),
-            ));
+            return Err(
+                Unserved::Expression("contract match arm requires a single pattern")
+                    .at_machine(scope.machine_id),
+            );
         }
         let mut arm_scope = scope.clone();
         let mut arm_premises: Vec<Proposition> = prior_conditions
@@ -1018,11 +963,10 @@ fn lower_match_proposition(
             }
             MatchPattern::Wildcard => {}
             MatchPattern::Destructure(_) => {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("destructure pattern on scalar subject in contract match"),
-                ));
+                return Err(Unserved::Expression(
+                    "destructure pattern on scalar subject in contract match",
+                )
+                .at_machine(scope.machine_id));
             }
         }
         if arm.guard.is_valid() {
@@ -1188,11 +1132,8 @@ pub(super) fn lower_scalar_term(
         ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
         ExpressionNode::Float(spelling) => {
             let literal = spelling.literal(context.syntax).ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid float literal in contract clause"),
-                )
+                Unserved::Expression("invalid float literal in contract clause")
+                    .at_machine(scope.machine_id)
             })?;
             let (format, ieee) = super::super::context::float_constant(&literal, expected_scalar);
             Ok((
@@ -1202,11 +1143,8 @@ pub(super) fn lower_scalar_term(
         }
         ExpressionNode::Integer(literal) => {
             let raw_bignum = literal.value_bignum().ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid integer literal in contract"),
-                )
+                Unserved::Expression("invalid integer literal in contract")
+                    .at_machine(scope.machine_id)
             })?;
             let int_ty = expected_scalar
                 .and_then(|scalar| match scalar {
@@ -1237,11 +1175,8 @@ pub(super) fn lower_scalar_term(
                     IntegerType::new(sign, 64).expect("default contract integer")
                 });
             let term = ScalarTerm::integer_literal(int_ty, raw_bignum).map_err(|_| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid integer literal in contract"),
-                )
+                Unserved::Expression("invalid integer literal in contract")
+                    .at_machine(scope.machine_id)
             })?;
             Ok((term, ScalarType::Integer(int_ty)))
         }
@@ -1277,11 +1212,10 @@ pub(super) fn lower_scalar_term(
                 }
             }
             if idents.len() != 1 {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("multi-segment name in contract clause not supported"),
-                ));
+                return Err(Unserved::Expression(
+                    "multi-segment name in contract clause not supported",
+                )
+                .at_machine(scope.machine_id));
             }
             let name = idents[0].as_str(context.syntax);
             if name == "result"
@@ -1342,11 +1276,10 @@ pub(super) fn lower_scalar_term(
                     scalar_type,
                 ));
             }
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unresolved identifier in contract clause"),
-            ))
+            Err(
+                Unserved::Expression("unresolved identifier in contract clause")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Unary(unary) => match unary.operator {
             UnaryOperator::Dereference => {
@@ -1403,34 +1336,26 @@ pub(super) fn lower_scalar_term(
                         },
                     )
                     .map_err(|_| {
-                        refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("invalid bitwise not in contract clause"),
-                        )
+                        Unserved::Expression("invalid bitwise not in contract clause")
+                            .at_machine(scope.machine_id)
                     })?;
                     let inverted = ScalarTerm::integer_bitwise_xor(int_ty, operand, all_ones)
                         .map_err(|_| {
-                            refuse(
-                                scope.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression("invalid bitwise not in contract clause"),
-                            )
+                            Unserved::Expression("invalid bitwise not in contract clause")
+                                .at_machine(scope.machine_id)
                         })?;
                     Ok((inverted, ScalarType::Integer(int_ty)))
                 } else {
-                    Err(refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("unsupported unary operator in contract clause"),
-                    ))
+                    Err(
+                        Unserved::Expression("unsupported unary operator in contract clause")
+                            .at_machine(scope.machine_id),
+                    )
                 }
             }
-            _ => Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported unary operator in contract clause"),
-            )),
+            _ => Err(
+                Unserved::Expression("unsupported unary operator in contract clause")
+                    .at_machine(scope.machine_id),
+            ),
         },
         ExpressionNode::Member(member_handle) => {
             let member = context.syntax.expressions.member(member_handle);
@@ -1502,13 +1427,10 @@ pub(super) fn lower_scalar_term(
                         let term =
                             ScalarTerm::integer_literal(u64_int, bignum::BigInt::from(length))
                                 .map_err(|_| {
-                                    refuse(
-                                        scope.machine_id,
-                                        Construct::Machine,
-                                        Unserved::Expression(
-                                            "invalid fixed array length in contract clause",
-                                        ),
+                                    Unserved::Expression(
+                                        "invalid fixed array length in contract clause",
                                     )
+                                    .at_machine(scope.machine_id)
                                 })?;
                         return Ok((term, u64_scalar));
                     }
@@ -1531,20 +1453,16 @@ pub(super) fn lower_scalar_term(
                 if let Some(read) = try_lower_indexed_read(context, scope, expr_handle)? {
                     return Ok(read);
                 }
-                let mut error = refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unresolved member projection in contract clause"),
-                );
+                let mut error =
+                    Unserved::Expression("unresolved member projection in contract clause")
+                        .at_machine(scope.machine_id);
                 error.source_span = Some(member.member.source_span());
                 return Err(error);
             };
             let scalar_type = field_ty.scalar().ok_or_else(|| {
-                let mut error = refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("non-scalar member projection in contract clause"),
-                );
+                let mut error =
+                    Unserved::Expression("non-scalar member projection in contract clause")
+                        .at_machine(scope.machine_id);
                 error.source_span = Some(member.member.source_span());
                 error
             })?;
@@ -1567,11 +1485,8 @@ pub(super) fn lower_scalar_term(
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)
             {
                 let scalar_type = elem_ty.scalar().ok_or_else(|| {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("non-scalar indexed projection in contract clause"),
-                    )
+                    Unserved::Expression("non-scalar indexed projection in contract clause")
+                        .at_machine(scope.machine_id)
                 })?;
                 return Ok((
                     scalar_field_term(scope.place_version, root_place, path, scalar_type),
@@ -1582,19 +1497,17 @@ pub(super) fn lower_scalar_term(
             {
                 return Ok((term, scalar_type));
             }
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unresolved indexed projection in contract clause"),
-            ))
+            Err(
+                Unserved::Expression("unresolved indexed projection in contract clause")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Binary(bin) => {
             if matches!(bin.operator, BinaryOperator::And | BinaryOperator::Or) {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("logical operator in scalar contract term"),
-                ));
+                return Err(
+                    Unserved::Expression("logical operator in scalar contract term")
+                        .at_machine(scope.machine_id),
+                );
             }
             let operation = super::super::bodies::lower_binary_operator(bin.operator);
             let is_shift = crate::policy::shifts(operation);
@@ -1612,11 +1525,10 @@ pub(super) fn lower_scalar_term(
             let right_hint = (!is_shift).then_some(left_type);
             let (right, _) = lower_scalar_term(context, scope, bin.right, right_hint)?;
             let ScalarType::Integer(carrier) = left_type else {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("non-integer binary term in contract clause"),
-                ));
+                return Err(
+                    Unserved::Expression("non-integer binary term in contract clause")
+                        .at_machine(scope.machine_id),
+                );
             };
             let policy = match bin.operator {
                 BinaryOperator::BitwiseAnd
@@ -1626,11 +1538,8 @@ pub(super) fn lower_scalar_term(
             };
             let term =
                 crate::policy::term(operation, policy, carrier, left, right).ok_or_else(|| {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("invalid integer arithmetic in contract clause"),
-                    )
+                    Unserved::Expression("invalid integer arithmetic in contract clause")
+                        .at_machine(scope.machine_id)
                 })?;
             Ok((term, left_type))
         }
@@ -1708,11 +1617,8 @@ pub(super) fn lower_scalar_term(
                 }
                 let cast_term = ScalarTerm::integer_exact_cast(source_int, target_int, operand)
                     .map_err(|_| {
-                        refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("invalid integer cast in contract clause"),
-                        )
+                        Unserved::Expression("invalid integer cast in contract clause")
+                            .at_machine(scope.machine_id)
                     })?;
                 Ok((cast_term, ScalarType::Integer(target_int)))
             } else {
@@ -1739,11 +1645,8 @@ pub(super) fn lower_scalar_term(
                 let mut path: Vec<_> = path.into_iter().map(ScalarReadProjection::from).collect();
                 if let ValueType::Record(record, _, _) = place_type {
                     let owner = context.records.get(record).ok_or_else(|| {
-                        refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("missing record for storage alignment"),
-                        )
+                        Unserved::Expression("missing record for storage alignment")
+                            .at_machine(scope.machine_id)
                     })?;
                     match owner.shape {
                         StorageShape::Reference { .. } => path.push(ScalarReadProjection::Referent),
@@ -1796,27 +1699,24 @@ pub(super) fn lower_scalar_term(
                     _ => {}
                 }
             }
-            Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unsupported expression in contract scalar term"),
-            ))
+            Err(
+                Unserved::Expression("unsupported expression in contract scalar term")
+                    .at_machine(scope.machine_id),
+            )
         }
         ExpressionNode::Block(block) => {
             if !block.statements.is_empty() || !block.tail.is_valid() {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unsupported expression in contract scalar term"),
-                ));
+                return Err(
+                    Unserved::Expression("unsupported expression in contract scalar term")
+                        .at_machine(scope.machine_id),
+                );
             }
             lower_scalar_term(context, scope, block.tail, expected_scalar)
         }
-        _ => Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("unsupported expression in contract scalar term"),
-        )),
+        _ => Err(
+            Unserved::Expression("unsupported expression in contract scalar term")
+                .at_machine(scope.machine_id),
+        ),
     }
 }
 

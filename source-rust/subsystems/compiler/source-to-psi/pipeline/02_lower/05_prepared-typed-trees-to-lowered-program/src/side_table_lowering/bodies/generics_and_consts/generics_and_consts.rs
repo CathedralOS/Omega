@@ -505,11 +505,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         use syntax_trees::types::TypeReferenceNode;
         let machine_id = self.machine_id;
         let invalid = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Expression("missing or invalid erased constructor argument"),
-            )
+            Unserved::Expression("missing or invalid erased constructor argument")
+                .at_machine(machine_id)
         };
         let record = self.context.records.get(record_id).ok_or_else(invalid)?;
         if record.erased.is_empty() {
@@ -572,11 +569,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 if !unwrapped_destination.is_valid() {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("value index needs a destination application"),
-                    ));
+                    return Err(Unserved::Expression(
+                        "value index needs a destination application",
+                    )
+                    .at_machine(machine_id));
                 }
                 let owner = self
                     .context
@@ -1287,29 +1283,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Vec::new()
             };
         let Some(op_arg) = static_args.first() else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("Quotient::lift missing operation argument"),
-            ));
+            return Err(Unserved::Call("Quotient::lift missing operation argument")
+                .at_machine(self.machine_id));
         };
         let Some(respects_arg) = static_args.get(1) else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("Quotient::lift missing respects proof argument"),
-            ));
+            return Err(
+                Unserved::Call("Quotient::lift missing respects proof argument")
+                    .at_machine(self.machine_id),
+            );
         };
         let selected = |argument| {
             self.context
                 .resolved
                 .static_argument_symbol(self.context.dense_index, argument)
                 .ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Call("unresolved quotient argument"),
-                    )
+                    Unserved::Call("unresolved quotient argument").at_machine(self.machine_id)
                 })
         };
         let operation = selected(op_arg)?;
@@ -1317,11 +1305,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(op_plan) = self.context.machine_plans.iter().find(|plan| {
             matches!(plan.source, super::super::context::MachineSource::Item(handle) if self.context.resolved.item_symbol(self.context.dense_index, handle) == Some(operation))
         }) else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("Quotient::lift unresolved operation machine"),
-            ));
+            return Err(Unserved::Call("Quotient::lift unresolved operation machine").at_machine(self.machine_id));
         };
         super::super::structural_laws::quotient_contracts::congruence(
             self.context,
@@ -1351,9 +1335,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             arguments.push(arg_expr);
         }
-        let mut expression = Expression {
-            call_context: None,
-            kind: ExpressionKind::Call {
+        let mut expression = Expression::new(
+            ExpressionKind::Call {
                 callee: CallTarget::Machine(op_machine_id),
                 required_contract: None,
                 static_reach_binding: None,
@@ -1363,11 +1346,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments: std::sync::Arc::from(arguments),
                 designated: None,
             },
-            result: op_sig_info
+            op_sig_info
                 .and_then(|(_, signature_result)| signature_result)
                 .or(result_type),
             source,
-        };
+        );
         crate::lower::operational::retain(&mut expression, call.operational_acknowledgement, true);
         Ok(Some(expression))
     }
@@ -1399,11 +1382,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }) {
             return Ok(terminal_psi::TheoremSource::Named(plan.machine_id));
         }
-        Err(refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Expression("unresolved theorem argument at call"),
-        ))
+        Err(Unserved::Expression("unresolved theorem argument at call").at_machine(self.machine_id))
     }
 
     pub(super) fn try_lower_theorem_param_call(
@@ -1475,18 +1454,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let fields: std::sync::Arc<[_]> = (0..arguments.len())
             .map(|_| std::sync::Arc::from([]))
             .collect();
-        Ok(Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::TheoremApplication {
+        Ok(Some(Expression::new(
+            ExpressionKind::TheoremApplication {
                 source: terminal_psi::TheoremSource::Formal(proof_position),
                 arguments: std::sync::Arc::from(arguments),
                 fields,
                 sums: std::sync::Arc::from([]),
                 instantiation: std::sync::Arc::from([]),
             },
-            result: None,
+            None,
             source,
-        }))
+        )))
     }
 
     pub(super) fn lower_runtime_value_static_arg(
@@ -1514,27 +1492,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             );
             let int_val = if is_signed || const_lit.is_negative() {
                 IntegerValue::Signed(i128::from(const_lit.value_i64().ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("signed value generic literal out of range"),
-                    )
+                    Unserved::Expression("signed value generic literal out of range")
+                        .at_machine(self.machine_id)
                 })?))
             } else {
                 IntegerValue::Unsigned(u128::from(const_lit.value_u64().ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("unsigned value generic literal out of range"),
-                    )
+                    Unserved::Expression("unsigned value generic literal out of range")
+                        .at_machine(self.machine_id)
                 })?))
             };
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(int_val),
-                result: expected_type,
+            return Ok(Expression::new(
+                ExpressionKind::Integer(int_val),
+                expected_type,
                 source,
-            });
+            ));
         }
         if static_arg.type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) = self
@@ -1559,21 +1530,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(root_name) = members.first() {
             if let Some(slot) = self.scope.lookup_name(root_name) {
                 let mut current_ty = self.scope.slot_type(slot);
-                let mut expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: current_ty,
-                    source,
-                };
+                let mut expr = Expression::new(ExpressionKind::Slot(slot), current_ty, source);
                 for field_name in members.iter().skip(1) {
                     let Some(ValueType::Record(record_id, _, _)) = current_ty else {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression(
-                                "non-record base in runtime value generic projection",
-                            ),
-                        ));
+                        return Err(Unserved::Expression(
+                            "non-record base in runtime value generic projection",
+                        )
+                        .at_machine(self.machine_id));
                     };
                     let field_index = self
                         .context
@@ -1584,13 +1547,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .position(|name| name.as_ref() == field_name.as_str())
                         })
                         .ok_or_else(|| {
-                            refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "unknown field in runtime value generic projection",
-                                ),
+                            Unserved::Expression(
+                                "unknown field in runtime value generic projection",
                             )
+                            .at_machine(self.machine_id)
                         })?;
                     current_ty = self
                         .context
@@ -1598,15 +1558,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .get(record_id)
                         .and_then(|record| record.fields().get(field_index))
                         .map(|field| field.value_type);
-                    expr = Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Field {
+                    expr = Expression::new(
+                        ExpressionKind::Field {
                             base: std::sync::Arc::new(expr),
                             field: field_index,
                         },
-                        result: current_ty,
+                        current_ty,
                         source,
-                    };
+                    );
                 }
                 return Ok(expr);
             }
@@ -1617,11 +1576,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Ok(const_expr);
             }
         }
-        Err(refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Expression("unresolved runtime value generic argument"),
-        ))
+        Err(
+            Unserved::Expression("unresolved runtime value generic argument")
+                .at_machine(self.machine_id),
+        )
     }
 
     pub(super) fn lookup_const_generic_param(
@@ -1656,15 +1614,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     IntegerValue::Unsigned(u128::from(override_val))
                 };
-                return Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Integer(integer_val),
-                    result: Some(
+                return Ok(Some(Expression::new(
+                    ExpressionKind::Integer(integer_val),
+                    Some(
                         result_type
                             .unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty))),
                     ),
                     source,
-                }));
+                )));
             }
             if let Some(cv) = self.context.resolve_spec_const_value(raw_arg) {
                 if let Some(expr) = self.lower_prepared_const(cv, result_type, source)? {
@@ -1691,17 +1648,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .get(ordinal as usize)
                             .is_some_and(|case| case.fields.is_empty())
                     {
-                        return Ok(Some(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Case {
+                        return Ok(Some(Expression::new(
+                            ExpressionKind::Case {
                                 mutable_omission: None,
                                 case: ordinal as usize,
                                 fields: std::sync::Arc::from([]),
                                 erased: std::sync::Arc::from([]),
                             },
-                            result: result_type,
+                            result_type,
                             source,
-                        }));
+                        )));
                     }
                 }
                 let matched_const_value = prepared_source::side_table::decode_spec_symbol(raw_arg)
@@ -1739,14 +1695,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 IntegerValue::Unsigned(u128::from(raw_bits))
             };
-            return Ok(Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(integer_val),
-                result: Some(
-                    result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty))),
-                ),
+            return Ok(Some(Expression::new(
+                ExpressionKind::Integer(integer_val),
+                Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty)))),
                 source,
-            }));
+            )));
         }
         Ok(None)
     }
@@ -1781,12 +1734,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             _ => return None,
         };
-        Some(Expression {
-            call_context: None,
-            kind,
-            result: Some(result),
-            source,
-        })
+        Some(Expression::new(kind, Some(result), source))
     }
 
     pub(super) fn lower_prepared_const(
@@ -1808,12 +1756,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 result_type,
                 source,
             )),
-            PreparedConstValue::Bool(value) => Ok(Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(value),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
+            PreparedConstValue::Bool(value) => Ok(Some(Expression::new(
+                ExpressionKind::Boolean(value),
+                Some(ValueType::plain(ScalarType::Boolean)),
                 source,
-            })),
+            ))),
             PreparedConstValue::FloatBits(bits) => {
                 let format = match result_type.and_then(ValueType::scalar) {
                     Some(ScalarType::IeeeFloat(fmt)) => fmt,
@@ -1825,12 +1772,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
                 };
-                Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Float(ieee),
-                    result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
+                Ok(Some(Expression::new(
+                    ExpressionKind::Float(ieee),
+                    Some(ValueType::plain(ScalarType::IeeeFloat(format))),
                     source,
-                }))
+                )))
             }
             PreparedConstValue::NullaryCase { symbol_id } => {
                 let Some(ValueType::Record(record_id, _, _)) = result_type else {
@@ -1849,17 +1795,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Ok(None);
                 }
-                Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Case {
+                Ok(Some(Expression::new(
+                    ExpressionKind::Case {
                         mutable_omission: None,
                         case: ordinal as usize,
                         fields: std::sync::Arc::from([]),
                         erased: std::sync::Arc::from([]),
                     },
-                    result: result_type,
+                    result_type,
                     source,
-                }))
+                )))
             }
             PreparedConstValue::EvaluatedRef { index } => {
                 let Some(expected_ty) = result_type else {
@@ -1987,17 +1932,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         nested(*value, declarations.get(ordinal)?.value_type)?,
                     ));
                 }
-                let bare = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Record {
+                let bare = Expression::new(
+                    ExpressionKind::Record {
                         mutable_omission: None,
                         package_witnesses: std::sync::Arc::from([]),
                         erased: std::sync::Arc::from([]),
                         fields: std::sync::Arc::from(lowered),
                     },
-                    result: Some(ValueType::record(record)),
+                    Some(ValueType::record(record)),
                     source,
-                };
+                );
                 if let ValueType::Record(_, qual, _) = expected
                     && !qual.is_none()
                 {
@@ -2034,12 +1978,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | PreparedPayload::DeferredLayout { .. }
             | PreparedPayload::Case { .. } => return None,
         };
-        Some(Expression {
-            call_context: None,
-            kind,
-            result: Some(expected),
-            source,
-        })
+        Some(Expression::new(kind, Some(expected), source))
     }
 
     pub(super) fn resolve_type_operand_for_equality(
@@ -2121,12 +2060,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             BinaryOperator::NotEqual => !equal,
             _ => return None,
         };
-        Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::Boolean(holds),
-            result: Some(ValueType::plain(ScalarType::Boolean)),
+        Some(Expression::new(
+            ExpressionKind::Boolean(holds),
+            Some(ValueType::plain(ScalarType::Boolean)),
             source,
-        })
+        ))
     }
 
     pub(super) fn is_required_stage_05_const_site(
@@ -2230,11 +2168,10 @@ fn check_runtime_argument(
         return Ok(());
     };
     if argument.result != expected {
-        return Err(refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Call("runtime value argument does not match the declared scalar type"),
-        ));
+        return Err(Unserved::Call(
+            "runtime value argument does not match the declared scalar type",
+        )
+        .at_machine(machine));
     }
     if let ExpressionKind::Integer(value) = argument.kind {
         let admitted = match scalar {
@@ -2246,11 +2183,10 @@ fn check_runtime_argument(
             _ => false,
         };
         if !admitted {
-            return Err(refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("runtime value argument outside the declared integer range"),
-            ));
+            return Err(Unserved::Call(
+                "runtime value argument outside the declared integer range",
+            )
+            .at_machine(machine));
         }
     }
     Ok(())

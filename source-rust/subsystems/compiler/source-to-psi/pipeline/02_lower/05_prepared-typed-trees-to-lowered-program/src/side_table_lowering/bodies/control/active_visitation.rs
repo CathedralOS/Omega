@@ -21,11 +21,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
     ) -> Checked<Visitor<'syntax>> {
         let syntax = self.context.syntax;
         let invalid = || {
-            refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("incompatible reflection visitor interface"),
-            )
+            Unserved::Call("incompatible reflection visitor interface").at_machine(self.machine_id)
         };
         let declaration = self
             .context
@@ -110,13 +106,8 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
         let syntax = self.context.syntax;
         let source = self.origin_for_expression(expression);
         let machine = self.machine_id;
-        let invalid = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("unresolved active case visitor application"),
-            )
-        };
+        let invalid =
+            || Unserved::Call("unresolved active case visitor application").at_machine(machine);
         let [subject_argument, _, _, ..] = arguments else {
             return Err(invalid());
         };
@@ -287,16 +278,15 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                 };
                 let info =
                     description.record(field_info, Some((&case_identity, &field_type, false)));
-                let place = Expression {
-                    call_context: None,
-                    source,
-                    result: Some(value_type),
-                    kind: ExpressionKind::Payload {
+                let place = Expression::new(
+                    ExpressionKind::Payload {
                         base: std::sync::Arc::new(subject.clone()),
                         case,
                         field: runtime_index,
                     },
-                };
+                    Some(value_type),
+                    source,
+                );
                 self.emit_visit(
                     &mut statements,
                     visitor,
@@ -308,23 +298,19 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
             }
             arms.push((
                 Selector::Case(CaseSelector::tag(case)),
-                Expression {
-                    call_context: None,
-                    source,
-                    result: None,
-                    kind: ExpressionKind::Block {
+                Expression::new(
+                    ExpressionKind::Block {
                         statements: std::sync::Arc::from(statements),
                         value: None,
                     },
-                },
+                    None,
+                    source,
+                ),
             ));
         }
         output.push(Statement::Evaluate {
-            expression: Expression {
-                call_context: None,
-                source,
-                result: None,
-                kind: ExpressionKind::Match {
+            expression: Expression::new(
+                ExpressionKind::Match {
                     subjects: std::sync::Arc::from([MatchOperand {
                         capture: Handle::invalid(),
                         value: subject,
@@ -332,7 +318,9 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     arms: std::sync::Arc::from(arms),
                     default: None,
                 },
-            },
+                None,
+                source,
+            ),
             discards_result: true,
         });
         Ok(())
@@ -371,12 +359,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
         let mut arguments = vec![
             context,
             borrow(
-                Expression {
-                    call_context: None,
-                    source,
-                    result: Some(info_type),
-                    kind: ExpressionKind::Slot(slot),
-                },
+                Expression::new(ExpressionKind::Slot(slot), Some(info_type), source),
                 ReferenceAccess::Shared,
             ),
         ];
@@ -394,18 +377,12 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     .zip(&arguments)
                     .all(|(formal, argument)| Some(*formal) == argument.result)
         }) {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("incompatible reflection visitor signature"),
-            ));
+            return Err(Unserved::Call("incompatible reflection visitor signature")
+                .at_machine(self.machine_id));
         }
         statements.push(Statement::Evaluate {
-            expression: Expression {
-                call_context: None,
-                source,
-                result: None,
-                kind: ExpressionKind::Call {
+            expression: Expression::new(
+                ExpressionKind::Call {
                     callee: CallTarget::Machine(visitor),
                     required_contract: None,
                     static_reach_binding: None,
@@ -415,7 +392,9 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     arguments: std::sync::Arc::from(arguments),
                     designated: None,
                 },
-            },
+                None,
+                source,
+            ),
             discards_result: true,
         });
         Ok(())
@@ -448,12 +427,7 @@ impl Description<'_> {
         application: &str,
         revision: &[u8],
     ) -> Expression {
-        let expression = |kind, result| Expression {
-            call_context: None,
-            source: self.source,
-            kind,
-            result: Some(result),
-        };
+        let expression = |kind, result| Expression::new(kind, Some(result), self.source);
         let text = |value: &str| {
             expression(
                 ExpressionKind::ByteLiteral(std::sync::Arc::from(value.as_bytes())),

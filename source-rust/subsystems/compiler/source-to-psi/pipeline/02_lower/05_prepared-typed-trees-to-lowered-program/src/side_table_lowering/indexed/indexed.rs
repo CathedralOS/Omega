@@ -26,11 +26,11 @@ pub(super) use induction::{is_theorem, prepare};
 
 use super::context::{LoweredRecordMetadata, SideTableContext};
 use super::contracts;
+use crate::Unserved;
 use crate::body::{CaseType, RecordField, RecordType, StorageShape, ValueType};
 use crate::read::families::{
     FamilyCase, FamilyChild, FamilyDomain, FamilyRecord, FamilyTerm, FamilyValue,
 };
-use crate::{Unserved, refuse};
 use language_core::BindingRelevance;
 use semantic_vocabulary::{
     MachineId, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
@@ -42,10 +42,10 @@ use syntax_trees::expression::{
 };
 use syntax_trees::item::{DataDefinition, DataMember, Machine, State, TypeParameterKind};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
-use terminal_check_tables::{Checked, Construct, Refusal};
+use terminal_check_tables::{Checked, Refusal};
 
 fn unsupported(id: MachineId, detail: &'static str) -> Refusal {
-    refuse(id, Construct::Machine, Unserved::Type(detail))
+    Unserved::Type(detail).at_machine(id)
 }
 
 pub(super) fn machine_symbol(id: MachineId) -> SymbolHandle {
@@ -187,9 +187,7 @@ pub(super) fn declare(
     let mut shape = Vec::new();
     let mut metadata = LoweredRecordMetadata {
         owner: symbol_resolved_trees::SymbolId::new(symbol),
-        field_names: Vec::new(),
-        case_names: Vec::new(),
-        case_field_names: Default::default(),
+        ..Default::default()
     };
     let mut next_field = 1;
     for member in members {
@@ -284,17 +282,11 @@ pub(super) fn declare(
     // The clause reader needs a subject with case/field identities. Its
     // projections are proof variables, never members of the executable graph.
     let identity: std::sync::Arc<str> = std::sync::Arc::from(data.name.as_str(syntax));
-    let subject = context.records.push(RecordType {
-        declaration_identity: crate::body::RecordIdentity::Structural,
-        identity: std::sync::Arc::clone(&identity),
-        shape: StorageShape::Sum(std::sync::Arc::from(shape)),
-        erased: std::sync::Arc::from([]),
-        multiplicity: crate::body::source_multiplicity(data.properties.multiplicity),
-        cleanup: None,
-        authored_layout: None,
-        requires: std::sync::Arc::from([]),
-        has_erased_lifetimes: false,
-    });
+    let subject = context.records.push(RecordType::structural(
+        std::sync::Arc::clone(&identity),
+        crate::body::source_multiplicity(data.properties.multiplicity),
+        StorageShape::Sum(std::sync::Arc::from(shape)),
+    ));
     context.record_metadata.push(metadata);
     let clauses =
         contracts::indexed_clauses(context, id, &indices, None, Some((subject, data)), None);

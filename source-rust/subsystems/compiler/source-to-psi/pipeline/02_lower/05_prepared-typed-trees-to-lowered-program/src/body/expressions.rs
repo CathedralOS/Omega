@@ -50,6 +50,19 @@ pub struct Expression {
 }
 
 impl Expression {
+    pub(crate) fn new(
+        kind: ExpressionKind,
+        result: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Self {
+        Self {
+            call_context: None,
+            kind,
+            result,
+            source,
+        }
+    }
+
     pub(crate) fn mutable_omission(&self) -> bool {
         match &self.kind {
             ExpressionKind::Record {

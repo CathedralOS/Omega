@@ -432,13 +432,7 @@ pub(in super::super) fn indexed_clauses(
     if data.is_none() {
         scope.self_structural = None;
     }
-    let invalid = || {
-        refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Contract("unsupported indexed clause"),
-        )
-    };
+    let invalid = || Unserved::Contract("unsupported indexed clause").at_machine(machine);
     for (position, index) in indices.iter().enumerate() {
         let ty = ScalarType::Integer(index.integer().ok_or_else(invalid)?);
         let value = ValueId::new(position as u64 + 1).ok_or_else(invalid)?;
@@ -1073,11 +1067,7 @@ fn lower_nested_field_value_indices(
         return Ok(());
     }
     let invalid = || {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Contract("unresolved value index on record field"),
-        )
+        Unserved::Contract("unresolved value index on record field").at_machine(scope.machine_id)
     };
     let sibling_term = |sibling_name: &str, expected_scalar: ScalarType| -> Option<ScalarTerm> {
         let (sibling_id, sibling_value_type) = sibling_fields
@@ -1245,11 +1235,8 @@ fn expand_alias_predicates(
             .domain_for_type(&name, context.type_reference_type(definition.target_type))
             .filter(|target| target.alias.is_none())
             .ok_or_else(|| {
-                refuse(
-                    base_scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Contract("unresolved domain alias constituent"),
-                )
+                Unserved::Contract("unresolved domain alias constituent")
+                    .at_machine(base_scope.machine_id)
             })?;
         if !target.facts.is_empty() {
             let mut bound = subject.clone();
@@ -1631,11 +1618,10 @@ pub(super) fn lower_membership_fact_into(
         out.push(prop);
         return Ok(());
     }
-    Err(refuse(
-        scope.machine_id,
-        Construct::Machine,
-        Unserved::Expression("unknown domain in contract membership clause"),
-    ))
+    Err(
+        Unserved::Expression("unknown domain in contract membership clause")
+            .at_machine(scope.machine_id),
+    )
 }
 
 pub(super) fn try_lower_structural_case_membership(
@@ -1884,13 +1870,10 @@ pub(super) fn expand_domain_constraints_on_scope(
                 })
             });
             if !alias_declared_on_carrier {
-                return Err(refuse(
-                    base_scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Contract(
-                        "nominal domain qualification without lowered carrier facts",
-                    ),
-                ));
+                return Err(Unserved::Contract(
+                    "nominal domain qualification without lowered carrier facts",
+                )
+                .at_machine(base_scope.machine_id));
             }
             continue;
         }
@@ -1969,13 +1952,10 @@ pub(super) fn expand_domain_constraints_on_scope(
             // A fact-free domain is only valid here if it is already enforced via an issued
             // domain, a carrier-declared nominal application, or a domain-dispatched operator.
             if !declared_on_carrier && !has_domain_operator {
-                return Err(refuse(
-                    base_scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Contract(
-                        "nominal domain qualification without lowered carrier facts",
-                    ),
-                ));
+                return Err(Unserved::Contract(
+                    "nominal domain qualification without lowered carrier facts",
+                )
+                .at_machine(base_scope.machine_id));
             }
             continue;
         }

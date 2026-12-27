@@ -94,11 +94,7 @@ pub(super) fn publish_envelopes_and_reach(
         let termination = if derived_terminates.contains(machine_id) {
             let contract = &machine_row
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Machine("missing termination contract"),
-                    )
+                    Unserved::Machine("missing termination contract").at_machine(machine_id)
                 })?
                 .contract;
             terminal_psi::TerminalCallableTermination::Terminates {
@@ -107,9 +103,7 @@ pub(super) fn publish_envelopes_and_reach(
                     &contract.structural_parameters,
                     &contract.termination_premises,
                 )
-                .map_err(|detail| {
-                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
-                })?,
+                .map_err(|detail| Unserved::Contract(detail).at_machine(machine_id))?,
             }
         } else {
             terminal_psi::TerminalCallableTermination::NotGuaranteed
@@ -202,13 +196,10 @@ pub(super) fn publish_envelopes_and_reach(
                             || !has_planned_member
                     });
                 if open_conformance {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Contract(
-                            "open conformance evidence service reach under finite generic ceiling",
-                        ),
-                    ));
+                    return Err(Unserved::Contract(
+                        "open conformance evidence service reach under finite generic ceiling",
+                    )
+                    .at_machine(machine_id));
                 }
             }
             // A checked body forwards synchronous entry demands even across a public API.
@@ -231,13 +222,8 @@ pub(super) fn publish_envelopes_and_reach(
                         context.authored_invocations(machine_decl.invokes, parameters)
                     })
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Contract(
-                                "synchronous service invocation entry in invokes clause",
-                            ),
-                        )
+                        Unserved::Contract("synchronous service invocation entry in invokes clause")
+                            .at_machine(machine_id)
                     })?;
                 invocations.extend(
                     context.parameter_invocations(&signature.parameters, entries.parameters),
@@ -334,11 +320,7 @@ pub(super) fn publish_envelopes_and_reach(
             },
         }));
         if stored != machine_id {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Machine("machine envelope order"),
-            ));
+            return Err(Unserved::Machine("machine envelope order").at_machine(machine_id));
         }
     }
     // Checked bodies infer transitive service reach even when exported.

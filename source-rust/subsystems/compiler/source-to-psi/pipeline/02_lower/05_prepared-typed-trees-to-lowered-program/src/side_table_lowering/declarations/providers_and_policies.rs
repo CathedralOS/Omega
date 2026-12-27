@@ -7,13 +7,8 @@ pub(super) fn index_selected_provider_methods(
     bootstrap_machine: MachineId,
     providers: &[(u32, bool)],
 ) -> Checked<()> {
-    let invalid = || {
-        refuse(
-            bootstrap_machine,
-            Construct::Machine,
-            Unserved::Machine("unresolved provider member selection"),
-        )
-    };
+    let invalid =
+        || Unserved::Machine("unresolved provider member selection").at_machine(bootstrap_machine);
     for &(symbol, explicit) in providers {
         let conformance = SymbolId::new(symbol).ok_or_else(invalid)?;
         let item = context.item_for_symbol(symbol).ok_or_else(invalid)?;
@@ -656,22 +651,20 @@ pub(super) fn plan_specialized_calling_policy_members(
             .type_references
             .type_reference(spec.policy_argument)
         else {
-            return Err(refuse(
-                bootstrap_machine,
-                Construct::Machine,
-                Unserved::Machine("generic CallingPolicy requires explicit type/const arguments"),
-            ));
+            return Err(Unserved::Machine(
+                "generic CallingPolicy requires explicit type/const arguments",
+            )
+            .at_machine(bootstrap_machine));
         };
         let policy_args = context
             .syntax
             .type_references
             .type_reference_handles(*arguments);
         if policy_args.len() != conformance_type_params.len() {
-            return Err(refuse(
-                bootstrap_machine,
-                Construct::Machine,
-                Unserved::Machine("generic CallingPolicy argument count mismatch"),
-            ));
+            return Err(
+                Unserved::Machine("generic CallingPolicy argument count mismatch")
+                    .at_machine(bootstrap_machine),
+            );
         }
         let mut mapped_types = vec![0u32; conformance_type_params.len()];
         let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
@@ -684,13 +677,10 @@ pub(super) fn plan_specialized_calling_policy_members(
                 syntax_trees::item::TypeParameterKind::Const { .. } => {
                     let Some(value) = evaluate_calling_policy_const_argument(context, arg_ref)
                     else {
-                        return Err(refuse(
-                            bootstrap_machine,
-                            Construct::Machine,
-                            Unserved::Machine(
-                                "generic CallingPolicy const argument could not be evaluated",
-                            ),
-                        ));
+                        return Err(Unserved::Machine(
+                            "generic CallingPolicy const argument could not be evaluated",
+                        )
+                        .at_machine(bootstrap_machine));
                     };
                     mapped_consts.push((param_idx, value));
                 }
@@ -703,11 +693,10 @@ pub(super) fn plan_specialized_calling_policy_members(
                     }
                 }
                 _ => {
-                    return Err(refuse(
-                        bootstrap_machine,
-                        Construct::Machine,
-                        Unserved::Machine("unsupported generic CallingPolicy parameter kind"),
-                    ));
+                    return Err(Unserved::Machine(
+                        "unsupported generic CallingPolicy parameter kind",
+                    )
+                    .at_machine(bootstrap_machine));
                 }
             }
         }

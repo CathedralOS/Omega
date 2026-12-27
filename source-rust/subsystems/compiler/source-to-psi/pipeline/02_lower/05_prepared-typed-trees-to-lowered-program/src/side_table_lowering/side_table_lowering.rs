@@ -94,11 +94,11 @@ use prepared_source::side_table::{PreparedSideTable, SpecId};
 use semantic_vocabulary::{IntegerType, MachineId};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_check_tables::Checked;
 use terminal_check_tables::program::Elaboration;
-use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypedSideTable;
 
-use crate::{Unserved, refuse};
+use crate::Unserved;
 
 pub use self::bodies::{SideTableCallSite, SideTableScratchStats};
 use self::context::SideTableContext;
@@ -694,22 +694,12 @@ pub fn lower_side_table_compilation(
             let symbol = input
                 .resolved
                 .item_symbol(input.dense_index, item)
-                .ok_or_else(|| {
-                    refuse(
-                        entry,
-                        Construct::Machine,
-                        Unserved::Machine("missing constant symbol"),
-                    )
-                })?;
+                .ok_or_else(|| Unserved::Machine("missing constant symbol").at_machine(entry))?;
             owned_initializer_roots.extend_from_slice(extra_root_symbols);
             let mut found_callee = false;
             for target_spec in input.prepared.initializer_callees(symbol.raw()) {
                 let declaration = input.prepared.specialization(target_spec).ok_or_else(|| {
-                    refuse(
-                        entry,
-                        Construct::Machine,
-                        Unserved::Machine("missing initializer specialization"),
-                    )
+                    Unserved::Machine("missing initializer specialization").at_machine(entry)
                 })?;
                 owned_initializer_roots.push(declaration.declaration_symbol_id);
                 found_callee = true;

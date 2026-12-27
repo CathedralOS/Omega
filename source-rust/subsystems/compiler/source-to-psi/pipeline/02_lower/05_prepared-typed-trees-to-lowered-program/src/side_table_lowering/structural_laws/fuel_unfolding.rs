@@ -2625,11 +2625,7 @@ pub(super) fn build_within_info<'syntax>(
     );
     fuel_ctx.unfolding = saved;
     let (Some(zero), Some(successor)) = (zero, successor) else {
-        return Err(refuse(
-            id,
-            Construct::Machine,
-            Unserved::Contract("unsupported recursive data law"),
-        ));
+        return Err(Unserved::Contract("unsupported recursive data law").at_machine(id));
     };
     Ok(WithinInfo {
         order,

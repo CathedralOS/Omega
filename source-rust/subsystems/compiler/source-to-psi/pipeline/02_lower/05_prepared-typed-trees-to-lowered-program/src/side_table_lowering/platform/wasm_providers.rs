@@ -4,12 +4,12 @@
 use super::{
     Elaboration, PreparedProviderSelection, SideTableContext, native_services, provider_contract,
 };
-use crate::{Unserved, refuse};
+use crate::Unserved;
 use language_core::bundled_files::{BundledFile, core_revision};
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog, WasmOperation};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use syntax_trees::item::{ConformanceMember, Item};
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 use terminal_psi::{NominalDeclarationIdentity, TerminalCallableEnvelope};
 
 pub(super) struct Member {
@@ -33,11 +33,8 @@ pub(super) fn lower_members(
     };
     let syntax = context.syntax;
     let invalid = || {
-        refuse(
-            entry,
-            Construct::Machine,
-            Unserved::Declaration("sealed WebAssembly provider lost its matching Core declaration"),
-        )
+        Unserved::Declaration("sealed WebAssembly provider lost its matching Core declaration")
+            .at_machine(entry)
     };
     for (selection_index, selection) in selections.iter().enumerate() {
         if !selection.selected || !WasmOperation::is_wasm_target(&selection.target_name) {

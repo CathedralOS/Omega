@@ -110,13 +110,8 @@ pub(crate) fn publish_machine_declarations(
         let machine_id = declaration.machine;
         let machine_name = declaration.name;
         let state_name = declaration.state;
-        let missing = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Machine("planned machine has no declaration row"),
-            )
-        };
+        let missing =
+            || Unserved::Machine("planned machine has no declaration row").at_machine(machine_id);
         let signature = signatures.get(machine_id).ok_or_else(missing)?;
         let terminal_machine = module
             .machines
@@ -130,14 +125,12 @@ pub(crate) fn publish_machine_declarations(
             if !terminal_machine.published_service_ceiling.is_empty()
                 || !terminal_machine.published_synchronous_entries.is_empty()
             {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Contract("scalar declaration has unplanned service reach"),
-                ));
+                return Err(
+                    Unserved::Contract("scalar declaration has unplanned service reach")
+                        .at_machine(machine_id),
+                );
             }
-            let refused =
-                |detail| refuse(machine_id, Construct::Machine, Unserved::Contract(detail));
+            let refused = |detail| Unserved::Contract(detail).at_machine(machine_id);
             let commitment_types = match &commitment_types {
                 Some(prepared) => prepared,
                 None => commitment_types.insert(
@@ -182,11 +175,8 @@ pub(crate) fn publish_machine_declarations(
             &mut identities,
         )
         .ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Contract("machine signature has no published type identity"),
-            )
+            Unserved::Contract("machine signature has no published type identity")
+                .at_machine(machine_id)
         })?;
         let contract = side_table_machine_contract_commitment(
             machine_id,

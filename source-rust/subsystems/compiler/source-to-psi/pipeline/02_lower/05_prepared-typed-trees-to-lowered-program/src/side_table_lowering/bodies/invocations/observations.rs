@@ -5,8 +5,8 @@ use super::{
     BodyLowerer, Expression, ExpressionKind, SourceOrigin, StorageShape, ValueType,
     element_value_type_for_record,
 };
+use crate::Unserved;
 use crate::lower::places::borrowed_access;
-use crate::{Unserved, refuse};
 use language_core::ReferenceAccess;
 use language_core::sealed_intrinsics::CpuHintPrimitive;
 use semantic_vocabulary::{
@@ -14,7 +14,7 @@ use semantic_vocabulary::{
 };
 use symbol_resolved_trees::side_table::CoreObservation;
 use syntax_trees::expression::ExpressionHandle;
-use terminal_check_tables::{Checked, Construct, Refusal};
+use terminal_check_tables::{Checked, Refusal};
 use terminal_psi::ArrayExtent;
 
 impl BodyLowerer<'_, '_> {
@@ -121,12 +121,11 @@ impl BodyLowerer<'_, '_> {
             }
             other => other,
         };
-        Ok(Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::NativeCodeLayout { machine },
-            result: resolved_result,
+        Ok(Some(Expression::new(
+            ExpressionKind::NativeCodeLayout { machine },
+            resolved_result,
             source,
-        }))
+        )))
     }
 
     /// Lowers zero-argument `size_of::<T>()` and `align_of::<T>()` calls that
@@ -163,21 +162,18 @@ impl BodyLowerer<'_, '_> {
         if acknowledgement.suspend_modality.is_guaranteed()
             || acknowledgement.block_modality.is_guaranteed()
         {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("layout queries never suspend or block"),
-            ));
+            return Err(
+                Unserved::Expression("layout queries never suspend or block")
+                    .at_machine(self.machine_id),
+            );
         }
         if call.receiver.is_valid()
             || !call.lifetime_arguments.is_empty()
             || !call.evidence_arguments.is_empty()
         {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("invalid layout query call form"),
-            ));
+            return Err(
+                Unserved::Call("invalid layout query call form").at_machine(self.machine_id)
+            );
         }
         let syntax = self.context.syntax;
         let args = if call.callee.is_valid()
@@ -190,22 +186,18 @@ impl BodyLowerer<'_, '_> {
                 || !application.lifetime_arguments.is_empty()
                 || !call.machine_arguments.is_empty()
             {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("invalid layout query type argument"),
-                ));
+                return Err(Unserved::Call("invalid layout query type argument")
+                    .at_machine(self.machine_id));
             }
             &application.arguments[..]
         } else {
             &call.machine_arguments[..]
         };
         let [operand] = args else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("layout query expects exactly one type argument"),
-            ));
+            return Err(
+                Unserved::Call("layout query expects exactly one type argument")
+                    .at_machine(self.machine_id),
+            );
         };
         let measurement = match query {
             DataLayoutQueryKind::Size => LayoutMeasurement::Size,
@@ -228,12 +220,11 @@ impl BodyLowerer<'_, '_> {
                     .iter()
                     .find(|&&(param_sym, kind, _)| param_sym == sym && kind == measurement)
             {
-                return Ok(Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: Some(u64_type),
+                return Ok(Some(Expression::new(
+                    ExpressionKind::Slot(slot),
+                    Some(u64_type),
                     source,
-                }));
+                )));
             }
         }
         let spec_type_args: Vec<u32> = self
@@ -250,11 +241,8 @@ impl BodyLowerer<'_, '_> {
                 .context
                 .type_reference_type(operand.type_reference)
                 .ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Type("layout query type operand missing TypeId"),
-                    )
+                    Unserved::Type("layout query type operand missing TypeId")
+                        .at_machine(self.machine_id)
                 })?;
             let lowered = self.context.lower_type_for_reference(
                 self.machine_id,
@@ -371,18 +359,12 @@ impl BodyLowerer<'_, '_> {
                     self.context
                         .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
                 } else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Type("layout query requires a type declaration"),
-                    ));
+                    return Err(Unserved::Type("layout query requires a type declaration")
+                        .at_machine(self.machine_id));
                 }
             } else {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Type("unresolved layout query type operand"),
-                ));
+                return Err(Unserved::Type("unresolved layout query type operand")
+                    .at_machine(self.machine_id));
             }
         } else if let Some(type_id) = self
             .context
@@ -414,25 +396,23 @@ impl BodyLowerer<'_, '_> {
                 None
             }
         } else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Type("unsupported applied layout query type operand"),
-            ));
+            return Err(
+                Unserved::Type("unsupported applied layout query type operand")
+                    .at_machine(self.machine_id),
+            );
         };
         let Some(value_type) = lowered_value_type else {
             let unit_bytes = match measurement {
                 LayoutMeasurement::Size => 0u128,
                 LayoutMeasurement::Alignment => 1u128,
             };
-            return Ok(Some(Expression {
-                call_context: None,
-                kind: crate::body::ExpressionKind::Integer(
-                    semantic_vocabulary::IntegerValue::Unsigned(unit_bytes),
-                ),
-                result: Some(u64_type),
+            return Ok(Some(Expression::new(
+                crate::body::ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                    unit_bytes,
+                )),
+                Some(u64_type),
                 source,
-            }));
+            )));
         };
         let subject = match value_type {
             ValueType::Record(record_id, _, _) => record_id,
@@ -440,32 +420,27 @@ impl BodyLowerer<'_, '_> {
                 .context
                 .intern_scalar_element_record(scalar_type, crate::body::Qualification::NONE),
             ValueType::Rigid(_) => {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("layout query requires a concrete type"),
-                ));
+                return Err(Unserved::Call("layout query requires a concrete type")
+                    .at_machine(self.machine_id));
             }
         };
         if let Some(bytes) = self.context.closed_layout_query_bytes(subject, measurement) {
-            return Ok(Some(Expression {
-                call_context: None,
-                kind: crate::body::ExpressionKind::Integer(
-                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(bytes)),
-                ),
-                result: Some(u64_type),
+            return Ok(Some(Expression::new(
+                crate::body::ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                    u128::from(bytes),
+                )),
+                Some(u64_type),
                 source,
-            }));
+            )));
         }
         let application =
             self.context
                 .intern_layout_observation(self.machine_id, subject, measurement)?;
-        Ok(Some(Expression {
-            call_context: None,
-            kind: ExpressionKind::ScalarApplication { application },
-            result: Some(u64_type),
+        Ok(Some(Expression::new(
+            ExpressionKind::ScalarApplication { application },
+            Some(u64_type),
             source,
-        }))
+        )))
     }
 
     pub(super) fn lower_core_observation(
@@ -570,12 +545,7 @@ impl BodyLowerer<'_, '_> {
             }
             _ => return Err(self.invalid_core_argument()),
         };
-        Ok(Expression {
-            call_context: None,
-            kind,
-            result,
-            source,
-        })
+        Ok(Expression::new(kind, result, source))
     }
 
     /// An explicit loan already names the array place. A stored reference must
@@ -606,12 +576,11 @@ impl BodyLowerer<'_, '_> {
                     (_, Some(StorageShape::Reference { referent, access }))
                         if *access == borrowed_access(expected) =>
                     {
-                        Expression {
+                        Expression::new(
+                            ExpressionKind::Referent(std::sync::Arc::new(operand)),
+                            Some(ValueType::record(*referent)),
                             source,
-                            call_context: None,
-                            result: Some(ValueType::record(*referent)),
-                            kind: ExpressionKind::Referent(std::sync::Arc::new(operand)),
-                        }
+                        )
                     }
                     (ExpressionKind::Slot(slot), Some(StorageShape::FixedArray { .. }))
                         if self.scope.borrowed_access(*slot) == Some(expected) =>
@@ -701,10 +670,7 @@ impl BodyLowerer<'_, '_> {
     }
 
     fn invalid_core_argument(&self) -> Refusal {
-        refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Call("core observation argument differs from its declaration"),
-        )
+        Unserved::Call("core observation argument differs from its declaration")
+            .at_machine(self.machine_id)
     }
 }

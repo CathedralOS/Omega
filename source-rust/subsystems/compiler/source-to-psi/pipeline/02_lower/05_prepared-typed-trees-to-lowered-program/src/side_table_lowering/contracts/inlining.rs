@@ -1221,11 +1221,8 @@ pub(super) fn bind_definition_constants(
         &call.machine_arguments
     };
     let invalid = || {
-        refuse(
-            caller.machine_id,
-            Construct::Machine,
-            Unserved::Expression("invalid mathematical definition const argument"),
-        )
+        Unserved::Expression("invalid mathematical definition const argument")
+            .at_machine(caller.machine_id)
     };
     for (index, parameter) in parameters.iter().enumerate() {
         let TypeParameterKind::Const { type_reference } = parameter.kind else {
@@ -1609,11 +1606,10 @@ pub(super) fn float_projection(
     let expected = ScalarType::IeeeFloat(format);
     let (term, actual) = lower_scalar_term(context, scope, *argument, Some(expected))?;
     if actual != expected {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("float projection has the wrong carrier"),
-        ));
+        return Err(
+            Unserved::Expression("float projection has the wrong carrier")
+                .at_machine(scope.machine_id),
+        );
     }
     Ok(Some((term, format)))
 }
@@ -1657,13 +1653,8 @@ pub(super) fn float_meaning_row(
         FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value, FloatMeaningSlot,
     };
 
-    let invalid = || {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("invalid float meaning equation"),
-        )
-    };
+    let invalid =
+        || Unserved::Expression("invalid float meaning equation").at_machine(scope.machine_id);
     if depth >= 64 {
         return Err(invalid());
     }
@@ -1762,11 +1753,7 @@ pub(super) fn float_identity(
         left.max(right).0,
     );
     equation.validate_float_meaning().map_err(|_| {
-        refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("invalid float meaning identity"),
-        )
+        Unserved::Expression("invalid float meaning identity").at_machine(scope.machine_id)
     })?;
     Ok(Some(Proposition::DeclarationIdentity(equation)))
 }
@@ -1942,11 +1929,10 @@ pub(super) fn try_lower_identity_call(
             let (left, left_type) = lower_scalar_term(context, scope, args[0], Some(expected))?;
             let (right, right_type) = lower_scalar_term(context, scope, args[1], Some(expected))?;
             if left_type != expected || right_type != expected {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Contract("scalar identity requires matching carriers"),
-                ));
+                return Err(
+                    Unserved::Contract("scalar identity requires matching carriers")
+                        .at_machine(scope.machine_id),
+                );
             }
             return crate::canonical::equal(left, right, scope.machine_id).map(Some);
         }
@@ -2191,20 +2177,18 @@ pub(super) fn try_lower_byte_predicate_call(
         .expressions
         .expression_handles(call.arguments);
     if args.len() != 1 {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("byte predicate requires exactly one argument"),
-        ));
+        return Err(
+            Unserved::Expression("byte predicate requires exactly one argument")
+                .at_machine(scope.machine_id),
+        );
     }
     let arg = args[0];
     if let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(arg) {
         if borrow.access != language_core::ReferenceAccess::Shared {
-            return Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("logical byte observation requires a shared borrow"),
-            ));
+            return Err(
+                Unserved::Expression("logical byte observation requires a shared borrow")
+                    .at_machine(scope.machine_id),
+            );
         }
         if let ExpressionNode::Indexed(indexed) =
             context.syntax.expressions.expression(borrow.target)
@@ -2212,26 +2196,23 @@ pub(super) fn try_lower_byte_predicate_call(
                 context.syntax.expressions.expression(indexed.index)
             && (range.start.is_valid() || range.end.is_valid())
         {
-            return Err(refuse(
-                scope.machine_id,
-                Construct::Machine,
-                Unserved::Expression("logical byte observation requires a shared exact whole view"),
-            ));
+            return Err(Unserved::Expression(
+                "logical byte observation requires a shared exact whole view",
+            )
+            .at_machine(scope.machine_id));
         }
     }
     let Some((root_place, path, record_id)) = resolve_structural_place(context, scope, arg) else {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("byte predicate of something that is not storage"),
-        ));
+        return Err(
+            Unserved::Expression("byte predicate of something that is not storage")
+                .at_machine(scope.machine_id),
+        );
     };
     let Some(record) = context.records.get(record_id) else {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("byte predicate of unknown record type"),
-        ));
+        return Err(
+            Unserved::Expression("byte predicate of unknown record type")
+                .at_machine(scope.machine_id),
+        );
     };
     match record.shape {
         StorageShape::ByteSequence(_) => crate::canonical::equal(
@@ -2254,20 +2235,18 @@ pub(super) fn try_lower_byte_predicate_call(
                 }) if *int_ty == u8_ty
             );
             if !is_u8 {
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("byte predicate requires a byte view or fixed u8 array"),
-                ));
+                return Err(Unserved::Expression(
+                    "byte predicate requires a byte view or fixed u8 array",
+                )
+                .at_machine(scope.machine_id));
             }
             lower_fixed_byte_predicate(scope.machine_id, root_place, path, length, predicate)
                 .map(Some)
         }
-        _ => Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Expression("byte predicate requires a byte view or fixed u8 array"),
-        )),
+        _ => Err(
+            Unserved::Expression("byte predicate requires a byte view or fixed u8 array")
+                .at_machine(scope.machine_id),
+        ),
     }
 }
 

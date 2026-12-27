@@ -8,19 +8,19 @@ use language_core::build_protocol::SelectionProtocolOperation as Selection;
 use symbol_resolved_trees::side_table::{BuildCall, CallRouteKind};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
+use terminal_check_tables::Checked;
 use terminal_check_tables::program::BuildRequestOperation;
 use terminal_check_tables::program::{
     LoweredBuildApplication, LoweredBuildOperand, LoweredBuildType,
 };
 use terminal_check_tables::program::{LoweredBuildSelection, LoweredNativeLocator};
-use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
 use crate::body::{
     ArmGuard, CallTarget, DesignatedOperands, Expression, ExpressionKind, Statement, Target,
     ValueType,
 };
-use crate::{SourceOrigin, Unserved, refuse};
+use crate::{SourceOrigin, Unserved};
 
 use super::bodies::{BodyLowerer, SideTableCallSite};
 use super::context::SideTableRootBinding;
@@ -151,19 +151,15 @@ pub(super) fn try_lower_designated_build_statement(
     match operation {
         BuildCall::Bind => {
             if arguments.len() != 3 {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("Build::bind requires exactly 3 arguments"),
-                ));
+                return Err(Unserved::Call("Build::bind requires exactly 3 arguments")
+                    .at_machine(lowerer.machine_id));
             }
             let Some(slot_path) = extract_build_operand_path(lowerer.context.syntax, arguments[1])
             else {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("Build::bind slot operand must name a target entry slot path"),
-                ));
+                return Err(Unserved::Call(
+                    "Build::bind slot operand must name a target entry slot path",
+                )
+                .at_machine(lowerer.machine_id));
             };
             let is_local_value = matches!(
                 lowerer.context.syntax.expressions.expression(arguments[2]),
@@ -208,11 +204,10 @@ pub(super) fn try_lower_designated_build_statement(
         }
         BuildCall::Service => {
             let Some(&builder_arg) = arguments.first() else {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("designated Build::* operation requires a builder argument"),
-                ));
+                return Err(Unserved::Call(
+                    "designated Build::* operation requires a builder argument",
+                )
+                .at_machine(lowerer.machine_id));
             };
             let _ = lowerer.lower_expression(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
@@ -228,17 +223,16 @@ pub(super) fn try_lower_designated_build_statement(
                     .transpose()?
                     .flatten();
                 let target = if result_type.is_some() {
-                    Target::Value(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Record {
+                    Target::Value(Expression::new(
+                        ExpressionKind::Record {
                             fields: std::sync::Arc::from([]),
                             erased: std::sync::Arc::from([]),
                             mutable_omission: None,
                             package_witnesses: std::sync::Arc::from([]),
                         },
-                        result: result_type,
-                        source: call_origin,
-                    })
+                        result_type,
+                        call_origin,
+                    ))
                 } else {
                     Target::Unit
                 };
@@ -306,11 +300,10 @@ pub(super) fn try_lower_designated_build_statement(
         }
         BuildCall::RequireWireCompatibility => {
             let Some(&builder_arg) = arguments.first() else {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("designated Build::* operation requires a builder argument"),
-                ));
+                return Err(Unserved::Call(
+                    "designated Build::* operation requires a builder argument",
+                )
+                .at_machine(lowerer.machine_id));
             };
             let _ = lowerer.selection_receiver(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
@@ -320,11 +313,10 @@ pub(super) fn try_lower_designated_build_statement(
             });
         }
         BuildCall::Unsupported => {
-            return Err(refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Call("unsupported Build::* operation in side-table lowering"),
-            ));
+            return Err(
+                Unserved::Call("unsupported Build::* operation in side-table lowering")
+                    .at_machine(lowerer.machine_id),
+            );
         }
     }
 
@@ -345,9 +337,8 @@ fn make_boundary_call(
     designated: Option<DesignatedOperands>,
     source: SourceOrigin,
 ) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::Call {
+    Expression::new(
+        ExpressionKind::Call {
             callee: CallTarget::Boundary {
                 boundary,
                 installed_interrupt: None,
@@ -362,7 +353,7 @@ fn make_boundary_call(
         },
         result,
         source,
-    }
+    )
 }
 
 /// Lowers a `Build::bind(builder, slot, implementation)` (from either
@@ -410,11 +401,7 @@ pub(super) fn emit_root_binding(
     {
         let selection_index =
             u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
-                refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("too many lowered Build selections"),
-                )
+                Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
             })?;
         lowerer.context.build_selections.push(
             terminal_check_tables::program::LoweredBuildSelection::Entry {
@@ -529,11 +516,10 @@ pub(super) fn try_lower_designated_build_expression(
             .is_empty()
             || !call.receiver.is_valid()
         {
-            return Err(refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Call("invalid test registration receiver or arguments"),
-            ));
+            return Err(
+                Unserved::Call("invalid test registration receiver or arguments")
+                    .at_machine(lowerer.machine_id),
+            );
         }
         if !matches!(call.machine_arguments.len(), 1 | 2) {
             return Err(crate::reject(
@@ -561,13 +547,7 @@ pub(super) fn try_lower_designated_build_expression(
         .resolved
         .build_operation_for_expression(lowerer.context.dense_index, expr_handle)
     {
-        let missing = |message| {
-            refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Call(message),
-            )
-        };
+        let missing = |message| Unserved::Call(message).at_machine(lowerer.machine_id);
         let &[operand] = syntax.expressions.expression_handles(call.arguments) else {
             return Err(missing("a Product description needs one declaration"));
         };
@@ -645,27 +625,19 @@ pub(super) fn try_lower_designated_build_expression(
         .expression_handles(call.arguments)
         .to_vec();
     let Some(&builder_arg) = arguments.first() else {
-        return Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("Build::service requires a builder argument"),
-        ));
+        return Err(Unserved::Call("Build::service requires a builder argument")
+            .at_machine(lowerer.machine_id));
     };
     let Some(service_path) = extract_service_argument_path(syntax, call) else {
-        return Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("Build::service requires a service declaration type argument"),
-        ));
+        return Err(
+            Unserved::Call("Build::service requires a service declaration type argument")
+                .at_machine(lowerer.machine_id),
+        );
     };
     let call_span = syntax.expressions.source_span(expr_handle);
     let builder_expr = lowerer.lower_expression(builder_arg)?;
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
-        refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("too many lowered Build selections"),
-        )
+        Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
     })?;
     lowerer.context.build_selections.push(
         terminal_check_tables::program::LoweredBuildSelection::DescribeService {
@@ -738,23 +710,12 @@ fn designated_selection(
     let selecting_machine = lowerer
         .context
         .machine_decl(lowerer.source)
-        .ok_or_else(|| {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("missing Build selection author"),
-            )
-        })?
+        .ok_or_else(|| Unserved::Call("missing Build selection author").at_machine(machine))?
         .name
         .source_span();
     let native_author = if operation == BuildOperation::NativeBinding {
-        let refused = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("native formation lost its checked Build author"),
-            )
-        };
+        let refused =
+            || Unserved::Call("native formation lost its checked Build author").at_machine(machine);
         let author = selecting_machine;
         let occurrence = span;
         let files = lowerer.context.sources.ok_or_else(refused)?;
@@ -802,13 +763,8 @@ fn designated_selection(
     } else {
         None
     };
-    let index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
-        refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Call("too many lowered Build selections"),
-        )
-    })?;
+    let index = u32::try_from(lowerer.context.build_selections.len())
+        .map_err(|_| Unserved::Call("too many lowered Build selections").at_machine(machine))?;
     lowerer
         .context
         .build_selections
@@ -1503,9 +1459,8 @@ fn lower_enum_exclusion(
     if argument.result.is_none() || signature.parameters.as_ref() != argument.result.as_slice() {
         return Err(invalid("expected the installed Build exclusion enum"));
     }
-    let code = Expression {
-        call_context: None,
-        kind: ExpressionKind::Call {
+    let code = Expression::new(
+        ExpressionKind::Call {
             callee: CallTarget::Machine(encoder),
             required_contract: None,
             static_reach_binding: None,
@@ -1515,9 +1470,9 @@ fn lower_enum_exclusion(
             arguments: std::sync::Arc::from([argument]),
             designated: None,
         },
-        result: signature.result,
-        source: call_origin,
-    };
+        signature.result,
+        call_origin,
+    );
     let selecting_machine = lowerer
         .context
         .machine_decl(lowerer.source)
@@ -1549,18 +1504,14 @@ fn lower_enable_unsafe_selection(
 ) -> Checked<Expression> {
     let syntax = lowerer.context.syntax;
     let [builder] = arguments else {
-        return Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("Build::enable_unsafe requires a builder argument"),
-        ));
+        return Err(
+            Unserved::Call("Build::enable_unsafe requires a builder argument")
+                .at_machine(lowerer.machine_id),
+        );
     };
     let service_path = extract_service_argument_path(syntax, call).ok_or_else(|| {
-        refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("Build::enable_unsafe requires a specific Unsafe service type argument"),
-        )
+        Unserved::Call("Build::enable_unsafe requires a specific Unsafe service type argument")
+            .at_machine(lowerer.machine_id)
     })?;
     let Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::UnsafeAtom(atom)) = call
         .machine_arguments
@@ -1607,25 +1558,14 @@ fn lower_simple_selection(
 ) -> Checked<Expression> {
     let prepare_boundary =
         binding_boundary(lowerer.context, Selection::Prepare).ok_or_else(|| {
-            refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Call("missing BuildBindingOperations::prepare boundary"),
-            )
+            Unserved::Call("missing BuildBindingOperations::prepare boundary")
+                .at_machine(lowerer.machine_id)
         })?;
     let commit_boundary = binding_boundary(lowerer.context, action).ok_or_else(|| {
-        refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("missing Build selection commit boundary"),
-        )
+        Unserved::Call("missing Build selection commit boundary").at_machine(lowerer.machine_id)
     })?;
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
-        refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call("too many lowered Build selections"),
-        )
+        Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
     })?;
     lowerer.context.build_selections.push(selection);
     let designated = Some(DesignatedOperands {
@@ -1679,7 +1619,7 @@ fn lower_targeted_selection(
     let syntax = lowerer.context.syntax;
     let span = syntax.expressions.source_span(handle);
     let invalid = |detail| {
-        let mut error = refuse(machine, Construct::Machine, Unserved::Call(detail));
+        let mut error = Unserved::Call(detail).at_machine(machine);
         error.source_span = Some(span);
         error
     };
@@ -1728,12 +1668,11 @@ fn lower_targeted_selection(
             Selection::SelectProvider,
             Some((
                 TypeId::BOOL,
-                Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Boolean(false),
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                    source: origin,
-                },
+                Expression::new(
+                    ExpressionKind::Boolean(false),
+                    Some(ValueType::plain(ScalarType::Boolean)),
+                    origin,
+                ),
             )),
             None,
         ),
@@ -1872,12 +1811,11 @@ fn lower_targeted_selection(
     );
     let mut inputs = vec![ticket];
     if let Some(target) = target {
-        inputs.push(Expression {
-            call_context: None,
-            kind: ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
-            result: Some(ticket_type),
-            source: origin,
-        });
+        inputs.push(Expression::new(
+            ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
+            Some(ticket_type),
+            origin,
+        ));
     }
     let signature = &lowerer
         .context

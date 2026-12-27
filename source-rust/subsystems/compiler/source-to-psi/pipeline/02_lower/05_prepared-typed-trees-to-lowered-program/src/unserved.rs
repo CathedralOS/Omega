@@ -30,6 +30,10 @@ pub enum Unserved {
 }
 
 impl Unserved {
+    pub(crate) fn at_machine(self, machine: MachineId) -> Refusal {
+        refuse(machine, Construct::Machine, self)
+    }
+
     pub fn family(self) -> &'static str {
         match self {
             Self::Machine(_) => "machine",

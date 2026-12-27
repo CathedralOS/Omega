@@ -1457,25 +1457,11 @@ pub(in super::super) fn preregister_builtin_atomic_in_type_ref(
     {
         return None;
     }
-    let record_id = context.push_derived_record(
-        RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-            cleanup: None,
-            identity: std::sync::Arc::from(name),
-            shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
-            requires: std::sync::Arc::from([]),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: std::sync::Arc::from([]),
-        },
-        LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: Default::default(),
-        },
-    );
+    let record_id = context.push_derived_record(RecordType::structural(
+        std::sync::Arc::from(name),
+        terminal_psi::StructuralMultiplicity::Affine,
+        StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+    ));
     context.bind_symbol_record(symbol_id, record_id);
     Some((symbol_id, name.to_owned(), cell))
 }

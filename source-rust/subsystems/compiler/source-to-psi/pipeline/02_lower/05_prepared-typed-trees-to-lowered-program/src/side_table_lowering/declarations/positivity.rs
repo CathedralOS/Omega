@@ -39,23 +39,16 @@ pub(in super::super) fn check(
                 let row = TypeId::new(raw)
                     .and_then(|id| pool.row(id))
                     .ok_or_else(|| {
-                        refuse(
-                            machine,
-                            Construct::Machine,
-                            Unserved::Type("missing inductive field type"),
-                        )
+                        Unserved::Type("missing inductive field type").at_machine(machine)
                     })?;
                 if in_domain
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                     && row.data_first == owner
                 {
-                    let mut error = refuse(
-                        machine,
-                        Construct::Machine,
-                        Unserved::Type(
-                            "recursive occurrence in a stored function input is not strictly positive",
-                        ),
-                    );
+                    let mut error = Unserved::Type(
+                        "recursive occurrence in a stored function input is not strictly positive",
+                    )
+                    .at_machine(machine);
                     error.source_span = Some(field.name.source_span());
                     return Err(error);
                 }

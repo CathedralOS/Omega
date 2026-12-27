@@ -189,13 +189,8 @@ impl<'a> SideTableContext<'a> {
         predicate: crate::qualifications::NominalPredicate,
     ) -> Checked<Option<crate::body::DomainInstance>> {
         let syntax = self.syntax;
-        let invalid = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("unresolved nominal domain application"),
-            )
-        };
+        let invalid =
+            || Unserved::Type("unresolved nominal domain application").at_machine(machine);
         let symbol = domain.raw();
         let handle = self.item_for_symbol(symbol).ok_or_else(invalid)?;
         let Item::Domain(definition) = syntax.items.item(handle) else {
@@ -664,11 +659,7 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(application.instance));
         }
         let ordinal = u32::try_from(self.scalar_applications.len() + 1).map_err(|_| {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("scalar nominal domain table overflow"),
-            )
+            Unserved::Type("scalar nominal domain table overflow").at_machine(machine)
         })?;
         let instance = crate::body::DomainInstance {
             declaration,
@@ -1386,13 +1377,10 @@ impl<'a> SideTableContext<'a> {
                 continue;
             }
             visited.push(current);
-            let record = self.records.get(current).ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("missing layout subject"),
-                )
-            })?;
+            let record = self
+                .records
+                .get(current)
+                .ok_or_else(|| Unserved::Type("missing layout subject").at_machine(machine_id))?;
             let mut add_field = |value: ValueType| {
                 if let ValueType::Record(nested, ..) = value {
                     pending.push(nested);
@@ -1418,13 +1406,10 @@ impl<'a> SideTableContext<'a> {
                         let index = usize::try_from(application.get() - 1).ok();
                         match index.and_then(|slot| self.layout_observations.get(slot)) {
                             Some(ScalarAppEntry::UnboundExtent(_)) | None => {
-                                return Err(refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type(
-                                        "array extent requires a unique checked provider",
-                                    ),
-                                ));
+                                return Err(Unserved::Type(
+                                    "array extent requires a unique checked provider",
+                                )
+                                .at_machine(machine_id));
                             }
                             Some(ScalarAppEntry::LayoutObservation(nested, _)) => {
                                 pending.push(*nested)
@@ -1464,11 +1449,7 @@ impl<'a> SideTableContext<'a> {
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Call("scalar application identity overflow"),
-                    )
+                    Unserved::Call("scalar application identity overflow").at_machine(machine_id)
                 });
         }
         self.layout_observations.push(target);
@@ -1476,11 +1457,7 @@ impl<'a> SideTableContext<'a> {
             .ok()
             .and_then(semantic_vocabulary::ScalarApplicationId::new)
             .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Call("scalar application identity overflow"),
-                )
+                Unserved::Call("scalar application identity overflow").at_machine(machine_id)
             })
     }
 
@@ -1499,11 +1476,7 @@ impl<'a> SideTableContext<'a> {
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Call("scalar application identity overflow"),
-                    )
+                    Unserved::Call("scalar application identity overflow").at_machine(machine_id)
                 });
         }
         let obs_index = self.layout_observations.len();
@@ -1515,11 +1488,7 @@ impl<'a> SideTableContext<'a> {
             .ok()
             .and_then(semantic_vocabulary::ScalarApplicationId::new)
             .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Call("scalar application identity overflow"),
-                )
+                Unserved::Call("scalar application identity overflow").at_machine(machine_id)
             })
     }
 
@@ -1537,11 +1506,7 @@ impl<'a> SideTableContext<'a> {
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Call("scalar application identity overflow"),
-                    )
+                    Unserved::Call("scalar application identity overflow").at_machine(machine_id)
                 });
         }
         self.layout_observations.push(target);
@@ -1549,11 +1514,7 @@ impl<'a> SideTableContext<'a> {
             .ok()
             .and_then(semantic_vocabulary::ScalarApplicationId::new)
             .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Call("scalar application identity overflow"),
-                )
+                Unserved::Call("scalar application identity overflow").at_machine(machine_id)
             })
     }
 
@@ -1572,11 +1533,9 @@ impl<'a> SideTableContext<'a> {
             )));
         }
         let Some(item_handle) = self.item_for_symbol(symbol_raw) else {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("data declaration not lowered to RecordType"),
-            ));
+            return Err(
+                Unserved::Type("data declaration not lowered to RecordType").at_machine(machine_id)
+            );
         };
         match self.syntax.items.item(item_handle).clone() {
             Item::Data(definition)
@@ -1600,11 +1559,10 @@ impl<'a> SideTableContext<'a> {
             }
             Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
                 if self.expanding_aliases.contains(&symbol_raw) {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("recursive type alias cannot be lowered on side-table path"),
-                    ));
+                    return Err(Unserved::Type(
+                        "recursive type alias cannot be lowered on side-table path",
+                    )
+                    .at_machine(machine_id));
                 }
                 let target_ref = if alias.expansion.is_valid() {
                     alias.expansion
@@ -1612,11 +1570,7 @@ impl<'a> SideTableContext<'a> {
                     alias.authored_expansion
                 };
                 let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("type alias expansion missing TypeId"),
-                    )
+                    Unserved::Type("type alias expansion missing TypeId").at_machine(machine_id)
                 })?;
                 self.expanding_aliases.push(symbol_raw);
                 let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
@@ -1638,11 +1592,10 @@ impl<'a> SideTableContext<'a> {
                     Regions::NONE,
                 )))
             }
-            _ => Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("data declaration not lowered to RecordType"),
-            )),
+            _ => {
+                Err(Unserved::Type("data declaration not lowered to RecordType")
+                    .at_machine(machine_id))
+            }
         }
     }
 
@@ -1696,12 +1649,7 @@ impl<'a> SideTableContext<'a> {
             has_erased_lifetimes: false,
             erased: std::sync::Arc::from([]),
         });
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
+        self.record_metadata.push(LoweredRecordMetadata::default());
         self.derived_records.insert_if_absent(
             DerivedRecordKey::PrimitiveScalar {
                 scalar_type,
