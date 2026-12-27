@@ -56,7 +56,9 @@ pub use driver::rewrite_analysis::{
     SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StagedSourceOverride,
     analyze_source_rewrites, recheck_staged_source_rewrites,
 };
-pub use lowered_program_to_checked_program::{AutomaticDischargeMode, warm_integer_proof_prefix};
+pub use lowered_program_to_checked_program::{
+    AutomaticDischargeMode, ProofSession, warm_integer_proof_prefix,
+};
 pub use source_declarations::source_selections::RootBinding;
 pub use source_declarations::source_selections::WireCompatibilityDemand;
 
@@ -113,7 +115,17 @@ pub fn compile_with_timings(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
+    compile_with_proof_session(source, None, advisories, declaration_usage, timings)
+}
+
+pub fn compile_with_proof_session(
+    source: StageSource<'_>,
+    session: Option<&ProofSession>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedPsi, Vec<Diagnostic>> {
+    let publication = publish_source(source, session, advisories, declaration_usage, timings)?;
     admit_portable(&publication.checked, publication.unavailable)?;
     Ok(publication.artifact)
 }
@@ -303,6 +315,16 @@ pub fn publish_product_source(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    publish_source(source, None, advisories, declaration_usage, timings)
+}
+
+fn publish_source(
+    source: StageSource<'_>,
+    session: Option<&ProofSession>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let targets = source.product.deployment_targets();
     let subject = source.product.subject;
     let (artifact, checked) = driver::publish_stage(
@@ -314,7 +336,7 @@ pub fn publish_product_source(
                 ..source.product
             },
         },
-        ProductEntry::BuildBindings,
+        session.map_or(ProductEntry::BuildBindings, ProductEntry::EmitPsi),
         advisories,
         declaration_usage,
         timings,

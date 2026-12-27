@@ -71,7 +71,7 @@ impl Drop for ProductStep<'_> {
 
 pub(in super::super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
-    explicit_entry_machine: Option<&str>,
+    entry: super::super::ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
@@ -80,6 +80,12 @@ pub(in super::super) fn compile_product_for_extent_target(
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
     admission: DependencyAdmission,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    use super::super::ProductEntry;
+    let (explicit_entry_machine, proof_session) = match entry {
+        ProductEntry::Inspection(machine) => (Some(machine), None),
+        ProductEntry::BuildBindings => (None, None),
+        ProductEntry::EmitPsi(session) => (None, Some(session)),
+    };
     let started = Instant::now();
     let request = timings.record_scope(
         StageMeta::new(
@@ -392,7 +398,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             for (cohort_index, &cohort_target) in cohort_targets.iter().enumerate() {
                 let compiled = compile_product_for_extent_target(
                     source,
-                    explicit_entry_machine,
+                    entry,
                     if cohort_index == last_index {
                         declaration_usage.take()
                     } else {
@@ -2160,6 +2166,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                             selections: optimization,
                             policy: proof_policy,
                             eager_advisories: true,
+                            proof_session,
                             ..Default::default()
                         },
                     )
@@ -2397,7 +2404,10 @@ pub(in super::super) fn compile_product_for_extent_target(
             admission_time.as_micros(),
         );
     }
-    let psi = psi?;
+    let mut psi = psi?;
+    if let Some(ledger) = proof_session.and_then(crate::ProofSession::take_output) {
+        psi = Arc::new(Arc::unwrap_or_clone(psi).with_proof_ledger(ledger));
+    }
     let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
         complete_native_supplies(
             &prepared_product.native_supplies,

@@ -172,6 +172,7 @@ pub(crate) fn lower_request_via_side_tables(
 // Stage orchestration: publication (single entry) -> verdict -> discharge.
 #[path = "discharge/discharge.rs"]
 mod discharge;
+pub use discharge::ledger::ProofSession;
 #[path = "publication/publication.rs"]
 mod publication;
 #[path = "verdict/verdict.rs"]

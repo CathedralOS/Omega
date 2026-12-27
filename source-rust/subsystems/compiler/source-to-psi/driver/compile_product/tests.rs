@@ -612,7 +612,7 @@ fn admission_beside_publication_reaches_the_verdict_a_later_request_reaches() {
             let compile = |admission| {
                 compile_product(
                     &stage,
-                    Some("main"),
+                    super::ProductEntry::Inspection("main"),
                     None,
                     &mut crate::CompileTimings::default(),
                     None,

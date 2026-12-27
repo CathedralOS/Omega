@@ -3847,6 +3847,40 @@ For a published artifact, hash the entire publication section under
 the 32-byte publication fingerprint under `psi-published-artifact\0`. Each
 domain digest includes the `u64` byte length followed by the bytes being hashed.
 
+### Modular proof ledger
+
+Format 330 permits one optional trailing Section 6 after the last declared
+section of a marker 4 artifact. The six packed semantic tables, program
+fingerprint, manifest and execution authority are unchanged. The ledger is
+a source-checking input only. A reader must consume it exactly or reject
+the envelope. A compiler that cannot use a prior reruns the checker.
+
+All integers are little endian. The header contains `PSIALN\0\0`, revision
+`u32` 2, a `u32` machine count, the 32-byte compiler binary identity and
+32-byte declarations digest. Zero pad to the next 64-byte file offset.
+Each 128-byte machine row starts on a 64-byte boundary. It contains a
+one-based `u64` MachineId, `u32` row offset and length in evidence records,
+32-byte ABI hash, 32-byte content SHA-256 and 48 zero bytes. Rows follow
+dense machine order and partition the records without gaps. The ABI key
+covers the header, contract and write frame. Content covers one isolated
+machine. The declaration key includes the proof policy. For these lookup
+keys only, local machine names use dense identity slots, nominal selection
+commitments use 32 bytes of `0x01` and source-package owners in local callable
+headers use first-occurrence ordinals. This removes file-wide provenance
+from the proof comparison. Preserve shared type names, structural contracts,
+effects and package boundaries. Publication, selection and admission still
+use the complete identities and commitments.
+
+Two reverse adjacency tables follow in ABI then body order. Each contains
+count + 1 cumulative `u32` offsets beginning at zero, then the final offset's
+worth of zero-based `u32` caller slots. Each callee's callers are strictly
+increasing and in range. The remaining payload is one canonical `PSIOEVD\0`
+record bound to the published module. Records within each machine follow
+strictly increasing obligation IDs. These candidate proofs have no execution
+authority. Stage 06 checks their current subjects and premises independently.
+The final 32 bytes are BLAKE3 over every preceding file byte, including the
+envelope and padding. No other trailing data is valid.
+
 ## Debug map
 
 A debug map is `PSIDBG\0\0` + `u16` format marker 1 + `u16` vocabulary marker

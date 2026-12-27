@@ -39,6 +39,7 @@ pub mod loading;
 #[path = "observation_profile/observation_profile.rs"]
 mod observation_profile;
 mod packed;
+pub mod proof_ledger;
 mod sections;
 #[path = "semantic_module/semantic_module.rs"]
 mod semantic_module;

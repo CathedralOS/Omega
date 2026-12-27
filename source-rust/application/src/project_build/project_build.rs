@@ -2,8 +2,8 @@
 //
 // `execute_project_build` drives the full lifecycle for both entry points:
 // validate optimization rollback scope, resolve target profiles, acquire
-// per-target output-directory leases (isolating `--check` and `--emit-psi` in a
-// temporary scratch directory unless `--build-dir` was pinned), pin Build
+// per-target leases on shared output directories. Checks and Psi exports
+// use private scratch space unless `--build-dir` was pinned. Pin Build
 // program bindings, open check subjects or products via `package_manager`,
 // deduplicate `ProductStage` preparation across targets (`preparation.rs`),
 // compile each target, settle dependency Build rechecks ahead of Product errors,
@@ -559,12 +559,26 @@ impl BuildObserver for CollectingObserver {
 
 type OpenedProduct = Result<package_manager::project::ProjectProducts, Vec<Diagnostic>>;
 
+// A fresh invocation-owned workspace already excludes other publishers.
+// Only persistent output directories need ownership and occupancy files.
+enum TargetDirectory {
+    Private(PathBuf),
+    Shared(product_publication::output_directory::BuildDirOccupancy),
+}
+
+impl TargetDirectory {
+    fn directory(&self) -> &Path {
+        match self {
+            Self::Private(path) => path,
+            Self::Shared(lease) => lease.directory(),
+        }
+    }
+}
+
 struct CompilationTargets<'a> {
     profiles: &'a [TargetProfile],
-    leases: &'a [Result<
-        product_publication::output_directory::BuildDirOccupancy,
-        product_publication::output_directory::BuildDirConflict,
-    >],
+    leases:
+        &'a [Result<TargetDirectory, product_publication::output_directory::BuildDirConflict>],
     batch: bool,
 }
 
@@ -624,7 +638,12 @@ fn execute_targets<Observer: BuildObserver>(
             } else {
                 base.clone()
             };
-            product_publication::output_directory::acquire(&directory, &request.root_path)
+            if scratch.is_some() {
+                Ok(TargetDirectory::Private(directory))
+            } else {
+                product_publication::output_directory::acquire(&directory, &request.root_path)
+                    .map(TargetDirectory::Shared)
+            }
         })
         .collect();
     let active: Vec<_> = profiles
@@ -970,10 +989,23 @@ fn compile_target(
                 stage.deployment_targets(),
                 |_| "a portable Psi publication produces no native target operations",
             )?;
+            let ProjectBuildMode::EmitPsi { path, .. } = &request.mode else {
+                return Err(output_error(
+                    "portable publication requires a Psi destination",
+                ));
+            };
+            let prior = std::fs::read(path).ok().and_then(|bytes| {
+                terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+                    .ok()
+                    .and_then(|artifact| artifact.proof_ledger().cloned())
+            });
+            let session =
+                compiler::ProofSession::new(compiler_identity::compiler_identity(), prior);
             let compiled = observer.record_timeline("compile_psi", || {
                 compiler::compile_with_timings(
                     CompileRequest::Psi(stage.source()),
                     compiler::CompileOptions {
+                        proof_session: Some(&session),
                         advisories: Some(&mut advisories),
                         declaration_usage: Some(declaration_usage),
                         ..Default::default()
@@ -1076,6 +1108,7 @@ fn compile_target(
                             entry_memory: &[],
                         },
                         compiler::CompileOptions {
+                            proof_session: None,
                             validators: Some(&request.stage_validators),
                             advisories: Some(&mut advisories),
                             declaration_usage: Some(declaration_usage),

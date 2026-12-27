@@ -1,16 +1,43 @@
 # Compiler storage
 
-A build keeps all compiler working state in memory and leaves none on disk for later builds. The filesystem holds only explicit state: acquired sources, `omega.lock`, pending review transactions, requested outputs, and explicitly published artifacts. A stale, damaged, or unwritable cache directory can never affect a build, and users never need to clear a cache to get predictable results.
+A build keeps compiler working state in memory. An explicitly published Psi artifact can carry verified proof evidence for a later build. The filesystem holds only explicit state: acquired sources, `omega.lock`, pending review transactions, requested outputs, and explicitly published artifacts. A stale, damaged, or unwritable cache directory can never affect a build, and users never need to clear a cache to get predictable results.
 
 ## The rule
 
 Compiler memoization and intermediate reuse live in memory for a single build invocation, covering its dependencies, Build execution, and target work. A long-running compiler process or daemon does not extend this lifetime: every invocation starts with fresh working state and never reads prior cache contents to recover intermediates. Explicit inputs, published artifacts, and recovery transactions keep their own lifecycles below.
 
-A build never creates or consults an implicit disk-backed compiler cache—per-user, per-project, or local to the invocation. This bans caching compiled native components, package review results, source-derived metadata, Build execution results, and proof-search results. The compiler keeps no cross-invocation dependency checking cache for `packages update` and ships no pre-checked results for bundled packages such as `system` ([bundled packages](../packages/toolchain.md#selecting-a-bundled-package)). Explicit reuse across invocations belongs to programmable staged Builds under [staged package inputs](../packages/staged_inputs.md) and staged reach admission, not implicit compiler storage.
+A build never creates or consults an implicit disk-backed compiler cache—per-user, per-project, or local to the invocation. This bans caching compiled native components, package review results, source-derived metadata, Build execution results, and proof-search results. The compiler keeps no cross-invocation dependency checking cache for `packages update` and ships no pre-checked results for bundled packages such as `system` ([bundled packages](../packages/toolchain.md#selecting-a-bundled-package)). Explicit reuse across invocations belongs to programmable staged Builds under [staged package inputs](../packages/staged_inputs.md) and staged reach admission, and to the explicit Psi proof ledger below.
 
 Within one invocation, identical compilation requests still share work under the [reuse rules](scoped_execution.md#execution-contexts-and-reuse). Requests that differ in any relevant input or context—such as Build versus Product purpose, target, configuration, or provider selection—never merge simply because they select the same dependency. This rule leaves the choice between whole-package and per-machine compilation open.
 
 Temporary files require a concrete implementation need. They live in invocation-owned scratch space separate from requested outputs and are deleted on normal exit and handled failure. Anything left behind after a crash is safe to delete and is never read by a later build.
+
+## Modular proof reuse
+
+When publishing a `.psi` file, the compiler may read that exact output as
+a prior product and append an optional Section 6 proof ledger to the new
+artifact. An ordinary source check needs no prior product and writes no
+proof state. Never search for a prior by project, machine name or digest.
+This rule forbids implicit `.cache` directories, databases and temporary
+proof sidecars, including files under `$TEMP`.
+
+The [wire format](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#modular-proof-ledger)
+binds the complete artifact and ledger with BLAKE3. Require the current
+compiler binary identity, declaration digest, proof policy and exact machine
+roster. Missing, damaged, unsupported or mismatched input requires a full
+recheck with zero reused machines. Verification and floor-only checks always
+start fresh. A prior product cannot authorize its own producer. Check each
+candidate certificate against the current goal, live dominating premises and
+proof kernel. Recompute structural, lifetime and ownership judgments.
+Unavailable evidence must go through the ordinary checker.
+
+A body change invalidates that machine and transitive body readers.
+A contract, signature or published write-frame change also invalidates its
+direct ABI callers. An unchanged caller interface stops ABI propagation.
+Within one invocation the checker can move compact accepted results from
+the unoptimized check into the optimized check after validating the change
+set and current analysis inputs. Discard search trees after sealing. Neither
+kind of reuse can establish a changed obligation.
 
 ## What is unchanged
 

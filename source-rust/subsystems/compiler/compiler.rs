@@ -451,7 +451,7 @@ fn authorize_current_compilation(
     })
 }
 
-pub use source_to_psi::warm_integer_proof_prefix;
+pub use source_to_psi::{ProofSession, warm_integer_proof_prefix};
 
 pub enum CompileRequest<'a> {
     Psi(StageSource<'a>),
@@ -514,6 +514,7 @@ pub enum Artifact {
 
 #[derive(Default)]
 pub struct CompileOptions<'a> {
+    pub proof_session: Option<&'a ProofSession>,
     pub validators: Option<&'a stage_validators::StageValidatorRequest>, // None skips all independent stage validators (zero default overhead).
     pub advisories: Option<&'a mut Vec<Diagnostic>>, // Non-fatal source advisories collected when the caller requests them.
     pub declaration_usage: Option<&'a mut source_compiler::DeclarationUsageAdvisories>, // Optional declaration-usage tracking for lint/reporting callers.
@@ -546,8 +547,9 @@ pub fn compile_with_timings(
                 source.product.calling_targets,
                 |_| "this product emits Psi before target operations",
             )?;
-            let artifact = source_to_psi::compile_with_timings(
+            let artifact = source_to_psi::compile_with_proof_session(
                 source,
+                options.proof_session,
                 options.advisories,
                 options.declaration_usage,
                 timings,
@@ -956,6 +958,7 @@ machine main() -> u64 { double(21u64) }
         let output = compile(
             CompileRequest::Psi(standalone_stage(source_text)),
             CompileOptions {
+                proof_session: None,
                 validators: None,
                 advisories: Some(&mut advisories),
                 declaration_usage: Some(&mut usage),

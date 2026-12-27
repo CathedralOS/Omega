@@ -29,7 +29,7 @@ fn product_lookups_publish_the_table_without_its_initializer() {
         };
         crate::compile_product::compile_product_via_side_tables_with_entry(
             &stage,
-            Some("main"),
+            crate::compile_product::ProductEntry::Inspection("main"),
             None,
             &mut crate::CompileTimings::default(),
         )

@@ -1354,3 +1354,104 @@ fn source_psi_inspect_uses_isolated_workspace_and_rejects_saved_psi() {
     let stderr = String::from_utf8(rejected.stderr).unwrap();
     assert!(stderr.contains("omega psi inspect --artifact"), "{stderr}");
 }
+
+#[test]
+fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
+    use std::fs;
+    let project = TemporaryDirectory::create("modular-proofs", false).unwrap();
+    let root = project.path();
+    let scratch = root.join("temp");
+    fs::create_dir(&scratch).unwrap();
+    let input = root.join("main.omg");
+    let output = root.join("out.psi");
+    let original = include_str!("../../fixtures/psi/run/modular_proofs/main.omg");
+    let run = |args: &[&str]| {
+        let result = omega(root)
+            .env("TEMP", &scratch)
+            .env("TMP", &scratch)
+            .env("TMPDIR", &scratch)
+            .args(args)
+            .arg("--timings")
+            .arg("main.omg")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{report}");
+        report
+            .lines()
+            .rev()
+            .find(|line| line.contains("[tier6a]") && line.contains("pass=1"))
+            .unwrap_or_else(|| panic!("no proof statistics in {report}"))
+            .to_owned()
+    };
+    let publish = || run(&["--emit-psi", "out.psi"]);
+    let full = |report: &str| {
+        assert!(
+            report.contains("reused=0 ") && report.contains("decision=FULL_RECHECK"),
+            "{report}"
+        )
+    };
+    fs::write(&input, original).unwrap();
+    full(&publish());
+    let bytes = fs::read(&output).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(artifact.to_bytes(), bytes);
+    let ledger = artifact.proof_ledger().unwrap();
+    let count = ledger.index.machines.len();
+    assert!(count >= 4 && ledger.evidence.iter().any(|records| !records.is_empty()));
+    let edit = original.replace("value + 1u64", "value + 2u64");
+    fs::write(&input, &edit).unwrap();
+    let report = publish();
+    assert!(
+        report.contains(&format!("reused={} rechecked=1 total={count} ", count - 1)),
+        "{report}"
+    );
+    assert!(!report.contains("certificates=0 "), "{report}");
+    let edited = fs::read(&output).unwrap();
+    full(&run(&["--emit-psi", "cold.psi"]));
+    assert_eq!(edited, fs::read(root.join("cold.psi")).unwrap());
+
+    fs::write(&input, edit.replace("20u64", "19u64")).unwrap();
+    let report = publish();
+    assert!(
+        report.contains(&format!("reused={} rechecked=2 total={count} ", count - 2)),
+        "{report}"
+    );
+
+    let prior = fs::read(&output).unwrap();
+    let section = prior
+        .windows(8)
+        .rposition(|window| window == b"PSIALN\0\0")
+        .unwrap();
+    for position in [0, section + 16, section + 48, prior.len() - 1] {
+        let mut changed = prior.clone();
+        changed[position] ^= 1;
+        if position == section + 16 || position == section + 48 {
+            let (payload, commitment) = changed.split_at_mut(prior.len() - 32);
+            commitment.copy_from_slice(wire::crypto::blake3::hash(payload).as_bytes());
+        }
+        fs::write(&output, changed).unwrap();
+        full(&publish());
+        assert_eq!(prior, fs::read(&output).unwrap());
+    }
+    for length in [section, prior.len() - 1] {
+        fs::write(&output, &prior[..length]).unwrap();
+        full(&publish());
+    }
+    for args in [
+        &["--check"][..],
+        &["--check", "--verify"],
+        &["--check", "--floor-only"],
+    ] {
+        full(&run(args));
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 4);
+    }
+    // A changed proof obligation cannot be discharged by the prior certificate.
+    fs::write(&input, edit.replace("20u64", "3u64")).unwrap();
+    let refused = omega(root)
+        .args(["--emit-psi", "out.psi", "main.omg"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+}

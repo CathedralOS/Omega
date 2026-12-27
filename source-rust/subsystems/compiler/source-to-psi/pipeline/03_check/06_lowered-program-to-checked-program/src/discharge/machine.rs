@@ -103,6 +103,7 @@ fn check_operation_batches<Operation: Sync, Output: Send>(
 }
 
 pub(super) fn machine(
+    proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     formed: formation::FormedModule<'_>,
     owned_formed: Option<Checked<crate::FormedMachine>>,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -143,6 +144,7 @@ pub(super) fn machine(
         minted::ClaimRows::Module(summaries),
         |prepared, tables| {
             check_prepared_machine(
+                proofs,
                 prepared,
                 summaries.analyses,
                 inhabitation,
@@ -171,6 +173,7 @@ pub(super) fn machine(
 /// `analyses` belongs to `prepared`'s module (`finish_discharge` verifies this),
 /// so checks below reuse the module's shared descriptor analyses.
 fn check_prepared_machine(
+    proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     mut prepared: PreparedMachine<'_, '_>,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -245,7 +248,7 @@ fn check_prepared_machine(
 
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
-    let verified_goals = super::goals::VerifiedGoalTable::default();
+    let verified_goals = super::goals::VerifiedGoalTable::new(proofs);
     let (module, id) = (prepared.module, prepared.id);
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {

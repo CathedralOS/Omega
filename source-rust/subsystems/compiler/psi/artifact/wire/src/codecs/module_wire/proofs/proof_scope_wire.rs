@@ -139,7 +139,19 @@ fn read_references(
     Ok(rows.insert_many(entries))
 }
 
+#[cfg(test)]
 pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Result<(), CodecError> {
+    encode_with_names(writer, scope, None)
+}
+
+pub(crate) fn encode_with_names(
+    writer: &mut Writer,
+    scope: &ProofApplicationScope,
+    local_names: Option<&[bool]>,
+) -> Result<(), CodecError> {
+    let local = |name: terminal_psi::TerminalIdentityIndex| {
+        local_names.and_then(|names| names.get(name.0 as usize)) == Some(&true)
+    };
     writer.len("proof scope declarations", scope.declarations.len())?;
     for (_, declaration) in scope.declarations.iter() {
         match declaration {
@@ -154,7 +166,13 @@ pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Resu
             }
             ProofScopeDeclaration::Callable(declaration) => {
                 writer.u8(2);
-                MachineDeclaration::write(writer, declaration)?;
+                if local(declaration.callable) {
+                    let mut projected = declaration.clone();
+                    projected.contract = [1; 32];
+                    MachineDeclaration::write(writer, &projected)?;
+                } else {
+                    MachineDeclaration::write(writer, declaration)?;
+                }
             }
             ProofScopeDeclaration::Unavailable(reason) => {
                 writer.u8(3);
@@ -167,8 +185,34 @@ pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Resu
         }
     }
     writer.len("proof scope callable headers", scope.callable_headers.len())?;
+    // Keep the partition into source packages while removing their file digests.
+    // Effects, selection requests and type parameters still use the wire codec.
+    let mut owners = std::collections::BTreeMap::new();
     for (_, header) in scope.callable_headers.iter() {
-        CallableHeader::write(writer, header)?;
+        if header.callable.as_ref().is_ok_and(|name| local(*name)) {
+            let mut projected = header.clone();
+            if let Some(package) = header.package {
+                let mut ordinal = [0; 32];
+                ordinal[..8].copy_from_slice(&(owners.len() as u64 + 1).to_le_bytes());
+                let owner = *owners.entry(package).or_insert_with(|| {
+                    semantic_vocabulary::PackageKeyIdentity::from_digest(ordinal)
+                });
+                let owner = owner.ok_or(CodecError::CollectionTooLong("proof package ordinal"))?;
+                projected.package = Some(owner);
+                if let Ok(evaluation) = &mut projected.compiler_evaluation
+                    && evaluation.custody.package_identity() == Some(package)
+                {
+                    evaluation.name = "".into();
+                    evaluation.custody =
+                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                            owner,
+                        );
+                }
+            }
+            CallableHeader::write(writer, &projected)?;
+        } else {
+            CallableHeader::write(writer, header)?;
+        }
     }
     writer.len("proof scope callables", scope.callables.len())?;
     for (_, row) in scope.callables.iter() {

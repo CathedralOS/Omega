@@ -348,7 +348,7 @@ pub fn compile_product_via_side_tables(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product(
         source,
-        None,
+        ProductEntry::BuildBindings,
         declaration_usage,
         timings,
         None,
@@ -368,7 +368,7 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
-        None,
+        ProductEntry::BuildBindings,
         declaration_usage,
         timings,
         None,
@@ -381,13 +381,13 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
 
 pub(crate) fn compile_product_via_side_tables_with_entry(
     source: &crate::StageSource<'_>,
-    explicit_entry_machine: Option<&str>,
+    entry: ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product(
         source,
-        explicit_entry_machine,
+        entry,
         declaration_usage,
         timings,
         None,
@@ -405,7 +405,7 @@ pub fn compile_test_cohort(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product(
         source,
-        None,
+        ProductEntry::BuildBindings,
         None,
         timings,
         None,
@@ -421,7 +421,7 @@ pub fn compile_product_for_review(
     let mut declarations = None;
     let product = compile_product(
         source,
-        None,
+        ProductEntry::BuildBindings,
         None,
         timings,
         Some(&mut declarations),
@@ -476,7 +476,7 @@ pub fn compile_product_for_review(
 
 fn compile_product(
     source: &crate::StageSource<'_>,
-    explicit_entry_machine: Option<&str>,
+    entry: ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
@@ -485,7 +485,7 @@ fn compile_product(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
-        explicit_entry_machine,
+        entry,
         declaration_usage,
         timings,
         review_declarations,
@@ -520,6 +520,7 @@ pub(crate) struct CompletedProductSource {
 /// Selects the entry point for checking a Product.
 #[derive(Clone, Copy)]
 pub(crate) enum ProductEntry<'a> {
+    EmitPsi(&'a crate::ProofSession),
     BuildBindings,
     Inspection(&'a str),
 }
