@@ -1245,6 +1245,18 @@ machine parse_error_outcome(
     }
 }
 
+machine replace_arena_with_value(
+    arena: |page_arena|::PageArena,
+    value: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |page_arena|::PageArena = move arena;
+    |page_arena|::arena_clear(@mutable cleared);
+    |page_arena|::arena_push_slice(move cleared, value)
+}
+
 machine options_set_out_path(
     options: SampleGateOptions,
     value: @[u8]
@@ -1252,51 +1264,17 @@ machine options_set_out_path(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    mutable output_arena: |page_arena|::PageArena = move options.out_path;
-    |page_arena|::arena_clear(@mutable output_arena);
-    transition |page_arena|::arena_push_slice(move output_arena, value) {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-            OptionsFieldUpdateOutcome::Failed {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: options.has_out,
-                    out_path: move kept,
-                    has_cli_override: options.has_cli_override,
-                    cli_override: move options.cli_override,
-                    target_name: move options.target_name,
-                    show_help: options.show_help
-                }
-            },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
-            OptionsFieldUpdateOutcome::Ready {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: true,
-                    out_path: move ready,
-                    has_cli_override: options.has_cli_override,
-                    cli_override: move options.cli_override,
-                    target_name: move options.target_name,
-                    show_help: options.show_help
-                }
-            }
+    mutable updated: SampleGateOptions = move options;
+    transition replace_arena_with_value(move updated.out_path, value) {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            updated.out_path = move kept;
+            OptionsFieldUpdateOutcome::Failed { options: move updated }
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+            updated.has_out = true;
+            updated.out_path = move ready;
+            OptionsFieldUpdateOutcome::Ready { options: move updated }
+        }
     }
 }
 
@@ -1307,51 +1285,16 @@ machine options_set_target_name(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    mutable target_arena: |page_arena|::PageArena = move options.target_name;
-    |page_arena|::arena_clear(@mutable target_arena);
-    transition |page_arena|::arena_push_slice(move target_arena, value) {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-            OptionsFieldUpdateOutcome::Failed {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: options.has_out,
-                    out_path: move options.out_path,
-                    has_cli_override: options.has_cli_override,
-                    cli_override: move options.cli_override,
-                    target_name: move kept,
-                    show_help: options.show_help
-                }
-            },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
-            OptionsFieldUpdateOutcome::Ready {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: options.has_out,
-                    out_path: move options.out_path,
-                    has_cli_override: options.has_cli_override,
-                    cli_override: move options.cli_override,
-                    target_name: move ready,
-                    show_help: options.show_help
-                }
-            }
+    mutable updated: SampleGateOptions = move options;
+    transition replace_arena_with_value(move updated.target_name, value) {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            updated.target_name = move kept;
+            OptionsFieldUpdateOutcome::Failed { options: move updated }
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+            updated.target_name = move ready;
+            OptionsFieldUpdateOutcome::Ready { options: move updated }
+        }
     }
 }
 
@@ -1362,51 +1305,17 @@ machine options_set_cli_override(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    mutable command_line_arena: |page_arena|::PageArena = move options.cli_override;
-    |page_arena|::arena_clear(@mutable command_line_arena);
-    transition |page_arena|::arena_push_slice(move command_line_arena, value) {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-            OptionsFieldUpdateOutcome::Failed {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: options.has_out,
-                    out_path: move options.out_path,
-                    has_cli_override: options.has_cli_override,
-                    cli_override: move kept,
-                    target_name: move options.target_name,
-                    show_help: options.show_help
-                }
-            },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
-            OptionsFieldUpdateOutcome::Ready {
-                options: SampleGateOptions {
-                    filters: move options.filters,
-                    exact: options.exact,
-                    canary: options.canary,
-                    facts_only: options.facts_only,
-                    facts_core_only: options.facts_core_only,
-                    programs_only: options.programs_only,
-                    jobs: options.jobs,
-                    compare_hosted: options.compare_hosted,
-                    mode: options.mode,
-                    use_cache: options.use_cache,
-                    has_out: options.has_out,
-                    out_path: move options.out_path,
-                    has_cli_override: true,
-                    cli_override: move ready,
-                    target_name: move options.target_name,
-                    show_help: options.show_help
-                }
-            }
+    mutable updated: SampleGateOptions = move options;
+    transition replace_arena_with_value(move updated.cli_override, value) {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+            updated.cli_override = move kept;
+            OptionsFieldUpdateOutcome::Failed { options: move updated }
+        },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+            updated.has_cli_override = true;
+            updated.cli_override = move ready;
+            OptionsFieldUpdateOutcome::Ready { options: move updated }
+        }
     }
 }
 
@@ -1833,49 +1742,16 @@ public machine parse_sample_gate_options(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_csv_filters(move options.filters, csv, 0u64) {
-            |page_arena|::TextListOutcome::Failed { list as kept } ->
-                OptionsFieldUpdateOutcome::Failed {
-                    options: SampleGateOptions {
-                        filters: move kept,
-                        exact: options.exact,
-                        canary: options.canary,
-                        facts_only: options.facts_only,
-                        facts_core_only: options.facts_core_only,
-                        programs_only: options.programs_only,
-                        jobs: options.jobs,
-                        compare_hosted: options.compare_hosted,
-                        mode: options.mode,
-                        use_cache: options.use_cache,
-                        has_out: options.has_out,
-                        out_path: move options.out_path,
-                        has_cli_override: options.has_cli_override,
-                        cli_override: move options.cli_override,
-                        target_name: move options.target_name,
-                        show_help: options.show_help
-                    }
-                },
-            |page_arena|::TextListOutcome::Ready { list as ready_filters } ->
-                OptionsFieldUpdateOutcome::Ready {
-                    options: SampleGateOptions {
-                        filters: move ready_filters,
-                        exact: options.exact,
-                        canary: options.canary,
-                        facts_only: options.facts_only,
-                        facts_core_only: options.facts_core_only,
-                        programs_only: options.programs_only,
-                        jobs: options.jobs,
-                        compare_hosted: options.compare_hosted,
-                        mode: options.mode,
-                        use_cache: options.use_cache,
-                        has_out: options.has_out,
-                        out_path: move options.out_path,
-                        has_cli_override: options.has_cli_override,
-                        cli_override: move options.cli_override,
-                        target_name: move options.target_name,
-                        show_help: options.show_help
-                    }
-                }
+        mutable updated: SampleGateOptions = move options;
+        transition push_csv_filters(move updated.filters, csv, 0u64) {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                updated.filters = move kept;
+                OptionsFieldUpdateOutcome::Failed { options: move updated }
+            },
+            |page_arena|::TextListOutcome::Ready { list as ready_filters } -> {
+                updated.filters = move ready_filters;
+                OptionsFieldUpdateOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -1930,8 +1806,9 @@ public machine parse_sample_gate_options(
                         parse_error_outcome("--canary cannot be combined with --filter, --facts, --facts-core, or --programs-only")
                     },
                     false -> {
+                        mutable updated: SampleGateOptions = move options;
                         let step_one: |page_arena|::TextListOutcome = |page_arena|::text_list_push(
-                            move options.filters,
+                            move updated.filters,
                             "samples/programs/algorithms/bubble_sort"
                         );
                         let step_two: |page_arena|::TextListOutcome = list_push_step(move step_one, "samples/programs/algorithms/insertion_sort");
@@ -1943,33 +1820,14 @@ public machine parse_sample_gate_options(
                         let step_five: |page_arena|::TextListOutcome = list_push_step(move step_four, "samples/spec/build/generic_calling_policy/local");
                         match step_five {
                             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |page_arena|::arena_close(move options.out_path);
-                                |page_arena|::arena_close(move options.cli_override);
-                                |page_arena|::arena_close(move options.target_name);
+                                updated.filters = move kept;
+                                sample_gate_options_close(move updated);
                                 parse_error_outcome("out of memory")
                             },
-                            |page_arena|::TextListOutcome::Ready { list as ready_filters } ->
-                                SampleGateParseOutcome::Ready {
-                                    options: SampleGateOptions {
-                                        filters: move ready_filters,
-                                        exact: options.exact,
-                                        canary: options.canary,
-                                        facts_only: options.facts_only,
-                                        facts_core_only: options.facts_core_only,
-                                        programs_only: options.programs_only,
-                                        jobs: options.jobs,
-                                        compare_hosted: options.compare_hosted,
-                                        mode: options.mode,
-                                        use_cache: options.use_cache,
-                                        has_out: options.has_out,
-                                        out_path: move options.out_path,
-                                        has_cli_override: options.has_cli_override,
-                                        cli_override: move options.cli_override,
-                                        target_name: move options.target_name,
-                                        show_help: options.show_help
-                                    }
-                                }
+                            |page_arena|::TextListOutcome::Ready { list as ready_filters } -> {
+                                updated.filters = move ready_filters;
+                                SampleGateParseOutcome::Ready { options: move updated }
+                            }
                         }
                     }
                 }

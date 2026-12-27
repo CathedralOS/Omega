@@ -28,6 +28,30 @@ use {xtask_samples}/foundation/repository.omg;
 
 public const PILLAR_COUNT: u64 = 5u64;
 
+machine push_list_2(
+    state: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |arithmetic|::push_list_step(|arithmetic|::push_list_step(move state, first), second)
+}
+
+machine push_list_4(
+    state: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    fourth: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_2(push_list_2(move state, first, second), third, fourth)
+}
+
 public data MeasureBytesOutcome [copy] {
     case Failed;
     case Ready(byte_count: u64);
@@ -5409,50 +5433,18 @@ public machine run_pillars_command(
             crashes? Abort {
             match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
-                |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
-                    blocks? run_ffmpeg_args_ok(
-                        ffmpeg_bin,
-                        |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |page_arena|::text_list_push(move initial_arguments, "-y"),
-                                                                            "-v"
-                                                                        ),
-                                                                        "error"
-                                                                    ),
-                                                                    "-f"
-                                                                ),
-                                                                "lavfi"
-                                                            ),
-                                                            "-i"
-                                                        ),
-                                                        "testsrc2=size=1920x1080:rate=1"
-                                                    ),
-                                                    "-frames:v"
-                                                ),
-                                                "1"
-                                            ),
-                                            "-pix_fmt"
-                                        ),
-                                        "rgba"
-                                    ),
-                                    "-f"
-                                ),
-                                "rawvideo"
-                            ),
-                            rgba_file_path
-                        )
-                    )
+                |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
+                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                        |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f"
+                    );
+                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "lavfi", "-i", "testsrc2=size=1920x1080:rate=1", "-frames:v");
+                    let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "1", "-pix_fmt", "rgba", "-f");
+                    blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s3, "rawvideo", rgba_file_path))
+                }
             }
         }
 
@@ -5471,43 +5463,19 @@ public machine run_pillars_command(
             match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                    let base: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                        |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(|page_arena|::text_list_push(move initial_arguments, "-y"), "-v"),
-                                                                "error"
-                                                            ),
-                                                            "-f"
-                                                        ),
-                                                        "rawvideo"
-                                                    ),
-                                                    "-pix_fmt"
-                                                ),
-                                                "rgba"
-                                            ),
-                                            "-s"
-                                        ),
-                                        "1920x1080"
-                                    ),
-                                    "-i"
-                                ),
-                                rgba_file_path
-                            ),
-                            "-frames:v"
-                        ),
-                        "1"
+                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                        |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f"
                     );
+                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "rawvideo", "-pix_fmt", "rgba", "-s");
+                    let base: |page_arena|::TextListOutcome = push_list_4(move s2, "1920x1080", "-i", rgba_file_path, "-frames:v");
+                    let with_frames: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move base, "1");
                     let with_opt: |page_arena|::TextListOutcome = match opt_flag.length > 0u64 {
-                        true -> |arithmetic|::push_list_step(|arithmetic|::push_list_step(move base, opt_flag), option_value),
-                        false -> move base
+                        true -> push_list_2(move with_frames, opt_flag, option_value),
+                        false -> move with_frames
                     };
                     blocks? run_ffmpeg_args_ok(ffmpeg_bin, |arithmetic|::push_list_step(move with_opt, output_path))
                 }
@@ -5525,50 +5493,18 @@ public machine run_pillars_command(
             crashes? Abort {
             match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
-                |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
-                    blocks? run_ffmpeg_args_ok(
-                        ffmpeg_bin,
-                        |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |page_arena|::text_list_push(move initial_arguments, "-y"),
-                                                                            "-v"
-                                                                        ),
-                                                                        "error"
-                                                                    ),
-                                                                    "-f"
-                                                                ),
-                                                                "lavfi"
-                                                            ),
-                                                            "-i"
-                                                        ),
-                                                        "sine=frequency=440:sample_rate=48000:duration=10"
-                                                    ),
-                                                    "-ac"
-                                                ),
-                                                "2"
-                                            ),
-                                            "-f"
-                                        ),
-                                        "s16le"
-                                    ),
-                                    "-acodec"
-                                ),
-                                "pcm_s16le"
-                            ),
-                            pcm_file_path
-                        )
-                    )
+                |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
+                    let s1: |page_arena|::TextListOutcome = push_list_4(
+                        |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f"
+                    );
+                    let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10", "-ac");
+                    let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "2", "-f", "s16le", "-acodec");
+                    blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s3, "pcm_s16le", pcm_file_path))
+                }
             }
         }
 
@@ -5867,75 +5803,40 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let built: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(
-                                                                                    |arithmetic|::push_list_step(
-                                                                                        |arithmetic|::push_list_step(
-                                                                                            |arithmetic|::push_list_step(
-                                                                                                |arithmetic|::push_list_step(
-                                                                                                    |page_arena|::text_list_push(move initial_arguments, "-y"),
-                                                                                                    "-v"
-                                                                                                ),
-                                                                                                "error"
-                                                                                            ),
-                                                                                            "-threads"
-                                                                                        ),
-                                                                                        "1"
-                                                                                    ),
-                                                                                    "-f"
-                                                                                ),
-                                                                                "rawvideo"
-                                                                            ),
-                                                                            "-pix_fmt"
-                                                                        ),
-                                                                        "rgba"
-                                                                    ),
-                                                                    "-s"
-                                                                ),
-                                                                "1920x1080"
-                                                            ),
-                                                            "-i"
-                                                        ),
-                                                        rgba_batch_path
-                                                    ),
-                                                    "-threads"
-                                                ),
-                                                "1"
-                                            ),
-                                            "-f"
-                                        ),
-                                        "image2pipe"
-                                    ),
-                                    "-vcodec"
-                                ),
-                                "png"
-                            ),
-                            "-"
+                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                            |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                            "-y",
+                            "-v",
+                            "error",
+                            "-threads"
                         );
-                        match built {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |byte_text|::ParsedU64::Invalid
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
-                                let timing_outcome: |byte_text|::ParsedU64 = blocks? time_ffmpeg_median(ffmpeg_bin, @ready_args, n_runs);
-                                |page_arena|::text_list_close(move ready_args);
-                                timing_outcome
-                            }
-                        }
+                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-f", "rawvideo", "-pix_fmt");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "rgba", "-s", "1920x1080", "-i");
+                        let s4: |page_arena|::TextListOutcome = push_list_4(move s3, rgba_batch_path, "-threads", "1", "-f");
+                        blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_4(move s4, "image2pipe", "-vcodec", "png", "-"), n_runs)
+                    }
+                }
+            }
+
+            machine time_ffmpeg_built_args(
+                ffmpeg_bin: @[u8],
+                built: |page_arena|::TextListOutcome,
+                n_runs: u64
+            ) -> |byte_text|::ParsedU64
+                blocks?
+                terminates?
+                reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+                crashes? Trap
+                crashes? Abort {
+                transition built {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |byte_text|::ParsedU64::Invalid
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
+                        let timing_outcome: |byte_text|::ParsedU64 = blocks? time_ffmpeg_median(ffmpeg_bin, @ready_args, n_runs);
+                        |page_arena|::text_list_close(move ready_args);
+                        timing_outcome
                     }
                 }
             }
@@ -5954,63 +5855,16 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let built: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(
-                                                                                    |page_arena|::text_list_push(move initial_arguments, "-y"),
-                                                                                    "-v"
-                                                                                ),
-                                                                                "error"
-                                                                            ),
-                                                                            "-threads"
-                                                                        ),
-                                                                        "1"
-                                                                    ),
-                                                                    "-stream_loop"
-                                                                ),
-                                                                loop_count_text
-                                                            ),
-                                                            "-i"
-                                                        ),
-                                                        in_path
-                                                    ),
-                                                    "-f"
-                                                ),
-                                                "rawvideo"
-                                            ),
-                                            "-pix_fmt"
-                                        ),
-                                        "rgba"
-                                    ),
-                                    "-f"
-                                ),
-                                "null"
-                            ),
-                            "-"
+                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                            |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                            "-y",
+                            "-v",
+                            "error",
+                            "-threads"
                         );
-                        match built {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |byte_text|::ParsedU64::Invalid
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
-                                let timing_outcome: |byte_text|::ParsedU64 = blocks? time_ffmpeg_median(ffmpeg_bin, @ready_args, n_runs);
-                                |page_arena|::text_list_close(move ready_args);
-                                timing_outcome
-                            }
-                        }
+                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-stream_loop", loop_count_text, "-i");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, in_path, "-f", "rawvideo", "-pix_fmt");
+                        blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_4(move s3, "rgba", "-f", "null", "-"), n_runs)
                     }
                 }
             }
@@ -6028,69 +5882,17 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |byte_text|::ParsedU64::Invalid,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let built: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(
-                                                                                    |arithmetic|::push_list_step(
-                                                                                        |arithmetic|::push_list_step(
-                                                                                            |page_arena|::text_list_push(move initial_arguments, "-y"),
-                                                                                            "-v"
-                                                                                        ),
-                                                                                        "error"
-                                                                                    ),
-                                                                                    "-threads"
-                                                                                ),
-                                                                                "1"
-                                                                            ),
-                                                                            "-f"
-                                                                        ),
-                                                                        "s16le"
-                                                                    ),
-                                                                    "-ar"
-                                                                ),
-                                                                "48000"
-                                                            ),
-                                                            "-ac"
-                                                        ),
-                                                        "2"
-                                                    ),
-                                                    "-i"
-                                                ),
-                                                pcm_batch_path
-                                            ),
-                                            "-threads"
-                                        ),
-                                        "1"
-                                    ),
-                                    "-f"
-                                ),
-                                "flac"
-                            ),
-                            "-"
+                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                            |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                            "-y",
+                            "-v",
+                            "error",
+                            "-threads"
                         );
-                        match built {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |byte_text|::ParsedU64::Invalid
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as ready_args } -> {
-                                let timing_outcome: |byte_text|::ParsedU64 = blocks? time_ffmpeg_median(ffmpeg_bin, @ready_args, n_runs);
-                                |page_arena|::text_list_close(move ready_args);
-                                timing_outcome
-                            }
-                        }
+                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, "1", "-f", "s16le", "-ar");
+                        let s3: |page_arena|::TextListOutcome = push_list_4(move s2, "48000", "-ac", "2", "-i");
+                        let s4: |page_arena|::TextListOutcome = push_list_4(move s3, pcm_batch_path, "-threads", "1", "-f");
+                        blocks? time_ffmpeg_built_args(ffmpeg_bin, push_list_2(move s4, "flac", "-"), n_runs)
                     }
                 }
             }
@@ -6111,11 +5913,11 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> KernelSampleOutcome::Failed,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
-                        match |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(|page_arena|::text_list_push(move initial_arguments, operation_name), iterations_text),
-                                    in_path
-                                ),
+                        match push_list_4(
+                                |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                                operation_name,
+                                iterations_text,
+                                in_path,
                                 output_path
                             ) {
                             |page_arena|::TextListOutcome::Failed { list as kept } -> {
@@ -6145,46 +5947,16 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(
-                            ffmpeg_bin,
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(|page_arena|::text_list_push(move initial_arguments, "-y"), "-v"),
-                                                            "error"
-                                                        ),
-                                                        "-i"
-                                                    ),
-                                                    encoded_png
-                                                ),
-                                                "-pix_fmt"
-                                            ),
-                                            "rgba"
-                                        ),
-                                        "-f"
-                                    ),
-                                    "rawvideo"
-                                ),
-                                roundtrip_rgba
-                            )
+                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                            |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                            "-y",
+                            "-v",
+                            "error",
+                            "-i"
                         );
-                        match !ffmpeg_ready {
-                            true -> false,
-                            false ->
-                                match blocks? hash_file_sha256_arena(roundtrip_rgba) {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as got_sha } -> {
-                                        let matched: bool8 = |byte_text|::bytes_equal(arena_slice(@got_sha), expected_sha);
-                                        |page_arena|::arena_close(move got_sha);
-                                        matched
-                                    }
-                                }
-                        }
+                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, encoded_png, "-pix_fmt", "rgba", "-f");
+                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s2, "rawvideo", roundtrip_rgba));
+                        ffmpeg_ready && blocks? verify_file_sha_equals(roundtrip_rgba, expected_sha)
                     }
                 }
             }
@@ -6203,46 +5975,16 @@ public machine run_pillars_command(
                 match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
-                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(
-                            ffmpeg_bin,
-                            |arithmetic|::push_list_step(
-                                |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(|page_arena|::text_list_push(move initial_arguments, "-y"), "-v"),
-                                                            "error"
-                                                        ),
-                                                        "-i"
-                                                    ),
-                                                    encoded_flac
-                                                ),
-                                                "-f"
-                                            ),
-                                            "s16le"
-                                        ),
-                                        "-acodec"
-                                    ),
-                                    "pcm_s16le"
-                                ),
-                                roundtrip_pcm
-                            )
+                        let s1: |page_arena|::TextListOutcome = push_list_4(
+                            |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                            "-y",
+                            "-v",
+                            "error",
+                            "-i"
                         );
-                        match !ffmpeg_ready {
-                            true -> false,
-                            false ->
-                                match blocks? hash_file_sha256_arena(roundtrip_pcm) {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as got_sha } -> {
-                                        let matched: bool8 = |byte_text|::bytes_equal(arena_slice(@got_sha), expected_sha);
-                                        |page_arena|::arena_close(move got_sha);
-                                        matched
-                                    }
-                                }
-                        }
+                        let s2: |page_arena|::TextListOutcome = push_list_4(move s1, encoded_flac, "-f", "s16le", "-acodec");
+                        let ffmpeg_ready: bool8 = blocks? run_ffmpeg_args_ok(ffmpeg_bin, push_list_2(move s2, "pcm_s16le", roundtrip_pcm));
+                        ffmpeg_ready && blocks? verify_file_sha_equals(roundtrip_pcm, expected_sha)
                     }
                 }
             }
@@ -7656,17 +7398,15 @@ public machine run_pillars_command(
                                     |host_io|::push_standard_inherited_env(move env_init, "RUSTFLAGS", "", ""),
                                     "RUSTFLAGS=-C target-cpu=native"
                                 );
-                                let built: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(|page_arena|::text_list_push(move initial_arguments, "build"), "--release"),
-                                                "--manifest-path"
-                                            ),
-                                            cargo_toml
-                                        ),
-                                        "--target-dir"
+                                let built: |page_arena|::TextListOutcome = push_list_2(
+                                    push_list_4(
+                                        |page_arena|::TextListOutcome::Ready { list: move initial_arguments },
+                                        "build",
+                                        "--release",
+                                        "--manifest-path",
+                                        cargo_toml
                                     ),
+                                    "--target-dir",
                                     rust_target
                                 );
                                 match move built {

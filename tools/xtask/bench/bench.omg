@@ -192,52 +192,51 @@ public machine bench_options_close(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let BenchCliOptions {
-        subcommand_tag as _unused_subcommand,
-        mode_text,
-        runs as _unused_runs,
-        runtime_runs as _unused_runtime_runs,
-        warmup as _unused_warmup,
-        stage_runs as _unused_stage,
-        iters as _unused_iters,
-        timeout_ms as _unused_timeout,
-        has_runs as _unused_has_runs,
-        has_runtime_runs as _unused_has_runtime_runs,
-        has_warmup as _unused_has_warmup,
-        has_stage_runs as _unused_has_stage_runs,
-        has_iters as _unused_has_iters,
-        has_timeout_ms as _unused_has_timeout_ms,
-        only_filter,
-        target_name,
-        output_directory,
-        baseline_path,
-        candidate_path,
-        profile_id,
-        data_dir,
-        extra_key_values,
-        max_wall_percent_milli as _unused_wall,
-        max_rss_percent_milli as _unused_rss_limit,
-        min_wall_ns as _unused_minimum,
-        allow_superlinear as _unused_superlinear,
-        skip_js_check as _unused_javascript,
-        list_only as _unused_list,
-        build_rust_lexer as _unused_build_rust_lexer,
-        skip_verify as _unused_skip_verify,
-        skip_rust_lexer as _unused_skip_rust_lexer,
-        skip_kernel_build as _unused_skip_kernel_build,
-        skip_pillars as _unused_skip_pillars,
-        replace_apps as _unused_replace_apps,
-        use_local_head as _unused_use_local_head
-    } = move options;
-    |page_arena|::arena_close(move mode_text);
-    |page_arena|::arena_close(move only_filter);
-    |page_arena|::arena_close(move target_name);
-    |page_arena|::arena_close(move output_directory);
-    |page_arena|::arena_close(move baseline_path);
-    |page_arena|::arena_close(move candidate_path);
-    |page_arena|::arena_close(move profile_id);
-    |page_arena|::arena_close(move data_dir);
-    |page_arena|::text_list_close(move extra_key_values);
+    |page_arena|::arena_close(move options.mode_text);
+    |page_arena|::arena_close(move options.only_filter);
+    |page_arena|::arena_close(move options.target_name);
+    |page_arena|::arena_close(move options.output_directory);
+    |page_arena|::arena_close(move options.baseline_path);
+    |page_arena|::arena_close(move options.candidate_path);
+    |page_arena|::arena_close(move options.profile_id);
+    |page_arena|::arena_close(move options.data_dir);
+    |page_arena|::text_list_close(move options.extra_key_values);
+}
+
+machine push_list_2(
+    state: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |arithmetic|::push_list_step(|arithmetic|::push_list_step(move state, first), second)
+}
+
+machine push_list_3(
+    state: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |arithmetic|::push_list_step(push_list_2(move state, first, second), third)
+}
+
+machine push_list_4(
+    state: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    fourth: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_2(push_list_2(move state, first, second), third, fourth)
 }
 
 machine bench_usage_text(
@@ -308,28 +307,7 @@ public machine parse_bench_args(
     crashes? Trap
     crashes? Abort {
     let total: u64 = |page_arena|::text_list_count(args);
-    let mode_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("build");
-    let only_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let target_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let output_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let baseline_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let candidate_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let profile_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let data_open: |page_arena|::ArenaOpenOutcome = allocate_text_or_empty("");
-    let extra_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    open_first_group(
-        args,
-        total,
-        move mode_open,
-        move only_open,
-        move target_open,
-        move output_open,
-        move baseline_open,
-        move candidate_open,
-        move profile_open,
-        move data_open,
-        move extra_open
-    )
+    open_bench_options(args, total)
 
     machine make_parse_error(
         text: @[u8]
@@ -372,261 +350,154 @@ public machine parse_bench_args(
         }
     }
 
-    machine close_optional_list(
-        outcome: |page_arena|::TextListOpenOutcome
-    )
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition outcome {
-            |page_arena|::TextListOpenOutcome::Failed -> {},
-            |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
-        }
-    }
-
-    machine open_first_group(
+    machine open_bench_options(
         args: @|page_arena|::TextList,
-        total: u64,
-        mode_open: |page_arena|::ArenaOpenOutcome,
-        only_open: |page_arena|::ArenaOpenOutcome,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        output_open: |page_arena|::ArenaOpenOutcome,
-        baseline_open: |page_arena|::ArenaOpenOutcome,
-        candidate_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
-        extra_open: |page_arena|::TextListOpenOutcome
+        total: u64
     ) -> BenchParseOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match mode_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                close_arena_opt(move only_open);
-                close_arena_opt(move target_open);
-                close_arena_opt(move output_open);
-                close_arena_opt(move baseline_open);
-                close_arena_opt(move candidate_open);
-                close_arena_opt(move profile_open);
-                close_arena_opt(move data_open);
-                close_optional_list(move extra_open);
-                make_parse_error("out of memory")
-            },
+        transition allocate_text_or_empty("build") {
+            |page_arena|::ArenaOpenOutcome::Failed -> make_parse_error("out of memory"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as mode_arena } ->
-                match only_open {
+                match allocate_text_or_empty("") {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
                         |page_arena|::arena_close(move mode_arena);
-                        close_arena_opt(move target_open);
-                        close_arena_opt(move output_open);
-                        close_arena_opt(move baseline_open);
-                        close_arena_opt(move candidate_open);
-                        close_arena_opt(move profile_open);
-                        close_arena_opt(move data_open);
-                        close_optional_list(move extra_open);
                         make_parse_error("out of memory")
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as only_arena } ->
-                        match extra_open {
+                        match |page_arena|::text_list_open() {
                             |page_arena|::TextListOpenOutcome::Failed -> {
                                 |page_arena|::arena_close(move mode_arena);
                                 |page_arena|::arena_close(move only_arena);
-                                close_arena_opt(move target_open);
-                                close_arena_opt(move output_open);
-                                close_arena_opt(move baseline_open);
-                                close_arena_opt(move candidate_open);
-                                close_arena_opt(move profile_open);
-                                close_arena_opt(move data_open);
                                 make_parse_error("out of memory")
                             },
                             |page_arena|::TextListOpenOutcome::Ready { list as extra_key_values } ->
-                                open_second_group(
-                                    args,
-                                    total,
-                                    move mode_arena,
-                                    move only_arena,
-                                    move target_open,
-                                    move output_open,
-                                    move baseline_open,
-                                    move candidate_open,
-                                    move profile_open,
-                                    move data_open,
-                                    move extra_key_values
-                                )
+                                open_bench_paths(args, total, move mode_arena, move only_arena, move extra_key_values)
                         }
                 }
         }
     }
 
-    machine open_second_group(
+    machine open_bench_paths(
         args: @|page_arena|::TextList,
         total: u64,
         mode_arena: |page_arena|::PageArena,
         only_arena: |page_arena|::PageArena,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        output_open: |page_arena|::ArenaOpenOutcome,
-        baseline_open: |page_arena|::ArenaOpenOutcome,
-        candidate_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
         extra_key_values: |page_arena|::TextList
     ) -> BenchParseOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match target_open {
+        transition allocate_text_or_empty("") {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move mode_arena);
                 |page_arena|::arena_close(move only_arena);
-                close_arena_opt(move output_open);
-                close_arena_opt(move baseline_open);
-                close_arena_opt(move candidate_open);
-                close_arena_opt(move profile_open);
-                close_arena_opt(move data_open);
                 |page_arena|::text_list_close(move extra_key_values);
                 make_parse_error("out of memory")
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as target_name } ->
-                match output_open {
+                match allocate_text_or_empty("") {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
                         |page_arena|::arena_close(move mode_arena);
                         |page_arena|::arena_close(move only_arena);
                         |page_arena|::arena_close(move target_name);
-                        close_arena_opt(move baseline_open);
-                        close_arena_opt(move candidate_open);
-                        close_arena_opt(move profile_open);
-                        close_arena_opt(move data_open);
                         |page_arena|::text_list_close(move extra_key_values);
                         make_parse_error("out of memory")
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as output_directory } ->
-                        match baseline_open {
+                        match allocate_text_or_empty("") {
                             |page_arena|::ArenaOpenOutcome::Failed -> {
                                 |page_arena|::arena_close(move mode_arena);
                                 |page_arena|::arena_close(move only_arena);
                                 |page_arena|::arena_close(move target_name);
                                 |page_arena|::arena_close(move output_directory);
-                                close_arena_opt(move candidate_open);
-                                close_arena_opt(move profile_open);
-                                close_arena_opt(move data_open);
                                 |page_arena|::text_list_close(move extra_key_values);
                                 make_parse_error("out of memory")
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as baseline_path } ->
-                                open_third_group(
-                                    args,
-                                    total,
-                                    move mode_arena,
-                                    move only_arena,
-                                    move target_name,
-                                    move output_directory,
-                                    move baseline_path,
-                                    move candidate_open,
-                                    move profile_open,
-                                    move data_open,
-                                    move extra_key_values
-                                )
-                        }
-                }
-        }
-    }
-
-    machine open_third_group(
-        args: @|page_arena|::TextList,
-        total: u64,
-        mode_arena: |page_arena|::PageArena,
-        only_arena: |page_arena|::PageArena,
-        target_name: |page_arena|::PageArena,
-        output_directory: |page_arena|::PageArena,
-        baseline_path: |page_arena|::PageArena,
-        candidate_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
-        extra_key_values: |page_arena|::TextList
-    ) -> BenchParseOutcome
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match candidate_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::arena_close(move mode_arena);
-                |page_arena|::arena_close(move only_arena);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::arena_close(move output_directory);
-                |page_arena|::arena_close(move baseline_path);
-                close_arena_opt(move profile_open);
-                close_arena_opt(move data_open);
-                |page_arena|::text_list_close(move extra_key_values);
-                make_parse_error("out of memory")
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as candidate_path } ->
-                match profile_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move mode_arena);
-                        |page_arena|::arena_close(move only_arena);
-                        |page_arena|::arena_close(move target_name);
-                        |page_arena|::arena_close(move output_directory);
-                        |page_arena|::arena_close(move baseline_path);
-                        |page_arena|::arena_close(move candidate_path);
-                        close_arena_opt(move data_open);
-                        |page_arena|::text_list_close(move extra_key_values);
-                        make_parse_error("out of memory")
-                    },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as profile_id } ->
-                        match data_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move mode_arena);
-                                |page_arena|::arena_close(move only_arena);
-                                |page_arena|::arena_close(move target_name);
-                                |page_arena|::arena_close(move output_directory);
-                                |page_arena|::arena_close(move baseline_path);
-                                |page_arena|::arena_close(move candidate_path);
-                                |page_arena|::arena_close(move profile_id);
-                                |page_arena|::text_list_close(move extra_key_values);
-                                make_parse_error("out of memory")
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as data_dir } -> {
-                                let seeded: BenchCliOptions = BenchCliOptions {
-                                    subcommand_tag: 0u64,
-                                    mode_text: move mode_arena,
-                                    runs: 3u64,
-                                    runtime_runs: 5u64,
-                                    warmup: 0u64,
-                                    stage_runs: 0u64,
-                                    iters: 0u64,
-                                    timeout_ms: 300000u64,
-                                    has_runs: false,
-                                    has_runtime_runs: false,
-                                    has_warmup: false,
-                                    has_stage_runs: false,
-                                    has_iters: false,
-                                    has_timeout_ms: false,
-                                    only_filter: move only_arena,
-                                    target_name: move target_name,
-                                    output_directory: move output_directory,
-                                    baseline_path: move baseline_path,
-                                    candidate_path: move candidate_path,
-                                    profile_id: move profile_id,
-                                    data_dir: move data_dir,
-                                    extra_key_values: move extra_key_values,
-                                    max_wall_percent_milli: 15000u64,
-                                    max_rss_percent_milli: 20000u64,
-                                    min_wall_ns: 5000000u64,
-                                    allow_superlinear: false,
-                                    skip_js_check: false,
-                                    list_only: false,
-                                    build_rust_lexer: false,
-                                    skip_verify: false,
-                                    skip_rust_lexer: false,
-                                    skip_kernel_build: false,
-                                    skip_pillars: false,
-                                    replace_apps: false,
-                                    use_local_head: false
-                                };
-                                parse_subcommand(args, total, move seeded)
-                            }
+                                match allocate_text_or_empty("") {
+                                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                                        |page_arena|::arena_close(move mode_arena);
+                                        |page_arena|::arena_close(move only_arena);
+                                        |page_arena|::arena_close(move target_name);
+                                        |page_arena|::arena_close(move output_directory);
+                                        |page_arena|::arena_close(move baseline_path);
+                                        |page_arena|::text_list_close(move extra_key_values);
+                                        make_parse_error("out of memory")
+                                    },
+                                    |page_arena|::ArenaOpenOutcome::Ready { arena as candidate_path } ->
+                                        match allocate_text_or_empty("") {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                |page_arena|::arena_close(move mode_arena);
+                                                |page_arena|::arena_close(move only_arena);
+                                                |page_arena|::arena_close(move target_name);
+                                                |page_arena|::arena_close(move output_directory);
+                                                |page_arena|::arena_close(move baseline_path);
+                                                |page_arena|::arena_close(move candidate_path);
+                                                |page_arena|::text_list_close(move extra_key_values);
+                                                make_parse_error("out of memory")
+                                            },
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as profile_id } ->
+                                                match allocate_text_or_empty("") {
+                                                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                        |page_arena|::arena_close(move mode_arena);
+                                                        |page_arena|::arena_close(move only_arena);
+                                                        |page_arena|::arena_close(move target_name);
+                                                        |page_arena|::arena_close(move output_directory);
+                                                        |page_arena|::arena_close(move baseline_path);
+                                                        |page_arena|::arena_close(move candidate_path);
+                                                        |page_arena|::arena_close(move profile_id);
+                                                        |page_arena|::text_list_close(move extra_key_values);
+                                                        make_parse_error("out of memory")
+                                                    },
+                                                    |page_arena|::ArenaOpenOutcome::Ready { arena as data_dir } ->
+                                                        parse_subcommand(
+                                                            args,
+                                                            total,
+                                                            BenchCliOptions {
+                                                                subcommand_tag: 0u64,
+                                                                mode_text: move mode_arena,
+                                                                runs: 3u64,
+                                                                runtime_runs: 5u64,
+                                                                warmup: 0u64,
+                                                                stage_runs: 0u64,
+                                                                iters: 0u64,
+                                                                timeout_ms: 300000u64,
+                                                                has_runs: false,
+                                                                has_runtime_runs: false,
+                                                                has_warmup: false,
+                                                                has_stage_runs: false,
+                                                                has_iters: false,
+                                                                has_timeout_ms: false,
+                                                                only_filter: move only_arena,
+                                                                target_name: move target_name,
+                                                                output_directory: move output_directory,
+                                                                baseline_path: move baseline_path,
+                                                                candidate_path: move candidate_path,
+                                                                profile_id: move profile_id,
+                                                                data_dir: move data_dir,
+                                                                extra_key_values: move extra_key_values,
+                                                                max_wall_percent_milli: 15000u64,
+                                                                max_rss_percent_milli: 20000u64,
+                                                                min_wall_ns: 5000000u64,
+                                                                allow_superlinear: false,
+                                                                skip_js_check: false,
+                                                                list_only: false,
+                                                                build_rust_lexer: false,
+                                                                skip_verify: false,
+                                                                skip_rust_lexer: false,
+                                                                skip_kernel_build: false,
+                                                                skip_pillars: false,
+                                                                replace_apps: false,
+                                                                use_local_head: false
+                                                            }
+                                                        )
+                                                }
+                                        }
+                                }
                         }
                 }
         }
@@ -713,81 +584,9 @@ public machine parse_bench_args(
                                 make_parse_error_quoted("unknown subcommand `", first, "`")
                             },
                             false -> {
-                                let default_runs: u64 = default_runs_for_subcommand(subcommand);
-                                let BenchCliOptions {
-                                    subcommand_tag as _unused_subcommand,
-                                    mode_text,
-                                    runs as _unused_runs,
-                                    runtime_runs,
-                                    warmup,
-                                    stage_runs,
-                                    iters,
-                                    timeout_ms,
-                                    has_runs,
-                                    has_runtime_runs,
-                                    has_warmup,
-                                    has_stage_runs,
-                                    has_iters,
-                                    has_timeout_ms,
-                                    only_filter,
-                                    target_name,
-                                    output_directory,
-                                    baseline_path,
-                                    candidate_path,
-                                    profile_id,
-                                    data_dir,
-                                    extra_key_values,
-                                    max_wall_percent_milli,
-                                    max_rss_percent_milli,
-                                    min_wall_ns,
-                                    allow_superlinear,
-                                    skip_js_check,
-                                    list_only,
-                                    build_rust_lexer,
-                                    skip_verify,
-                                    skip_rust_lexer,
-                                    skip_kernel_build,
-                                    skip_pillars,
-                                    replace_apps,
-                                    use_local_head
-                                } = move options;
-                                let next_options: BenchCliOptions = BenchCliOptions {
-                                    subcommand_tag: subcommand_to_tag(subcommand),
-                                    mode_text: move mode_text,
-                                    runs: default_runs,
-                                    runtime_runs: runtime_runs,
-                                    warmup: warmup,
-                                    stage_runs: stage_runs,
-                                    iters: iters,
-                                    timeout_ms: timeout_ms,
-                                    has_runs: has_runs,
-                                    has_runtime_runs: has_runtime_runs,
-                                    has_warmup: has_warmup,
-                                    has_stage_runs: has_stage_runs,
-                                    has_iters: has_iters,
-                                    has_timeout_ms: has_timeout_ms,
-                                    only_filter: move only_filter,
-                                    target_name: move target_name,
-                                    output_directory: move output_directory,
-                                    baseline_path: move baseline_path,
-                                    candidate_path: move candidate_path,
-                                    profile_id: move profile_id,
-                                    data_dir: move data_dir,
-                                    extra_key_values: move extra_key_values,
-                                    max_wall_percent_milli: max_wall_percent_milli,
-                                    max_rss_percent_milli: max_rss_percent_milli,
-                                    min_wall_ns: min_wall_ns,
-                                    allow_superlinear: allow_superlinear,
-                                    skip_js_check: skip_js_check,
-                                    list_only: list_only,
-                                    build_rust_lexer: build_rust_lexer,
-                                    skip_verify: skip_verify,
-                                    skip_rust_lexer: skip_rust_lexer,
-                                    skip_kernel_build: skip_kernel_build,
-                                    skip_pillars: skip_pillars,
-                                    replace_apps: replace_apps,
-                                    use_local_head: use_local_head
-                                };
+                                mutable next_options: BenchCliOptions = move options;
+                                next_options.subcommand_tag = subcommand_to_tag(subcommand);
+                                next_options.runs = default_runs_for_subcommand(subcommand);
                                 match next_options.subcommand_tag == 5u64 {
                                     true -> parse_roll_args(args, total, move next_options),
                                     false -> scan_flags(args, 1u64, total, move next_options)
@@ -973,102 +772,18 @@ public machine parse_bench_args(
             crashes? Abort {
             transition is_bool {
                 true -> {
-                    let flag_allow_superlinear: bool8 = |byte_text|::bytes_equal(flag, "--allow-superlinear");
-                    let flag_skip_js_check: bool8 = |byte_text|::bytes_equal(flag, "--skip-js-check");
-                    let flag_list_only: bool8 = |byte_text|::bytes_equal(flag, "--list");
-                    let flag_build_rust_lexer: bool8 = |byte_text|::bytes_equal(flag, "--build-rust-lexer");
-                    let flag_skip_verify: bool8 = |byte_text|::bytes_equal(flag, "--skip-verify");
-                    let flag_skip_rust_lexer: bool8 = |byte_text|::bytes_equal(flag, "--skip-rust-lexer");
-                    let flag_skip_kernel_build: bool8 = |byte_text|::bytes_equal(flag, "--skip-kernel-build");
-                    let flag_skip_pillars: bool8 = |byte_text|::bytes_equal(flag, "--skip-pillars");
-                    let flag_replace_apps: bool8 = |byte_text|::bytes_equal(flag, "--replace-apps");
-                    let flag_use_local_head: bool8 = |byte_text|::bytes_equal(flag, "--use-local-head");
-                    let next_allow_superlinear: bool8 = options.allow_superlinear || flag_allow_superlinear;
-                    let next_skip_js_check: bool8 = options.skip_js_check || flag_skip_js_check;
-                    let next_list_only: bool8 = options.list_only || flag_list_only;
-                    let next_build_rust_lexer: bool8 = options.build_rust_lexer || flag_build_rust_lexer;
-                    let next_skip_verify: bool8 = options.skip_verify || flag_skip_verify;
-                    let next_skip_rust_lexer: bool8 = options.skip_rust_lexer || flag_skip_rust_lexer;
-                    let next_skip_kernel_build: bool8 = options.skip_kernel_build || flag_skip_kernel_build;
-                    let next_skip_pillars: bool8 = options.skip_pillars || flag_skip_pillars;
-                    let next_replace_apps: bool8 = options.replace_apps || flag_replace_apps;
-                    let next_use_local_head: bool8 = options.use_local_head || flag_use_local_head;
-                    let BenchCliOptions {
-                        subcommand_tag,
-                        mode_text,
-                        runs,
-                        runtime_runs,
-                        warmup,
-                        stage_runs,
-                        iters,
-                        timeout_ms,
-                        has_runs,
-                        has_runtime_runs,
-                        has_warmup,
-                        has_stage_runs,
-                        has_iters,
-                        has_timeout_ms,
-                        only_filter,
-                        target_name,
-                        output_directory,
-                        baseline_path,
-                        candidate_path,
-                        profile_id,
-                        data_dir,
-                        extra_key_values,
-                        max_wall_percent_milli,
-                        max_rss_percent_milli,
-                        min_wall_ns,
-                        allow_superlinear as _old_allow_superlinear,
-                        skip_js_check as _old_skip_js_check,
-                        list_only as _old_list_only,
-                        build_rust_lexer as _old_build_rust_lexer,
-                        skip_verify as _old_skip_verify,
-                        skip_rust_lexer as _old_skip_rust_lexer,
-                        skip_kernel_build as _old_skip_kernel_build,
-                        skip_pillars as _old_skip_pillars,
-                        replace_apps as _old_replace_apps,
-                        use_local_head as _old_use_local_head
-                    } = move options;
-                    BenchParseOutcome::Ready {
-                        options: BenchCliOptions {
-                            subcommand_tag: subcommand_tag,
-                            mode_text: move mode_text,
-                            runs: runs,
-                            runtime_runs: runtime_runs,
-                            warmup: warmup,
-                            stage_runs: stage_runs,
-                            iters: iters,
-                            timeout_ms: timeout_ms,
-                            has_runs: has_runs,
-                            has_runtime_runs: has_runtime_runs,
-                            has_warmup: has_warmup,
-                            has_stage_runs: has_stage_runs,
-                            has_iters: has_iters,
-                            has_timeout_ms: has_timeout_ms,
-                            only_filter: move only_filter,
-                            target_name: move target_name,
-                            output_directory: move output_directory,
-                            baseline_path: move baseline_path,
-                            candidate_path: move candidate_path,
-                            profile_id: move profile_id,
-                            data_dir: move data_dir,
-                            extra_key_values: move extra_key_values,
-                            max_wall_percent_milli: max_wall_percent_milli,
-                            max_rss_percent_milli: max_rss_percent_milli,
-                            min_wall_ns: min_wall_ns,
-                            allow_superlinear: next_allow_superlinear,
-                            skip_js_check: next_skip_js_check,
-                            list_only: next_list_only,
-                            build_rust_lexer: next_build_rust_lexer,
-                            skip_verify: next_skip_verify,
-                            skip_rust_lexer: next_skip_rust_lexer,
-                            skip_kernel_build: next_skip_kernel_build,
-                            skip_pillars: next_skip_pillars,
-                            replace_apps: next_replace_apps,
-                            use_local_head: next_use_local_head
-                        }
-                    }
+                    mutable updated: BenchCliOptions = move options;
+                    updated.allow_superlinear = updated.allow_superlinear || |byte_text|::bytes_equal(flag, "--allow-superlinear");
+                    updated.skip_js_check = updated.skip_js_check || |byte_text|::bytes_equal(flag, "--skip-js-check");
+                    updated.list_only = updated.list_only || |byte_text|::bytes_equal(flag, "--list");
+                    updated.build_rust_lexer = updated.build_rust_lexer || |byte_text|::bytes_equal(flag, "--build-rust-lexer");
+                    updated.skip_verify = updated.skip_verify || |byte_text|::bytes_equal(flag, "--skip-verify");
+                    updated.skip_rust_lexer = updated.skip_rust_lexer || |byte_text|::bytes_equal(flag, "--skip-rust-lexer");
+                    updated.skip_kernel_build = updated.skip_kernel_build || |byte_text|::bytes_equal(flag, "--skip-kernel-build");
+                    updated.skip_pillars = updated.skip_pillars || |byte_text|::bytes_equal(flag, "--skip-pillars");
+                    updated.replace_apps = updated.replace_apps || |byte_text|::bytes_equal(flag, "--replace-apps");
+                    updated.use_local_head = updated.use_local_head || |byte_text|::bytes_equal(flag, "--use-local-head");
+                    BenchParseOutcome::Ready { options: move updated }
                 },
                 false ->
                     match !is_value_char {
@@ -1092,12 +807,13 @@ public machine parse_bench_args(
     machine replace_arena_with_slice(
         arena: |page_arena|::PageArena,
         text: @[u8]
-    ) -> |page_arena|::ArenaOpenOutcome
+    ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        |page_arena|::arena_close(move arena);
-        allocate_text_or_empty(text)
+        mutable cleared: |page_arena|::PageArena = move arena;
+        |page_arena|::arena_clear(@mutable cleared);
+        |page_arena|::arena_push_slice(move cleared, text)
     }
 
     machine apply_value_flag(
@@ -1154,95 +870,17 @@ public machine parse_bench_args(
                 make_parse_error("--mode must be `build` or `check`")
             },
             false -> {
-                let BenchCliOptions {
-                    subcommand_tag,
-                    mode_text,
-                    runs,
-                    runtime_runs,
-                    warmup,
-                    stage_runs,
-                    iters,
-                    timeout_ms,
-                    has_runs,
-                    has_runtime_runs,
-                    has_warmup,
-                    has_stage_runs,
-                    has_iters,
-                    has_timeout_ms,
-                    only_filter,
-                    target_name,
-                    output_directory,
-                    baseline_path,
-                    candidate_path,
-                    profile_id,
-                    data_dir,
-                    extra_key_values,
-                    max_wall_percent_milli,
-                    max_rss_percent_milli,
-                    min_wall_ns,
-                    allow_superlinear,
-                    skip_js_check,
-                    list_only,
-                    build_rust_lexer,
-                    skip_verify,
-                    skip_rust_lexer,
-                    skip_kernel_build,
-                    skip_pillars,
-                    replace_apps,
-                    use_local_head
-                } = move options;
-                match replace_arena_with_slice(move mode_text, value_slice) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move only_filter);
-                        |page_arena|::arena_close(move target_name);
-                        |page_arena|::arena_close(move output_directory);
-                        |page_arena|::arena_close(move baseline_path);
-                        |page_arena|::arena_close(move candidate_path);
-                        |page_arena|::arena_close(move profile_id);
-                        |page_arena|::arena_close(move data_dir);
-                        |page_arena|::text_list_close(move extra_key_values);
+                mutable updated: BenchCliOptions = move options;
+                match replace_arena_with_slice(move updated.mode_text, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.mode_text = move kept;
+                        bench_options_close(move updated);
                         make_parse_error("out of memory")
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready } ->
-                        BenchParseOutcome::Ready {
-                            options: BenchCliOptions {
-                                subcommand_tag: subcommand_tag,
-                                mode_text: move ready,
-                                runs: runs,
-                                runtime_runs: runtime_runs,
-                                warmup: warmup,
-                                stage_runs: stage_runs,
-                                iters: iters,
-                                timeout_ms: timeout_ms,
-                                has_runs: has_runs,
-                                has_runtime_runs: has_runtime_runs,
-                                has_warmup: has_warmup,
-                                has_stage_runs: has_stage_runs,
-                                has_iters: has_iters,
-                                has_timeout_ms: has_timeout_ms,
-                                only_filter: move only_filter,
-                                target_name: move target_name,
-                                output_directory: move output_directory,
-                                baseline_path: move baseline_path,
-                                candidate_path: move candidate_path,
-                                profile_id: move profile_id,
-                                data_dir: move data_dir,
-                                extra_key_values: move extra_key_values,
-                                max_wall_percent_milli: max_wall_percent_milli,
-                                max_rss_percent_milli: max_rss_percent_milli,
-                                min_wall_ns: min_wall_ns,
-                                allow_superlinear: allow_superlinear,
-                                skip_js_check: skip_js_check,
-                                list_only: list_only,
-                                build_rust_lexer: build_rust_lexer,
-                                skip_verify: skip_verify,
-                                skip_rust_lexer: skip_rust_lexer,
-                                skip_kernel_build: skip_kernel_build,
-                                skip_pillars: skip_pillars,
-                                replace_apps: replace_apps,
-                                use_local_head: use_local_head
-                            }
-                        }
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.mode_text = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
                 }
             }
         }
@@ -1273,110 +911,41 @@ public machine parse_bench_args(
                 make_parse_error("numeric option outside allowed range")
             },
             false -> {
-                let next_runs: u64 = match field_slot == 0u64 {
-                    true -> parsed_value,
-                    false -> options.runs
-                };
-                let next_warmup: u64 = match field_slot == 1u64 {
-                    true -> parsed_value,
-                    false -> options.warmup
-                };
-                let next_stage: u64 = match field_slot == 2u64 {
-                    true -> parsed_value,
-                    false -> options.stage_runs
-                };
-                let next_runtime_runs: u64 = match field_slot == 3u64 {
-                    true -> parsed_value,
-                    false -> options.runtime_runs
-                };
-                let next_iters: u64 = match field_slot == 4u64 {
-                    true -> parsed_value,
-                    false -> options.iters
-                };
-                let next_timeout: u64 = match field_slot == 5u64 {
-                    true -> parsed_value,
-                    false -> options.timeout_ms
-                };
-                let next_has_runs: bool8 = options.has_runs || field_slot == 0u64;
-                let next_has_warmup: bool8 = options.has_warmup || field_slot == 1u64;
-                let next_has_stage: bool8 = options.has_stage_runs || field_slot == 2u64;
-                let next_has_runtime_runs: bool8 = options.has_runtime_runs || field_slot == 3u64;
-                let next_has_iters: bool8 = options.has_iters || field_slot == 4u64;
-                let next_has_timeout: bool8 = options.has_timeout_ms || field_slot == 5u64;
-                let BenchCliOptions {
-                    subcommand_tag,
-                    mode_text,
-                    runs as _old_runs,
-                    runtime_runs as _old_runtime_runs,
-                    warmup as _old_warmup,
-                    stage_runs as _old_stage,
-                    iters as _old_iters,
-                    timeout_ms as _old_timeout,
-                    has_runs as _old_has_runs,
-                    has_runtime_runs as _old_has_runtime_runs,
-                    has_warmup as _old_has_warmup,
-                    has_stage_runs as _old_has_stage_runs,
-                    has_iters as _old_has_iters,
-                    has_timeout_ms as _old_has_timeout_ms,
-                    only_filter,
-                    target_name,
-                    output_directory,
-                    baseline_path,
-                    candidate_path,
-                    profile_id,
-                    data_dir,
-                    extra_key_values,
-                    max_wall_percent_milli,
-                    max_rss_percent_milli,
-                    min_wall_ns,
-                    allow_superlinear,
-                    skip_js_check,
-                    list_only,
-                    build_rust_lexer,
-                    skip_verify,
-                    skip_rust_lexer,
-                    skip_kernel_build,
-                    skip_pillars,
-                    replace_apps,
-                    use_local_head
-                } = move options;
-                BenchParseOutcome::Ready {
-                    options: BenchCliOptions {
-                        subcommand_tag: subcommand_tag,
-                        mode_text: move mode_text,
-                        runs: next_runs,
-                        runtime_runs: next_runtime_runs,
-                        warmup: next_warmup,
-                        stage_runs: next_stage,
-                        iters: next_iters,
-                        timeout_ms: next_timeout,
-                        has_runs: next_has_runs,
-                        has_runtime_runs: next_has_runtime_runs,
-                        has_warmup: next_has_warmup,
-                        has_stage_runs: next_has_stage,
-                        has_iters: next_has_iters,
-                        has_timeout_ms: next_has_timeout,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        output_directory: move output_directory,
-                        baseline_path: move baseline_path,
-                        candidate_path: move candidate_path,
-                        profile_id: move profile_id,
-                        data_dir: move data_dir,
-                        extra_key_values: move extra_key_values,
-                        max_wall_percent_milli: max_wall_percent_milli,
-                        max_rss_percent_milli: max_rss_percent_milli,
-                        min_wall_ns: min_wall_ns,
-                        allow_superlinear: allow_superlinear,
-                        skip_js_check: skip_js_check,
-                        list_only: list_only,
-                        build_rust_lexer: build_rust_lexer,
-                        skip_verify: skip_verify,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_kernel_build: skip_kernel_build,
-                        skip_pillars: skip_pillars,
-                        replace_apps: replace_apps,
-                        use_local_head: use_local_head
+                mutable updated: BenchCliOptions = move options;
+                match field_slot {
+                    0u64 -> {
+                        updated.runs = parsed_value;
+                        updated.has_runs = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    1u64 -> {
+                        updated.warmup = parsed_value;
+                        updated.has_warmup = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    2u64 -> {
+                        updated.stage_runs = parsed_value;
+                        updated.has_stage_runs = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    3u64 -> {
+                        updated.runtime_runs = parsed_value;
+                        updated.has_runtime_runs = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    4u64 -> {
+                        updated.iters = parsed_value;
+                        updated.has_iters = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    5u64 -> {
+                        updated.timeout_ms = parsed_value;
+                        updated.has_timeout_ms = true;
+                        BenchParseOutcome::Ready { options: move updated }
+                    },
+                    _ -> {
+                        bench_options_close(move updated);
+                        make_parse_error("unknown numeric option slot")
                     }
                 }
             }
@@ -1468,98 +1037,21 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let BenchCliOptions {
-            subcommand_tag,
-            mode_text,
-            runs,
-            runtime_runs,
-            warmup,
-            stage_runs,
-            iters,
-            timeout_ms,
-            has_runs,
-            has_runtime_runs,
-            has_warmup,
-            has_stage_runs,
-            has_iters,
-            has_timeout_ms,
-            only_filter,
-            target_name,
-            output_directory,
-            baseline_path,
-            candidate_path,
-            profile_id,
-            data_dir,
-            extra_key_values,
-            max_wall_percent_milli,
-            max_rss_percent_milli,
-            min_wall_ns,
-            allow_superlinear,
-            skip_js_check,
-            list_only,
-            build_rust_lexer,
-            skip_verify,
-            skip_rust_lexer,
-            skip_kernel_build,
-            skip_pillars,
-            replace_apps,
-            use_local_head
-        } = move options;
-        let pushed_key: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move extra_key_values, flag);
-        let pushed_value: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move pushed_key, value_slice);
+        mutable updated: BenchCliOptions = move options;
+        let pushed_value: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+            |page_arena|::text_list_push(move updated.extra_key_values, flag),
+            value_slice
+        );
         match pushed_value {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                |page_arena|::arena_close(move mode_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::arena_close(move output_directory);
-                |page_arena|::arena_close(move baseline_path);
-                |page_arena|::arena_close(move candidate_path);
-                |page_arena|::arena_close(move profile_id);
-                |page_arena|::arena_close(move data_dir);
-                |page_arena|::text_list_close(move kept);
+                updated.extra_key_values = move kept;
+                bench_options_close(move updated);
                 make_parse_error("out of memory recording CLI option")
             },
-            |page_arena|::TextListOutcome::Ready { list as next_key_values } ->
-                BenchParseOutcome::Ready {
-                    options: BenchCliOptions {
-                        subcommand_tag: subcommand_tag,
-                        mode_text: move mode_text,
-                        runs: runs,
-                        runtime_runs: runtime_runs,
-                        warmup: warmup,
-                        stage_runs: stage_runs,
-                        iters: iters,
-                        timeout_ms: timeout_ms,
-                        has_runs: has_runs,
-                        has_runtime_runs: has_runtime_runs,
-                        has_warmup: has_warmup,
-                        has_stage_runs: has_stage_runs,
-                        has_iters: has_iters,
-                        has_timeout_ms: has_timeout_ms,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        output_directory: move output_directory,
-                        baseline_path: move baseline_path,
-                        candidate_path: move candidate_path,
-                        profile_id: move profile_id,
-                        data_dir: move data_dir,
-                        extra_key_values: move next_key_values,
-                        max_wall_percent_milli: max_wall_percent_milli,
-                        max_rss_percent_milli: max_rss_percent_milli,
-                        min_wall_ns: min_wall_ns,
-                        allow_superlinear: allow_superlinear,
-                        skip_js_check: skip_js_check,
-                        list_only: list_only,
-                        build_rust_lexer: build_rust_lexer,
-                        skip_verify: skip_verify,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_kernel_build: skip_kernel_build,
-                        skip_pillars: skip_pillars,
-                        replace_apps: replace_apps,
-                        use_local_head: use_local_head
-                    }
-                }
+            |page_arena|::TextListOutcome::Ready { list as next_key_values } -> {
+                updated.extra_key_values = move next_key_values;
+                BenchParseOutcome::Ready { options: move updated }
+            }
         }
     }
 
@@ -1572,365 +1064,96 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let BenchCliOptions {
-            subcommand_tag,
-            mode_text,
-            runs,
-            runtime_runs,
-            warmup,
-            stage_runs,
-            iters,
-            timeout_ms,
-            has_runs,
-            has_runtime_runs,
-            has_warmup,
-            has_stage_runs,
-            has_iters,
-            has_timeout_ms,
-            only_filter,
-            target_name,
-            output_directory,
-            baseline_path,
-            candidate_path,
-            profile_id,
-            data_dir,
-            extra_key_values,
-            max_wall_percent_milli,
-            max_rss_percent_milli,
-            min_wall_ns,
-            allow_superlinear,
-            skip_js_check,
-            list_only,
-            build_rust_lexer,
-            skip_verify,
-            skip_rust_lexer,
-            skip_kernel_build,
-            skip_pillars,
-            replace_apps,
-            use_local_head
-        } = move options;
-        let next_only: |page_arena|::ArenaOpenOutcome = match slot_tag == 0u64 {
-            true -> replace_arena_with_slice(move only_filter, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move only_filter }
-        };
-        let next_target: |page_arena|::ArenaOpenOutcome = match slot_tag == 1u64 {
-            true -> replace_arena_with_slice(move target_name, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move target_name }
-        };
-        let next_out: |page_arena|::ArenaOpenOutcome = match slot_tag == 2u64 {
-            true -> replace_arena_with_slice(move output_directory, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move output_directory }
-        };
-        let next_base: |page_arena|::ArenaOpenOutcome = match slot_tag == 3u64 {
-            true -> replace_arena_with_slice(move baseline_path, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move baseline_path }
-        };
-        let next_candidate: |page_arena|::ArenaOpenOutcome = match slot_tag == 4u64 {
-            true -> replace_arena_with_slice(move candidate_path, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move candidate_path }
-        };
-        let next_profile: |page_arena|::ArenaOpenOutcome = match slot_tag == 5u64 {
-            true -> replace_arena_with_slice(move profile_id, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move profile_id }
-        };
-        let next_data: |page_arena|::ArenaOpenOutcome = match slot_tag == 6u64 {
-            true -> replace_arena_with_slice(move data_dir, value_slice),
-            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move data_dir }
-        };
-        assemble_replaced_options(
-            subcommand_tag,
-            move mode_text,
-            runs,
-            runtime_runs,
-            warmup,
-            stage_runs,
-            iters,
-            timeout_ms,
-            has_runs,
-            has_runtime_runs,
-            has_warmup,
-            has_stage_runs,
-            has_iters,
-            has_timeout_ms,
-            move next_only,
-            move next_target,
-            move next_out,
-            move next_base,
-            move next_candidate,
-            move next_profile,
-            move next_data,
-            move extra_key_values,
-            max_wall_percent_milli,
-            max_rss_percent_milli,
-            min_wall_ns,
-            allow_superlinear,
-            skip_js_check,
-            list_only,
-            build_rust_lexer,
-            skip_verify,
-            skip_rust_lexer,
-            skip_kernel_build,
-            skip_pillars,
-            replace_apps,
-            use_local_head
-        )
-    }
-
-    machine assemble_replaced_options(
-        subcommand_tag: u64,
-        mode_text: |page_arena|::PageArena,
-        runs: u64,
-        runtime_runs: u64,
-        warmup: u64,
-        stage_runs: u64,
-        iters: u64,
-        timeout_ms: u64,
-        has_runs: bool8,
-        has_runtime_runs: bool8,
-        has_warmup: bool8,
-        has_stage_runs: bool8,
-        has_iters: bool8,
-        has_timeout_ms: bool8,
-        only_open: |page_arena|::ArenaOpenOutcome,
-        target_open: |page_arena|::ArenaOpenOutcome,
-        output_open: |page_arena|::ArenaOpenOutcome,
-        baseline_open: |page_arena|::ArenaOpenOutcome,
-        candidate_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
-        extra_key_values: |page_arena|::TextList,
-        max_wall_percent_milli: u64,
-        max_rss_percent_milli: u64,
-        min_wall_ns: u64,
-        allow_superlinear: bool8,
-        skip_js_check: bool8,
-        list_only: bool8,
-        build_rust_lexer: bool8,
-        skip_verify: bool8,
-        skip_rust_lexer: bool8,
-        skip_kernel_build: bool8,
-        skip_pillars: bool8,
-        replace_apps: bool8,
-        use_local_head: bool8
-    ) -> BenchParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match only_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::arena_close(move mode_text);
-                close_arena_opt(move target_open);
-                close_arena_opt(move output_open);
-                close_arena_opt(move baseline_open);
-                close_arena_opt(move candidate_open);
-                close_arena_opt(move profile_open);
-                close_arena_opt(move data_open);
-                |page_arena|::text_list_close(move extra_key_values);
-                make_parse_error("out of memory")
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as only_filter } ->
-                match target_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move mode_text);
-                        |page_arena|::arena_close(move only_filter);
-                        close_arena_opt(move output_open);
-                        close_arena_opt(move baseline_open);
-                        close_arena_opt(move candidate_open);
-                        close_arena_opt(move profile_open);
-                        close_arena_opt(move data_open);
-                        |page_arena|::text_list_close(move extra_key_values);
+        mutable updated: BenchCliOptions = move options;
+        transition slot_tag {
+            0u64 ->
+                match replace_arena_with_slice(move updated.only_filter, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.only_filter = move kept;
+                        bench_options_close(move updated);
                         make_parse_error("out of memory")
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as target_name } ->
-                        match output_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move mode_text);
-                                |page_arena|::arena_close(move only_filter);
-                                |page_arena|::arena_close(move target_name);
-                                close_arena_opt(move baseline_open);
-                                close_arena_opt(move candidate_open);
-                                close_arena_opt(move profile_open);
-                                close_arena_opt(move data_open);
-                                |page_arena|::text_list_close(move extra_key_values);
-                                make_parse_error("out of memory")
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as output_directory } ->
-                                assemble_second_half(
-                                    subcommand_tag,
-                                    move mode_text,
-                                    runs,
-                                    runtime_runs,
-                                    warmup,
-                                    stage_runs,
-                                    iters,
-                                    timeout_ms,
-                                    has_runs,
-                                    has_runtime_runs,
-                                    has_warmup,
-                                    has_stage_runs,
-                                    has_iters,
-                                    has_timeout_ms,
-                                    move only_filter,
-                                    move target_name,
-                                    move output_directory,
-                                    move baseline_open,
-                                    move candidate_open,
-                                    move profile_open,
-                                    move data_open,
-                                    move extra_key_values,
-                                    max_wall_percent_milli,
-                                    max_rss_percent_milli,
-                                    min_wall_ns,
-                                    allow_superlinear,
-                                    skip_js_check,
-                                    list_only,
-                                    build_rust_lexer,
-                                    skip_verify,
-                                    skip_rust_lexer,
-                                    skip_kernel_build,
-                                    skip_pillars,
-                                    replace_apps,
-                                    use_local_head
-                                )
-                        }
-                }
-        }
-    }
-
-    machine assemble_second_half(
-        subcommand_tag: u64,
-        mode_text: |page_arena|::PageArena,
-        runs: u64,
-        runtime_runs: u64,
-        warmup: u64,
-        stage_runs: u64,
-        iters: u64,
-        timeout_ms: u64,
-        has_runs: bool8,
-        has_runtime_runs: bool8,
-        has_warmup: bool8,
-        has_stage_runs: bool8,
-        has_iters: bool8,
-        has_timeout_ms: bool8,
-        only_filter: |page_arena|::PageArena,
-        target_name: |page_arena|::PageArena,
-        output_directory: |page_arena|::PageArena,
-        baseline_open: |page_arena|::ArenaOpenOutcome,
-        candidate_open: |page_arena|::ArenaOpenOutcome,
-        profile_open: |page_arena|::ArenaOpenOutcome,
-        data_open: |page_arena|::ArenaOpenOutcome,
-        extra_key_values: |page_arena|::TextList,
-        max_wall_percent_milli: u64,
-        max_rss_percent_milli: u64,
-        min_wall_ns: u64,
-        allow_superlinear: bool8,
-        skip_js_check: bool8,
-        list_only: bool8,
-        build_rust_lexer: bool8,
-        skip_verify: bool8,
-        skip_rust_lexer: bool8,
-        skip_kernel_build: bool8,
-        skip_pillars: bool8,
-        replace_apps: bool8,
-        use_local_head: bool8
-    ) -> BenchParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match baseline_open {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::arena_close(move mode_text);
-                |page_arena|::arena_close(move only_filter);
-                |page_arena|::arena_close(move target_name);
-                |page_arena|::arena_close(move output_directory);
-                close_arena_opt(move candidate_open);
-                close_arena_opt(move profile_open);
-                close_arena_opt(move data_open);
-                |page_arena|::text_list_close(move extra_key_values);
-                make_parse_error("out of memory")
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as baseline_path } ->
-                match candidate_open {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move mode_text);
-                        |page_arena|::arena_close(move only_filter);
-                        |page_arena|::arena_close(move target_name);
-                        |page_arena|::arena_close(move output_directory);
-                        |page_arena|::arena_close(move baseline_path);
-                        close_arena_opt(move profile_open);
-                        close_arena_opt(move data_open);
-                        |page_arena|::text_list_close(move extra_key_values);
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.only_filter = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            1u64 ->
+                match replace_arena_with_slice(move updated.target_name, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.target_name = move kept;
+                        bench_options_close(move updated);
                         make_parse_error("out of memory")
                     },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as candidate_path } ->
-                        match profile_open {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move mode_text);
-                                |page_arena|::arena_close(move only_filter);
-                                |page_arena|::arena_close(move target_name);
-                                |page_arena|::arena_close(move output_directory);
-                                |page_arena|::arena_close(move baseline_path);
-                                |page_arena|::arena_close(move candidate_path);
-                                close_arena_opt(move data_open);
-                                |page_arena|::text_list_close(move extra_key_values);
-                                make_parse_error("out of memory")
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as profile_id } ->
-                                match data_open {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move mode_text);
-                                        |page_arena|::arena_close(move only_filter);
-                                        |page_arena|::arena_close(move target_name);
-                                        |page_arena|::arena_close(move output_directory);
-                                        |page_arena|::arena_close(move baseline_path);
-                                        |page_arena|::arena_close(move candidate_path);
-                                        |page_arena|::arena_close(move profile_id);
-                                        |page_arena|::text_list_close(move extra_key_values);
-                                        make_parse_error("out of memory")
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as data_dir } ->
-                                        BenchParseOutcome::Ready {
-                                            options: BenchCliOptions {
-                                                subcommand_tag: subcommand_tag,
-                                                mode_text: move mode_text,
-                                                runs: runs,
-                                                runtime_runs: runtime_runs,
-                                                warmup: warmup,
-                                                stage_runs: stage_runs,
-                                                iters: iters,
-                                                timeout_ms: timeout_ms,
-                                                has_runs: has_runs,
-                                                has_runtime_runs: has_runtime_runs,
-                                                has_warmup: has_warmup,
-                                                has_stage_runs: has_stage_runs,
-                                                has_iters: has_iters,
-                                                has_timeout_ms: has_timeout_ms,
-                                                only_filter: move only_filter,
-                                                target_name: move target_name,
-                                                output_directory: move output_directory,
-                                                baseline_path: move baseline_path,
-                                                candidate_path: move candidate_path,
-                                                profile_id: move profile_id,
-                                                data_dir: move data_dir,
-                                                extra_key_values: move extra_key_values,
-                                                max_wall_percent_milli: max_wall_percent_milli,
-                                                max_rss_percent_milli: max_rss_percent_milli,
-                                                min_wall_ns: min_wall_ns,
-                                                allow_superlinear: allow_superlinear,
-                                                skip_js_check: skip_js_check,
-                                                list_only: list_only,
-                                                build_rust_lexer: build_rust_lexer,
-                                                skip_verify: skip_verify,
-                                                skip_rust_lexer: skip_rust_lexer,
-                                                skip_kernel_build: skip_kernel_build,
-                                                skip_pillars: skip_pillars,
-                                                replace_apps: replace_apps,
-                                                use_local_head: use_local_head
-                                            }
-                                        }
-                                }
-                        }
-                }
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.target_name = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            2u64 ->
+                match replace_arena_with_slice(move updated.output_directory, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.output_directory = move kept;
+                        bench_options_close(move updated);
+                        make_parse_error("out of memory")
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.output_directory = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            3u64 ->
+                match replace_arena_with_slice(move updated.baseline_path, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.baseline_path = move kept;
+                        bench_options_close(move updated);
+                        make_parse_error("out of memory")
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.baseline_path = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            4u64 ->
+                match replace_arena_with_slice(move updated.candidate_path, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.candidate_path = move kept;
+                        bench_options_close(move updated);
+                        make_parse_error("out of memory")
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.candidate_path = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            5u64 ->
+                match replace_arena_with_slice(move updated.profile_id, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.profile_id = move kept;
+                        bench_options_close(move updated);
+                        make_parse_error("out of memory")
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.profile_id = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            6u64 ->
+                match replace_arena_with_slice(move updated.data_dir, value_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        updated.data_dir = move kept;
+                        bench_options_close(move updated);
+                        make_parse_error("out of memory")
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        updated.data_dir = move ready;
+                        BenchParseOutcome::Ready { options: move updated }
+                    }
+                },
+            _ -> {
+                bench_options_close(move updated);
+                make_parse_error("unknown string option slot")
+            }
         }
     }
 
@@ -1965,94 +1188,26 @@ public machine parse_bench_args(
                 make_parse_error("unknown flag or invalid non-negative number")
             },
             false -> {
-                let BenchCliOptions {
-                    subcommand_tag,
-                    mode_text,
-                    runs,
-                    runtime_runs,
-                    warmup,
-                    stage_runs,
-                    iters,
-                    timeout_ms,
-                    has_runs,
-                    has_runtime_runs,
-                    has_warmup,
-                    has_stage_runs,
-                    has_iters,
-                    has_timeout_ms,
-                    only_filter,
-                    target_name,
-                    output_directory,
-                    baseline_path,
-                    candidate_path,
-                    profile_id,
-                    data_dir,
-                    extra_key_values,
-                    max_wall_percent_milli,
-                    max_rss_percent_milli,
-                    min_wall_ns,
-                    allow_superlinear,
-                    skip_js_check,
-                    list_only,
-                    build_rust_lexer,
-                    skip_verify,
-                    skip_rust_lexer,
-                    skip_kernel_build,
-                    skip_pillars,
-                    replace_apps,
-                    use_local_head
-                } = move options;
-                let next_max_wall: u64 = match is_wall_percent {
-                    true -> parsed_value,
-                    false -> max_wall_percent_milli
+                mutable updated: BenchCliOptions = move options;
+                match is_wall_percent {
+                    true -> {
+                        updated.max_wall_percent_milli = parsed_value;
+                    },
+                    false -> {}
                 };
-                let next_max_rss: u64 = match is_rss_percent {
-                    true -> parsed_value,
-                    false -> max_rss_percent_milli
+                match is_rss_percent {
+                    true -> {
+                        updated.max_rss_percent_milli = parsed_value;
+                    },
+                    false -> {}
                 };
-                let next_min_wall: u64 = match is_min_wall {
-                    true -> parsed_value,
-                    false -> min_wall_ns
+                match is_min_wall {
+                    true -> {
+                        updated.min_wall_ns = parsed_value;
+                    },
+                    false -> {}
                 };
-                BenchParseOutcome::Ready {
-                    options: BenchCliOptions {
-                        subcommand_tag: subcommand_tag,
-                        mode_text: move mode_text,
-                        runs: runs,
-                        runtime_runs: runtime_runs,
-                        warmup: warmup,
-                        stage_runs: stage_runs,
-                        iters: iters,
-                        timeout_ms: timeout_ms,
-                        has_runs: has_runs,
-                        has_runtime_runs: has_runtime_runs,
-                        has_warmup: has_warmup,
-                        has_stage_runs: has_stage_runs,
-                        has_iters: has_iters,
-                        has_timeout_ms: has_timeout_ms,
-                        only_filter: move only_filter,
-                        target_name: move target_name,
-                        output_directory: move output_directory,
-                        baseline_path: move baseline_path,
-                        candidate_path: move candidate_path,
-                        profile_id: move profile_id,
-                        data_dir: move data_dir,
-                        extra_key_values: move extra_key_values,
-                        max_wall_percent_milli: next_max_wall,
-                        max_rss_percent_milli: next_max_rss,
-                        min_wall_ns: next_min_wall,
-                        allow_superlinear: allow_superlinear,
-                        skip_js_check: skip_js_check,
-                        list_only: list_only,
-                        build_rust_lexer: build_rust_lexer,
-                        skip_verify: skip_verify,
-                        skip_rust_lexer: skip_rust_lexer,
-                        skip_kernel_build: skip_kernel_build,
-                        skip_pillars: skip_pillars,
-                        replace_apps: replace_apps,
-                        use_local_head: use_local_head
-                    }
-                }
+                BenchParseOutcome::Ready { options: move updated }
             }
         }
     }
@@ -5883,26 +5038,21 @@ public machine run_bench_cli(
                                 |page_arena|::ArenaOpenOutcome::Failed
                             },
                             |page_arena|::TextListOpenOutcome::Ready { list as environment_list } -> {
-                                let built_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                    |arithmetic|::push_list_step(
-                                        |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(|page_arena|::text_list_push(move args, "run"), "--psi-work-budget"),
-                                                            "100000000"
-                                                        ),
-                                                        "--run-directories-readonly"
-                                                    ),
-                                                    corpus_mount
-                                                ),
-                                                manifest_path
-                                            ),
-                                            "--"
-                                        ),
-                                        "1"
+                                let prefix_args: |page_arena|::TextListOutcome = push_list_4(
+                                    push_list_4(
+                                        |page_arena|::TextListOutcome::Ready { list: move args },
+                                        "run",
+                                        "--psi-work-budget",
+                                        "100000000",
+                                        "--run-directories-readonly"
                                     ),
+                                    corpus_mount,
+                                    manifest_path,
+                                    "--",
+                                    "1"
+                                );
+                                let built_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
+                                    move prefix_args,
                                     "/corpus/compiler_snapshot/build.omg"
                                 );
                                 match built_args {
@@ -7087,35 +6237,26 @@ public machine run_bench_cli(
                                         1i32
                                     },
                                     |page_arena|::TextListOpenOutcome::Ready { list as app_logical_paths } -> {
-                                        let base_mounts: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                            |arithmetic|::push_list_step(
-                                                |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |page_arena|::text_list_push(move args, "run"),
-                                                                            "--psi-work-budget"
-                                                                        ),
-                                                                        "100000000"
-                                                                    ),
-                                                                    "--run-allow"
-                                                                ),
-                                                                "ProgramLaunch"
-                                                            ),
-                                                            "--run-directories-readonly"
-                                                        ),
-                                                        mount_compile
-                                                    ),
-                                                    "--run-directories-readonly"
-                                                ),
-                                                mount_runtime
-                                            ),
-                                            "--run-directories-readwrite"
+                                        let base_step_one: |page_arena|::TextListOutcome = push_list_4(
+                                            |page_arena|::TextListOutcome::Ready { list: move args },
+                                            "run",
+                                            "--psi-work-budget",
+                                            "100000000",
+                                            "--run-allow"
                                         );
-                                        let with_data_mount: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move base_mounts, mount_data);
+                                        let base_step_two: |page_arena|::TextListOutcome = push_list_4(
+                                            move base_step_one,
+                                            "ProgramLaunch",
+                                            "--run-directories-readonly",
+                                            mount_compile,
+                                            "--run-directories-readonly"
+                                        );
+                                        let with_data_mount: |page_arena|::TextListOutcome = push_list_3(
+                                            move base_step_two,
+                                            mount_runtime,
+                                            "--run-directories-readwrite",
+                                            mount_data
+                                        );
                                         match blocks? append_app_mounts(repo_root, app_jsons, 0u64, move with_data_mount, move app_logical_paths) {
                                             AppMountOutcome::Failed { args_list, logical_list } -> {
                                                 |page_arena|::text_list_close(move args_list);
@@ -7124,83 +6265,46 @@ public machine run_bench_cli(
                                                 1i32
                                             },
                                             AppMountOutcome::Ready { args_list as mounted_args, logical_list as app_logicals } -> {
-                                                let step_build_omg: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
-                                                    |arithmetic|::push_list_step(
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(
-                                                                |arithmetic|::push_list_step(
-                                                                    |arithmetic|::push_list_step(
-                                                                        |arithmetic|::push_list_step(
-                                                                            |arithmetic|::push_list_step(
-                                                                                |arithmetic|::push_list_step(
-                                                                                    |arithmetic|::push_list_step(
-                                                                                        |arithmetic|::push_list_step(
-                                                                                            |arithmetic|::push_list_step(
-                                                                                                |arithmetic|::push_list_step(
-                                                                                                    |arithmetic|::push_list_step(
-                                                                                                        |arithmetic|::push_list_step(
-                                                                                                            |arithmetic|::push_list_step(
-                                                                                                                |arithmetic|::push_list_step(
-                                                                                                                    |page_arena|::TextListOutcome::Ready {
-                                                                                                                        list: move mounted_args
-                                                                                                                    },
-                                                                                                                    "tools/bench/build.omg"
-                                                                                                                ),
-                                                                                                                "--"
-                                                                                                            ),
-                                                                                                            "collect-dashboard"
-                                                                                                        ),
-                                                                                                        "--data-file"
-                                                                                                    ),
-                                                                                                    data_logical
-                                                                                                ),
-                                                                                                "--revision"
-                                                                                            ),
-                                                                                            revision_slice
-                                                                                        ),
-                                                                                        "--date"
-                                                                                    ),
-                                                                                    date_slice
-                                                                                ),
-                                                                                "--build-wall-s"
-                                                                            ),
-                                                                            build_wall_sec
-                                                                        ),
-                                                                        "--compile-tsv"
-                                                                    ),
-                                                                    compile_logical
-                                                                ),
-                                                                "--runtime-tsv"
-                                                            ),
-                                                            runtime_logical
-                                                        ),
-                                                        "--omega-sha256"
-                                                    ),
-                                                    omega_sha
+                                                let dash_step_one: |page_arena|::TextListOutcome = push_list_4(
+                                                    |page_arena|::TextListOutcome::Ready { list: move mounted_args },
+                                                    "tools/bench/build.omg",
+                                                    "--",
+                                                    "collect-dashboard",
+                                                    "--data-file"
                                                 );
+                                                let dash_step_two: |page_arena|::TextListOutcome = push_list_4(
+                                                    move dash_step_one,
+                                                    data_logical,
+                                                    "--revision",
+                                                    revision_slice,
+                                                    "--date"
+                                                );
+                                                let dash_step_three: |page_arena|::TextListOutcome = push_list_4(
+                                                    move dash_step_two,
+                                                    date_slice,
+                                                    "--build-wall-s",
+                                                    build_wall_sec,
+                                                    "--compile-tsv"
+                                                );
+                                                let dash_step_four: |page_arena|::TextListOutcome = push_list_4(
+                                                    move dash_step_three,
+                                                    compile_logical,
+                                                    "--runtime-tsv",
+                                                    runtime_logical,
+                                                    "--omega-sha256"
+                                                );
+                                                let step_build_omg: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(move dash_step_four, omega_sha);
                                                 let with_rust_sha: |page_arena|::TextListOutcome = match rust_sha_slice.length > 0u64 {
-                                                    true ->
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(move step_build_omg, "--rust-lexer-sha256"),
-                                                            rust_sha_slice
-                                                        ),
+                                                    true -> push_list_2(move step_build_omg, "--rust-lexer-sha256", rust_sha_slice),
                                                     false -> move step_build_omg
                                                 };
                                                 let with_profile: |page_arena|::TextListOutcome = match arena_slice(@options.profile_id).length > 0u64 {
-                                                    true ->
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(move with_rust_sha, "--profile"),
-                                                            arena_slice(@options.profile_id)
-                                                        ),
+                                                    true -> push_list_2(move with_rust_sha, "--profile", arena_slice(@options.profile_id)),
                                                     false -> move with_rust_sha
                                                 };
                                                 let profile_name_slice: @[u8] = find_extra_option(@options.extra_key_values, "--profile-name");
                                                 let with_profile_name: |page_arena|::TextListOutcome = match profile_name_slice.length > 0u64 {
-                                                    true ->
-                                                        |arithmetic|::push_list_step(
-                                                            |arithmetic|::push_list_step(move with_profile, "--profile-name"),
-                                                            profile_name_slice
-                                                        ),
+                                                    true -> push_list_2(move with_profile, "--profile-name", profile_name_slice),
                                                     false -> move with_profile
                                                 };
                                                 let with_apps: |page_arena|::TextListOutcome = append_app_json_flags(
