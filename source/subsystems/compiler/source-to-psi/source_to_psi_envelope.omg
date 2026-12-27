@@ -1599,6 +1599,17 @@ machine selected_import(
     }
 }
 
+// Only Ready enters the canonical publisher. Earlier refusals have no
+// instruction site. Declaration ordinals are one-based in the checked page.
+public data ApplicationPreflight [copy] {
+    case Entry;
+    case Ready;
+    case Declaration(ordinal: u64);
+    case Storage(ordinal: u64);
+    case Helpers;
+    case Statements;
+}
+
 // Keep declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
@@ -1607,13 +1618,18 @@ machine direct_application(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u64
-) -> bool8
+) -> ApplicationPreflight
     requires index <= roots.count
     terminates by roots.count - index
 {
     transition {
-        index == roots.count -> supported_helpers(workspace, 0) && supported_statements(roots, workspace, 0),
-        index >= roots.items.length || index > 4294967295u64 -> false,
+        index == roots.count ->
+            match {
+                !supported_helpers(workspace, 0) -> ApplicationPreflight::Helpers,
+                !supported_statements(roots, workspace, 0) -> ApplicationPreflight::Statements,
+                _ -> ApplicationPreflight::Ready
+            },
+        index >= roots.items.length || index > 4294967295u64 -> ApplicationPreflight::Declaration { ordinal: index +| 1u64 },
         _ -> {
             let declaration_index: u32 = index as u32;
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -1637,7 +1653,11 @@ machine direct_application(
             };
             transition supported {
                 true -> direct_application(entry_name, entries, roots, workspace, index + 1),
-                false -> false
+                false ->
+                    match root {
+                        |parser|::Root::Data { .. } -> ApplicationPreflight::Storage { ordinal: index +| 1u64 },
+                        _ -> ApplicationPreflight::Declaration { ordinal: index +| 1u64 }
+                    }
             }
         }
     }
@@ -3064,6 +3084,7 @@ machine supported_expressions(
 
 // Keep the stage-specific publication tables behind the frontend's API.
 public data ApplicationPublicationWorkspace {
+    preflight: ApplicationPreflight;
     publication: CanonicalPsiartWorkspace;
 }
 
@@ -3234,6 +3255,7 @@ public machine publish_checked_cli_application(
 ) -> ApplicationPublication
     crashes? Trap
 {
+    publish_workspace.preflight = ApplicationPreflight::Entry;
     let entries: [|tests|::Entry; 0] = [];
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     let symbol: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
@@ -3251,8 +3273,13 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, |lpir|::locals_at(@workspace.lowered, parameter).type_id as u32) ->
                     ApplicationPublication { .. },
-                !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
-                _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
+                _ -> {
+                    publish_workspace.preflight = direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0);
+                    match publish_workspace.preflight {
+                        ApplicationPreflight::Ready -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output),
+                        _ -> ApplicationPublication { .. }
+                    }
+                }
             }
         }
     }
@@ -3571,6 +3598,21 @@ machine application_custody(
     custody
 }
 
+machine application_preflight(
+    entries: @[|tests|::Entry],
+    entry_name: @[u8],
+    target: u8,
+    workspace: @Stage06Workspace
+) -> ApplicationPreflight {
+    transition {
+        entry_name.length == 0 || target == 0 -> ApplicationPreflight::Entry,
+        _ -> {
+            let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
+            direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0)
+        }
+    }
+}
+
 machine stage_direct(
     entries: @[|tests|::Entry],
     entry_name: @[u8],
@@ -3581,8 +3623,8 @@ machine stage_direct(
     crashes? Trap
 {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
-    transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
+    publish_workspace.preflight = application_preflight(entries, entry_name, target, workspace);
+    transition publish_workspace.preflight in ApplicationPreflight::Ready {
         true -> {
             let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::stage_for_entry(
                 @workspace.lowered,
@@ -3613,8 +3655,8 @@ machine publish_direct(
     crashes? Trap
 {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
-    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
-    transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
+    publish_workspace.preflight = application_preflight(entries, entry_name, target, workspace);
+    transition publish_workspace.preflight in ApplicationPreflight::Ready {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.lowered,

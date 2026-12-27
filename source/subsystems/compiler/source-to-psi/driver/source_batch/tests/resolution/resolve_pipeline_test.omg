@@ -2741,6 +2741,15 @@ public machine test_defaulted_case_application()
             );
             require_ok(!missing.ok);
             require_ok(missing.written == 0);
+            require_ok(
+                match publication.preflight {
+                    |envelope|::ApplicationPreflight::Storage { ordinal } -> ordinal == 1,
+                    _ -> false
+                }
+            );
+            workspace.lowered.case_count = 2;
+            require_ok(|envelope|::stage_checked_application("main", 2, @workspace, @mutable publication).ok);
+            require_ok(publication.preflight in |envelope|::ApplicationPreflight::Ready);
             let constrained: @[u8] = "data Choice [copy] requires self in Choice::Full { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
             require_ok(|envelope|::parse_through_check_text(constrained, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(!|lpir|::locals_at(@workspace.lowered, 0).defaulted);

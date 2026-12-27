@@ -9521,6 +9521,8 @@ machine stage_application(
 ) -> |frontend|::ApplicationPublication
     crashes? Trap
 {
+    // A rejected bound entry can return before reaching the frontend.
+    emission.publication.preflight = |frontend|::ApplicationPreflight::Entry;
     transition project.bound.machine_id != 0 {
         true ->
             |executable|::stage_bound_application(
@@ -9706,6 +9708,33 @@ machine emit_native_saved(
     }
 }
 
+machine publication_failure(
+    emission: @|executable|::Workspace
+) -> bool8
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 192];
+    match emission.publication.preflight {
+        |frontend|::ApplicationPreflight::Ready -> {
+            let end: u64 = |executable|::format_publication_failure(@mutable message[..], emission);
+            failure(@message[..end])
+        },
+        |frontend|::ApplicationPreflight::Storage { ordinal } -> {
+            let label: u64 = |src|::append_bytes(@mutable message[..], 0, "omega: checked Psi publication refused data storage at declaration ");
+            let end: u64 = |src|::append_u64_decimal(@mutable message[..], label, ordinal);
+            failure(@message[..end])
+        },
+        |frontend|::ApplicationPreflight::Declaration { ordinal } -> {
+            let label: u64 = |src|::append_bytes(@mutable message[..], 0, "omega: checked Psi publication refused declaration ");
+            let end: u64 = |src|::append_u64_decimal(@mutable message[..], label, ordinal);
+            failure(@message[..end])
+        },
+        |frontend|::ApplicationPreflight::Helpers -> failure("omega: checked Psi publication refused an application helper"),
+        |frontend|::ApplicationPreflight::Statements -> failure("omega: checked Psi publication refused an application body"),
+        |frontend|::ApplicationPreflight::Entry -> failure("omega: checked Psi publication refused the selected entry")
+    }
+}
+
 machine publish_product(
     product: |executable|::Outcome,
     project: @mutable Project,
@@ -9744,11 +9773,7 @@ machine publish_product(
         |executable|::Outcome::PublicationFailed ->
             match from_saved {
                 true -> failure("error: saved Psi verification failed"),
-                false -> {
-                    mutable message: [u8; 192];
-                    let end: u64 = |executable|::format_publication_failure(@mutable message[..], emission);
-                    failure(@message[..end])
-                }
+                false -> publication_failure(emission)
             },
         |executable|::Outcome::ImageBufferTooSmall -> failure("omega: target output exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed { stage, code, site } -> {
