@@ -107,7 +107,7 @@ pub use calls::{
 pub mod place_facts;
 pub use place_facts::{
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
-    InlinedProvenanceOrigins, PlaceFact, PlaceFactsScratch, PlaceRegisterClass,
+    InlinedProvenanceOrigins, InlinedValueOrigin, PlaceFact, PlaceFactsScratch, PlaceRegisterClass,
     PlaceTypeClassificationTable, classify_structural_type, compute_function_place_facts,
     compute_function_place_facts_with_table,
 };

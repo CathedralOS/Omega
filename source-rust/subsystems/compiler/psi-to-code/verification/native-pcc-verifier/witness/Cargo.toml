@@ -1,0 +1,13 @@
+[package]
+name = "native-pcc-witness"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "native_pcc_witness"
+path = "src/lib.rs"
+
+[dependencies]
+arena = { path = "../../../../../../foundation/arena" }
+wire = { path = "../../../../../../foundation/wire" }

@@ -511,6 +511,11 @@ fn encode_function(bytes: &mut CanonicalBytes, function: &abstract_operations::A
         bytes.id(row.origin_machine);
         bytes.id(row.origin_block);
     });
+    bytes.slice(inlined_origins.values(), |bytes, row| {
+        bytes.id(row.value);
+        bytes.id(row.origin_machine);
+        bytes.id(row.origin_value);
+    });
 }
 
 fn encode_function_result(bytes: &mut CanonicalBytes, result: &AbstractFunctionResult) {

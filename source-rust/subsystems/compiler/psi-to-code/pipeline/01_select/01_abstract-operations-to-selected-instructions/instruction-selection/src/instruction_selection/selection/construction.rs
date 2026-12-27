@@ -139,6 +139,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         .with_x86_deployment_features(legalized.x86_deployment_features)
         .with_auto_vectorization(legalized.allow_auto_vectorize)
         .with_proved_value_ranges(target.proved_value_ranges.clone())
+        .with_inlined_origins(std::sync::Arc::clone(&target.inlined_origins))
         .with_entry_exclusions(external_entries, legalized.callable_invocations());
     let mut selection = *legalized;
     let defer_loops = dispatch

@@ -93,7 +93,10 @@ impl BoundCallable {
 }
 
 impl EncodedCallable {
-    pub(super) fn publish_object(self) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
+    pub(super) fn publish_object(
+        self,
+        pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    ) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
         let CallableCustody {
             observation,
             architecture,
@@ -101,7 +104,8 @@ impl EncodedCallable {
         let compile_body::BodyObject {
             projection,
             originals,
-        } = compile_body::publish_encoded_body(self.body, &observation)
+            ..
+        } = compile_body::publish_encoded_body_with_index(self.body, pcc_index, &observation)
             .map_err(|error| callable_error(architecture, error))?;
         observation.complete();
         Ok(CallableObjectProduct {

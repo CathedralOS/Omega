@@ -15,6 +15,18 @@ pub struct VirtualRegister {
     pub entry_fixed_view: Option<RegisterViewId>, // An ABI live-in constraint, not an assigned physical home.
 }
 
+impl VirtualRegister {
+    /// Returns the source `BlockId` owning this virtual register when it was
+    /// defined as a block parameter or operation node.
+    pub const fn definition_block(&self) -> Option<semantic_vocabulary::BlockId> {
+        match self.definition_site {
+            Some(ValueDefinitionSite::BlockParameter { block, .. })
+            | Some(ValueDefinitionSite::Node { block, .. }) => Some(block),
+            Some(ValueDefinitionSite::FunctionParameter(_)) | None => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtualRegisterOrigin {
     /// Native input lent by the execution owner. It has no source-level value ID.

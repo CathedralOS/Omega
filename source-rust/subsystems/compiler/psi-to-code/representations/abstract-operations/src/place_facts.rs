@@ -16,7 +16,7 @@ use crate::{
 
 pub use operation_operands::place_facts::{
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
-    InlinedProvenanceOrigins, PlaceFact, PlaceRegisterClass,
+    InlinedProvenanceOrigins, InlinedValueOrigin, PlaceFact, PlaceRegisterClass,
 };
 
 fn scalar_layout(scalar: ScalarType) -> (u32, u16) {

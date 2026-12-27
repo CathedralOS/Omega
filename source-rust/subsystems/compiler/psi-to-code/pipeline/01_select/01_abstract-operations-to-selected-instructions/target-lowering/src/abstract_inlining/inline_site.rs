@@ -221,11 +221,21 @@ pub(super) fn inline_call_site(
         }
     }
 
+    let mut new_value_origins: Vec<InlinedValueOrigin> = Vec::new();
     for block in &callee.blocks {
         let mapped_block = *block_map.get(&block.block).expect("remapped block");
         for parameter in &block.parameters {
             if !value_map.contains_key(&parameter.value) {
-                value_map.insert(parameter.value, alloc.alloc_value());
+                let fresh_value = alloc.alloc_value();
+                let (origin_machine, origin_value) = callee
+                    .inlined_origins
+                    .resolve_value(callee.machine, parameter.value);
+                new_value_origins.push(InlinedValueOrigin {
+                    value: fresh_value,
+                    origin_machine,
+                    origin_value,
+                });
+                value_map.insert(parameter.value, fresh_value);
             }
         }
         for parameter in &block.structural_parameters {
@@ -268,7 +278,15 @@ pub(super) fn inline_call_site(
             if let Some((value, _)) = optimization_unit::operation_definition(operation)
                 && !value_map.contains_key(&value)
             {
-                value_map.insert(value, alloc.alloc_value());
+                let fresh_value = alloc.alloc_value();
+                let (origin_machine, origin_value) =
+                    callee.inlined_origins.resolve_value(callee.machine, value);
+                new_value_origins.push(InlinedValueOrigin {
+                    value: fresh_value,
+                    origin_machine,
+                    origin_value,
+                });
+                value_map.insert(value, fresh_value);
             }
             if let Some((op_id, scalar_result)) = operation_structural_result(operation) {
                 let fresh_place = match place_map.get(&scalar_result.place) {
@@ -386,6 +404,8 @@ pub(super) fn inline_call_site(
             }
         }
     }
+
+    caller.inlined_origins.extend_values(new_value_origins);
 
     let mut caller_obligation_origins = Vec::new();
     if let Some(call_op) = call_site_op {

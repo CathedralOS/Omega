@@ -1,0 +1,1890 @@
+//! Single-pass `O(instructions)` independent native PCC verifier.
+//!
+//! Consumes ONLY:
+//!   1. `CanonicalTerminalArtifact` (checked `.psi` + Section 6 `PSIALN\0\0` / `PSIOEVD\0`),
+//!   2. Emitted native `.text` bytes, and
+//!   3. Flat POD `PSINWIT\0` witness bytes.
+//!
+//! Fails closed on any tampering, unknown opcode, stray byte, ABI/frame violation,
+//! value-home disagreement, or missing/shifted obligation backing.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use crate::aarch64_decode::{
+    Aarch64DecodeError, Aarch64InsnKind, DecodedAarch64Insn, decode_aarch64_word,
+};
+use crate::psi_extract::{PsiMachineSummary, PsiVerificationIndex};
+use crate::x86_64_decode::{
+    DecodedX86Insn, X86_REG_R8, X86_REG_R9, X86_REG_R10, X86_REG_R11, X86_REG_R12, X86_REG_R13,
+    X86_REG_R14, X86_REG_R15, X86_REG_RAX, X86_REG_RBP, X86_REG_RBX, X86_REG_RCX, X86_REG_RDI,
+    X86_REG_RDX, X86_REG_RSI, X86_REG_RSP, X86DecodeError, X86InsnKind, decode_x86_64_instruction,
+    gpr_bit, vec_bit,
+};
+use native_pcc_witness::{
+    FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH, FUNCTION_FLAG_CHECKED_ASSEMBLY,
+    FUNCTION_FLAG_CONTAINS_CALL, FunctionWitnessHeader, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
+    OBLIGATION_FLAG_DOMINATING_BRANCH, OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_EPILOGUE,
+    OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN, OP_SPAN_FLAG_TAIL_CALL, ObligationEntry,
+    ObligationKind, WitnessAbi, WitnessArchitecture, WitnessCodecError, WitnessView,
+    compute_text_digest,
+};
+use semantic_vocabulary::{MachineId, ObligationId};
+use terminal_codec::CanonicalTerminalArtifact;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerificationReport {
+    pub architecture: WitnessArchitecture,
+    pub abi: WitnessAbi,
+    pub verified_functions: u64,
+    pub verified_instructions: u64,
+    pub verified_op_spans: u64,
+    pub verified_homes: u64,
+    pub verified_obligations: u64,
+    pub verified_traps: u64,
+    pub verified_certificates: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativePccError {
+    WitnessCodec(WitnessCodecError),
+    ArtifactDecode,
+    PsiIdentityMismatch,
+    TextDigestMismatch,
+    EmptyFunctionTable,
+    InvalidFunctionBounds {
+        machine_id: u64,
+        offset: u32,
+        byte_count: u32,
+        text_len: usize,
+    },
+    OverlappingFunctions {
+        previous_machine_id: u64,
+        next_machine_id: u64,
+    },
+    NonNopInterFunctionPadding {
+        offset: usize,
+        byte: u8,
+    },
+    DuplicateMachineWitness {
+        machine_id: u64,
+    },
+    UnknownMachineInPsi {
+        machine_id: u64,
+    },
+    X86DecodeFailed {
+        machine_id: u64,
+        offset: u32,
+        error: X86DecodeError,
+    },
+    Aarch64DecodeFailed {
+        machine_id: u64,
+        offset: u32,
+        error: Aarch64DecodeError,
+    },
+    UncoveredOrOverlappingSpan {
+        machine_id: u64,
+        expected_offset: u32,
+        span_offset: u32,
+        span_len: u16,
+    },
+    SpanInstructionBoundaryMismatch {
+        machine_id: u64,
+        span_offset: u32,
+        span_len: u16,
+        decoded_end: u32,
+    },
+    PrologueInvariantViolation {
+        machine_id: u64,
+        detail: &'static str,
+    },
+    EpilogueInvariantViolation {
+        machine_id: u64,
+        offset: u32,
+        detail: &'static str,
+    },
+    StackPointerUnbalanced {
+        machine_id: u64,
+        offset: u32,
+        expected_delta: i64,
+        actual_delta: i64,
+    },
+    CalleeSavedRegisterClobbered {
+        machine_id: u64,
+        offset: u32,
+        register: u8,
+        is_vector: bool,
+    },
+    CalleeSavedRestoreMismatch {
+        machine_id: u64,
+        offset: u32,
+        expected_gpr_mask: u32,
+        actual_gpr_mask: u32,
+        expected_vec_mask: u32,
+        actual_vec_mask: u32,
+    },
+    RedZoneViolation {
+        machine_id: u64,
+        offset: u32,
+        detail: &'static str,
+    },
+    StackProbeMissing {
+        machine_id: u64,
+        required_touches: u16,
+        observed_touches: u16,
+    },
+    InvalidBranchTarget {
+        machine_id: u64,
+        offset: u32,
+        target_offset: i64,
+    },
+    UnknownPsiOperation {
+        machine_id: u64,
+        psi_op_id: u32,
+    },
+    UnknownPsiValue {
+        machine_id: u64,
+        psi_value_id: u32,
+    },
+    InvalidHomeRange {
+        machine_id: u64,
+        psi_value_id: u32,
+        live_start: u32,
+        live_end: u32,
+        code_len: u32,
+    },
+    InvalidHomeRegister {
+        machine_id: u64,
+        psi_value_id: u32,
+        home_kind: HomeKind,
+        reg_or_slot: u16,
+    },
+    HomeAgreementViolation {
+        machine_id: u64,
+        psi_op_id: u32,
+        offset: u32,
+        detail: &'static str,
+    },
+    ObligationUnknownInPsi {
+        machine_id: u64,
+        owner_machine_id: u64,
+        obligation_id: u32,
+    },
+    ObligationCertificateMissingOrInvalid {
+        machine_id: u64,
+        owner_machine_id: u64,
+        obligation_id: u32,
+        cert_index: u32,
+    },
+    ObligationTrapMissingOrMisaligned {
+        machine_id: u64,
+        obligation_id: u32,
+        trap_offset: u32,
+        detail: &'static str,
+    },
+    UnbackedPsiObligation {
+        machine_id: u64,
+        psi_op_id: u32,
+        obligation_id: u32,
+    },
+    FallThroughFunctionEnd {
+        machine_id: u64,
+        offset: u32,
+    },
+}
+
+impl std::fmt::Display for NativePccError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "native PCC verification rejected code: {self:?}")
+    }
+}
+
+impl std::error::Error for NativePccError {}
+
+impl From<WitnessCodecError> for NativePccError {
+    fn from(error: WitnessCodecError) -> Self {
+        Self::WitnessCodec(error)
+    }
+}
+
+/// Standalone TCB entry point taking raw `.psi` envelope bytes, raw emitted
+/// `.text` bytes, and raw `PSINWIT\0` witness bytes.
+pub fn verify_native_body_from_psi_bytes(
+    psi_bytes: &[u8],
+    text_bytes: &[u8],
+    witness_bytes: &[u8],
+) -> Result<VerificationReport, NativePccError> {
+    let artifact = CanonicalTerminalArtifact::from_bytes(psi_bytes)
+        .map_err(|_| NativePccError::ArtifactDecode)?;
+    verify_native_body(&artifact, text_bytes, witness_bytes)
+}
+
+/// Verifies emitted native `.text` bytes + flat POD `PSINWIT\0` witness against
+/// a checked `CanonicalTerminalArtifact` in a single `O(instructions)` pass.
+pub fn verify_native_body(
+    artifact: &CanonicalTerminalArtifact,
+    text_bytes: &[u8],
+    witness_bytes: &[u8],
+) -> Result<VerificationReport, NativePccError> {
+    let index = PsiVerificationIndex::from_artifact(artifact);
+    verify_native_body_with_index(&index, text_bytes, witness_bytes)
+}
+
+/// Verifies emitted native `.text` bytes + flat POD `PSINWIT\0` witness against
+/// a pre-extracted `PsiVerificationIndex` in a single `O(instructions)` pass.
+pub fn verify_native_body_with_index(
+    psi_index: &PsiVerificationIndex,
+    text_bytes: &[u8],
+    witness_bytes: &[u8],
+) -> Result<VerificationReport, NativePccError> {
+    let view = WitnessView::parse(witness_bytes)?;
+    let header = view.header();
+
+    let artifact_identity = psi_index.identity();
+    if header.psi_vocabulary_marker != artifact_identity.vocabulary_marker.get()
+        || header.psi_fingerprint != *artifact_identity.program_fingerprint.as_bytes()
+    {
+        return Err(NativePccError::PsiIdentityMismatch);
+    }
+
+    let computed_text_digest = compute_text_digest(text_bytes);
+    if header.text_digest != computed_text_digest {
+        return Err(NativePccError::TextDigestMismatch);
+    }
+
+    if header.function_count == 0 {
+        return Err(NativePccError::EmptyFunctionTable);
+    }
+
+    let mut seen_machines = Vec::with_capacity(view.function_count());
+    let mut function_ranges = Vec::with_capacity(view.function_count());
+    for function_index in 0..view.function_count() {
+        let function = view.function(function_index)?;
+        let start = function.section_offset as usize;
+        let len = function.code_byte_count as usize;
+        let end = start
+            .checked_add(len)
+            .ok_or(NativePccError::InvalidFunctionBounds {
+                machine_id: function.machine_id,
+                offset: function.section_offset,
+                byte_count: function.code_byte_count,
+                text_len: text_bytes.len(),
+            })?;
+        if len == 0 || end > text_bytes.len() {
+            return Err(NativePccError::InvalidFunctionBounds {
+                machine_id: function.machine_id,
+                offset: function.section_offset,
+                byte_count: function.code_byte_count,
+                text_len: text_bytes.len(),
+            });
+        }
+        seen_machines.push(function.machine_id);
+        function_ranges.push((start, end, function.machine_id));
+    }
+
+    // Reject duplicate machine witnesses.
+    seen_machines.sort_unstable();
+    for pair in seen_machines.windows(2) {
+        if pair[0] == pair[1] {
+            return Err(NativePccError::DuplicateMachineWitness {
+                machine_id: pair[0],
+            });
+        }
+    }
+
+    // Reject overlapping functions and non-NOP padding before, between, or after functions.
+    function_ranges.sort_unstable_by_key(|entry| entry.0);
+    if let Some(&(first_start, _, _)) = function_ranges.first()
+        && first_start > 0
+    {
+        verify_inter_function_padding(header.architecture, &text_bytes[..first_start], 0)?;
+    }
+    for pair in function_ranges.windows(2) {
+        let (first_start, first_end, first_machine) = pair[0];
+        let (second_start, _second_end, second_machine) = pair[1];
+        if second_start < first_end {
+            return Err(NativePccError::OverlappingFunctions {
+                previous_machine_id: first_machine,
+                next_machine_id: second_machine,
+            });
+        }
+        if second_start > first_end {
+            verify_inter_function_padding(
+                header.architecture,
+                &text_bytes[first_end..second_start],
+                first_end,
+            )?;
+        }
+        let _ = first_start;
+    }
+    if let Some(&(_, last_end, _)) = function_ranges.last()
+        && last_end < text_bytes.len()
+    {
+        verify_inter_function_padding(header.architecture, &text_bytes[last_end..], last_end)?;
+    }
+
+    let mut report = VerificationReport {
+        architecture: header.architecture,
+        abi: header.abi,
+        verified_functions: 0,
+        verified_instructions: 0,
+        verified_op_spans: 0,
+        verified_homes: 0,
+        verified_obligations: 0,
+        verified_traps: 0,
+        verified_certificates: 0,
+    };
+
+    for function_index in 0..view.function_count() {
+        let function = view.function(function_index)?;
+        let machine_id =
+            MachineId::new(function.machine_id).ok_or(NativePccError::UnknownMachineInPsi {
+                machine_id: function.machine_id,
+            })?;
+        let psi_summary =
+            psi_index
+                .machine(machine_id)
+                .ok_or(NativePccError::UnknownMachineInPsi {
+                    machine_id: function.machine_id,
+                })?;
+
+        let start = function.section_offset as usize;
+        let end = start + function.code_byte_count as usize;
+        let code_bytes = &text_bytes[start..end];
+
+        match header.architecture {
+            WitnessArchitecture::X86_64 => {
+                verify_x86_64_function(
+                    &view,
+                    &function,
+                    header.abi,
+                    code_bytes,
+                    machine_id,
+                    psi_summary,
+                    psi_index,
+                    &mut report,
+                )?;
+            }
+            WitnessArchitecture::Aarch64 => {
+                verify_aarch64_function(
+                    &view,
+                    &function,
+                    header.abi,
+                    code_bytes,
+                    machine_id,
+                    psi_summary,
+                    psi_index,
+                    &mut report,
+                )?;
+            }
+        }
+        report.verified_functions += 1;
+    }
+
+    Ok(report)
+}
+
+fn verify_inter_function_padding(
+    architecture: WitnessArchitecture,
+    gap_bytes: &[u8],
+    base_offset: usize,
+) -> Result<(), NativePccError> {
+    match architecture {
+        WitnessArchitecture::X86_64 => {
+            let mut cursor = 0usize;
+            while cursor < gap_bytes.len() {
+                let decoded = decode_x86_64_instruction(&gap_bytes[cursor..]).map_err(|_| {
+                    NativePccError::NonNopInterFunctionPadding {
+                        offset: base_offset + cursor,
+                        byte: gap_bytes[cursor],
+                    }
+                })?;
+                if decoded.kind != X86InsnKind::Nop {
+                    return Err(NativePccError::NonNopInterFunctionPadding {
+                        offset: base_offset + cursor,
+                        byte: gap_bytes[cursor],
+                    });
+                }
+                cursor += decoded.len as usize;
+            }
+            Ok(())
+        }
+        WitnessArchitecture::Aarch64 => {
+            if !gap_bytes.len().is_multiple_of(4) {
+                return Err(NativePccError::NonNopInterFunctionPadding {
+                    offset: base_offset,
+                    byte: gap_bytes[0],
+                });
+            }
+            let mut cursor = 0usize;
+            while cursor < gap_bytes.len() {
+                let decoded =
+                    decode_aarch64_word(&gap_bytes[cursor..cursor + 4]).map_err(|_| {
+                        NativePccError::NonNopInterFunctionPadding {
+                            offset: base_offset + cursor,
+                            byte: gap_bytes[cursor],
+                        }
+                    })?;
+                if decoded.kind != Aarch64InsnKind::Nop {
+                    return Err(NativePccError::NonNopInterFunctionPadding {
+                        offset: base_offset + cursor,
+                        byte: gap_bytes[cursor],
+                    });
+                }
+                cursor += 4;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn x86_abi_callee_saved_gpr_mask(abi: WitnessAbi) -> u16 {
+    let common = gpr_bit(X86_REG_RBX)
+        | gpr_bit(X86_REG_RBP)
+        | gpr_bit(X86_REG_R12)
+        | gpr_bit(X86_REG_R13)
+        | gpr_bit(X86_REG_R14)
+        | gpr_bit(X86_REG_R15);
+    match abi {
+        WitnessAbi::SystemVAmd64 => common,
+        WitnessAbi::MicrosoftX64 => common | gpr_bit(X86_REG_RDI) | gpr_bit(X86_REG_RSI),
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+fn x86_abi_callee_saved_vec_mask(abi: WitnessAbi) -> u32 {
+    match abi {
+        WitnessAbi::SystemVAmd64 => 0,
+        WitnessAbi::MicrosoftX64 => {
+            let mut mask = 0u32;
+            let mut register = 6u8;
+            while register <= 15 {
+                mask |= vec_bit(register);
+                register += 1;
+            }
+            mask
+        }
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+fn x86_abi_call_clobbered_gpr_mask(abi: WitnessAbi) -> u16 {
+    let base = gpr_bit(X86_REG_RAX)
+        | gpr_bit(X86_REG_RCX)
+        | gpr_bit(X86_REG_RDX)
+        | gpr_bit(X86_REG_R8)
+        | gpr_bit(X86_REG_R9)
+        | gpr_bit(X86_REG_R10)
+        | gpr_bit(X86_REG_R11);
+    match abi {
+        WitnessAbi::SystemVAmd64 => base | gpr_bit(X86_REG_RDI) | gpr_bit(X86_REG_RSI),
+        WitnessAbi::MicrosoftX64 => base,
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+fn x86_abi_call_clobbered_vec_mask(abi: WitnessAbi) -> u32 {
+    match abi {
+        WitnessAbi::SystemVAmd64 => 0xFFFF,
+        WitnessAbi::MicrosoftX64 => 0x003F,
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+fn x86_abi_return_gpr_mask(abi: WitnessAbi) -> u16 {
+    match abi {
+        WitnessAbi::SystemVAmd64 => gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX),
+        WitnessAbi::MicrosoftX64 => gpr_bit(X86_REG_RAX),
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+fn x86_abi_return_vec_mask(abi: WitnessAbi) -> u32 {
+    match abi {
+        WitnessAbi::SystemVAmd64 => vec_bit(0) | vec_bit(1),
+        WitnessAbi::MicrosoftX64 => vec_bit(0),
+        WitnessAbi::Aapcs64 | WitnessAbi::DarwinAapcs64 => 0,
+    }
+}
+
+struct DecodedX86Record {
+    offset: u32,
+    insn: DecodedX86Insn,
+    span_index: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_x86_64_function(
+    view: &WitnessView<'_>,
+    function: &FunctionWitnessHeader,
+    abi: WitnessAbi,
+    code_bytes: &[u8],
+    machine_key: MachineId,
+    psi_summary: &PsiMachineSummary,
+    psi_index: &PsiVerificationIndex,
+    report: &mut VerificationReport,
+) -> Result<(), NativePccError> {
+    let machine_id = function.machine_id;
+    let code_len = function.code_byte_count;
+    let is_checked_assembly = (function.function_flags & FUNCTION_FLAG_CHECKED_ASSEMBLY) != 0;
+    let contains_call = (function.function_flags & FUNCTION_FLAG_CONTAINS_CALL) != 0;
+
+    // Red-zone discipline: only System V AMD64 leaf functions may use <= 128 bytes of red zone.
+    if function.red_zone_bytes > 0 {
+        if abi != WitnessAbi::SystemVAmd64 {
+            return Err(NativePccError::RedZoneViolation {
+                machine_id,
+                offset: 0,
+                detail: "red zone is only permitted under System V AMD64",
+            });
+        }
+        if contains_call || function.red_zone_bytes > 128 {
+            return Err(NativePccError::RedZoneViolation {
+                machine_id,
+                offset: 0,
+                detail: "red zone exceeds 128 bytes or function contains a call",
+            });
+        }
+    }
+
+    // 1. Validate HomeMap entries up front against checked `.psi` values and bounds.
+    let mut homes = Vec::with_capacity(function.home_count as usize);
+    for local_home_index in 0..(function.home_count as usize) {
+        let entry = view.function_home(function, local_home_index)?;
+        validate_home_entry(
+            machine_id,
+            code_len,
+            WitnessArchitecture::X86_64,
+            entry,
+            psi_summary,
+        )?;
+        homes.push(entry);
+    }
+    report.verified_homes += homes.len() as u64;
+
+    // 2. Single-pass linear decode over all OpSpans: exact coverage [0..code_len], zero stray bytes.
+    let mut op_spans = Vec::with_capacity(function.op_span_count as usize);
+    let mut decoded_insns = Vec::with_capacity((code_len as usize / 3).max(8));
+    let mut cursor = 0u32;
+    let mut observed_epilogues = 0u16;
+
+    for span_index in 0..(function.op_span_count as usize) {
+        let span = view.function_op_span(function, span_index)?;
+        if span.code_offset != cursor {
+            return Err(NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            });
+        }
+        let span_end = span
+            .code_offset
+            .checked_add(u32::from(span.code_len))
+            .ok_or(NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            })?;
+        if span.code_len == 0 || span_end > code_len {
+            return Err(NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            });
+        }
+
+        // Validate every non-zero psi_op_id belongs to THIS function's TerminalMachine!
+        if span.psi_op_id != 0 && psi_summary.operation(span.psi_op_id).is_none() {
+            return Err(NativePccError::UnknownPsiOperation {
+                machine_id,
+                psi_op_id: span.psi_op_id,
+            });
+        }
+
+        if (span.flags & OP_SPAN_FLAG_PROLOGUE) != 0 && (span_index != 0 || span.code_offset != 0) {
+            return Err(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "prologue span must appear only at function offset 0",
+            });
+        }
+        if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
+            observed_epilogues = observed_epilogues.saturating_add(1);
+        }
+
+        let mut insn_cursor = span.code_offset;
+        while insn_cursor < span_end {
+            let decoded = decode_x86_64_instruction(&code_bytes[insn_cursor as usize..]).map_err(
+                |error| NativePccError::X86DecodeFailed {
+                    machine_id,
+                    offset: insn_cursor,
+                    error,
+                },
+            )?;
+            let next_offset = insn_cursor + u32::from(decoded.len);
+            if next_offset > span_end {
+                return Err(NativePccError::SpanInstructionBoundaryMismatch {
+                    machine_id,
+                    span_offset: span.code_offset,
+                    span_len: span.code_len,
+                    decoded_end: next_offset,
+                });
+            }
+            decoded_insns.push(DecodedX86Record {
+                offset: insn_cursor,
+                insn: decoded,
+                span_index,
+            });
+            insn_cursor = next_offset;
+        }
+        if (span.flags & OP_SPAN_FLAG_RETURN) != 0
+            && !decoded_insns
+                .last()
+                .is_some_and(|record| record.insn.kind == X86InsnKind::Return)
+        {
+            return Err(NativePccError::FallThroughFunctionEnd {
+                machine_id,
+                offset: decoded_insns
+                    .last()
+                    .map_or(span.code_offset, |record| record.offset),
+            });
+        }
+        if (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+            && span.code_len > 0
+            && !decoded_insns.last().is_some_and(|record| {
+                matches!(
+                    record.insn.kind,
+                    X86InsnKind::JumpRel | X86InsnKind::JumpIndirect
+                )
+            })
+        {
+            return Err(NativePccError::FallThroughFunctionEnd {
+                machine_id,
+                offset: decoded_insns
+                    .last()
+                    .map_or(span.code_offset, |record| record.offset),
+            });
+        }
+        cursor = span_end;
+        op_spans.push(span);
+    }
+
+    if cursor != code_len {
+        return Err(NativePccError::UncoveredOrOverlappingSpan {
+            machine_id,
+            expected_offset: cursor,
+            span_offset: code_len,
+            span_len: 0,
+        });
+    }
+    if observed_epilogues != function.epilogue_count {
+        return Err(NativePccError::EpilogueInvariantViolation {
+            machine_id,
+            offset: 0,
+            detail: "observed epilogue span count differs from header epilogue_count",
+        });
+    }
+
+    report.verified_op_spans += op_spans.len() as u64;
+    report.verified_instructions += decoded_insns.len() as u64;
+
+    // Control must never fall off the end of a function into padding or the next function.
+    // Noreturn calls, syscalls (process exit), and privilege exits (iretq/sysretq/hlt)
+    // terminate control without a trailing return.
+    let ends_in_transfer = decoded_insns.last().is_some_and(|record| {
+        matches!(
+            record.insn.kind,
+            X86InsnKind::Return
+                | X86InsnKind::JumpRel
+                | X86InsnKind::JumpIndirect
+                | X86InsnKind::Trap
+                | X86InsnKind::CallRel
+                | X86InsnKind::CallIndirect
+                | X86InsnKind::Syscall
+                | X86InsnKind::FenceOrSystem
+        )
+    });
+    if !ends_in_transfer && (function.function_flags & FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH) == 0
+    {
+        return Err(NativePccError::FallThroughFunctionEnd {
+            machine_id,
+            offset: decoded_insns.last().map_or(0, |record| record.offset),
+        });
+    }
+
+    // 3. Prologue & Epilogue ABI/frame verification + body stack/callee-saved/branch checks.
+    let expected_callee_gpr = function.callee_saved_gpr_mask as u16;
+    let expected_callee_vec = function.callee_saved_vec_mask;
+    let abi_callee_gpr = x86_abi_callee_saved_gpr_mask(abi);
+    let abi_callee_vec = x86_abi_callee_saved_vec_mask(abi);
+    let is_framed =
+        function.committed_frame_bytes > 0 || expected_callee_gpr != 0 || expected_callee_vec != 0;
+
+    if function.prologue_len > 0 {
+        let first_span = op_spans
+            .first()
+            .ok_or(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "non-zero prologue_len with no OpSpans",
+            })?;
+        if (first_span.flags & OP_SPAN_FLAG_PROLOGUE) == 0
+            || first_span.code_len != function.prologue_len
+        {
+            return Err(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "first OpSpan does not match declared prologue_len",
+            });
+        }
+    } else if is_framed && !is_checked_assembly {
+        return Err(NativePccError::PrologueInvariantViolation {
+            machine_id,
+            detail: "framed function missing prologue",
+        });
+    }
+
+    // Track prologue effects over [0..prologue_len).
+    let mut prologue_sp_delta = 0i64;
+    let mut prologue_saved_gpr = 0u16;
+    let mut prologue_saved_vec = 0u32;
+    let mut prologue_probe_touches = 0u16;
+    let mut prologue_has_probe_loop_backedge = false;
+
+    for record in &decoded_insns {
+        if record.offset >= u32::from(function.prologue_len) {
+            break;
+        }
+        let insn = record.insn;
+        prologue_sp_delta += i64::from(insn.stack_delta);
+        match insn.kind {
+            X86InsnKind::Push { reg } => {
+                if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                    prologue_saved_gpr |= gpr_bit(reg);
+                }
+            }
+            X86InsnKind::StackProbeTouch => {
+                prologue_probe_touches = prologue_probe_touches.saturating_add(1);
+            }
+            X86InsnKind::CondJumpRel => {
+                if let Some(rel) = insn.rel_branch_target
+                    && rel < 0
+                {
+                    prologue_has_probe_loop_backedge = true;
+                }
+            }
+            X86InsnKind::Move | X86InsnKind::VectorOrFloat => {
+                if let Some(mem) = insn.mem_access
+                    && mem.is_write
+                    && mem.base_reg == Some(X86_REG_RSP)
+                    && mem.index_reg.is_none()
+                    && mem.disp >= 0
+                    && let Some(reg) = mem.access_reg
+                {
+                    if mem.is_vector {
+                        if (abi_callee_vec & vec_bit(reg)) != 0 {
+                            prologue_saved_vec |= vec_bit(reg);
+                        }
+                    } else if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                        prologue_saved_gpr |= gpr_bit(reg);
+                    }
+                }
+            }
+            X86InsnKind::StackAdjust { .. }
+            | X86InsnKind::Alu
+            | X86InsnKind::Nop
+            | X86InsnKind::Lea => {}
+            X86InsnKind::Pop { .. }
+            | X86InsnKind::JumpRel
+            | X86InsnKind::JumpIndirect
+            | X86InsnKind::CallRel
+            | X86InsnKind::CallIndirect
+            | X86InsnKind::Return
+            | X86InsnKind::Trap
+            | X86InsnKind::Syscall
+            | X86InsnKind::FenceOrSystem
+            | X86InsnKind::StringOp
+            | X86InsnKind::Atomic => {
+                return Err(NativePccError::PrologueInvariantViolation {
+                    machine_id,
+                    detail: "illegal instruction kind inside prologue",
+                });
+            }
+        }
+    }
+
+    if !is_checked_assembly {
+        let expected_prologue_delta = -i64::from(function.committed_frame_bytes);
+        if prologue_sp_delta != expected_prologue_delta {
+            return Err(NativePccError::StackPointerUnbalanced {
+                machine_id,
+                offset: u32::from(function.prologue_len),
+                expected_delta: expected_prologue_delta,
+                actual_delta: prologue_sp_delta,
+            });
+        }
+        if prologue_saved_gpr != expected_callee_gpr || prologue_saved_vec != expected_callee_vec {
+            return Err(NativePccError::CalleeSavedRestoreMismatch {
+                machine_id,
+                offset: 0,
+                expected_gpr_mask: u32::from(expected_callee_gpr),
+                actual_gpr_mask: u32::from(prologue_saved_gpr),
+                expected_vec_mask: expected_callee_vec,
+                actual_vec_mask: prologue_saved_vec,
+            });
+        }
+        if function.stack_probe_touches > 0 {
+            let probe_satisfied = if function.stack_probe_touches >= 4 {
+                prologue_probe_touches >= 1 && prologue_has_probe_loop_backedge
+            } else {
+                prologue_probe_touches >= function.stack_probe_touches
+            };
+            if !probe_satisfied {
+                return Err(NativePccError::StackProbeMissing {
+                    machine_id,
+                    required_touches: function.stack_probe_touches,
+                    observed_touches: prologue_probe_touches,
+                });
+            }
+        }
+    }
+
+    // Track per-epilogue restore state and body register/stack/branch invariants.
+    let mut emitted_psi_ops: Vec<u32> = Vec::with_capacity(psi_summary.operations.len());
+    let mut current_epilogue_span: Option<usize> = None;
+    let mut epilogue_sp_delta = 0i64;
+    let mut epilogue_restored_gpr = 0u16;
+    let mut epilogue_restored_vec = 0u32;
+    let mut previous_span_was_verified_epilogue = false;
+
+    for record_index in 0..decoded_insns.len() {
+        let record = &decoded_insns[record_index];
+        let span = op_spans[record.span_index];
+        let insn = record.insn;
+
+        // Finish previous epilogue span when transitioning to a new span.
+        if let Some(prev_epi_span) = current_epilogue_span
+            && prev_epi_span != record.span_index
+        {
+            finalize_x86_epilogue(
+                machine_id,
+                op_spans[prev_epi_span].code_offset,
+                function.committed_frame_bytes,
+                expected_callee_gpr,
+                expected_callee_vec,
+                epilogue_sp_delta,
+                epilogue_restored_gpr,
+                epilogue_restored_vec,
+            )?;
+            current_epilogue_span = None;
+            previous_span_was_verified_epilogue = true;
+            // Epilogue MUST immediately precede return or tail-call span.
+            if (span.flags & (OP_SPAN_FLAG_RETURN | OP_SPAN_FLAG_TAIL_CALL)) == 0 {
+                return Err(NativePccError::EpilogueInvariantViolation {
+                    machine_id,
+                    offset: op_spans[prev_epi_span].code_offset,
+                    detail: "epilogue is not followed by return or tail-call span",
+                });
+            }
+        } else if record_index > 0
+            && decoded_insns[record_index - 1].span_index != record.span_index
+        {
+            previous_span_was_verified_epilogue = false;
+        }
+
+        let is_prologue_span = (span.flags & OP_SPAN_FLAG_PROLOGUE) != 0;
+        let is_epilogue_span = (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0;
+
+        // Verify intra-function relative branch targets land on exact instruction boundaries.
+        match insn.kind {
+            X86InsnKind::JumpRel | X86InsnKind::CondJumpRel => {
+                if let Some(rel) = insn.rel_branch_target {
+                    let insn_end = i64::from(record.offset) + i64::from(insn.len);
+                    let target = insn_end + i64::from(rel);
+                    let is_tail_call_jump = (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+                        && insn.kind == X86InsnKind::JumpRel;
+                    if !is_tail_call_jump {
+                        if target < 0 || target >= i64::from(code_len) {
+                            return Err(NativePccError::InvalidBranchTarget {
+                                machine_id,
+                                offset: record.offset,
+                                target_offset: target,
+                            });
+                        }
+                        let target_u32 = target as u32;
+                        if decoded_insns
+                            .binary_search_by_key(&target_u32, |entry| entry.offset)
+                            .is_err()
+                        {
+                            return Err(NativePccError::InvalidBranchTarget {
+                                machine_id,
+                                offset: record.offset,
+                                target_offset: target,
+                            });
+                        }
+                    }
+                }
+            }
+            X86InsnKind::Nop
+            | X86InsnKind::Push { .. }
+            | X86InsnKind::Pop { .. }
+            | X86InsnKind::StackAdjust { .. }
+            | X86InsnKind::StackProbeTouch
+            | X86InsnKind::Move
+            | X86InsnKind::Lea
+            | X86InsnKind::Alu
+            | X86InsnKind::VectorOrFloat
+            | X86InsnKind::JumpIndirect
+            | X86InsnKind::CallRel
+            | X86InsnKind::CallIndirect
+            | X86InsnKind::Return
+            | X86InsnKind::Trap
+            | X86InsnKind::Syscall
+            | X86InsnKind::FenceOrSystem
+            | X86InsnKind::StringOp
+            | X86InsnKind::Atomic => {}
+        }
+
+        if is_prologue_span {
+            continue;
+        }
+
+        if is_epilogue_span {
+            if current_epilogue_span.is_none() {
+                current_epilogue_span = Some(record.span_index);
+                epilogue_sp_delta = 0;
+                epilogue_restored_gpr = 0;
+                epilogue_restored_vec = 0;
+            }
+            epilogue_sp_delta += i64::from(insn.stack_delta);
+            match insn.kind {
+                X86InsnKind::Pop { reg } => {
+                    if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                        epilogue_restored_gpr |= gpr_bit(reg);
+                    }
+                }
+                X86InsnKind::Move | X86InsnKind::VectorOrFloat => {
+                    if let Some(mem) = insn.mem_access
+                        && mem.is_read
+                        && mem.base_reg == Some(X86_REG_RSP)
+                        && mem.index_reg.is_none()
+                        && mem.disp >= 0
+                        && let Some(reg) = mem.access_reg
+                    {
+                        if mem.is_vector {
+                            if (abi_callee_vec & vec_bit(reg)) != 0 {
+                                epilogue_restored_vec |= vec_bit(reg);
+                            }
+                        } else if (abi_callee_gpr & gpr_bit(reg)) != 0 {
+                            epilogue_restored_gpr |= gpr_bit(reg);
+                        }
+                    }
+                }
+                X86InsnKind::StackAdjust { .. } | X86InsnKind::Nop => {}
+                X86InsnKind::Push { .. }
+                | X86InsnKind::StackProbeTouch
+                | X86InsnKind::Lea
+                | X86InsnKind::Alu
+                | X86InsnKind::JumpRel
+                | X86InsnKind::JumpIndirect
+                | X86InsnKind::CondJumpRel
+                | X86InsnKind::CallRel
+                | X86InsnKind::CallIndirect
+                | X86InsnKind::Return
+                | X86InsnKind::Trap
+                | X86InsnKind::Syscall
+                | X86InsnKind::FenceOrSystem
+                | X86InsnKind::StringOp
+                | X86InsnKind::Atomic => {
+                    return Err(NativePccError::EpilogueInvariantViolation {
+                        machine_id,
+                        offset: record.offset,
+                        detail: "illegal instruction kind inside epilogue",
+                    });
+                }
+            }
+            continue;
+        }
+
+        // Body instruction checks (outside prologue and epilogues).
+        if !is_checked_assembly {
+            // 1. Body instructions must never unbalance RSP (fixed-frame invariant).
+            if insn.stack_delta != 0 || (insn.gpr_writes & gpr_bit(X86_REG_RSP)) != 0 {
+                return Err(NativePccError::StackPointerUnbalanced {
+                    machine_id,
+                    offset: record.offset,
+                    expected_delta: 0,
+                    actual_delta: i64::from(insn.stack_delta),
+                });
+            }
+            // 2. Body instructions must never clobber an unsaved callee-saved register.
+            let unsaved_callee_gpr = abi_callee_gpr & !expected_callee_gpr;
+            let clobbered_gpr = insn.gpr_writes & unsaved_callee_gpr;
+            if clobbered_gpr != 0 {
+                return Err(NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id,
+                    offset: record.offset,
+                    register: clobbered_gpr.trailing_zeros() as u8,
+                    is_vector: false,
+                });
+            }
+            let unsaved_callee_vec = abi_callee_vec & !expected_callee_vec;
+            let clobbered_vec = insn.vec_writes & unsaved_callee_vec;
+            if clobbered_vec != 0 {
+                return Err(NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id,
+                    offset: record.offset,
+                    register: clobbered_vec.trailing_zeros() as u8,
+                    is_vector: true,
+                });
+            }
+            // 3. Red-zone / RSP-relative access floor check.
+            if let Some(mem) = insn.mem_access
+                && mem.base_reg == Some(X86_REG_RSP)
+                && mem.index_reg.is_none()
+                && i64::from(mem.disp) < -i64::from(function.red_zone_bytes)
+            {
+                return Err(NativePccError::RedZoneViolation {
+                    machine_id,
+                    offset: record.offset,
+                    detail: "RSP-relative memory access reaches below permitted red zone",
+                });
+            }
+            // 4. Framed return MUST be preceded immediately by a verified epilogue.
+            if insn.kind == X86InsnKind::Return && is_framed && !previous_span_was_verified_epilogue
+            {
+                return Err(NativePccError::EpilogueInvariantViolation {
+                    machine_id,
+                    offset: record.offset,
+                    detail: "framed function return is not preceded by a verified epilogue",
+                });
+            }
+        }
+
+        // Record emitted psi_op_id for obligation completeness checks.
+        if span.psi_op_id != 0 {
+            emitted_psi_ops.push(span.psi_op_id);
+        }
+    }
+    emitted_psi_ops.sort_unstable();
+    emitted_psi_ops.dedup();
+
+    // If the very last span was an epilogue (missing return/tail call), fail closed!
+    if let Some(prev_epi_span) = current_epilogue_span {
+        return Err(NativePccError::EpilogueInvariantViolation {
+            machine_id,
+            offset: op_spans[prev_epi_span].code_offset,
+            detail: "function ends with epilogue without return or tail call",
+        });
+    }
+
+    // 4. Verify HomeMap agreement against decoded machine instructions in O(homes * log(spans)).
+    if !is_checked_assembly {
+        let span_reg_effects = |span_index: usize| -> (u16, u16, u32, u32) {
+            let target_span = op_spans[span_index];
+            let Ok(first_record) =
+                decoded_insns.binary_search_by_key(&target_span.code_offset, |entry| entry.offset)
+            else {
+                return (0, 0, 0, 0);
+            };
+            let mut read_gpr = 0u16;
+            let mut written_gpr = 0u16;
+            let mut read_vec = 0u32;
+            let mut written_vec = 0u32;
+            for record in decoded_insns[first_record..]
+                .iter()
+                .take_while(|record| record.span_index == span_index)
+            {
+                read_gpr |= record.insn.gpr_reads;
+                written_gpr |= record.insn.gpr_writes;
+                read_vec |= record.insn.vec_reads;
+                written_vec |= record.insn.vec_writes;
+                match record.insn.kind {
+                    X86InsnKind::CallRel | X86InsnKind::CallIndirect => {
+                        let clob_gpr = x86_abi_call_clobbered_gpr_mask(abi);
+                        let clob_vec = x86_abi_call_clobbered_vec_mask(abi);
+                        read_gpr |= clob_gpr;
+                        written_gpr |= clob_gpr;
+                        read_vec |= clob_vec;
+                        written_vec |= clob_vec;
+                    }
+                    X86InsnKind::Return => {
+                        read_gpr |= x86_abi_return_gpr_mask(abi);
+                        read_vec |= x86_abi_return_vec_mask(abi);
+                    }
+                    X86InsnKind::JumpRel | X86InsnKind::JumpIndirect
+                        if (target_span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0 =>
+                    {
+                        read_gpr |= x86_abi_call_clobbered_gpr_mask(abi);
+                        read_vec |= x86_abi_call_clobbered_vec_mask(abi);
+                    }
+                    X86InsnKind::Nop
+                    | X86InsnKind::Push { .. }
+                    | X86InsnKind::Pop { .. }
+                    | X86InsnKind::StackAdjust { .. }
+                    | X86InsnKind::StackProbeTouch
+                    | X86InsnKind::Move
+                    | X86InsnKind::Lea
+                    | X86InsnKind::Alu
+                    | X86InsnKind::VectorOrFloat
+                    | X86InsnKind::JumpRel
+                    | X86InsnKind::JumpIndirect
+                    | X86InsnKind::CondJumpRel
+                    | X86InsnKind::Trap
+                    | X86InsnKind::Syscall
+                    | X86InsnKind::FenceOrSystem
+                    | X86InsnKind::StringOp
+                    | X86InsnKind::Atomic => {}
+                }
+            }
+            (read_gpr, written_gpr, read_vec, written_vec)
+        };
+
+        for home in &homes {
+            let (required_gpr, required_vec) = match home.home_kind {
+                HomeKind::Gpr => (gpr_bit(home.reg_or_slot as u8), 0u32),
+                HomeKind::Vector => (0u16, vec_bit(home.reg_or_slot as u8)),
+                HomeKind::StackSlotBytes
+                | HomeKind::StackSlotScaled8
+                | HomeKind::ConstantFolded => {
+                    continue;
+                }
+            };
+
+            // 4a. Start boundary: every operation-result home must start at its defining
+            //     OpSpan and that span must write the home register. Every other non-entry
+            //     register home must start at an OpSpan that reads or writes the home register.
+            if (home.home_flags & HOME_FLAG_OP_RESULT) != 0 {
+                let Ok(span_index) =
+                    op_spans.binary_search_by_key(&home.live_start, |span| span.code_offset)
+                else {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: 0,
+                        offset: home.live_start,
+                        detail: "operation-result home does not start at its defining OpSpan",
+                    });
+                };
+                let defining_span = op_spans[span_index];
+                let (_, written_gpr, _, written_vec) = span_reg_effects(span_index);
+                if (written_gpr & required_gpr) != required_gpr
+                    || (written_vec & required_vec) != required_vec
+                {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: defining_span.psi_op_id,
+                        offset: home.live_start,
+                        detail: "Psi operation result home register is not written by its defining machine instructions",
+                    });
+                }
+            } else if (home.home_flags & native_pcc_witness::HOME_FLAG_ENTRY_PARAM) == 0 {
+                let Ok(span_index) =
+                    op_spans.binary_search_by_key(&home.live_start, |span| span.code_offset)
+                else {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: 0,
+                        offset: home.live_start,
+                        detail: "register home does not start on an OpSpan boundary",
+                    });
+                };
+                let start_span = op_spans[span_index];
+                let (read_gpr, written_gpr, read_vec, written_vec) = span_reg_effects(span_index);
+                let accessed_gpr = read_gpr | written_gpr;
+                let accessed_vec = read_vec | written_vec;
+                if (accessed_gpr & required_gpr) != required_gpr
+                    || (accessed_vec & required_vec) != required_vec
+                {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: start_span.psi_op_id,
+                        offset: home.live_start,
+                        detail: "HomeMap register is not accessed by its opening machine instructions",
+                    });
+                }
+            }
+
+            // 4b. End boundary: every register home's live interval must end on an OpSpan
+            //     whose decoded instructions genuinely read or write that physical register.
+            if home.live_end > home.live_start {
+                let Ok(end_span_index) = op_spans.binary_search_by_key(&home.live_end, |span| {
+                    span.code_offset.saturating_add(u32::from(span.code_len))
+                }) else {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: 0,
+                        offset: home.live_end,
+                        detail: "register home live_end does not land on an OpSpan boundary",
+                    });
+                };
+                let end_span = op_spans[end_span_index];
+                let (read_gpr, written_gpr, read_vec, written_vec) =
+                    span_reg_effects(end_span_index);
+                let accessed_gpr = read_gpr | written_gpr;
+                let accessed_vec = read_vec | written_vec;
+                if (accessed_gpr & required_gpr) != required_gpr
+                    || (accessed_vec & required_vec) != required_vec
+                {
+                    return Err(NativePccError::HomeAgreementViolation {
+                        machine_id,
+                        psi_op_id: end_span.psi_op_id,
+                        offset: end_span.code_offset,
+                        detail: "Psi operation input HomeMap register is not read by its emitted machine instructions",
+                    });
+                }
+            }
+        }
+    }
+    // 5. Verify ObligationMap backing against `.psi` Section 6 / PSIOEVD certificates or exact `ud2` traps.
+    verify_function_obligations(
+        view,
+        function,
+        machine_key,
+        psi_summary,
+        psi_index,
+        &emitted_psi_ops,
+        |trap_offset| {
+            let Ok(position) =
+                decoded_insns.binary_search_by_key(&trap_offset, |entry| entry.offset)
+            else {
+                return Err("trap offset does not land on a decoded x86_64 instruction boundary");
+            };
+            if decoded_insns[position].insn.kind != X86InsnKind::Trap {
+                return Err("instruction at trap offset is not x86_64 ud2 trap");
+            }
+            Ok(())
+        },
+        || {
+            decoded_insns
+                .iter()
+                .any(|entry| entry.insn.kind == X86InsnKind::CondJumpRel)
+        },
+        report,
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_x86_epilogue(
+    machine_id: u64,
+    offset: u32,
+    committed_frame_bytes: u32,
+    expected_callee_gpr: u16,
+    expected_callee_vec: u32,
+    epilogue_sp_delta: i64,
+    epilogue_restored_gpr: u16,
+    epilogue_restored_vec: u32,
+) -> Result<(), NativePccError> {
+    let expected_delta = i64::from(committed_frame_bytes);
+    if epilogue_sp_delta != expected_delta {
+        return Err(NativePccError::StackPointerUnbalanced {
+            machine_id,
+            offset,
+            expected_delta,
+            actual_delta: epilogue_sp_delta,
+        });
+    }
+    if epilogue_restored_gpr != expected_callee_gpr || epilogue_restored_vec != expected_callee_vec
+    {
+        return Err(NativePccError::CalleeSavedRestoreMismatch {
+            machine_id,
+            offset,
+            expected_gpr_mask: u32::from(expected_callee_gpr),
+            actual_gpr_mask: u32::from(epilogue_restored_gpr),
+            expected_vec_mask: expected_callee_vec,
+            actual_vec_mask: epilogue_restored_vec,
+        });
+    }
+    Ok(())
+}
+
+struct DecodedAarch64Record {
+    offset: u32,
+    insn: DecodedAarch64Insn,
+    span_index: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_aarch64_function(
+    view: &WitnessView<'_>,
+    function: &FunctionWitnessHeader,
+    _abi: WitnessAbi,
+    code_bytes: &[u8],
+    machine_key: MachineId,
+    psi_summary: &PsiMachineSummary,
+    psi_index: &PsiVerificationIndex,
+    report: &mut VerificationReport,
+) -> Result<(), NativePccError> {
+    let machine_id = function.machine_id;
+    let code_len = function.code_byte_count;
+    let is_checked_assembly = (function.function_flags & FUNCTION_FLAG_CHECKED_ASSEMBLY) != 0;
+    let has_adjacent_tail =
+        (function.function_flags & FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH) != 0;
+
+    if !code_len.is_multiple_of(4) {
+        return Err(NativePccError::Aarch64DecodeFailed {
+            machine_id,
+            offset: 0,
+            error: Aarch64DecodeError::TruncatedWord,
+        });
+    }
+    if function.red_zone_bytes != 0 {
+        return Err(NativePccError::RedZoneViolation {
+            machine_id,
+            offset: 0,
+            detail: "AArch64 fixed frames do not permit red-zone residence",
+        });
+    }
+
+    let mut homes = Vec::with_capacity(function.home_count as usize);
+    for local_home_index in 0..(function.home_count as usize) {
+        let entry = view.function_home(function, local_home_index)?;
+        validate_home_entry(
+            machine_id,
+            code_len,
+            WitnessArchitecture::Aarch64,
+            entry,
+            psi_summary,
+        )?;
+        homes.push(entry);
+    }
+    report.verified_homes += homes.len() as u64;
+
+    let mut op_spans = Vec::with_capacity(function.op_span_count as usize);
+    let mut decoded_insns = Vec::with_capacity((code_len / 4) as usize);
+    let mut cursor = 0u32;
+    let mut observed_epilogues = 0u16;
+
+    for span_index in 0..(function.op_span_count as usize) {
+        let span = view.function_op_span(function, span_index)?;
+        if span.code_offset != cursor {
+            return Err(NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            });
+        }
+        let allow_empty_tail = has_adjacent_tail
+            && (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+            && span.code_len == 0
+            && span_index + 1 == function.op_span_count as usize;
+        if (!allow_empty_tail && (span.code_len == 0 || !span.code_len.is_multiple_of(4)))
+            || span.code_offset + u32::from(span.code_len) > code_len
+        {
+            return Err(NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            });
+        }
+        if span.psi_op_id != 0 && psi_summary.operation(span.psi_op_id).is_none() {
+            return Err(NativePccError::UnknownPsiOperation {
+                machine_id,
+                psi_op_id: span.psi_op_id,
+            });
+        }
+        if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
+            observed_epilogues = observed_epilogues.saturating_add(1);
+        }
+        let span_end = span.code_offset + u32::from(span.code_len);
+        let mut word_offset = span.code_offset;
+        while word_offset < span_end {
+            let decoded =
+                decode_aarch64_word(&code_bytes[word_offset as usize..]).map_err(|error| {
+                    NativePccError::Aarch64DecodeFailed {
+                        machine_id,
+                        offset: word_offset,
+                        error,
+                    }
+                })?;
+            decoded_insns.push(DecodedAarch64Record {
+                offset: word_offset,
+                insn: decoded,
+                span_index,
+            });
+            word_offset += 4;
+        }
+        if (span.flags & OP_SPAN_FLAG_RETURN) != 0
+            && !decoded_insns
+                .last()
+                .is_some_and(|record| record.insn.kind == Aarch64InsnKind::Return)
+        {
+            return Err(NativePccError::FallThroughFunctionEnd {
+                machine_id,
+                offset: decoded_insns
+                    .last()
+                    .map_or(span.code_offset, |record| record.offset),
+            });
+        }
+        if (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+            && span.code_len > 0
+            && !decoded_insns.last().is_some_and(|record| {
+                matches!(
+                    record.insn.kind,
+                    Aarch64InsnKind::BranchRel | Aarch64InsnKind::BranchIndirect
+                )
+            })
+        {
+            return Err(NativePccError::FallThroughFunctionEnd {
+                machine_id,
+                offset: decoded_insns
+                    .last()
+                    .map_or(span.code_offset, |record| record.offset),
+            });
+        }
+        cursor = span_end;
+        op_spans.push(span);
+    }
+
+    if cursor != code_len {
+        return Err(NativePccError::UncoveredOrOverlappingSpan {
+            machine_id,
+            expected_offset: cursor,
+            span_offset: code_len,
+            span_len: 0,
+        });
+    }
+    if observed_epilogues != function.epilogue_count {
+        return Err(NativePccError::EpilogueInvariantViolation {
+            machine_id,
+            offset: 0,
+            detail: "observed epilogue span count differs from header epilogue_count",
+        });
+    }
+
+    report.verified_op_spans += op_spans.len() as u64;
+    report.verified_instructions += decoded_insns.len() as u64;
+
+    // Control must never fall off the end of a function unless the witness declares an
+    // elided adjacent tail call into the immediately following function.
+    let ends_in_transfer = decoded_insns.last().is_some_and(|record| {
+        matches!(
+            record.insn.kind,
+            Aarch64InsnKind::Return
+                | Aarch64InsnKind::BranchRel
+                | Aarch64InsnKind::BranchIndirect
+                | Aarch64InsnKind::Trap
+                | Aarch64InsnKind::CallRel
+                | Aarch64InsnKind::CallIndirect
+                | Aarch64InsnKind::SystemOrBarrier
+        )
+    });
+    if !ends_in_transfer && !has_adjacent_tail {
+        return Err(NativePccError::FallThroughFunctionEnd {
+            machine_id,
+            offset: decoded_insns.last().map_or(0, |record| record.offset),
+        });
+    }
+
+    // AArch64 prologue / epilogue frame & callee-saved invariants.
+    let mut prologue_sp_delta = 0i64;
+    let mut prologue_saved_gpr = 0u32;
+    let mut prologue_saved_vec = 0u32;
+    let mut prologue_probe_touches = 0u16;
+    let mut emitted_psi_ops: Vec<u32> = Vec::with_capacity(psi_summary.operations.len());
+    let mut current_epi_span: Option<usize> = None;
+    let mut epi_sp_delta = 0i64;
+    let mut epi_restored_gpr = 0u32;
+    let mut epi_restored_vec = 0u32;
+
+    for record in &decoded_insns {
+        let span = op_spans[record.span_index];
+        let insn = record.insn;
+        if let Some(prev_epi) = current_epi_span
+            && prev_epi != record.span_index
+        {
+            if !is_checked_assembly {
+                if epi_sp_delta != i64::from(function.committed_frame_bytes) {
+                    return Err(NativePccError::StackPointerUnbalanced {
+                        machine_id,
+                        offset: op_spans[prev_epi].code_offset,
+                        expected_delta: i64::from(function.committed_frame_bytes),
+                        actual_delta: epi_sp_delta,
+                    });
+                }
+                if epi_restored_gpr != function.callee_saved_gpr_mask
+                    || epi_restored_vec != function.callee_saved_vec_mask
+                {
+                    return Err(NativePccError::CalleeSavedRestoreMismatch {
+                        machine_id,
+                        offset: op_spans[prev_epi].code_offset,
+                        expected_gpr_mask: function.callee_saved_gpr_mask,
+                        actual_gpr_mask: epi_restored_gpr,
+                        expected_vec_mask: function.callee_saved_vec_mask,
+                        actual_vec_mask: epi_restored_vec,
+                    });
+                }
+            }
+            current_epi_span = None;
+        }
+
+        if (span.flags & OP_SPAN_FLAG_PROLOGUE) != 0 {
+            prologue_sp_delta += i64::from(insn.stack_delta);
+            match insn.kind {
+                Aarch64InsnKind::SaveCalleeRegs { gpr_mask, vec_mask } => {
+                    prologue_saved_gpr |= gpr_mask;
+                    prologue_saved_vec |= vec_mask;
+                }
+                Aarch64InsnKind::StackProbeTouch => {
+                    prologue_probe_touches = prologue_probe_touches.saturating_add(1);
+                }
+                Aarch64InsnKind::StackAdjust { .. }
+                | Aarch64InsnKind::Alu
+                | Aarch64InsnKind::Nop
+                | Aarch64InsnKind::Store
+                | Aarch64InsnKind::VectorOrFloat
+                | Aarch64InsnKind::Move => {}
+                Aarch64InsnKind::Trap
+                | Aarch64InsnKind::RestoreCalleeRegs { .. }
+                | Aarch64InsnKind::Load
+                | Aarch64InsnKind::BranchRel
+                | Aarch64InsnKind::CondBranchRel
+                | Aarch64InsnKind::BranchIndirect
+                | Aarch64InsnKind::CallRel
+                | Aarch64InsnKind::CallIndirect
+                | Aarch64InsnKind::Return
+                | Aarch64InsnKind::SystemOrBarrier => {
+                    return Err(NativePccError::PrologueInvariantViolation {
+                        machine_id,
+                        detail: "illegal instruction kind inside AArch64 prologue",
+                    });
+                }
+            }
+            continue;
+        }
+
+        if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
+            if current_epi_span.is_none() {
+                current_epi_span = Some(record.span_index);
+                epi_sp_delta = 0;
+                epi_restored_gpr = 0;
+                epi_restored_vec = 0;
+            }
+            epi_sp_delta += i64::from(insn.stack_delta);
+            if let Aarch64InsnKind::RestoreCalleeRegs { gpr_mask, vec_mask } = insn.kind {
+                epi_restored_gpr |= gpr_mask;
+                epi_restored_vec |= vec_mask;
+            }
+            continue;
+        }
+
+        if !is_checked_assembly && insn.stack_delta != 0 {
+            return Err(NativePccError::StackPointerUnbalanced {
+                machine_id,
+                offset: record.offset,
+                expected_delta: 0,
+                actual_delta: i64::from(insn.stack_delta),
+            });
+        }
+
+        // Branch target checks for intra-function AArch64 branches.
+        if matches!(
+            insn.kind,
+            Aarch64InsnKind::BranchRel | Aarch64InsnKind::CondBranchRel
+        ) && let Some(rel) = insn.rel_branch_target
+        {
+            let is_tail = (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
+                && insn.kind == Aarch64InsnKind::BranchRel;
+            if !is_tail {
+                let target = i64::from(record.offset) + i64::from(rel);
+                if target < 0 || target >= i64::from(code_len) || target % 4 != 0 {
+                    return Err(NativePccError::InvalidBranchTarget {
+                        machine_id,
+                        offset: record.offset,
+                        target_offset: target,
+                    });
+                }
+            }
+        }
+
+        if span.psi_op_id != 0 {
+            emitted_psi_ops.push(span.psi_op_id);
+        }
+    }
+    emitted_psi_ops.sort_unstable();
+    emitted_psi_ops.dedup();
+
+    if !is_checked_assembly {
+        if prologue_sp_delta != -i64::from(function.committed_frame_bytes) {
+            return Err(NativePccError::StackPointerUnbalanced {
+                machine_id,
+                offset: u32::from(function.prologue_len),
+                expected_delta: -i64::from(function.committed_frame_bytes),
+                actual_delta: prologue_sp_delta,
+            });
+        }
+        if prologue_saved_gpr != function.callee_saved_gpr_mask
+            || prologue_saved_vec != function.callee_saved_vec_mask
+        {
+            return Err(NativePccError::CalleeSavedRestoreMismatch {
+                machine_id,
+                offset: 0,
+                expected_gpr_mask: function.callee_saved_gpr_mask,
+                actual_gpr_mask: prologue_saved_gpr,
+                expected_vec_mask: function.callee_saved_vec_mask,
+                actual_vec_mask: prologue_saved_vec,
+            });
+        }
+        if function.stack_probe_touches > 0 && prologue_probe_touches < function.stack_probe_touches
+        {
+            return Err(NativePccError::StackProbeMissing {
+                machine_id,
+                required_touches: function.stack_probe_touches,
+                observed_touches: prologue_probe_touches,
+            });
+        }
+    }
+
+    verify_function_obligations(
+        view,
+        function,
+        machine_key,
+        psi_summary,
+        psi_index,
+        &emitted_psi_ops,
+        |trap_offset| {
+            if !trap_offset.is_multiple_of(4) {
+                return Err("AArch64 trap offset is not 4-byte aligned");
+            }
+            let Ok(position) =
+                decoded_insns.binary_search_by_key(&trap_offset, |entry| entry.offset)
+            else {
+                return Err("trap offset out of bounds");
+            };
+            if decoded_insns[position].insn.kind != Aarch64InsnKind::Trap {
+                return Err("instruction at trap offset is not AArch64 brk trap");
+            }
+            Ok(())
+        },
+        || {
+            decoded_insns
+                .iter()
+                .any(|entry| entry.insn.kind == Aarch64InsnKind::CondBranchRel)
+        },
+        report,
+    )?;
+
+    Ok(())
+}
+
+fn validate_home_entry(
+    machine_id: u64,
+    code_len: u32,
+    architecture: WitnessArchitecture,
+    entry: HomeEntry,
+    psi_summary: &PsiMachineSummary,
+) -> Result<(), NativePccError> {
+    if !psi_summary.has_value(entry.psi_value_id) {
+        return Err(NativePccError::UnknownPsiValue {
+            machine_id,
+            psi_value_id: entry.psi_value_id,
+        });
+    }
+    if entry.live_start > entry.live_end || entry.live_end > code_len {
+        return Err(NativePccError::InvalidHomeRange {
+            machine_id,
+            psi_value_id: entry.psi_value_id,
+            live_start: entry.live_start,
+            live_end: entry.live_end,
+            code_len,
+        });
+    }
+    let reg_valid = match (architecture, entry.home_kind) {
+        (WitnessArchitecture::X86_64, HomeKind::Gpr) => entry.reg_or_slot < 16,
+        (WitnessArchitecture::X86_64, HomeKind::Vector) => entry.reg_or_slot < 32,
+        (WitnessArchitecture::Aarch64, HomeKind::Gpr) => entry.reg_or_slot < 31,
+        (WitnessArchitecture::Aarch64, HomeKind::Vector) => entry.reg_or_slot < 32,
+        (_, HomeKind::StackSlotBytes | HomeKind::StackSlotScaled8 | HomeKind::ConstantFolded) => {
+            true
+        }
+    };
+    if !reg_valid {
+        return Err(NativePccError::InvalidHomeRegister {
+            machine_id,
+            psi_value_id: entry.psi_value_id,
+            home_kind: entry.home_kind,
+            reg_or_slot: entry.reg_or_slot,
+        });
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_function_obligations(
+    view: &WitnessView<'_>,
+    function: &FunctionWitnessHeader,
+    machine_key: MachineId,
+    psi_summary: &PsiMachineSummary,
+    psi_index: &PsiVerificationIndex,
+    emitted_psi_ops: &[u32],
+    check_trap_at: impl Fn(u32) -> Result<(), &'static str>,
+    has_cond_branch: impl Fn() -> bool,
+    report: &mut VerificationReport,
+) -> Result<(), NativePccError> {
+    let machine_id = function.machine_id;
+    let mut backed_local_obligations: Vec<u32> =
+        Vec::with_capacity(function.obligation_count as usize);
+    let mut backed_trap_ops: Vec<u32> = Vec::new();
+
+    for local_index in 0..(function.obligation_count as usize) {
+        let entry: ObligationEntry = view.function_obligation(function, local_index)?;
+        let owner_raw = if entry.owner_machine_id == 0 {
+            machine_id
+        } else {
+            if (entry.flags & OBLIGATION_FLAG_INLINED) == 0 {
+                return Err(NativePccError::ObligationUnknownInPsi {
+                    machine_id,
+                    owner_machine_id: u64::from(entry.owner_machine_id),
+                    obligation_id: entry.obligation_id,
+                });
+            }
+            u64::from(entry.owner_machine_id)
+        };
+        let owner_machine_id =
+            MachineId::new(owner_raw).ok_or(NativePccError::ObligationUnknownInPsi {
+                machine_id,
+                owner_machine_id: owner_raw,
+                obligation_id: entry.obligation_id,
+            })?;
+
+        match entry.kind {
+            ObligationKind::PsiSection6Certificate => {
+                let obligation_id = ObligationId::new(u64::from(entry.obligation_id)).ok_or(
+                    NativePccError::ObligationUnknownInPsi {
+                        machine_id,
+                        owner_machine_id: owner_raw,
+                        obligation_id: entry.obligation_id,
+                    },
+                )?;
+                let verified = psi_index
+                    .verify_certificate(owner_machine_id, obligation_id, entry.cert_or_trap_offset)
+                    .map_err(|_| NativePccError::ObligationCertificateMissingOrInvalid {
+                        machine_id,
+                        owner_machine_id: owner_raw,
+                        obligation_id: entry.obligation_id,
+                        cert_index: entry.cert_or_trap_offset,
+                    })?;
+                if !verified {
+                    return Err(NativePccError::ObligationCertificateMissingOrInvalid {
+                        machine_id,
+                        owner_machine_id: owner_raw,
+                        obligation_id: entry.obligation_id,
+                        cert_index: entry.cert_or_trap_offset,
+                    });
+                }
+                report.verified_certificates += 1;
+            }
+            ObligationKind::HardwareTrap => {
+                if let Err(detail) = check_trap_at(entry.cert_or_trap_offset) {
+                    return Err(NativePccError::ObligationTrapMissingOrMisaligned {
+                        machine_id,
+                        obligation_id: entry.obligation_id,
+                        trap_offset: entry.cert_or_trap_offset,
+                        detail,
+                    });
+                }
+                if (entry.flags & OBLIGATION_FLAG_DOMINATING_BRANCH) != 0 && !has_cond_branch() {
+                    return Err(NativePccError::ObligationTrapMissingOrMisaligned {
+                        machine_id,
+                        obligation_id: entry.obligation_id,
+                        trap_offset: entry.cert_or_trap_offset,
+                        detail: "dominating branch flag set without any conditional branch in function",
+                    });
+                }
+                if entry.psi_op_id != 0 {
+                    backed_trap_ops.push(entry.psi_op_id);
+                }
+                report.verified_traps += 1;
+            }
+            ObligationKind::CheckedPsiStaticDischarge => {
+                // Must exist on an actual operation/terminator in `owner_machine_id` inside `.psi`.
+                let exists_in_owner = if owner_raw == machine_id {
+                    psi_summary.has_obligation(entry.obligation_id)
+                } else {
+                    psi_index
+                        .machine(owner_machine_id)
+                        .is_some_and(|owner_summary| {
+                            owner_summary.has_obligation(entry.obligation_id)
+                        })
+                };
+                if !exists_in_owner {
+                    return Err(NativePccError::ObligationUnknownInPsi {
+                        machine_id,
+                        owner_machine_id: owner_raw,
+                        obligation_id: entry.obligation_id,
+                    });
+                }
+                // If an intact Section 6 / PSIOEVD seal exists for this obligation, verify it too
+                // (never silently bypass a corrupted certificate).
+                if let Some(obligation_id) = ObligationId::new(u64::from(entry.obligation_id))
+                    && psi_index.has_any_seals_for_machine(owner_machine_id)
+                {
+                    let _ = psi_index
+                        .verify_certificate(owner_machine_id, obligation_id, u32::MAX)
+                        .map_err(|_| NativePccError::ObligationCertificateMissingOrInvalid {
+                            machine_id,
+                            owner_machine_id: owner_raw,
+                            obligation_id: entry.obligation_id,
+                            cert_index: u32::MAX,
+                        })?;
+                }
+            }
+        }
+
+        if owner_raw == machine_id {
+            backed_local_obligations.push(entry.obligation_id);
+        }
+        report.verified_obligations += 1;
+    }
+
+    backed_local_obligations.sort_unstable();
+    backed_local_obligations.dedup();
+    backed_trap_ops.sort_unstable();
+    backed_trap_ops.dedup();
+
+    // Completeness: every runtime-trapping op emitted in this function's OpSpans MUST have
+    // a verified hardware trap entry in ObligationMap. Static safety obligations of emitted
+    // ops are discharged by the checked `.psi` publication itself (the lowered-form checker
+    // is the only verdict); when the witness carries no row for one, the verifier still
+    // fails closed on any damaged Section 6 / `PSIOEVD\0` seal covering that obligation.
+    for psi_op_id in emitted_psi_ops {
+        let psi_op =
+            psi_summary
+                .operation(*psi_op_id)
+                .ok_or(NativePccError::UnknownPsiOperation {
+                    machine_id,
+                    psi_op_id: *psi_op_id,
+                })?;
+        for obligation in psi_summary.operation_obligations(psi_op) {
+            if let Ok(obl_u32) = u32::try_from(obligation.get()) {
+                let is_backed = backed_local_obligations.binary_search(&obl_u32).is_ok();
+                if !is_backed {
+                    psi_index
+                        .verify_certificate(machine_key, *obligation, u32::MAX)
+                        .map_err(|_| NativePccError::ObligationCertificateMissingOrInvalid {
+                            machine_id,
+                            owner_machine_id: machine_id,
+                            obligation_id: obl_u32,
+                            cert_index: u32::MAX,
+                        })?;
+                    report.verified_obligations += 1;
+                }
+            }
+        }
+        if psi_op.requires_runtime_trap {
+            let has_trap_entry = backed_trap_ops.binary_search(psi_op_id).is_ok();
+            if !has_trap_entry {
+                return Err(NativePccError::UnbackedPsiObligation {
+                    machine_id,
+                    psi_op_id: *psi_op_id,
+                    obligation_id: 0,
+                });
+            }
+        }
+    }
+
+    Ok(())
+}

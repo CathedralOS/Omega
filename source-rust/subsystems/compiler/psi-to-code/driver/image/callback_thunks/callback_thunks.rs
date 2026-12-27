@@ -128,10 +128,13 @@ pub(super) struct PrivateBodyObject {
 }
 
 impl EncodedPrivateBody {
-    pub(super) fn publish_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
+    pub(super) fn publish_object(
+        self,
+        pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    ) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
         let entry = placement::publish(self.entry)
             .map_err(|error| realization_error("callback entry layout", error))?;
-        let emitted = self.callable.publish_object()?;
+        let emitted = self.callable.publish_object(pcc_index)?;
         let object = image_emission::bind_private_function_entry(
             entry,
             Arc::new(emitted.projection.into_object()),

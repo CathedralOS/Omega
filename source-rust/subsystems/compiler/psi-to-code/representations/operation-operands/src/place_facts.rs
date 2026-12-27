@@ -4,6 +4,7 @@
 
 use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, ObligationId, OperationId, PlaceId, ScalarType, StructuralTypeId,
+    ValueId,
 };
 
 /// Register-class classification for a structural place derived directly from
@@ -61,6 +62,15 @@ pub struct InlinedBlockOrigin {
     pub origin_block: BlockId,
 }
 
+/// A caller-local scalar value created by inlining, mapped back to the value it
+/// renames in its origin machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InlinedValueOrigin {
+    pub value: ValueId,
+    pub origin_machine: MachineId,
+    pub origin_value: ValueId,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InlinedObligationOrigin {
     pub operation: OperationId,
@@ -76,6 +86,7 @@ struct InlinedProvenanceOriginsData {
     edges: Vec<InlinedEdgeOrigin>,
     blocks: Vec<InlinedBlockOrigin>,
     obligations: Vec<InlinedObligationOrigin>,
+    values: Option<std::sync::Arc<[InlinedValueOrigin]>>,
 }
 
 impl InlinedProvenanceOriginsData {
@@ -84,6 +95,10 @@ impl InlinedProvenanceOriginsData {
             && self.edges.is_empty()
             && self.blocks.is_empty()
             && self.obligations.is_empty()
+            && self
+                .values
+                .as_deref()
+                .is_none_or(<[InlinedValueOrigin]>::is_empty)
     }
 }
 
@@ -118,6 +133,7 @@ impl InlinedProvenanceOrigins {
             edges,
             blocks,
             obligations,
+            values: None,
         };
         if data.is_empty() {
             Self::default()
@@ -154,6 +170,55 @@ impl InlinedProvenanceOrigins {
         self.data
             .as_deref()
             .map_or(&[], |data| data.obligations.as_slice())
+    }
+
+    pub fn values(&self) -> &[InlinedValueOrigin] {
+        self.data
+            .as_deref()
+            .and_then(|data| data.values.as_deref())
+            .unwrap_or(&[])
+    }
+
+    pub fn push_value(&mut self, row: InlinedValueOrigin) {
+        let data = self.data_mut();
+        let existing = data.values.as_deref().unwrap_or(&[]);
+        let mut next = Vec::with_capacity(existing.len() + 1);
+        next.extend_from_slice(existing);
+        next.push(row);
+        data.values = Some(std::sync::Arc::from(next));
+    }
+
+    pub fn extend_values(&mut self, rows: impl IntoIterator<Item = InlinedValueOrigin>) {
+        let mut iter = rows.into_iter().peekable();
+        if iter.peek().is_none() {
+            return;
+        }
+        let data = self.data_mut();
+        let existing = data.values.as_deref().unwrap_or(&[]);
+        let mut next = Vec::with_capacity(existing.len());
+        next.extend_from_slice(existing);
+        next.extend(iter);
+        data.values = Some(std::sync::Arc::from(next));
+    }
+
+    /// Maps a caller-local value created by inlining back to its origin machine.
+    /// Values that inlining never created belong to `owner_machine` unchanged.
+    pub fn resolve_value(&self, owner_machine: MachineId, value: ValueId) -> (MachineId, ValueId) {
+        let values = self.values();
+        if values.is_empty() {
+            return (owner_machine, value);
+        }
+        let found = if values.is_sorted_by_key(|row| row.value) {
+            values
+                .binary_search_by_key(&value, |row| row.value)
+                .ok()
+                .map(|index| values[index])
+        } else {
+            values.iter().find(|row| row.value == value).copied()
+        };
+        found.map_or((owner_machine, value), |row| {
+            (row.origin_machine, row.origin_value)
+        })
     }
 
     fn data_mut(&mut self) -> &mut InlinedProvenanceOriginsData {
@@ -200,7 +265,11 @@ impl InlinedProvenanceOrigins {
             && !data
                 .obligations
                 .is_sorted_by_key(|row| (row.operation, row.obligation));
-        if !(sort_operations || sort_edges || sort_blocks || sort_obligations) {
+        let sort_values = data
+            .values
+            .as_deref()
+            .is_some_and(|rows| rows.len() > 1 && !rows.is_sorted_by_key(|row| row.value));
+        if !(sort_operations || sort_edges || sort_blocks || sort_obligations || sort_values) {
             return;
         }
         let data = self.data_mut();
@@ -216,6 +285,11 @@ impl InlinedProvenanceOrigins {
         if sort_obligations {
             data.obligations
                 .sort_unstable_by_key(|row| (row.operation, row.obligation));
+        }
+        if sort_values && let Some(existing) = data.values.as_deref() {
+            let mut sorted = existing.to_vec();
+            sorted.sort_unstable_by_key(|row| row.value);
+            data.values = Some(std::sync::Arc::from(sorted));
         }
     }
 

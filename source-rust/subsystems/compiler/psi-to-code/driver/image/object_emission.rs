@@ -58,6 +58,7 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
 }
 
 pub(crate) fn emit_realization_object(
+    pcc_index: &native_pcc_verifier::PsiVerificationIndex,
     roster: super::plan_callables::PlannedProgramBodies<'_>,
     runtime_provisions: Option<
         crate::driver::runtime::NativeRuntimePlan<
@@ -276,9 +277,10 @@ pub(crate) fn emit_realization_object(
         |body| {
             let encoded =
                 compile_body::encode_physical_body(body, observation).map_err(root_error)?;
-            compile_body::publish_encoded_body(encoded, observation).map_err(root_error)
+            compile_body::publish_encoded_body_with_index(encoded, pcc_index, observation)
+                .map_err(root_error)
         },
-        |body| body.encode()?.publish_object(),
+        |body| body.encode()?.publish_object(pcc_index),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     let mut private_inputs = Vec::new();
@@ -342,6 +344,7 @@ pub(crate) fn emit_realization_object(
 }
 
 pub(crate) fn emit_cohort_realization_object(
+    pcc_index: &native_pcc_verifier::PsiVerificationIndex,
     roster: super::plan_callables::PlannedProgramBodies<'_>,
     runtime_provisions: Option<
         crate::driver::runtime::NativeRuntimePlan<
@@ -448,9 +451,10 @@ pub(crate) fn emit_cohort_realization_object(
         |body| {
             let encoded =
                 compile_body::encode_physical_body(body, observation).map_err(root_error)?;
-            compile_body::publish_encoded_body(encoded, observation).map_err(root_error)
+            compile_body::publish_encoded_body_with_index(encoded, pcc_index, observation)
+                .map_err(root_error)
         },
-        |body| body.encode()?.publish_object(),
+        |body| body.encode()?.publish_object(pcc_index),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     for body in objects.private {

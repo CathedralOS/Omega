@@ -20,6 +20,15 @@ use machine_code::fragment_origins::{
     FragmentFunctionOrigin, FragmentInstructionOrigin, FragmentOrigins,
 };
 
+fn hash_span_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (bytes.len() as u64);
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn fragment_call_state(
     state: SelectedFormNormalizedForeignCallFixupState,
 ) -> FunctionFragmentNormalizedForeignCallFixupState {
@@ -66,6 +75,7 @@ pub(super) struct FramedFunctions {
     pub application: machine_code::FunctionFragmentFrameApplication, // Framed fragments paired with applied prologue/epilogue spans.
     pub unframed: Option<FunctionFragmentEmissionPlan>, // Present only when `retain_original` is set for validator replay.
     pub branches: Vec<FunctionFrameBranchOrigins>, // Populated only when `check_branches` is requested.
+    pub pcc_witnesses: std::sync::Arc<[crate::pcc_witness::StreamedFunctionWitness]>, // Flat POD per-function lowering witnesses captured right after post-alloc & branch patching.
 }
 
 pub(super) fn emit_functions(
@@ -215,6 +225,8 @@ pub(super) fn emit_functions(
         }
         jobs.push(functions);
     }
+    let machine_plan = std::sync::Arc::clone(&program.source.machine);
+    let physical_model = program.context.physical();
     drop(program.source);
     drop(program.encoding);
     let emit_one = |scratch: &mut crate::post_alloc_opt::PostAllocScratch,
@@ -308,7 +320,24 @@ pub(super) fn emit_functions(
             .is_some_and(|abi| {
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
             });
+        let mut peephole_rewritten: Vec<bool> = Vec::new();
         if run_post_alloc_peephole && !is_checked_assembly {
+            let max_insn_slot = fragment
+                .blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter())
+                .map(|span| span.instruction.0 as usize)
+                .max()
+                .map_or(0, |max_id| max_id + 1);
+            let mut pre_peephole_hashes = vec![0u64; max_insn_slot];
+            for block in &fragment.blocks {
+                for span in &block.instructions {
+                    let slot = span.instruction.0 as usize;
+                    if slot < max_insn_slot {
+                        pre_peephole_hashes[slot] = hash_span_bytes(span.bytes.as_slice());
+                    }
+                }
+            }
             scratch.optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
@@ -324,6 +353,17 @@ pub(super) fn emit_functions(
                 }),
                 frame_layout,
             )?;
+            peephole_rewritten.resize(max_insn_slot, false);
+            for block in &fragment.blocks {
+                for span in &block.instructions {
+                    let slot = span.instruction.0 as usize;
+                    if slot < max_insn_slot
+                        && pre_peephole_hashes[slot] != hash_span_bytes(span.bytes.as_slice())
+                    {
+                        peephole_rewritten[slot] = true;
+                    }
+                }
+            }
         }
         let branch_origins = check_branches
             .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
@@ -341,7 +381,19 @@ pub(super) fn emit_functions(
                 crate::post_alloc_opt::cost::estimate(&fragment, &pgo_profile),
             );
         }
-        Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
+        let pcc_witness = crate::pcc_witness::capture_function_witness(
+            function,
+            &program.context.contracts,
+            machine_plan.functions().at(index),
+            frame_layout,
+            physical_model,
+            &fragment,
+            &frame,
+            is_checked_assembly,
+            target.architecture,
+            &peephole_rewritten,
+        );
+        Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original, pcc_witness))
     };
     let parts: Vec<_> = jobs
         .into_par_iter()
@@ -370,8 +422,9 @@ pub(super) fn emit_functions(
     let mut unframed = retain_original.then(|| fragments.clone());
     let mut branches = Vec::with_capacity(if check_branches { count } else { 0 });
     let mut frames = Vec::with_capacity(count);
+    let mut pcc_witnesses = Vec::with_capacity(count);
     for part in parts {
-        for (fragment, frame, branch_origins, original) in part? {
+        for (fragment, frame, branch_origins, original, pcc_witness) in part? {
             if let Some(origins) = branch_origins {
                 branches.push(origins);
             }
@@ -380,6 +433,7 @@ pub(super) fn emit_functions(
             }
             fragments.functions.push(fragment);
             frames.push(frame);
+            pcc_witnesses.push(pcc_witness);
         }
     }
     if let Some(selected_machines) = selected_machines.as_deref()
@@ -397,6 +451,7 @@ pub(super) fn emit_functions(
         },
         unframed,
         branches,
+        pcc_witnesses: std::sync::Arc::from(pcc_witnesses),
     })
 }
 
