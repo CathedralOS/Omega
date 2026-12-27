@@ -90,83 +90,60 @@ pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, count: usize) {
     write_x86_64_nop_padding(&mut out[start..]);
 }
 
-/// Dense O(1) offset table for `MachineId` (falling back to a sorted `Vec`
-/// only for huge sparse synthetic IDs >= 65_536), eliminating `BTreeMap` and
-/// `BTreeSet` allocations plus O(F^2) linear scans in `place` and `validate`.
+/// Direct slots for consecutive IDs, with open addressing for collisions.
+/// Size by function count even when synthetic IDs span the full domain.
+/// Every function is inserted at most once, leaving at least half the slots empty.
 struct MachineOffsetTable {
-    dense: Vec<u64>, // Direct-indexed by `MachineId` when max ID < `MAX_DENSE_SLOTS`; `UNSET` (`u64::MAX`) marks empty.
-    sparse: Vec<(MachineId, u64)>, // Sorted fallback for synthetic IDs >= `MAX_DENSE_SLOTS` (or `offset == UNSET`).
+    dense: Vec<u32>,               // Ordinal in sparse, or u32::MAX for an empty slot.
+    sparse: Vec<(MachineId, u64)>, // One full-width key and offset per function.
 }
 
 impl MachineOffsetTable {
-    const MAX_DENSE_SLOTS: usize = 65_536;
-    const UNSET: u64 = u64::MAX;
+    fn new(function_count: usize) -> Result<Self, RelocationFreeTextSectionPlacementError> {
+        let overflow = || RelocationFreeTextSectionPlacementError::OffsetOverflow;
+        u32::try_from(function_count).map_err(|_| overflow())?;
+        let capacity = function_count
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .ok_or_else(overflow)?;
+        Ok(Self {
+            dense: vec![u32::MAX; capacity],
+            sparse: Vec::with_capacity(function_count),
+        })
+    }
 
-    fn for_machines(machines: impl Iterator<Item = MachineId> + Clone) -> Self {
-        let mut count = 0usize;
-        let mut max_id = 0usize;
-        for machine in machines {
-            count += 1;
-            let raw = machine.get() as usize;
-            if raw > max_id {
-                max_id = raw;
+    #[inline]
+    fn slot(&self, machine: MachineId) -> usize {
+        let mask = self.dense.len() - 1;
+        let raw = machine.get() as usize;
+        let mut index = raw & mask;
+        // Odd strides visit every slot in a power-of-two table. Mix high bits
+        // so IDs with equal low bits need not follow the same probe sequence.
+        let step = (raw.wrapping_mul(0x9e37_79b9) >> 16) | 1;
+        while let Some(&(present, _)) = self.sparse.get(self.dense[index] as usize) {
+            if present == machine {
+                break;
             }
+            index = index.wrapping_add(step) & mask;
         }
-        if count > 0 && max_id < Self::MAX_DENSE_SLOTS {
-            Self {
-                dense: vec![Self::UNSET; max_id + 1],
-                sparse: Vec::new(),
-            }
-        } else {
-            Self {
-                dense: Vec::new(),
-                sparse: Vec::with_capacity(count),
-            }
-        }
+        index
     }
 
     fn insert(&mut self, machine: MachineId, offset: u64) -> bool {
-        let raw = machine.get() as usize;
-        if offset != Self::UNSET && raw < self.dense.len() {
-            if self.dense[raw] != Self::UNSET {
-                return false;
-            }
-            self.dense[raw] = offset;
-            return true;
+        let index = self.slot(machine);
+        if self.dense[index] != u32::MAX {
+            return false;
         }
-        if let Some(&(last_machine, _)) = self.sparse.last() {
-            if machine > last_machine {
-                self.sparse.push((machine, offset));
-                return true;
-            }
-            if machine == last_machine {
-                return false;
-            }
-        } else {
-            self.sparse.push((machine, offset));
-            return true;
-        }
-        match self.sparse.binary_search_by_key(&machine, |&(id, _)| id) {
-            Ok(_) => false,
-            Err(slot) => {
-                self.sparse.insert(slot, (machine, offset));
-                true
-            }
-        }
+        self.dense[index] = self.sparse.len() as u32;
+        self.sparse.push((machine, offset));
+        true
     }
 
     #[inline]
     fn get(&self, machine: MachineId) -> Option<u64> {
-        let raw = machine.get() as usize;
-        if let Some(&offset) = self.dense.get(raw)
-            && offset != Self::UNSET
-        {
-            return Some(offset);
-        }
         self.sparse
-            .binary_search_by_key(&machine, |&(id, _)| id)
-            .ok()
-            .map(|index| self.sparse[index].1)
+            .get(self.dense[self.slot(machine)] as usize)
+            .map(|&(_, offset)| offset)
     }
 
     #[inline]

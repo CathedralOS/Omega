@@ -203,19 +203,21 @@ fn emit_dynamic_bytes(
         }
     };
 
+    let mut output = resolved.output;
+    let text = resolved.text;
+    let data = resolved.data;
     let executable_regions = place_executable_extent(
-        &resolved.text_bytes,
+        &output.as_bytes()[text.clone()],
         image.executable_regions.clone(),
         plan.image_layout.text_address,
     )?;
     let data_regions = place_data_extent(
-        &resolved.data_bytes,
+        &output.as_bytes()[data.clone()],
         image.data_regions.clone(),
         plan.image_layout.data_address,
         "initialized-data",
     )?;
 
-    let mut output = OutputBuffer::with_zeroed(plan.total_file_size);
     // Header, text, data, each section and the section header table.
     let mut fragments = Vec::with_capacity(plan.sections.len() + 4);
 
@@ -260,18 +262,11 @@ fn emit_dynamic_bytes(
     }
     fragments.push(0..header_len);
 
-    let text = write_fragment(
-        &mut output,
-        &mut fragments,
-        plan.text_file_offset,
-        &resolved.text_bytes,
-    )?;
-    let data = write_fragment(
-        &mut output,
-        &mut fragments,
-        plan.data_file_offset,
-        &resolved.data_bytes,
-    )?;
+    fragments.extend(
+        [text.clone(), data.clone()]
+            .into_iter()
+            .filter(|range| !range.is_empty()),
+    );
 
     for section in &plan.sections {
         if section.index == 0 {
@@ -347,8 +342,8 @@ fn emit_dynamic_bytes(
 
     // Keep the relocated image for replay and borrow the published sections from the container.
     let bytes = output.into_image_bytes();
-    image.memory.text = resolved.text_bytes;
-    image.memory.data = resolved.data_bytes;
+    image.memory.text.copy_from_slice(&bytes[text.clone()]);
+    image.memory.data.copy_from_slice(&bytes[data.clone()]);
     Ok(ExecutableImageOutput {
         final_image_layout: plan.image_layout,
         final_text_bytes: bytes.slice(text),

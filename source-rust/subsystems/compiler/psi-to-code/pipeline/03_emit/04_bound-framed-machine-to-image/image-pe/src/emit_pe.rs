@@ -126,37 +126,41 @@ fn checked_offset_add(base: usize, delta: usize, what: &str) -> Result<usize, Di
         .ok_or_else(|| pe_layout_overflow(what))
 }
 
-pub(crate) enum PeImageKind {
+pub(crate) enum PeImageKind<'a> {
     Executable {
         stack_reserve: u64,
     },
     SharedComponent {
-        exports: Vec<PeComponentExport>,
+        exports: &'a [PeComponentExport],
     },
     ForeignSharedLibrary {
-        library_name: Vec<u8>,
-        exports: Vec<image::SharedLibraryExport>,
+        library_name: &'a [u8],
+        exports: &'a [image::SharedLibraryExport],
     },
 }
 
 /// `stack_reserve` is the initial thread's stack reserve, which hosted entry
 /// planning sizes to the checked frames that run on it.
 pub fn emit_pe_executable(
-    image: FinalImage,
+    mut image: FinalImage,
     subsystem: u16,
     stack_reserve: u64,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
-    emit_pe(image, subsystem, PeImageKind::Executable { stack_reserve })
+    emit_pe(
+        &mut image,
+        subsystem,
+        PeImageKind::Executable { stack_reserve },
+    )
 }
 
 pub(crate) fn emit_pe(
-    mut image: FinalImage,
+    image: &mut FinalImage,
     subsystem: u16,
-    kind: PeImageKind,
+    kind: PeImageKind<'_>,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
     let isa = PeIsa::of(image.target)?;
-    let import_thunks = install_import_thunks(&mut image, subsystem)?;
-    let rdata_rva = rdata_rva_after_text(&image)?;
+    let import_thunks = install_import_thunks(image, subsystem)?;
+    let rdata_rva = rdata_rva_after_text(image)?;
     let import_table = build_import_table(&import_thunks, rdata_rva)?;
     let mut rdata_cursor = import_table.bytes.len();
     let mut export_chunk: Option<(usize, Vec<u8>)> = None;
@@ -167,7 +171,7 @@ pub(crate) fn emit_pe(
             let aligned = checked_align_4(rdata_cursor, ".rdata export directory")?;
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let export_bytes =
-                shared_component::export_directory_bytes(&image, exports, directory_rva)?;
+                shared_component::export_directory_bytes(image, exports, directory_rva)?;
             let size = export_bytes.len();
             rdata_cursor = checked_offset_add(aligned, size, ".rdata export directory")?;
             export_chunk = Some((aligned, export_bytes));
@@ -180,7 +184,7 @@ pub(crate) fn emit_pe(
             let aligned = checked_align_4(rdata_cursor, ".rdata export directory")?;
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let (export_bytes, patches) = shared_component::foreign_export_directory_bytes(
-                &image,
+                image,
                 library_name,
                 exports,
                 directory_rva,
@@ -199,7 +203,7 @@ pub(crate) fn emit_pe(
     };
     let unwind_offset = checked_align_4(rdata_cursor, ".rdata unwind directory")?;
     let unwind = unwind::build_unwind_tables(
-        &image,
+        image,
         isa,
         shared_component::directory_rva_of(rdata_rva, unwind_offset)?,
     )?;
@@ -218,10 +222,10 @@ pub(crate) fn emit_pe(
             unwind.directory_size,
         )
     };
-    let sections = plan_pe_sections(&image, rdata_cursor)?;
+    let sections = plan_pe_sections(image, rdata_cursor)?;
     let layout = sections.final_image_layout();
 
-    patch_import_thunks(&mut image, &layout, &import_thunks, &import_table)?;
+    patch_import_thunks(image, &layout, &import_thunks, &import_table)?;
 
     let import_data_regions = if import_table.bytes.is_empty() {
         PlacedDataRegionInventory::empty()
@@ -246,7 +250,7 @@ pub(crate) fn emit_pe(
 
     let entry_rva = match &kind {
         PeImageKind::Executable { .. } => {
-            let entry_symbol = image::final_image_entry_symbol(&image, "PE")?;
+            let entry_symbol = image::final_image_entry_symbol(image, "PE")?;
             let min_width = match isa {
                 PeIsa::Aarch64 => 4usize,
                 PeIsa::X86_64 => 1usize,
@@ -300,10 +304,7 @@ pub(crate) fn emit_pe(
         sections.data_raw_size,
         "initialized data",
     )?;
-    let mut output = OutputBuffer::with_capacity(
-        file_size,
-        image.relocation_table.relocations.len() + data_export_patches.len(),
-    );
+    let mut output = OutputBuffer::with_capacity(file_size, data_export_patches.len());
     write_dos_header(&mut output);
     write_pe_headers(
         &mut output,
@@ -429,8 +430,8 @@ pub(crate) fn emit_pe(
         let file_offset = checked_offset_add(sections.rdata_raw, patch_off, ".rdata export patch")?;
         output.record_u32_patch(file_offset, rva)?;
     }
-    output.record_final_image_relocations(
-        &image,
+    output.relocate(
+        image,
         &layout,
         text.start,
         data.start,
@@ -443,18 +444,18 @@ pub(crate) fn emit_pe(
         "PE direct executable",
     )?;
     validate_import_thunk_footprints_in_bytes(
-        &image,
+        image,
         &output.as_bytes()[text.clone()],
         &import_thunks,
     )?;
     let executable_regions = place_executable_extent(
         &output.as_bytes()[text.clone()],
-        image.executable_regions,
+        std::mem::take(&mut image.executable_regions),
         layout.text_address,
     )?;
     let data_regions = place_data_extent(
         &output.as_bytes()[data.clone()],
-        image.data_regions,
+        std::mem::take(&mut image.data_regions),
         layout.data_address,
         "initialized-data",
     )?;

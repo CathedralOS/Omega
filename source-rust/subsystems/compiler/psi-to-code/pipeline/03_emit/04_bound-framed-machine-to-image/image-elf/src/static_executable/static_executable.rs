@@ -121,8 +121,7 @@ pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, D
         text.end..text.end
     };
     let final_len = if has_data { data.end } else { text.end };
-    let mut output =
-        OutputBuffer::with_capacity(final_len, image.relocation_table.relocations.len());
+    let mut output = OutputBuffer::with_exact_capacity(final_len);
     write_elf_header(
         &mut output,
         machine,
@@ -150,19 +149,7 @@ pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, D
         output.pad_to(data.start);
         output.write_bytes(&image.memory.data);
     }
-    output.record_final_image_relocations(
-        &image,
-        &layout,
-        text.start,
-        data.start,
-        "ELF direct image",
-    )?;
-    output.apply_fixups(
-        image.target.architecture,
-        [0, text.start, data.start],
-        [0, layout.text_address, layout.data_address],
-        "ELF direct image",
-    )?;
+    output.relocate(&image, &layout, text.start, data.start, "ELF direct image")?;
     let executable_regions = place_executable_extent(
         &output.as_bytes()[text.clone()],
         image.executable_regions,

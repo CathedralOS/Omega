@@ -16,10 +16,11 @@ pub(crate) fn place_fixed_frame(
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
         }
     };
-    let mut offsets = MachineOffsetTable::for_machines(
-        fragments.functions.iter().map(|function| function.machine),
-    );
+    let mut offsets = MachineOffsetTable::new(fragments.functions.len())?;
     let mut next_offset = 0_u64;
+    let mut internal_count = 0;
+    let mut foreign_count = 0;
+    let mut address_count = 0;
     for function in &fragments.functions {
         if !offsets.insert(function.machine, next_offset) {
             return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
@@ -33,6 +34,11 @@ pub(crate) fn place_fixed_frame(
         )?;
         if usize_to_u64(function.bytes.len())? != function.byte_count {
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        for instruction in function.instructions() {
+            internal_count += usize::from(instruction.internal_machine_fixup().is_some());
+            foreign_count += usize::from(instruction.normalized_foreign_call_fixup().is_some());
+            address_count += usize::from(instruction.image_address_fixup().is_some());
         }
         let padded_byte_count =
             padded_function_byte_count(fragments.target.architecture, function.byte_count)?;
@@ -51,32 +57,18 @@ pub(crate) fn place_fixed_frame(
     };
     let total_bytes = usize::try_from(next_offset)
         .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-    let mut bytes = vec![0u8; total_bytes];
-    let mut slots: Vec<&mut [u8]> = Vec::with_capacity(fragments.functions.len());
-    let mut tail = bytes.as_mut_slice();
-    for function in &fragments.functions {
-        let padded_byte_count =
-            padded_function_byte_count(fragments.target.architecture, function.byte_count)?;
-        let slot_len = usize::try_from(padded_byte_count)
-            .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-        let (slot, rest) = tail.split_at_mut(slot_len);
-        slots.push(slot);
-        tail = rest;
-    }
-
-    let place_one = |source_function_index: usize,
-                     function: &FunctionFragment,
-                     slot: &mut [u8]|
-     -> Result<_, RelocationFreeTextSectionPlacementError> {
-        let section_offset = offsets
-            .get(function.machine)
-            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
-        let body_len = function.bytes.len();
-        let (function_bytes, pad_slot) = slot.split_at_mut(body_len);
-        function_bytes.copy_from_slice(&function.bytes);
-        let mut local_resolved = Vec::new();
-        let mut local_foreign = Vec::new();
-        let mut local_addresses = Vec::new();
+    let mut bytes = Vec::with_capacity(total_bytes);
+    let mut functions = Vec::with_capacity(fragments.functions.len());
+    let mut resolved = Vec::with_capacity(internal_count);
+    let mut unresolved_foreign = Vec::with_capacity(foreign_count);
+    let mut unresolved_addresses = Vec::with_capacity(address_count);
+    for (source_function_index, function) in fragments.functions.iter().enumerate() {
+        // Restrict patching to this function. Its instruction and field offsets
+        // start at zero regardless of the section cursor or preceding padding.
+        let start = bytes.len();
+        let section_offset = usize_to_u64(start)?;
+        bytes.extend_from_slice(&function.bytes);
+        let function_bytes = &mut bytes[start..];
         let mut blocks = Vec::with_capacity(function.blocks.len());
         let architecture = fragments.target.architecture;
         for block in &function.blocks {
@@ -188,7 +180,7 @@ pub(crate) fn place_fixed_frame(
                             ),
                         )?
                     };
-                    local_resolved.push(resolve(
+                    resolved.push(resolve(
                         architecture,
                         function.machine,
                         block.block,
@@ -219,7 +211,7 @@ pub(crate) fn place_fixed_frame(
                         &instruction.provenance.operations,
                         &instruction.provenance.edges,
                     )?;
-                    local_foreign.push(resolve_foreign(
+                    unresolved_foreign.push(resolve_foreign(
                         architecture,
                         function.machine,
                         block.block,
@@ -233,7 +225,7 @@ pub(crate) fn place_fixed_frame(
                     )?);
                 }
                 if let Some(fixup) = instruction.image_address_fixup() {
-                    local_addresses.push(place_image_address(
+                    unresolved_addresses.push(place_image_address(
                         function.machine,
                         block.block,
                         instruction,
@@ -271,43 +263,26 @@ pub(crate) fn place_fixed_frame(
             });
         }
         let padded_byte_count = padded_function_byte_count(architecture, function.byte_count)?;
+        let padding = (padded_byte_count - function.byte_count) as usize;
         #[cfg(feature = "recovery-trace")]
         if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
             eprintln!(
                 "placed {} {section_offset} {} {} {padded_byte_count}",
                 function.machine.get(),
                 function.byte_count,
-                pad_slot.len()
+                padding
             );
         }
-        if !pad_slot.is_empty() {
-            write_x86_64_nop_padding(pad_slot);
+        if padding != 0 {
+            append_x86_64_nop_padding(&mut bytes, padding);
         }
-        Ok((
-            PlacedFunctionFragment {
-                source_function_index: usize_to_u64(source_function_index)?,
-                machine: function.machine,
-                section_offset,
-                byte_count: padded_byte_count,
-                blocks,
-            },
-            local_resolved,
-            local_foreign,
-            local_addresses,
-        ))
-    };
-
-    let mut functions = Vec::with_capacity(fragments.functions.len());
-    let mut resolved = Vec::new();
-    let mut unresolved_foreign = Vec::new();
-    let mut unresolved_addresses = Vec::new();
-    for (index, (function, slot)) in fragments.functions.iter().zip(slots).enumerate() {
-        let (placed_function, local_resolved, local_foreign, local_addresses) =
-            place_one(index, function, slot)?;
-        functions.push(placed_function);
-        resolved.extend(local_resolved);
-        unresolved_foreign.extend(local_foreign);
-        unresolved_addresses.extend(local_addresses);
+        functions.push(PlacedFunctionFragment {
+            source_function_index: usize_to_u64(source_function_index)?,
+            machine: function.machine,
+            section_offset,
+            byte_count: padded_byte_count,
+            blocks,
+        });
     }
 
     if usize_to_u64(bytes.len())? != next_offset {

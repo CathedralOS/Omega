@@ -505,7 +505,7 @@ pub(super) fn try_fold_mov_r64_into_next(
                     false,
                 ));
             }
-            _ => {}
+            _ => return None,
         }
     }
 

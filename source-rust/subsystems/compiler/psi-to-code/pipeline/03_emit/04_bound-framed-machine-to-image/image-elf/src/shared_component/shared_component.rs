@@ -28,7 +28,7 @@ pub struct ElfSharedComponentImage {
     image: FinalImage,
     exports: Vec<ElfComponentExport>,
     contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    text: std::ops::Range<usize>,
 }
 
 impl ElfSharedComponentImage {
@@ -39,7 +39,7 @@ impl ElfSharedComponentImage {
         &self.exports
     }
     pub fn final_text_bytes(&self) -> &[u8] {
-        &self.final_text_bytes
+        &self.contents[self.text.clone()]
     }
     pub fn contents(&self) -> &[u8] {
         &self.contents
@@ -64,11 +64,11 @@ pub fn emit_elf_shared_component(
     exports: Vec<ElfComponentExport>,
 ) -> Result<ElfSharedComponentImage, Box<ElfSharedComponentEmissionError>> {
     match contents::emit(&image, &exports) {
-        Ok((contents, final_text_bytes)) => Ok(ElfSharedComponentImage {
+        Ok((contents, text)) => Ok(ElfSharedComponentImage {
             image,
             exports,
             contents,
-            final_text_bytes,
+            text,
         }),
         Err(diagnostic) => Err(Box::new(ElfSharedComponentEmissionError {
             image,
@@ -84,15 +84,16 @@ pub struct ElfForeignSharedLibraryImage {
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
     contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    text: std::ops::Range<usize>,
 }
 
 impl ElfForeignSharedLibraryImage {
     pub fn into_output(self) -> image::SharedLibraryOutput {
+        let bytes = image::ImageBytes::from(self.contents);
         image::SharedLibraryOutput {
             image: self.image,
-            bytes: self.contents.into(),
-            final_text_bytes: self.final_text_bytes.into(),
+            final_text_bytes: bytes.slice(self.text),
+            bytes,
         }
     }
 
@@ -106,7 +107,7 @@ impl ElfForeignSharedLibraryImage {
         &self.exports
     }
     pub fn final_text_bytes(&self) -> &[u8] {
-        &self.final_text_bytes
+        &self.contents[self.text.clone()]
     }
     pub fn contents(&self) -> &[u8] {
         &self.contents
@@ -134,12 +135,12 @@ pub fn emit_elf_foreign_shared_library(
     exports: Vec<SharedLibraryExport>,
 ) -> Result<ElfForeignSharedLibraryImage, Box<ElfForeignSharedLibraryEmissionError>> {
     match contents::emit_foreign(&image, &library_name, &exports) {
-        Ok((contents, final_text_bytes)) => Ok(ElfForeignSharedLibraryImage {
+        Ok((contents, text)) => Ok(ElfForeignSharedLibraryImage {
             image,
             library_name,
             exports,
             contents,
-            final_text_bytes,
+            text,
         }),
         Err(diagnostic) => Err(Box::new(ElfForeignSharedLibraryEmissionError {
             image,

@@ -72,22 +72,21 @@ fn ramp(rows: &[Row]) -> Option<Ramp> {
 pub(in crate::post_alloc_opt) fn registers(instruction_word: u32) -> Option<(u128, u128)> {
     let destination_register = instruction_word & 31;
     let source_register = (instruction_word >> 5) & 31;
-    match instruction_word & 0xffff_fc00 {
-        0x9e66_0000 | 0x4e18_3c00 => {
-            return Some((simd_reg(source_register), gpr_or_zr(destination_register)));
-        }
-        0x9e67_0000 => {
-            return Some((gpr_or_zr(source_register), simd_reg(destination_register)));
-        }
-        // `ins vd.d[1], xn` preserves lane 0 of `vd`, so it also reads `vd`.
-        0x4e18_1c00 => {
-            return Some((
-                gpr_or_zr(source_register) | simd_reg(destination_register),
-                simd_reg(destination_register),
-            ));
-        }
-        _ => {}
+    let transfer = instruction_word & 0xffff_fc00;
+    if matches!(transfer, 0x9e66_0000 | 0x4e18_3c00) {
+        return Some((simd_reg(source_register), gpr_or_zr(destination_register)));
     }
+    if transfer == 0x9e67_0000 {
+        return Some((gpr_or_zr(source_register), simd_reg(destination_register)));
+    }
+    // `ins vd.d[1], xn` preserves lane 0 of `vd`, so it also reads `vd`.
+    if transfer == 0x4e18_1c00 {
+        return Some((
+            gpr_or_zr(source_register) | simd_reg(destination_register),
+            simd_reg(destination_register),
+        ));
+    }
+
     if matches!(
         instruction_word & 0xdfe0_fc00,
         0x4f20_0400 | 0x4f20_1400 | 0x4f20_5400

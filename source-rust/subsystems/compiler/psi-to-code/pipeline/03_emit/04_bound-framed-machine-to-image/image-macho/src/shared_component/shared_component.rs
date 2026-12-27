@@ -271,7 +271,7 @@ pub fn emit_macho_shared_component(
 }
 
 pub fn emit_macho_shared_component_for_platform(
-    image: FinalImage,
+    mut image: FinalImage,
     exports: Vec<MachoComponentExport>,
     platform: target::MachoPlatform,
 ) -> Result<MachoSharedComponentImage, Box<MachoSharedComponentEmissionError>> {
@@ -314,15 +314,18 @@ pub fn emit_macho_shared_component_for_platform(
         install_bytes.extend_from_slice(&label_bytes);
         install_bytes.extend_from_slice(b".dylib");
         let install_name = MachoDylib::from_install_name(install_bytes);
-        emit_macho_container_contents(
-            image.clone(),
-            label,
-            isa,
-            platform,
-            crate::Container::Dylib(&install_name),
-            &shared_exports,
-        )
-        .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
+        image
+            .with_temporary_import_thunks(|image| {
+                emit_macho_container_contents(
+                    image,
+                    label,
+                    isa,
+                    platform,
+                    crate::Container::Dylib(&install_name),
+                    &shared_exports,
+                )
+            })
+            .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
     })();
     match result {
         Ok((contents, final_text_bytes)) => Ok(MachoSharedComponentImage {
@@ -353,7 +356,7 @@ pub fn emit_macho_foreign_shared_library(
 }
 
 pub fn emit_macho_foreign_shared_library_for_platform(
-    image: FinalImage,
+    mut image: FinalImage,
     install_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
     platform: target::MachoPlatform,
@@ -370,15 +373,18 @@ pub fn emit_macho_foreign_shared_library_for_platform(
         }
         let code_signature_id = String::from_utf8_lossy(&install_name);
         let identity = MachoDylib::from_install_name(install_name.clone());
-        emit_macho_container_contents(
-            image.clone(),
-            &code_signature_id,
-            isa,
-            platform,
-            crate::Container::Dylib(&identity),
-            &exports,
-        )
-        .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
+        image
+            .with_temporary_import_thunks(|image| {
+                emit_macho_container_contents(
+                    image,
+                    &code_signature_id,
+                    isa,
+                    platform,
+                    crate::Container::Dylib(&identity),
+                    &exports,
+                )
+            })
+            .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
     })();
     match result {
         Ok((contents, final_text_bytes)) => Ok(MachoForeignSharedLibraryImage {
@@ -501,7 +507,9 @@ pub(super) fn validate_export_trie(
                     return Err(invalid("duplicate signature command"));
                 }
             }
-            _ => {}
+            0x19 if size >= 72 => {}
+            0x2 | 0xb | 0xc | 0xd | 0xe | 0x1b | 0x32 | 0x8000_0028 => {}
+            _ => return Err(invalid("unknown or malformed load command")),
         }
         cursor = cursor
             .checked_add(size)

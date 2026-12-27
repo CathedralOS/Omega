@@ -12,9 +12,8 @@ use crate::image_elf::dynamic_tables::{
 use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 use image::{
-    FinalDataRegion, FinalDataRegionOrigin, FinalImage, FinalImageRelocation,
-    FinalImageRelocationTable, FinalImageSection, FinalImageSymbolHandle,
-    PlacedDataRegionInventory, apply_relocations, place_data_extent,
+    FinalDataRegion, FinalDataRegionOrigin, FinalImage, FinalImageRelocation, FinalImageSection,
+    ImportTarget, OutputBuffer, PlacedDataRegionInventory, place_data_extent,
 };
 use machine_code::import_code::{EncodedImportBody, ImportOperandKind, ImportOperandTarget};
 use native_object::RelocationKind;
@@ -60,8 +59,9 @@ pub(crate) struct LinkageClassification {
 }
 
 pub(crate) struct ResolvedDynamicRelocations {
-    pub(crate) text_bytes: Vec<u8>,
-    pub(crate) data_bytes: Vec<u8>,
+    pub(crate) output: OutputBuffer,
+    pub(crate) text: std::ops::Range<usize>,
+    pub(crate) data: std::ops::Range<usize>,
     pub(crate) plt_bytes: Vec<u8>,
     pub(crate) got_plt_bytes: Vec<u8>,
     pub(crate) rela_plt_bytes: Vec<u8>,
@@ -461,8 +461,38 @@ pub(crate) fn resolve_dynamic_relocations(
         },
     )?;
 
-    // Apply image-local relocations on cloned memory so the caller's FinalImage stays unmodified on error.
-    let (mut text_bytes, data_bytes) = apply_image_local_relocations(image, plan)?;
+    // Patch the final file so rejection always returns the original input.
+    let mut output = OutputBuffer::with_zeroed(plan.total_file_size);
+    let mut place = |offset: u64, source: &[u8]| {
+        usize::try_from(offset)
+            .ok()
+            .and_then(|start| output.write_at(start, source))
+            .ok_or_else(|| {
+                Diagnostic::error("dynamic ELF source section exceeds allocated file")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })
+    };
+    let text = place(plan.text_file_offset, &image.memory.text)?;
+    let data = place(plan.data_file_offset, &image.memory.data)?;
+    let symbols = &image.symbol_table.symbols;
+    image::relocate_sections(
+        output.as_mut_bytes(),
+        image,
+        &plan.image_layout,
+        text.start,
+        data.start,
+        "dynamic ELF image",
+        |handle| {
+            // Canonical import planning verified one exact row for each import relocation.
+            if symbols.is_valid(handle)
+                && symbols.get(handle).kind == native_object::SymbolKind::Import
+            {
+                ImportTarget::Dynamic
+            } else {
+                ImportTarget::Local
+            }
+        },
+    )?;
 
     // :GotPltHeaderLayout
     // Append GOT, RELA, and source-text call-site fixups.
@@ -588,7 +618,7 @@ pub(crate) fn resolve_dynamic_relocations(
         };
 
         let section_bytes: &mut [u8] = match storage {
-            FixupStorage::SourceText => &mut text_bytes,
+            FixupStorage::SourceText => &mut output.as_mut_bytes()[text.clone()],
             FixupStorage::Plt => &mut plt_bytes,
             FixupStorage::GotPlt => &mut got_plt_bytes,
         };
@@ -628,8 +658,9 @@ pub(crate) fn resolve_dynamic_relocations(
     )?;
 
     Ok(ResolvedDynamicRelocations {
-        text_bytes,
-        data_bytes,
+        output,
+        text,
+        data,
         plt_bytes,
         got_plt_bytes,
         rela_plt_bytes,
@@ -742,49 +773,6 @@ fn collect_plt_operands(
         ));
     }
     Ok(())
-}
-
-fn apply_image_local_relocations(
-    image: &FinalImage,
-    plan: &DynamicLayoutPlan,
-) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
-    let mut imported_handles: Vec<Option<FinalImageSymbolHandle>> =
-        if image.symbol_table.imports.is_empty() {
-            Vec::new()
-        } else {
-            vec![None; image.symbol_table.symbols.len()]
-        };
-    for (_, import) in image.symbol_table.imports.iter() {
-        let slot = import.symbol_handle.arena_index() as usize;
-        if slot >= imported_handles.len() {
-            imported_handles.resize(slot + 1, None);
-        }
-        imported_handles[slot] = Some(import.symbol_handle);
-    }
-    let mut relocation_table =
-        FinalImageRelocationTable::with_capacity(image.relocation_table.relocations.len());
-    for (_, relocation) in image.relocation_table.relocations.iter() {
-        let is_imported = imported_handles
-            .get(relocation.symbol_handle.arena_index() as usize)
-            .copied()
-            .flatten()
-            == Some(relocation.symbol_handle);
-        if !is_imported {
-            relocation_table.relocations.insert(relocation.clone());
-        }
-    }
-    let mut local_image = FinalImage {
-        target: image.target,
-        memory: image.memory.clone(),
-        import_program: machine_code::import_code::EncodedImportProgram::empty(image.target),
-        symbol_table: image.symbol_table.clone(),
-        relocation_table,
-        executable_regions: Vec::new(),
-        data_regions: Vec::new(),
-        function_unwinds: Vec::new(),
-    };
-    apply_relocations(&mut local_image, &plan.image_layout, "dynamic ELF image")?;
-    Ok((local_image.memory.text, local_image.memory.data))
 }
 
 fn apply_fixup(

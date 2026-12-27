@@ -638,7 +638,8 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                 }
                 has_codesig = true;
             }
-            _ => {}
+            0x2 | 0xb | 0xc | 0xd | 0xe | 0x1b | 0x32 | 0x8000_0022 | 0x8000_0033 => {}
+            _ => return Err(ImageVerificationError::InvalidHeaderLayout),
         }
         cursor = cmd_end;
     }

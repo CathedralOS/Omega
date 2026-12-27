@@ -31,9 +31,7 @@ pub(super) fn check_placed_section(
     {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    let mut offsets = MachineOffsetTable::for_machines(
-        fragments.functions.iter().map(|function| function.machine),
-    );
+    let mut offsets = MachineOffsetTable::new(fragments.functions.len())?;
     let mut extent = 0;
     for function in &fragments.functions {
         record_source_function(

@@ -792,3 +792,65 @@ fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_
         16
     );
 }
+
+#[test]
+fn dense_calls_keep_section_coordinates_and_padding() {
+    let entry = MachineId::new(1).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    for target in [
+        target::NativeTarget::linux_x64(),
+        target::NativeTarget::linux_arm64(),
+    ] {
+        let architecture = target.architecture;
+        let functions = (1..=1024)
+            .rev()
+            .map(|raw| {
+                make_fragment(
+                    MachineId::new(raw).unwrap(),
+                    vec![
+                        make_call_inst(architecture, 0, 0, operation, entry, false),
+                        make_ret_inst(
+                            architecture,
+                            1,
+                            if architecture == Architecture::X86_64 {
+                                5
+                            } else {
+                                4
+                            },
+                            operation,
+                        ),
+                    ],
+                )
+            })
+            .collect();
+        let plan = make_plan(target, entry, functions);
+        let placed = place::place_fixed_frame(&plan, false).unwrap();
+        assert_eq!(placed.resolved_internal_machine_calls.len(), 1024);
+        let mut expected = Vec::new();
+        for remaining in (0..1024_i32).rev() {
+            if architecture == Architecture::X86_64 {
+                expected.push(0xe8);
+                expected.extend_from_slice(&(remaining * 16 - 5).to_le_bytes());
+                expected.extend_from_slice(&[0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x90]);
+            } else {
+                expected
+                    .extend_from_slice(&(0x9400_0000_u32 | (remaining as u32 * 2)).to_le_bytes());
+                expected.extend_from_slice(&0xd65f_03c0_u32.to_le_bytes());
+            }
+        }
+        assert_eq!(placed.bytes, expected);
+    }
+}
+
+#[test]
+fn colliding_machine_ids_keep_distinct_full_width_offsets() {
+    let mut offsets = MachineOffsetTable::new(3).unwrap();
+    for raw in [1, 65_537, 131_073] {
+        let machine = MachineId::new(raw).unwrap();
+        let offset = u64::MAX - (raw - 1);
+        assert!(offsets.insert(machine, offset));
+        assert!(!offsets.insert(machine, 0));
+        assert_eq!(offsets.get(machine), Some(offset));
+    }
+    assert_eq!(offsets.get(MachineId::new(9).unwrap()), None);
+}

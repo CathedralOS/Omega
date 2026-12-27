@@ -230,135 +230,109 @@ pub(crate) fn match_single_mem_op(word: u32) -> Option<SingleMemOp> {
     let rn = (word >> 5) & 0x1f;
     let imm12 = ((word >> 10) & 0xfff) as i64;
     match word & 0xffc0_0000 {
-        0xf940_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::X,
-                rt,
-                rn,
-                offset: imm12 * 8,
-            });
-        }
-        0xf900_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::X,
-                rt,
-                rn,
-                offset: imm12 * 8,
-            });
-        }
-        0xb940_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::W,
-                rt,
-                rn,
-                offset: imm12 * 4,
-            });
-        }
-        0xb900_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::W,
-                rt,
-                rn,
-                offset: imm12 * 4,
-            });
-        }
-        0x7940_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::H,
-                rt,
-                rn,
-                offset: imm12 * 2,
-            });
-        }
-        0x7900_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::H,
-                rt,
-                rn,
-                offset: imm12 * 2,
-            });
-        }
-        0x3940_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::B,
-                rt,
-                rn,
-                offset: imm12,
-            });
-        }
-        0x3900_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::B,
-                rt,
-                rn,
-                offset: imm12,
-            });
-        }
-        0xfd40_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::D,
-                rt,
-                rn,
-                offset: imm12 * 8,
-            });
-        }
-        0xfd00_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::D,
-                rt,
-                rn,
-                offset: imm12 * 8,
-            });
-        }
-        0xbd40_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::S,
-                rt,
-                rn,
-                offset: imm12 * 4,
-            });
-        }
-        0xbd00_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::S,
-                rt,
-                rn,
-                offset: imm12 * 4,
-            });
-        }
-        0x3dc0_0000 => {
-            return Some(SingleMemOp {
-                is_load: true,
-                class: SingleRegClass::Q,
-                rt,
-                rn,
-                offset: imm12 * 16,
-            });
-        }
-        0x3d80_0000 => {
-            return Some(SingleMemOp {
-                is_load: false,
-                class: SingleRegClass::Q,
-                rt,
-                rn,
-                offset: imm12 * 16,
-            });
-        }
-        _ => {}
+        0xf940_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::X,
+            rt,
+            rn,
+            offset: imm12 * 8,
+        }),
+        0xf900_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::X,
+            rt,
+            rn,
+            offset: imm12 * 8,
+        }),
+        0xb940_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::W,
+            rt,
+            rn,
+            offset: imm12 * 4,
+        }),
+        0xb900_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::W,
+            rt,
+            rn,
+            offset: imm12 * 4,
+        }),
+        0x7940_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::H,
+            rt,
+            rn,
+            offset: imm12 * 2,
+        }),
+        0x7900_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::H,
+            rt,
+            rn,
+            offset: imm12 * 2,
+        }),
+        0x3940_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::B,
+            rt,
+            rn,
+            offset: imm12,
+        }),
+        0x3900_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::B,
+            rt,
+            rn,
+            offset: imm12,
+        }),
+        0xfd40_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::D,
+            rt,
+            rn,
+            offset: imm12 * 8,
+        }),
+        0xfd00_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::D,
+            rt,
+            rn,
+            offset: imm12 * 8,
+        }),
+        0xbd40_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::S,
+            rt,
+            rn,
+            offset: imm12 * 4,
+        }),
+        0xbd00_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::S,
+            rt,
+            rn,
+            offset: imm12 * 4,
+        }),
+        0x3dc0_0000 => Some(SingleMemOp {
+            is_load: true,
+            class: SingleRegClass::Q,
+            rt,
+            rn,
+            offset: imm12 * 16,
+        }),
+        0x3d80_0000 => Some(SingleMemOp {
+            is_load: false,
+            class: SingleRegClass::Q,
+            rt,
+            rn,
+            offset: imm12 * 16,
+        }),
+        _ => match_unscaled_mem_op(word, rt, rn),
     }
+}
 
+fn match_unscaled_mem_op(word: u32, rt: u32, rn: u32) -> Option<SingleMemOp> {
     let simm9 = sign_extend((word >> 12) & 0x1ff, 9);
     match word & 0xffe0_0c00 {
         0xf840_0000 => Some(SingleMemOp {

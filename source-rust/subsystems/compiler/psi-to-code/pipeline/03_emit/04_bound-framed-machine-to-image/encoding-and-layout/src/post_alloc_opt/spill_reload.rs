@@ -282,7 +282,8 @@ pub(super) fn has_any_cycle(
                         blocks[next].flags = 1;
                         stack.push((next, 0));
                     }
-                    _ => {}
+                    2 => {}
+                    _ => unreachable!("invalid cycle traversal state"),
                 }
             } else {
                 blocks[*node].flags = 2;
@@ -1848,32 +1849,18 @@ fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
         };
         let rex_r = ((rex >> 2) & 1) << 3;
         let rex_b = (rex & 1) << 3;
-        match rest {
-            [0x89, modrm, ..] => {
-                let reg = ((*modrm >> 3) & 7) | rex_r;
-                if reg == X86_RSP {
-                    return true;
-                }
+        let reads_stack = match rest {
+            [0x89, modrm, ..] => (((*modrm >> 3) & 7) | rex_r) == X86_RSP,
+            [0x8b, modrm] | [0x0f, 0x6e, modrm] if (*modrm >> 6) == 3 => {
+                ((*modrm & 7) | rex_b) == X86_RSP
             }
-            [0x8b, modrm] if (*modrm >> 6) == 3 => {
-                let rm = (*modrm & 7) | rex_b;
-                if rm == X86_RSP {
-                    return true;
-                }
+            [0x8d, modrm, sib, ..] if (*modrm >> 6) != 3 && (*modrm & 7) == 4 => {
+                ((*sib & 7) | rex_b) == X86_RSP
             }
-            [0x8d, modrm, tail @ ..] if (*modrm >> 6) != 3 => {
-                let rm_low = *modrm & 7;
-                if rm_low == 4
-                    && let Some(&sib) = tail.first()
-                    && ((sib & 7) | rex_b) == X86_RSP
-                {
-                    return true;
-                }
-            }
-            [0x0f, 0x6e, modrm] if (*modrm >> 6) == 3 && ((*modrm & 7) | rex_b) == X86_RSP => {
-                return true;
-            }
-            _ => {}
+            _ => false,
+        };
+        if reads_stack {
+            return true;
         }
     }
     match body {
@@ -1930,7 +1917,7 @@ fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
         {
             return true;
         }
-        _ => {}
+        _ => return false,
     }
     false
 }

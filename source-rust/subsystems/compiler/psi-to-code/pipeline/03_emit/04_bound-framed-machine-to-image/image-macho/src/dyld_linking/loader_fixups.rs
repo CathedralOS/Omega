@@ -374,7 +374,8 @@ pub(crate) fn validate_macho_loader_fixups_for_segment(
                 }
                 signature = Some(word(command, 8)? as usize);
             }
-            _ => {}
+            0x2 | 0xb | 0xd | 0xe | 0x1b | 0x32 | 0x8000_0028 | 0x8000_0033 => {}
+            _ => return Err(invalid()),
         }
         cursor = cursor.checked_add(command_size).ok_or_else(invalid)?;
     }

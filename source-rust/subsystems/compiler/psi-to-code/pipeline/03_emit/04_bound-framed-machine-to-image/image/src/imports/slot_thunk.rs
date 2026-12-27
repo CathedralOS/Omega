@@ -109,6 +109,39 @@ fn thunk_error(format: &str, symbol: &str, detail: &str) -> Diagnostic {
 }
 
 impl FinalImage {
+    /// Shared libraries retain the original image on success and rejection.
+    /// Slot installation only appends section bytes, binds import symbols and
+    /// adds regions. Preserve those coordinates while the writer consumes the
+    /// region inventories, without duplicating code, data or relocation tables.
+    pub fn with_temporary_import_thunks<Output>(
+        &mut self,
+        emit: impl FnOnce(&mut Self) -> Result<Output, Diagnostic>,
+    ) -> Result<Output, Diagnostic> {
+        let text_len = self.memory.text.len();
+        let data_len = self.memory.data.len();
+        let executable_regions = self.executable_regions.clone();
+        let data_regions = self.data_regions.clone();
+        let mut bindings = Vec::with_capacity(self.symbol_table.imports.len());
+        for (_, import) in self.symbol_table.imports.iter() {
+            let handle = import.symbol_handle;
+            if let Some(symbol) = self.symbol_table.symbol(handle) {
+                bindings.push((handle, symbol.section, symbol.offset, symbol.size));
+            }
+        }
+        let result = emit(self);
+        self.memory.text.truncate(text_len);
+        self.memory.data.truncate(data_len);
+        self.executable_regions = executable_regions;
+        self.data_regions = data_regions;
+        for (handle, section, offset, size) in bindings {
+            let symbol = self.symbol_table.symbols.get_mut(handle);
+            symbol.section = section;
+            symbol.offset = offset;
+            symbol.size = size;
+        }
+        result
+    }
+
     fn slot_thunk_range(
         &self,
         format: &str,
