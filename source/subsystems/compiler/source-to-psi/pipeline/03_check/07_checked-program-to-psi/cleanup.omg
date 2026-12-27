@@ -377,7 +377,7 @@ machine outgoing(
                 let index: u64 = end - 1 - roots.first_param;
                 let places: @[PlaceUse] = |dyn|::as_slice::<PlaceUse>(@flow.places);
                 transition {
-                    param.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || !transferred(places, param.place_id, roots.first_arg) ->
+                    param.access != |tags|::ACCESS_OWNED || param.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || !transferred(places, param.place_id, roots.first_arg) ->
                         advance(input, roots, flow, next, end - 1),
                     param.place_id == 0 || param.place_id > places.length || (next.consumed & bit(index)) != 0 -> false,
                     _ -> {
@@ -578,12 +578,15 @@ machine carry_edge(
                     _ -> {
                         let one: |codec|::PublishedStructArg = input.struct_args[x - 1];
                         let two: |codec|::PublishedStructArg = input.struct_args[y - 1];
-                        one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
-                            input,
-                            one.first_seg as u64,
-                            two.first_seg as u64,
-                            one.seg_count as u64
-                        ) && same_projections(input, entries, first, second, left - 1)
+                        transition one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
+                                input,
+                                one.first_seg as u64,
+                                two.first_seg as u64,
+                                one.seg_count as u64
+                            ) {
+                            true -> same_projections(input, entries, first, second, left - 1),
+                            false -> false
+                        }
                     }
                 }
             }
@@ -606,7 +609,10 @@ machine carry_edge(
             _ -> {
                 let x: |codec|::PublishedPathSeg = input.path_segs[a];
                 let y: |codec|::PublishedPathSeg = input.path_segs[b];
-                x.tag == y.tag && x.field_index == y.field_index && x.u64_a == y.u64_a && x.u64_b == y.u64_b && same_path(input, first, second, left - 1)
+                transition x.tag == y.tag && x.field_index == y.field_index && x.u64_a == y.u64_a && x.u64_b == y.u64_b {
+                    true -> same_path(input, first, second, left - 1),
+                    false -> false
+                }
             }
         }
     }
