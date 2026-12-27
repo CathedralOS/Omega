@@ -333,12 +333,15 @@ machine verify_content_intervals_and_quotients_stage(
             let window_ok: bool8 = |quotient_opacity|::quotient_window_valid(opacity_nodes, true, config.opacity_window_tip_id);
             let op_status: u8 = |quotient_opacity|::validate_quotient_operation(config.opacity_op_spec);
             let case_status: u8 = |quotient_opacity|::validate_quotient_case_terminator(config.opacity_case_has_tip, config.opacity_case_tip_is_opaque);
-            match {
-                !seg_allowed -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
-                !window_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_WINDOW_INVALID, config.opacity_window_tip_id),
-                op_status != |quotient_opacity|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_OP_LEAK, op_status as u64),
-                case_status != |quotient_opacity|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK, case_status as u64),
-                _ -> |refusals|::Verification::Admitted
+            match seg_allowed && window_ok && op_status == |quotient_opacity|::ERR_OK && case_status == |quotient_opacity|::ERR_OK {
+                true -> |refusals|::Verification::Admitted,
+                false ->
+                    match {
+                        !seg_allowed -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
+                        !window_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_WINDOW_INVALID, config.opacity_window_tip_id),
+                        op_status != |quotient_opacity|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_OP_LEAK, op_status as u64),
+                        _ -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK, case_status as u64)
+                    }
             }
         }
     }
@@ -368,11 +371,14 @@ machine verify_content_forwarding_and_shape_stage(
         config.shape_result_place
     );
     let memberships_ok: bool8 = |content_shape|::validate_result_memberships(shape_inherited_memberships, shape_derived_memberships, shape_declared_memberships);
-    match {
-        !forwarding_outcome.ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_FORWARDING_BODY_DENIED, forwarding_outcome.code),
-        !disjoint_operands -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP, config.shape_source_operand.place),
-        !memberships_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID, shape_declared_memberships.length),
-        _ -> |refusals|::Verification::Admitted
+    match forwarding_outcome.ok && disjoint_operands && memberships_ok {
+        true -> |refusals|::Verification::Admitted,
+        false ->
+            match {
+                !forwarding_outcome.ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_FORWARDING_BODY_DENIED, forwarding_outcome.code),
+                !disjoint_operands -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP, config.shape_source_operand.place),
+                _ -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID, shape_declared_memberships.length)
+            }
     }
 }
 
@@ -441,12 +447,18 @@ machine verify_closed_conformances_stage(
     );
     let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
     let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(config.conformance_selected_effects);
-    match {
-        class_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_CLASSIFICATION_INVALID, class_status as u64),
-        coverage_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_COVERAGE_INVALID, coverage_status as u64),
-        purity_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
-        effects_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64),
-        _ -> |refusals|::Verification::Admitted
+    match class_status == |closed_conformances|::ERR_OK && coverage_status == |closed_conformances|::ERR_OK && purity_status == |closed_conformances|::ERR_OK
+            && effects_status == |closed_conformances|::ERR_OK {
+        true -> |refusals|::Verification::Admitted,
+        false ->
+            match {
+                class_status != |closed_conformances|::ERR_OK ->
+                    |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_CLASSIFICATION_INVALID, class_status as u64),
+                coverage_status != |closed_conformances|::ERR_OK ->
+                    |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_COVERAGE_INVALID, coverage_status as u64),
+                purity_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
+                _ -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64)
+            }
     }
 }
 
@@ -521,12 +533,17 @@ machine verify_closed_reach_stage(
         reach_occurrences,
         config.reach_published_ceiling_mask
     );
-    match {
-        telescope_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID, telescope_status as u64),
-        service_row_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID, service_row_status as u64),
-        callback_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND, callback_status as u64),
-        union_result.status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, union_result.status as u64),
-        _ -> |refusals|::Verification::Admitted
+    match telescope_status == |closed_reach|::CR_OK && service_row_status == |closed_reach|::CR_OK && callback_status == |closed_reach|::CR_OK
+            && union_result.status == |closed_reach|::CR_OK {
+        true -> |refusals|::Verification::Admitted,
+        false ->
+            match {
+                telescope_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID, telescope_status as u64),
+                service_row_status != |closed_reach|::CR_OK ->
+                    |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID, service_row_status as u64),
+                callback_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND, callback_status as u64),
+                _ -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, union_result.status as u64)
+            }
     }
 }
 
