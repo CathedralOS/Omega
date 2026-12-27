@@ -1465,6 +1465,18 @@ pub(in crate::wasm::lower) fn lower_operation(
                 out.push(Instruction::LocalSet(destination));
             }
         },
+        AbstractOperation::ByteSequencePredicate {
+            result,
+            operand,
+            predicate,
+            ..
+        } => {
+            let destination = context.bind_value(result.value, ValType::I32);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            super::byte_predicate::emit(context, operand, *predicate, destination, out)?;
+        }
         AbstractOperation::ByteSequenceLength { result, source, .. } => {
             let dst_vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
             let destination = context.bind_value(result.value, dst_vt);
@@ -2254,7 +2266,6 @@ pub(in crate::wasm::lower) fn lower_operation(
             )]);
         }
         AbstractOperation::EstablishNativeCodeLayout { .. }
-        | AbstractOperation::ByteSequencePredicate { .. }
         | AbstractOperation::ByteSequenceEqual { .. }
         | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
         | AbstractOperation::ByteSequenceStore { .. }
