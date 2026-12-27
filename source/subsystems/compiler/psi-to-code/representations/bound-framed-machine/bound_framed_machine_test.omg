@@ -17,14 +17,16 @@ public trait BoundFramedMachineTests {
 public data BoundFramedMachineTestFn = machine() crashes? Trap;
 
 public machine run_bound_framed_machine_test<const Test: BoundFramedMachineTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -34,7 +36,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -80,7 +83,8 @@ machine sample_digest(
 
 public machine test_issuer_and_bound_function_body()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     require_true(|iss|::issuer_is_valid(issuer));
     require_true(|iss|::origin_is_valid(|iss|::binding_origin(issuer)));
@@ -122,7 +126,8 @@ public machine test_issuer_and_bound_function_body()
 
 public machine test_bound_entries()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     let plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
         policy: |cc|::POLICY_DARWIN_AAPCS64,
@@ -266,7 +271,8 @@ public machine test_bound_entries()
 
 public machine test_wired_all_bound_framed_machine_entrypoints()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let binder_iss: |iss|::BindingIssuer = |iss|::binder();
     let origin: |iss|::BindingOrigin = |iss|::binding_origin(binder_iss);
     require_true(|iss|::origin_is_valid(origin));
@@ -288,7 +294,8 @@ public machine test_wired_all_bound_framed_machine_entrypoints()
 
 public machine test_bound_slices_across_batch_boundaries()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |bfp|::BoundFramedMachineProgram;
     mutable functions: [|bfp|::BoundFunctionEntry; 129];
     program.function_count = 129u64;
@@ -305,4 +312,47 @@ public machine test_bound_slices_across_batch_boundaries()
     require_true(stored.psi_operation == 37u64);
     require_true(|bfp|::record_trapping(@mutable program.trapping, @mutable records[..], record) == 0u16);
     require_true(program.trapping.count == 513u64);
+}
+
+public machine test_riscv64_constants_and_abi_helpers()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap
+{
+    // Distinct RV64 tags preserve existing x86-64, AArch64, and Alpha encodings.
+    require_true(|bfp|::BOUND_ARCH_RISCV64 == 4u8);
+    require_true(|bfp|::BOUND_ARCH_RISCV64 != |bfp|::BOUND_ARCH_X86_64 && |bfp|::BOUND_ARCH_RISCV64 != |bfp|::BOUND_ARCH_AARCH64 && |bfp|::BOUND_ARCH_RISCV64 != |bfp|::BOUND_ARCH_ALPHA);
+    require_true(|bfp|::BOUND_ABI_RISCV_LP64D == 7u8 && |bfp|::BOUND_ABI_RISCV_LP64D != |bfp|::BOUND_ABI_ALPHA);
+    require_true(|bfp|::BOUND_CODEC_RISCV64 == 4u8 && |bfp|::BOUND_CODEC_RISCV64 != |bfp|::BOUND_CODEC_ALPHA);
+
+    // Frame limits match LP64D MAX_FRAME_SLOTS / MAX_FRAME_BYTES (not Alpha 2 GiB).
+    require_true(|bfp|::max_frame_slots_for_arch(|bfp|::BOUND_ARCH_RISCV64) == |bfp|::MAX_FRAME_SLOTS);
+    require_true(|bfp|::max_frame_bytes_for_arch(|bfp|::BOUND_ARCH_RISCV64) == |bfp|::MAX_FRAME_BYTES);
+    require_true(|bfp|::max_frame_slots_for_arch(|bfp|::BOUND_ARCH_ALPHA) == |bfp|::MAX_ALPHA_FRAME_SLOTS);
+
+    // Spill reload/writeback reserves t3..t5 (x28..x30); unknown arch fails closed.
+    let rv_spills: |bfp|::SpillRegisters = |bfp|::spill_registers(|bfp|::BOUND_ARCH_RISCV64);
+    require_true(rv_spills.left == 28u8 && rv_spills.right == 29u8 && rv_spills.result == 30u8);
+    let bad_spills: |bfp|::SpillRegisters = |bfp|::spill_registers(99u8);
+    require_true(bad_spills.left == |bfp|::PHYS_REG_NONE && bad_spills.right == |bfp|::PHYS_REG_NONE && bad_spills.result == |bfp|::PHYS_REG_NONE);
+
+    // LP64D indirect aggregate return (sret) passes in a0 (x10) and shifts argument bank to a1..a7.
+    let rv_layout: |bfp|::ScalarCallLayout = |bfp|::ScalarCallLayout {
+        register_count: 8u64,
+        registers: [10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8],
+        shadow_bytes: 0u16
+    };
+    require_true(|bfp|::indirect_result_register(rv_layout, |bfp|::BOUND_ARCH_RISCV64) == 10u8);
+    let direct_bank: |bfp|::ScalarCallLayout = |bfp|::argument_bank(rv_layout, |bfp|::BOUND_ARCH_RISCV64, false);
+    require_true(direct_bank.register_count == 8u64 && direct_bank.registers[0] == 10u8 && direct_bank.registers[7] == 17u8);
+    let sret_bank: |bfp|::ScalarCallLayout = |bfp|::argument_bank(rv_layout, |bfp|::BOUND_ARCH_RISCV64, true);
+    require_true(sret_bank.register_count == 7u64 && sret_bank.registers[0] == 11u8 && sret_bank.registers[6] == 17u8 && sret_bank.registers[7] == 0u8);
+
+    // Negative twins: empty register bank and unknown architecture fail closed.
+    let empty_layout: |bfp|::ScalarCallLayout = |bfp|::ScalarCallLayout { register_count: 0u64, .. };
+    require_true(|bfp|::indirect_result_register(empty_layout, |bfp|::BOUND_ARCH_RISCV64) == |bfp|::PHYS_REG_NONE);
+    require_true(|bfp|::indirect_result_register(rv_layout, 99u8) == |bfp|::PHYS_REG_NONE);
+    let unchanged_empty: |bfp|::ScalarCallLayout = |bfp|::argument_bank(empty_layout, |bfp|::BOUND_ARCH_RISCV64, true);
+    require_true(unchanged_empty.register_count == 0u64);
+    let unchanged_a64: |bfp|::ScalarCallLayout = |bfp|::argument_bank(rv_layout, |bfp|::BOUND_ARCH_AARCH64, true);
+    require_true(unchanged_a64.register_count == 8u64 && unchanged_a64.registers[0] == 10u8);
 }

@@ -27,12 +27,14 @@ public const ABI_AAPCS64: u8 = 3u8;
 public const ABI_DARWIN_AAPCS64: u8 = 4u8;
 public const ABI_WASM: u8 = 5u8;
 public const ABI_ALPHA: u8 = |bound_ir|::BOUND_ABI_ALPHA;
+public const ABI_RISCV_LP64D: u8 = |bound_ir|::BOUND_ABI_RISCV_LP64D;
 
 // Frame protocol codecs.
 public const CODEC_NONE: u8 = 0u8;
 public const CODEC_X86_64: u8 = 1u8;
 public const CODEC_AARCH64: u8 = 2u8;
 public const CODEC_ALPHA: u8 = |bound_ir|::BOUND_CODEC_ALPHA;
+public const CODEC_RISCV64: u8 = |bound_ir|::BOUND_CODEC_RISCV64;
 
 // Return-address custody kinds.
 public const CUSTODY_CALLER_STACK_SLOT: u8 = 0u8;
@@ -46,6 +48,8 @@ public const REG_KIND_X86_XMM: u8 = 2u8;
 public const REG_KIND_AARCH64_X: u8 = 3u8;
 public const REG_KIND_AARCH64_D: u8 = 4u8;
 public const REG_KIND_AARCH64_Q: u8 = 5u8;
+public const REG_KIND_RISCV64_X: u8 = 6u8;
+public const REG_KIND_RISCV64_F: u8 = 7u8;
 
 // Target frame protocol error codes.
 public const PROTO_OK: u8 = 0u8;
@@ -62,10 +66,13 @@ public const PROTO_ERR_OFFSET_OUT_OF_RANGE: u8 = 10u8;
 public const PROTO_ERR_NON_CANONICAL_ENCODING: u8 = 11u8;
 public const PROTO_ERR_BUFFER_OVERFLOW: u8 = 12u8;
 
-// Target constants matching `target-x86_64` and `target-aarch64`.
+// Target constants matching `target-x86_64`, `target-aarch64`, and `isa-riscv64`.
 public const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
 public const AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65536u64;
 public const AARCH64_MAX_DIRECT_SAVE_OFFSET_BYTES: u64 = 504u64;
+public const RISCV64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
+public const RISCV64_MAX_DIRECT_OFFSET_BYTES: u64 = 2047u64;
+public const RISCV64_ADDRESS_SCRATCH_REG: u8 = 31u8;
 public const MAX_I32_U64: u64 = 2147483647u64;
 public const MAX_U32_U64: u64 = 4294967295u64;
 public const SCRATCH_NONE: u8 = 255u8;
@@ -173,6 +180,7 @@ machine policy_for_frame(
         abi == ABI_AAPCS64 -> |convention|::POLICY_AAPCS64,
         abi == ABI_DARWIN_AAPCS64 -> |convention|::POLICY_DARWIN_AAPCS64,
         abi == ABI_ALPHA -> |convention|::POLICY_ALPHA,
+        abi == ABI_RISCV_LP64D -> |convention|::POLICY_RISCV_LP64D,
         _ -> |convention|::POLICY_NONE
     }
 }
@@ -346,7 +354,11 @@ public machine frame_protocol_codec(
                 false ->
                     match abi == ABI_ALPHA {
                         true -> CODEC_ALPHA,
-                        false -> CODEC_NONE
+                        false ->
+                            match abi == ABI_RISCV_LP64D {
+                                true -> CODEC_RISCV64,
+                                false -> CODEC_NONE
+                            }
                     }
             }
     };
@@ -360,7 +372,7 @@ public machine continuation_admits_custody(
     let outcome: bool8 = match codec == CODEC_X86_64 || codec == CODEC_ALPHA {
         true -> custody == CUSTODY_CALLER_STACK_SLOT,
         false ->
-            match codec == CODEC_AARCH64 {
+            match codec == CODEC_AARCH64 || codec == CODEC_RISCV64 {
                 true -> custody == CUSTODY_LIVE_LINK_REGISTER || custody == CUSTODY_SAVED_LINK_SLOT,
                 false -> false
             }
@@ -750,6 +762,67 @@ machine select_aarch64_scratch(
     outcome
 }
 
+machine validate_riscv64_probe(
+    frame_size_bytes: u64,
+    interval_bytes: u64,
+    touches: u32
+) -> bool8 {
+    let expected: u64 = match frame_size_bytes > RISCV64_STACK_PROBE_INTERVAL_BYTES {
+        true -> div_ceil_capped_u64(frame_size_bytes, RISCV64_STACK_PROBE_INTERVAL_BYTES),
+        false -> 0u64
+    };
+    interval_bytes == RISCV64_STACK_PROBE_INTERVAL_BYTES && (touches as u64) == expected
+}
+
+machine riscv64_is_saved_fpr(
+    reg_number: u8
+) -> bool8 {
+    reg_number == 8u8 || reg_number == 9u8 || (reg_number >= 18u8 && reg_number <= 27u8)
+}
+
+machine riscv64_is_saved_gpr(
+    reg_number: u8
+) -> bool8 {
+    reg_number == 1u8 || riscv64_is_saved_fpr(reg_number)
+}
+
+machine riscv64_all_slots_direct(
+    index: u64,
+    count: u64,
+    slots_start: u64,
+    slots: @[PlannedFrameSlot]
+) -> bool8
+    requires index <= count
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> true,
+        false ->
+            match slots[slots_start + index].offset_bytes > RISCV64_MAX_DIRECT_OFFSET_BYTES {
+                true -> false,
+                false -> riscv64_all_slots_direct(index + 1u64, count, slots_start, slots)
+            }
+    };
+    outcome
+}
+
+machine select_riscv64_scratch(
+    slots_start: u64,
+    count: u64,
+    slots: @[PlannedFrameSlot]
+) -> u8
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+{
+    let all_direct: bool8 = riscv64_all_slots_direct(0u64, count, slots_start, slots);
+    transition all_direct {
+        true -> SCRATCH_NONE,
+        false -> RISCV64_ADDRESS_SCRATCH_REG
+    }
+}
+
 machine bit_for_reg(
     reg_number: u8
 ) -> u64 {
@@ -780,6 +853,10 @@ machine accumulate_protocol_effects(
     requires view_count <= views.length
     terminates by count - index
 {
+    let default_scratch: u8 = match codec == CODEC_RISCV64 {
+        true -> RISCV64_ADDRESS_SCRATCH_REG,
+        false -> 16u8
+    };
     let outcome: EffectsResult = match index >= count {
         true ->
             EffectsResult {
@@ -792,7 +869,7 @@ machine accumulate_protocol_effects(
                     memory_access_count: mem_ops,
                     uses_address_scratch: scratch_reg != SCRATCH_NONE,
                     address_scratch_reg: match scratch_reg == SCRATCH_NONE {
-                        true -> 16u8,
+                        true -> default_scratch,
                         false -> scratch_reg
                     }
                 }
@@ -809,7 +886,13 @@ machine accumulate_protocol_effects(
                         true ->
                             register.found && row.size_bytes == 8u64 && ((register.reg_kind == REG_KIND_AARCH64_X && register.reg_number < 31u8)
                                 || (register.reg_kind == REG_KIND_AARCH64_D && register.reg_number < 32u8)),
-                        false -> false
+                        false ->
+                            match codec == CODEC_RISCV64 {
+                                true ->
+                                    register.found && row.size_bytes == 8u64 && ((register.reg_kind == REG_KIND_RISCV64_X && riscv64_is_saved_gpr(register.reg_number))
+                                        || (register.reg_kind == REG_KIND_RISCV64_F && riscv64_is_saved_fpr(register.reg_number))),
+                                false -> false
+                            }
                     }
             };
             let ok_bounds: bool8 = row.size_bytes <= 255u64 && row.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
@@ -824,11 +907,11 @@ machine accumulate_protocol_effects(
                             saved_fp_mask: 0u64,
                             memory_access_count: 0u32,
                             uses_address_scratch: false,
-                            address_scratch_reg: 16u8
+                            address_scratch_reg: default_scratch
                         }
                     },
                 false -> {
-                    let is_gpr: bool8 = register.reg_kind == REG_KIND_X86_GPR || register.reg_kind == REG_KIND_AARCH64_X;
+                    let is_gpr: bool8 = register.reg_kind == REG_KIND_X86_GPR || register.reg_kind == REG_KIND_AARCH64_X || register.reg_kind == REG_KIND_RISCV64_X;
                     let right: u64 = bit_for_reg(register.reg_number);
                     let already_saved: bool8 = match is_gpr {
                         true -> (gpr_mask & right) != 0u64,
@@ -845,7 +928,7 @@ machine accumulate_protocol_effects(
                                     saved_fp_mask: 0u64,
                                     memory_access_count: 0u32,
                                     uses_address_scratch: false,
-                                    address_scratch_reg: 16u8
+                                    address_scratch_reg: default_scratch
                                 }
                             },
                         false -> {
@@ -1075,11 +1158,83 @@ machine plan_single_function_after_slots(
         false ->
             match codec == CODEC_AARCH64 {
                 false ->
-                    FrameProtocolPlanResult {
-                        status: PROTO_ERR_UNSUPPORTED_TARGET,
-                        codec: codec,
-                        planned_count: fn_idx,
-                        total_slots_written: slots_cursor
+                    match codec == CODEC_RISCV64 {
+                        false ->
+                            FrameProtocolPlanResult {
+                                status: PROTO_ERR_UNSUPPORTED_TARGET,
+                                codec: codec,
+                                planned_count: fn_idx,
+                                total_slots_written: slots_cursor
+                            },
+                        true ->
+                            match (committed % 16u64) != 0u64 || committed > MAX_I32_U64 {
+                                true ->
+                                    FrameProtocolPlanResult {
+                                        status: PROTO_ERR_INVALID_FRAME_SIZE,
+                                        codec: codec,
+                                        planned_count: fn_idx,
+                                        total_slots_written: slots_cursor
+                                    },
+                                false ->
+                                    match !validate_riscv64_probe(committed, function.probe_interval_bytes, function.probe_touches) {
+                                        true ->
+                                            FrameProtocolPlanResult {
+                                                status: PROTO_ERR_NON_CANONICAL_PROBE,
+                                                codec: codec,
+                                                planned_count: fn_idx,
+                                                total_slots_written: slots_cursor
+                                            },
+                                        false ->
+                                            match committed == 0u64 && r_count == 0u64 && function.probe_touches == 0u32 {
+                                                true ->
+                                                    emit_frameless_leaf_protocol(
+                                                        fn_idx,
+                                                        fn_count,
+                                                        codec,
+                                                        slots_cursor,
+                                                        function,
+                                                        functions,
+                                                        all_restores,
+                                                        views,
+                                                        view_count,
+                                                        out_functions,
+                                                        out_slots
+                                                    ),
+                                                false -> {
+                                                    write_reversed_slots(0u64, r_count, function.restores_start, slots_cursor, all_restores, out_slots);
+                                                    let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                                                    match slot_err != PROTO_OK {
+                                                        true ->
+                                                            FrameProtocolPlanResult {
+                                                                status: slot_err,
+                                                                codec: codec,
+                                                                planned_count: fn_idx,
+                                                                total_slots_written: slots_cursor
+                                                            },
+                                                        false -> {
+                                                            let scratch_reg: u8 = select_riscv64_scratch(slots_cursor, r_count, out_slots);
+                                                            finish_function_protocol(
+                                                                fn_idx,
+                                                                fn_count,
+                                                                codec,
+                                                                slots_cursor,
+                                                                committed,
+                                                                0u64,
+                                                                scratch_reg,
+                                                                function,
+                                                                functions,
+                                                                all_restores,
+                                                                views,
+                                                                view_count,
+                                                                out_functions,
+                                                                out_slots
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
                     },
                 true ->
                     match (committed % 16u64) != 0u64 || committed > MAX_U32_U64 {

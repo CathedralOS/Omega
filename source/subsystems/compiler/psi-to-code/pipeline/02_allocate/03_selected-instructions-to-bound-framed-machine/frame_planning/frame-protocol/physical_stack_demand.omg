@@ -9,6 +9,7 @@ public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_AARCH64: u8 = 2u8;
 public const ARCH_WASM32: u8 = 3u8;
 public const ARCH_WASM64: u8 = 4u8;
+public const ARCH_RISCV64: u8 = 5u8;
 
 // Selected call instruction kinds.
 public const INST_CALL_NONE: u8 = 0u8;
@@ -1541,7 +1542,7 @@ public machine plan_physical_stack_program_for_entry(
                 total_callbacks: 0u64
             },
         false ->
-            match arch < ARCH_X86_64 || arch > ARCH_WASM64 {
+            match arch < ARCH_X86_64 || arch > ARCH_RISCV64 {
                 true ->
                     PhysicalStackPlanResult {
                         status: STACK_ERR_UNSUPPORTED_ARCH,
