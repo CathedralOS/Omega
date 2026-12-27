@@ -671,6 +671,34 @@ pub mod fs {
         }
     }
 
+    /// Reusable scratch buffer for zero-allocation directory scans (`Dir::scan_entries_with_volume`).
+    #[derive(Default)]
+    pub struct DirScanBuffer {
+        pub(super) words: Vec<u64>,
+    }
+
+    impl DirScanBuffer {
+        pub fn with_capacity_bytes(byte_capacity: usize) -> Self {
+            Self {
+                words: Vec::with_capacity(byte_capacity.div_ceil(8)),
+            }
+        }
+    }
+
+    /// Direct entry classification reported by `Dir::scan_entries_with_volume`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ScannedEntryKind {
+        Directory,
+        File,
+        Other,
+    }
+
+    /// Host-aware retained directory-handle ceiling for invocation-scoped workspace captures.
+    #[must_use]
+    pub fn recommended_retained_directory_handles() -> usize {
+        imp::recommended_retained_directory_handles()
+    }
+
     /// Directory entry yielded by `Dir::entries`.
     pub struct DirEntry(pub(super) imp::DirEntryInner);
 
@@ -781,6 +809,30 @@ pub mod fs {
             self.0
                 .entries_with_volume(volume_serial_number)
                 .map(ReadDir)
+        }
+        /// Scan direct directory entries into a reusable buffer without spawning
+        /// a `DIR*` stream or duplicating the directory descriptor on Linux.
+        ///
+        /// Passing `rewind = false` assumes a freshly opened directory descriptor
+        /// positioned at offset 0; pass `rewind = true` when rescanning a retained
+        /// handle.
+        pub fn scan_entries_with_volume<Error>(
+            &mut self,
+            volume_serial_number: Option<u32>,
+            rewind: bool,
+            scratch: &mut DirScanBuffer,
+            mut visit: impl FnMut(
+                &std::ffi::OsStr,
+                ScannedEntryKind,
+                Option<Metadata>,
+            ) -> Result<(), Error>,
+        ) -> Result<Result<(), Error>, io::Error> {
+            self.0.scan_entries_with_volume(
+                volume_serial_number,
+                rewind,
+                &mut scratch.words,
+                |name, kind, metadata| visit(name, kind, metadata.map(Metadata)),
+            )
         }
 
         pub fn dir_metadata(&self) -> io::Result<Metadata> {
@@ -1584,6 +1636,56 @@ pub mod fs {
                 .remove_open_dir_all()
                 .unwrap();
             assert!(root.symlink_metadata("deep").is_err());
+        }
+
+        #[test]
+        fn scan_entries_with_volume_lists_and_rewinds_without_duplicating_handles() {
+            let test_directory =
+                TemporaryDirectory::create("capability-scan-entries", false).unwrap();
+            let root = test_directory.path();
+            std::fs::create_dir(root.join("alpha_dir")).unwrap();
+            std::fs::write(root.join("beta.omg"), b"source").unwrap();
+            for index in 0..320 {
+                std::fs::write(
+                    root.join(format!("unit_{index:03}.omg")),
+                    b"// ok
+",
+                )
+                .unwrap();
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(root.join("beta.omg"), root.join("link.omg")).unwrap();
+
+            let mut dir = Dir::open_ambient_dir(root, super::super::ambient_authority()).unwrap();
+            let mut scratch = DirScanBuffer::default();
+            let mut first_pass = Vec::new();
+            dir.scan_entries_with_volume(None, false, &mut scratch, |name, kind, _meta| {
+                first_pass.push((name.to_os_string(), kind));
+                Ok::<(), ()>(())
+            })
+            .unwrap()
+            .unwrap();
+            first_pass.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+
+            let mut second_pass = Vec::new();
+            dir.scan_entries_with_volume(None, true, &mut scratch, |name, kind, _meta| {
+                second_pass.push((name.to_os_string(), kind));
+                Ok::<(), ()>(())
+            })
+            .unwrap()
+            .unwrap();
+            second_pass.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+
+            assert_eq!(first_pass, second_pass);
+            assert!(
+                first_pass.contains(&(OsString::from("alpha_dir"), ScannedEntryKind::Directory))
+            );
+            assert!(first_pass.contains(&(OsString::from("beta.omg"), ScannedEntryKind::File)));
+            #[cfg(unix)]
+            assert!(first_pass.contains(&(OsString::from("link.omg"), ScannedEntryKind::Other)));
+            let expected_count = if cfg!(unix) { 323 } else { 322 };
+            assert_eq!(first_pass.len(), expected_count);
+            assert!(recommended_retained_directory_handles() >= 48);
         }
 
         #[test]

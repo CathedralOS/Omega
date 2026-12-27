@@ -685,17 +685,41 @@ impl SourceFileSystem {
                 Ok(std::ptr::eq(actual, expected) || actual == expected)
             }
             SourcePath::Physical(path) => {
-                use std::io::Read;
-                let mut file = std::fs::File::open(path.as_ref())?;
+                use platform_custody::capability::fs::File as CapabilityFile;
+                use platform_custody::source_slab::{
+                    SharedFileReadOutcome, read_file_into_shared_payload,
+                };
+                if let Some(loaded) =
+                    crate::source_acquisition::tree::capture::workspace_arena::try_lookup_loaded_file(
+                        path.as_ref(),
+                    )
+                {
+                    return Ok(std::ptr::eq(&*loaded, expected) || &*loaded == expected);
+                }
+                let file = std::fs::File::open(path.as_ref())?;
+                let metadata = platform_custody::capability::fs::Metadata::from_file(&file)?;
                 if let Some(reads) = super::reads::current()
-                    && let Ok(metadata) =
-                        platform_custody::capability::fs::Metadata::from_file(&file)
+                    && !reads.is_empty()
                     && let Some(text) = reads.lookup(path.as_ref(), &metadata)
                 {
                     return Ok(text.as_bytes() == expected);
                 }
-                let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes)?;
+                if metadata.is_file()
+                    && let Ok(expected_len) = usize::try_from(metadata.len())
+                {
+                    let mut capability_file = CapabilityFile::from_std(file);
+                    if let SharedFileReadOutcome::Complete(payload) =
+                        read_file_into_shared_payload(&mut capability_file, expected_len, false)?
+                    {
+                        super::read_accounting::record_source_file_read(
+                            "frontend_load",
+                            path.as_ref(),
+                            payload.as_bytes().len() as u64,
+                        );
+                        return Ok(payload.as_bytes() == expected);
+                    }
+                }
+                let bytes = std::fs::read(path.as_ref())?;
                 super::read_accounting::record_source_file_read(
                     "frontend_load",
                     path.as_ref(),
@@ -717,17 +741,59 @@ impl SourceFileSystem {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => tree.read_to_string(&relative),
             SourcePath::Physical(path) => {
-                use std::io::Read;
-                let mut file = std::fs::File::open(path.as_ref())?;
+                use crate::source_acquisition::tree::capture::FileBytes;
+                use platform_custody::capability::fs::File as CapabilityFile;
+                use platform_custody::source_slab::{
+                    SharedFilePayload, SharedFileReadOutcome, read_file_into_shared_payload,
+                };
+                if let Some(loaded) =
+                    crate::source_acquisition::tree::capture::workspace_arena::try_lookup_loaded_file(
+                        path.as_ref(),
+                    )
+                {
+                    return match loaded {
+                        FileBytes::Text { text, .. } => Ok(text),
+                        FileBytes::Shared { bytes, .. } => std::str::from_utf8(&bytes)
+                            .map(Arc::from)
+                            .map_err(|_| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "stream did not contain valid UTF-8",
+                                )
+                            }),
+                    };
+                }
+                let file = std::fs::File::open(path.as_ref())?;
+                let metadata = platform_custody::capability::fs::Metadata::from_file(&file)?;
                 if let Some(reads) = super::reads::current()
-                    && let Ok(metadata) =
-                        platform_custody::capability::fs::Metadata::from_file(&file)
+                    && !reads.is_empty()
                     && let Some(text) = reads.lookup(path.as_ref(), &metadata)
                 {
                     return Ok(text);
                 }
-                let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes)?;
+                if metadata.is_file()
+                    && let Ok(expected_len) = usize::try_from(metadata.len())
+                {
+                    let mut capability_file = CapabilityFile::from_std(file);
+                    match read_file_into_shared_payload(&mut capability_file, expected_len, true)? {
+                        SharedFileReadOutcome::Complete(SharedFilePayload::Text(text)) => {
+                            super::read_accounting::record_source_file_read(
+                                "frontend_load",
+                                path.as_ref(),
+                                text.len() as u64,
+                            );
+                            return Ok(text);
+                        }
+                        SharedFileReadOutcome::Complete(SharedFilePayload::Bytes(_)) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "stream did not contain valid UTF-8",
+                            ));
+                        }
+                        SharedFileReadOutcome::SizeChanged => {}
+                    }
+                }
+                let bytes = std::fs::read(path.as_ref())?;
                 super::read_accounting::record_source_file_read(
                     "frontend_load",
                     path.as_ref(),

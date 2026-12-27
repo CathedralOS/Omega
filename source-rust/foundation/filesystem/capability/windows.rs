@@ -2,7 +2,7 @@
 // `NtCreateFile(RootDirectory = parent)` and running leaf NT/Win32 handle calls.
 
 use super::fs::{
-    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ValidatedPath,
+    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ScannedEntryKind, ValidatedPath,
     push_confined_symlink_target, validate_relative_path,
 };
 use std::collections::VecDeque;
@@ -1058,6 +1058,11 @@ impl DirectoryHandle<'_> {
 }
 
 #[derive(Debug)]
+
+pub(super) fn recommended_retained_directory_handles() -> usize {
+    4096
+}
+
 pub(super) struct DirInner {
     handle: OwnedHandle,
 }
@@ -1415,6 +1420,154 @@ impl DirInner {
         Ok(ReadDirInner {
             entries: results.into_iter(),
         })
+    }
+
+    pub(super) fn scan_entries_with_volume<Error>(
+        &mut self,
+        volume_serial_number: Option<u32>,
+        _rewind: bool,
+        scratch_words: &mut Vec<u64>,
+        mut visit: impl FnMut(&OsStr, ScannedEntryKind, Option<MetadataInner>) -> Result<(), Error>,
+    ) -> Result<Result<(), Error>, io::Error> {
+        const SCAN_BUFFER_WORDS: usize = (64 * 1024) / 8;
+        if scratch_words.len() < SCAN_BUFFER_WORDS {
+            scratch_words.resize(SCAN_BUFFER_WORDS, 0);
+        }
+        // `self.handle` is opened with `FILE_LIST_DIRECTORY | SYNCHRONIZE` and
+        // exclusively borrowed via `&mut self`, so `restart = 1` scans directly
+        // without reopening or duplicating the directory handle.
+        let mut restart = 1u8;
+        let buffer_bytes = scratch_words.len() * 8;
+        loop {
+            let mut iosb = IoStatusBlock {
+                status_or_pointer: 0,
+                information: 0,
+            };
+            // SAFETY: `self.handle` is live and exclusively borrowed, and
+            // `scratch_words` is 8-byte aligned writable storage.
+            let status = unsafe {
+                NtQueryDirectoryFile(
+                    self.handle.as_raw_handle(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &raw mut iosb,
+                    scratch_words.as_mut_ptr().cast::<c_void>(),
+                    buffer_bytes as u32,
+                    FILE_ID_FULL_DIRECTORY_INFORMATION_CLASS,
+                    0,
+                    std::ptr::null_mut(),
+                    restart,
+                )
+            };
+            restart = 0;
+            if status == STATUS_NO_MORE_FILES {
+                return Ok(Ok(()));
+            }
+            if status < 0 {
+                return Err(ntstatus_to_io_error(status));
+            }
+            let valid_bytes = iosb.information.min(buffer_bytes);
+            if valid_bytes == 0 {
+                return Ok(Ok(()));
+            }
+            let base = scratch_words.as_ptr().cast::<u8>();
+            let name_field_offset = std::mem::offset_of!(FileIdFullDirectoryInformation, file_name);
+            let entry_align = std::mem::align_of::<FileIdFullDirectoryInformation>();
+            let mut entry_byte_offset = 0usize;
+            loop {
+                if !entry_byte_offset.is_multiple_of(entry_align)
+                    || entry_byte_offset
+                        .checked_add(name_field_offset)
+                        .is_none_or(|end| end > valid_bytes)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory query entry exceeds buffer bounds",
+                    ));
+                }
+                // SAFETY: Alignment and header bounds within `scratch_words[..valid_bytes]` are verified above.
+                let entry = unsafe {
+                    &*base
+                        .add(entry_byte_offset)
+                        .cast::<FileIdFullDirectoryInformation>()
+                };
+                let name_byte_len = entry.file_name_length as usize;
+                if !name_byte_len.is_multiple_of(2)
+                    || entry_byte_offset
+                        .checked_add(name_field_offset)
+                        .and_then(|start| start.checked_add(name_byte_len))
+                        .is_none_or(|end| end > valid_bytes)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory entry file name exceeds buffer bounds",
+                    ));
+                }
+                let name_u16_len = name_byte_len / 2;
+                // SAFETY: `file_name` lies inside `scratch_words[..valid_bytes]` and is 2-byte aligned.
+                let name_slice =
+                    unsafe { std::slice::from_raw_parts(entry.file_name.as_ptr(), name_u16_len) };
+                let is_dot =
+                    name_slice == [b'.' as u16] || name_slice == [b'.' as u16, b'.' as u16];
+                if !is_dot {
+                    let is_reparse = (entry.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                    let is_dir = (entry.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    let kind = if is_reparse {
+                        ScannedEntryKind::Other
+                    } else if is_dir {
+                        ScannedEntryKind::Directory
+                    } else {
+                        ScannedEntryKind::File
+                    };
+                    let listing_metadata = match volume_serial_number {
+                        Some(volume)
+                            if entry.file_id != 0
+                                && entry.end_of_file >= 0
+                                && entry.last_write_time >= 0
+                                && !is_reparse =>
+                        {
+                            filetime_to_system_time([
+                                entry.last_write_time as u32,
+                                (entry.last_write_time as u64 >> 32) as u32,
+                            ])
+                            .ok()
+                            .map(|modified| MetadataInner {
+                                file_type: FileTypeInner::from_attributes(entry.file_attributes),
+                                len: entry.end_of_file as u64,
+                                attributes: entry.file_attributes,
+                                modified: Some(modified),
+                                volume_serial_number: Some(volume),
+                                file_index: Some(entry.file_id as u64),
+                                number_of_links: None,
+                            })
+                        }
+                        Some(_) | None => None,
+                    };
+                    let name = OsString::from_wide(name_slice);
+                    if let Err(callback_error) = visit(name.as_os_str(), kind, listing_metadata) {
+                        return Ok(Err(callback_error));
+                    }
+                }
+                if entry.next_entry_offset == 0 {
+                    break;
+                }
+                entry_byte_offset = entry_byte_offset
+                    .checked_add(entry.next_entry_offset as usize)
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "directory entry offset overflow",
+                        )
+                    })?;
+                if entry_byte_offset >= valid_bytes {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory next entry offset exceeds buffer bounds",
+                    ));
+                }
+            }
+        }
     }
 
     pub(super) fn dir_metadata(&self) -> io::Result<MetadataInner> {

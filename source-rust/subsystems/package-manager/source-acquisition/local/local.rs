@@ -115,11 +115,10 @@ pub fn capture_selected_local_source_input(
             ),
             CapturedLocalEntryKind::File { bytes, executable } => {
                 let (bytes, text_view, shared_digest) = match bytes {
-                    FileBytes::Owned(bytes) => (bytes.into(), None, None),
-                    FileBytes::Shared { bytes, digest } => (bytes, None, Some(digest)),
+                    FileBytes::Shared { bytes, digest } => (bytes, None, digest),
                     FileBytes::Text { text, digest } => {
                         let shared_text = Arc::clone(&text);
-                        (text.into(), Some(shared_text), Some(digest))
+                        (text.into(), Some(shared_text), digest)
                     }
                 };
                 (
@@ -255,9 +254,6 @@ pub fn capture_verified_package_source_snapshot(
                 CapturedLocalEntryKind::File { bytes, executable } => {
                     VerifiedPackageSourceEntryKind::File {
                         bytes: match bytes {
-                            crate::source_acquisition::tree::capture::FileBytes::Owned(bytes) => {
-                                bytes
-                            }
                             crate::source_acquisition::tree::capture::FileBytes::Shared {
                                 bytes,
                                 ..

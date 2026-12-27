@@ -2,7 +2,7 @@
 // `openat(..., O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` and running leaf `*at` calls.
 
 use super::fs::{
-    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ValidatedPath,
+    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ScannedEntryKind, ValidatedPath,
     push_confined_symlink_target, validate_relative_path,
 };
 use std::collections::VecDeque;
@@ -17,6 +17,54 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // Upper cap on a single symlink target read via `readlinkat` (16x Linux `PATH_MAX`).
 const MAX_SYMLINK_TARGET_BYTES: usize = 64 * 1024;
+
+fn with_component_cstr<T>(
+    value: &OsStr,
+    operation: impl FnOnce(&CStr) -> io::Result<T>,
+) -> io::Result<T> {
+    let bytes = value.as_bytes();
+    if bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path component contains an interior NUL byte",
+        ));
+    }
+    if bytes.len() < 256 {
+        let mut stack_buffer = [0u8; 256];
+        stack_buffer[..bytes.len()].copy_from_slice(bytes);
+        // SAFETY: `bytes` was checked to contain no interior NUL and
+        // `stack_buffer[bytes.len()]` is 0.
+        let cstr = unsafe { CStr::from_bytes_with_nul_unchecked(&stack_buffer[..=bytes.len()]) };
+        return operation(cstr);
+    }
+    let owned = CString::new(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path component contains an interior NUL byte",
+        )
+    })?;
+    operation(&owned)
+}
+
+pub(super) fn recommended_retained_directory_handles() -> usize {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is valid writable storage for `RLIMIT_NOFILE`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return 48;
+    }
+    if limit.rlim_cur == libc::RLIM_INFINITY {
+        return 8192;
+    }
+    // Keep headroom for stdio, active worker file reads, and temporary fds so
+    // macOS (default 256 -> 48) stays safe while Linux (2048+ -> 1856..8192)
+    // avoids closing and reopening workspace directories.
+    let soft = usize::try_from(limit.rlim_cur).unwrap_or(8192);
+    let reserve = if soft <= 512 { 208 } else { 192 };
+    soft.saturating_sub(reserve).clamp(48, 8192)
+}
 
 fn os_str_to_cstring(value: &OsStr) -> io::Result<CString> {
     CString::new(value.as_bytes()).map_err(|_| {
@@ -760,8 +808,9 @@ impl DirInner {
                 trailing_directory: _,
             } => {
                 let parent = self.walk_parents(&parents)?;
-                let cname = os_str_to_cstring(leaf)?;
-                let fd = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
+                let fd = with_component_cstr(leaf, |cname| {
+                    openat_dir_nofollow(parent.as_raw_fd(), cname)
+                })?;
                 Ok(Self { fd })
             }
         }
@@ -784,19 +833,20 @@ impl DirInner {
                 trailing_directory,
             } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
-        let cname = os_str_to_cstring(leaf)?;
-        if trailing_directory {
-            let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
-            return open_dot_as_file(directory_descriptor.as_raw_fd(), options);
-        }
         let mode = options.mode as libc::c_uint;
-        // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
-        let fd = unsafe { libc::openat(parent.as_raw_fd(), cname.as_ptr(), flags, mode) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `fd` is freshly opened and exclusively owned.
-        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+        with_component_cstr(leaf, |cname| {
+            if trailing_directory {
+                let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), cname)?;
+                return open_dot_as_file(directory_descriptor.as_raw_fd(), options);
+            }
+            // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
+            let fd = unsafe { libc::openat(parent.as_raw_fd(), cname.as_ptr(), flags, mode) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: `fd` is freshly opened and exclusively owned.
+            Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+        })
     }
 
     pub(super) fn create_dir(&self, path: &Path, builder: &DirBuilder) -> io::Result<()> {
@@ -849,6 +899,209 @@ impl DirInner {
     ) -> io::Result<ReadDirInner> {
         self.entries()
     }
+    pub(super) fn scan_entries_with_volume<Error>(
+        &mut self,
+        _volume_serial_number: Option<u32>,
+        rewind: bool,
+        scratch_words: &mut Vec<u64>,
+        mut visit: impl FnMut(&OsStr, ScannedEntryKind, Option<MetadataInner>) -> Result<(), Error>,
+    ) -> Result<Result<(), Error>, io::Error> {
+        #[cfg(target_os = "linux")]
+        {
+            let dir_fd = self.fd.as_raw_fd();
+            if rewind {
+                // SAFETY: `dir_fd` is exclusively borrowed by `&mut self`; rewinding
+                // resets the directory stream cursor to entry 0 without reopening.
+                if unsafe { libc::lseek(dir_fd, 0, libc::SEEK_SET) } < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            const SCAN_BUFFER_WORDS: usize = (64 * 1024) / 8;
+            if scratch_words.len() < SCAN_BUFFER_WORDS {
+                scratch_words.resize(SCAN_BUFFER_WORDS, 0);
+            }
+            let buffer_ptr = scratch_words.as_mut_ptr().cast::<u8>();
+            let buffer_bytes = scratch_words.len() * 8;
+            loop {
+                // SAFETY: `dir_fd` is an open directory descriptor exclusively
+                // borrowed via `&mut self`, and `buffer_ptr` has `buffer_bytes`
+                // aligned writable bytes for `getdents64`.
+                let bytes_read = unsafe {
+                    libc::syscall(libc::SYS_getdents64, dir_fd, buffer_ptr, buffer_bytes)
+                };
+                if bytes_read < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                if bytes_read == 0 {
+                    return Ok(Ok(()));
+                }
+                let valid_bytes = bytes_read as usize;
+                let mut entry_offset = 0usize;
+                // Kernel `linux_dirent64` ABI:
+                //   0..8   u64 d_ino
+                //   8..16  i64 d_off
+                //  16..18  u16 d_reclen
+                //  18      u8  d_type
+                //  19..    NUL-terminated d_name
+                const RECLEN_OFFSET: usize = 16;
+                const TYPE_OFFSET: usize = 18;
+                const NAME_OFFSET: usize = 19;
+                while entry_offset < valid_bytes {
+                    if entry_offset + NAME_OFFSET > valid_bytes {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "truncated getdents64 header",
+                        ));
+                    }
+                    // SAFETY: `entry_offset + NAME_OFFSET <= valid_bytes` guarantees
+                    // `d_reclen` and `d_type` lie inside the kernel-filled buffer.
+                    let record_len = unsafe {
+                        let lo = *buffer_ptr.add(entry_offset + RECLEN_OFFSET);
+                        let hi = *buffer_ptr.add(entry_offset + RECLEN_OFFSET + 1);
+                        usize::from(u16::from_ne_bytes([lo, hi]))
+                    };
+                    if record_len < NAME_OFFSET || entry_offset + record_len > valid_bytes {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid getdents64 record length",
+                        ));
+                    }
+                    let d_type = unsafe { *buffer_ptr.add(entry_offset + TYPE_OFFSET) };
+                    let name_max_len = record_len - NAME_OFFSET;
+                    // SAFETY: `d_name` lies inside `buffer_ptr[entry_offset..entry_offset+record_len]`
+                    // and Linux guarantees a NUL terminator within `record_len`.
+                    let name_region = unsafe {
+                        std::slice::from_raw_parts(
+                            buffer_ptr.add(entry_offset + NAME_OFFSET),
+                            name_max_len,
+                        )
+                    };
+                    let nul_position =
+                        name_region
+                            .iter()
+                            .position(|&byte| byte == 0)
+                            .ok_or_else(|| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "unterminated getdents64 entry name",
+                                )
+                            })?;
+                    let name_bytes = &name_region[..nul_position];
+                    entry_offset += record_len;
+                    if name_bytes == b"." || name_bytes == b".." {
+                        continue;
+                    }
+                    let (kind, fallback_meta) = match d_type {
+                        libc::DT_DIR => (ScannedEntryKind::Directory, None),
+                        libc::DT_REG => (ScannedEntryKind::File, None),
+                        libc::DT_UNKNOWN => {
+                            // SAFETY: `name_region[nul_position] == 0` and no earlier NUL exists.
+                            let cname = unsafe {
+                                CStr::from_bytes_with_nul_unchecked(&name_region[..=nul_position])
+                            };
+                            let meta = fstatat_name(dir_fd, cname, libc::AT_SYMLINK_NOFOLLOW)?;
+                            let file_type = meta.file_type();
+                            let kind = if file_type.is_symlink() {
+                                ScannedEntryKind::Other
+                            } else if file_type.is_dir() {
+                                ScannedEntryKind::Directory
+                            } else if file_type.is_file() {
+                                ScannedEntryKind::File
+                            } else {
+                                ScannedEntryKind::Other
+                            };
+                            (kind, Some(meta))
+                        }
+                        _ => (ScannedEntryKind::Other, None),
+                    };
+                    if let Err(callback_error) =
+                        visit(OsStr::from_bytes(name_bytes), kind, fallback_meta)
+                    {
+                        return Ok(Err(callback_error));
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (rewind, scratch_words);
+            let dir_fd = self.fd.as_raw_fd();
+            let scan_descriptor = openat_dir_nofollow(dir_fd, c".")?;
+            let raw_scan_descriptor = std::os::fd::IntoRawFd::into_raw_fd(scan_descriptor);
+            // SAFETY: `raw_scan_descriptor` is freshly opened and transferred to `fdopendir`.
+            let directory_stream = unsafe { libc::fdopendir(raw_scan_descriptor) };
+            if directory_stream.is_null() {
+                let open_error = io::Error::last_os_error();
+                // SAFETY: `fdopendir` failed so we still own `raw_scan_descriptor`.
+                unsafe {
+                    let _ = libc::close(raw_scan_descriptor);
+                }
+                return Err(open_error);
+            }
+            struct DirGuard(*mut libc::DIR);
+            impl Drop for DirGuard {
+                fn drop(&mut self) {
+                    // SAFETY: `self.0` was opened by `fdopendir` and closed once on drop.
+                    unsafe {
+                        let _ = libc::closedir(self.0);
+                    }
+                }
+            }
+            let _guard = DirGuard(directory_stream);
+            loop {
+                set_errno(0);
+                // SAFETY: `directory_stream` is live and exclusively held here.
+                let raw_entry = unsafe { libc::readdir(directory_stream) };
+                if raw_entry.is_null() {
+                    let read_error = io::Error::last_os_error();
+                    return if read_error.raw_os_error() == Some(0) {
+                        Ok(Ok(()))
+                    } else {
+                        Err(read_error)
+                    };
+                }
+                // SAFETY: `raw_entry` is valid until the next `readdir` call.
+                let (cname, d_type) = unsafe {
+                    (
+                        CStr::from_ptr((*raw_entry).d_name.as_ptr()),
+                        (*raw_entry).d_type,
+                    )
+                };
+                let name_bytes = cname.to_bytes();
+                if name_bytes == b"." || name_bytes == b".." {
+                    continue;
+                }
+                let (kind, fallback_meta) = match d_type {
+                    libc::DT_DIR => (ScannedEntryKind::Directory, None),
+                    libc::DT_REG => (ScannedEntryKind::File, None),
+                    libc::DT_UNKNOWN => {
+                        let meta = fstatat_name(dir_fd, cname, libc::AT_SYMLINK_NOFOLLOW)?;
+                        let file_type = meta.file_type();
+                        let kind = if file_type.is_symlink() {
+                            ScannedEntryKind::Other
+                        } else if file_type.is_dir() {
+                            ScannedEntryKind::Directory
+                        } else if file_type.is_file() {
+                            ScannedEntryKind::File
+                        } else {
+                            ScannedEntryKind::Other
+                        };
+                        (kind, Some(meta))
+                    }
+                    _ => (ScannedEntryKind::Other, None),
+                };
+                if let Err(callback_error) =
+                    visit(OsStr::from_bytes(name_bytes), kind, fallback_meta)
+                {
+                    return Ok(Err(callback_error));
+                }
+            }
+        }
+    }
 
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
         // Open a fresh descriptor for `fdopendir` so the directory stream has
@@ -885,12 +1138,13 @@ impl DirInner {
                 trailing_directory,
             } => {
                 let parent = self.walk_parents(&parents)?;
-                let cname = os_str_to_cstring(leaf)?;
-                if trailing_directory {
-                    let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
-                    return fstat_fd(directory_descriptor.as_raw_fd());
-                }
-                fstatat_name(parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)
+                with_component_cstr(leaf, |cname| {
+                    if trailing_directory {
+                        let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), cname)?;
+                        return fstat_fd(directory_descriptor.as_raw_fd());
+                    }
+                    fstatat_name(parent.as_raw_fd(), cname, libc::AT_SYMLINK_NOFOLLOW)
+                })
             }
         }
     }

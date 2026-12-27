@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use platform_custody::source_slab::SharedFilePayload;
+
 use crate::source_acquisition::tree::ResolvedLocalSource;
 
 pub(super) type SourceEntry = CapturedLocalEntry;
@@ -22,17 +24,59 @@ pub(crate) struct CapturedLocalEntry {
     pub(crate) kind: CapturedLocalEntryKind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum FileBytes {
-    Owned(Vec<u8>),
     Shared {
-        bytes: std::sync::Arc<[u8]>, // Shared verified file bytes reused with `SourceReads`.
-        digest: std::sync::Arc<std::sync::OnceLock<[u8; 32]>>, // Lazily populated BLAKE3 content digest of `bytes`.
+        bytes: std::sync::Arc<[u8]>, // Shared verified file bytes allocated once straight from the OS descriptor.
+        digest: Option<[u8; 32]>, // Inline BLAKE3 content digest of `bytes` when already computed.
     },
     Text {
-        text: std::sync::Arc<str>, // Shared UTF-8 `.omg` buffer reused with `SourceReads` to avoid re-reading.
-        digest: std::sync::Arc<std::sync::OnceLock<[u8; 32]>>, // Lazily populated BLAKE3 content digest of `text`.
+        text: std::sync::Arc<str>, // Shared UTF-8 `.omg` buffer promoted from `Arc<[u8]>` with zero copy.
+        digest: Option<[u8; 32]>,  // Inline BLAKE3 content digest of `text` when already computed.
     },
+}
+
+impl FileBytes {
+    #[inline]
+    pub(crate) fn from_shared_payload(
+        payload: SharedFilePayload,
+        digest: Option<[u8; 32]>,
+    ) -> Self {
+        match payload {
+            SharedFilePayload::Text(text) => Self::Text { text, digest },
+            SharedFilePayload::Bytes(bytes) => Self::Shared { bytes, digest },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn digest(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Shared { digest, .. } | Self::Text { digest, .. } => *digest,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn with_digest(self, computed: [u8; 32]) -> Self {
+        match self {
+            Self::Shared { bytes, .. } => Self::Shared {
+                bytes,
+                digest: Some(computed),
+            },
+            Self::Text { text, .. } => Self::Text {
+                text,
+                digest: Some(computed),
+            },
+        }
+    }
+}
+
+impl From<Vec<u8>> for FileBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Shared {
+            bytes: bytes.into(),
+            digest: None,
+        }
+    }
 }
 
 impl std::ops::Deref for FileBytes {
@@ -40,16 +84,9 @@ impl std::ops::Deref for FileBytes {
 
     fn deref(&self) -> &[u8] {
         match self {
-            Self::Owned(bytes) => bytes,
             Self::Shared { bytes, .. } => bytes,
             Self::Text { text, .. } => text.as_bytes(),
         }
-    }
-}
-
-impl From<Vec<u8>> for FileBytes {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::Owned(bytes)
     }
 }
 

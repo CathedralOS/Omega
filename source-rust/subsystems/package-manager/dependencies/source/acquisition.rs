@@ -905,9 +905,16 @@ impl AcquiredBuildSource {
         if acquired.capture.normalized().content_identity != stage.normalized().content_identity {
             return Err("captured candidate differs from its staged source".into());
         }
+        let canonical_live_path = stage
+            .canonical_live_root()
+            .to_str()
+            .ok_or_else(|| "staged local package root is not UTF-8".to_owned())?;
         acquired.lineage = SourceLineage::ExternalLocal(
-            ExternalLocalLineage::canonicalize(stage.canonical_live_root(), context.clone())
-                .map_err(|error| error.to_string())?,
+            ExternalLocalLineage::from_canonical_path(
+                canonical_live_path.to_owned(),
+                context.clone(),
+            )
+            .map_err(|error| error.to_string())?,
         );
         acquired.root_request = PackageRootSourceRequest::ExternalLocal {
             requested_root: stage.requested_root().to_path_buf(),

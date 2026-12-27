@@ -475,7 +475,6 @@ pub(super) fn capture_members(
         }
     }
 
-    let mut scratch = Vec::new();
     while let Some(task) = initial_tasks.pop() {
         let mut sink = CaptureSink(&mut initial_tasks);
         run_capture_task(
@@ -486,7 +485,6 @@ pub(super) fn capture_members(
             policy,
             &budget,
             &mut sink,
-            &mut scratch,
             &mut seed_output,
             false,
         )?;
@@ -622,7 +620,6 @@ fn run_capture_task(
     policy: SourceTreePolicy,
     budget: &SharedBudget<'_>,
     sink: &mut CaptureSink<'_>,
-    scratch: &mut Vec<u8>,
     output: &mut WorkerOutput,
     parallel: bool,
 ) -> Result<(), SourceResolveError> {
@@ -644,7 +641,6 @@ fn run_capture_task(
                         policy,
                         budget,
                         sink,
-                        scratch,
                         output,
                     )?;
                 }
@@ -658,7 +654,6 @@ fn run_capture_task(
                     policy,
                     budget,
                     sink,
-                    scratch,
                     output,
                 )?;
             }
@@ -672,7 +667,6 @@ fn run_capture_task(
             policy,
             budget,
             sink,
-            scratch,
             output,
         ),
         CaptureTask::LeafBatch(items) => {
@@ -685,7 +679,6 @@ fn run_capture_task(
                     policy,
                     budget,
                     sink,
-                    scratch,
                     output,
                 )?;
             }
@@ -702,7 +695,6 @@ fn process_child(
     policy: SourceTreePolicy,
     budget: &SharedBudget<'_>,
     sink: &mut CaptureSink<'_>,
-    scratch: &mut Vec<u8>,
     output: &mut WorkerOutput,
 ) -> Result<(), SourceResolveError> {
     let display = root.join(&item.relative_path);
@@ -716,7 +708,6 @@ fn process_child(
                 budget.reads.as_ref(),
                 |len| budget.reserve_file_bytes(len),
                 limits.max_bytes,
-                scratch,
                 false, // Verified by closing `verify_captured_tree` sweep immediately after capture.
             )?;
             output.members.push(CapturedMemberObservation {
@@ -831,7 +822,6 @@ fn process_child(
                     budget.reads.as_ref(),
                     |len| budget.reserve_file_bytes(len),
                     limits.max_bytes,
-                    scratch,
                     false, // Verified by closing `verify_captured_tree` sweep immediately after capture.
                 )?;
                 output.members.push(CapturedMemberObservation {

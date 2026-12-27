@@ -417,12 +417,18 @@ fn begin_local_project_preparation_inner(
                 project_root: project_root.clone(),
             })?
     };
-    let canonical_project_root = project_root.canonicalize().map_err(|error| {
-        PrepareLocalProjectError::Storage(SourceResolveError::Io {
-            path: project_root.clone(),
-            message: error.to_string(),
-        })
-    })?;
+    let canonical_project_root =
+        match build_consent::source_acquisition::capture::canonicalize_in_workspace(&project_root)
+            .map_err(PrepareLocalProjectError::Storage)?
+        {
+            Some(path) => path,
+            None => project_root.canonicalize().map_err(|error| {
+                PrepareLocalProjectError::Storage(SourceResolveError::Io {
+                    path: project_root.clone(),
+                    message: error.to_string(),
+                })
+            })?,
+        };
     let storage = match open_storage {
         Some(open) => LazyProjectStorage::ready(
             open(&canonical_project_root).map_err(PrepareLocalProjectError::Storage)?,
@@ -451,12 +457,18 @@ impl LocalProjectPreparation {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let canonical_root = root.canonicalize().map_err(|error| {
-            PrepareLocalProjectError::Storage(SourceResolveError::Io {
-                path: root.to_owned(),
-                message: error.to_string(),
-            })
-        })?;
+        let canonical_root =
+            match build_consent::source_acquisition::capture::canonicalize_in_workspace(root)
+                .map_err(PrepareLocalProjectError::Storage)?
+            {
+                Some(path) => path,
+                None => root.canonicalize().map_err(|error| {
+                    PrepareLocalProjectError::Storage(SourceResolveError::Io {
+                        path: root.to_owned(),
+                        message: error.to_string(),
+                    })
+                })?,
+            };
         let name =
             entry
                 .file_name()

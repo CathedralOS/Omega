@@ -15,12 +15,12 @@ use crate::source_acquisition::tree::filesystem::{
     CapturedEntryObservation, require_unchanged_entry,
 };
 use crate::source_acquisition::tree::filesystem::{
-    IoResultAt, RETAINED_DIRECTORY_HANDLES, io_error, open_captured_directory,
-    open_captured_directory_with_metadata,
+    IoResultAt, io_error, open_captured_directory, open_captured_directory_with_metadata,
+    retained_directory_handles,
 };
 
 // Bounded cache of open capability directory handles keyed by sorted relative path.
-// Clears on reaching `RETAINED_DIRECTORY_HANDLES` so deep trees stay below host FD limits.
+// Clears on reaching `retained_directory_handles()` so deep trees stay below host FD limits.
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
     entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
@@ -48,7 +48,7 @@ impl OpenDirectoryHandles {
         if let Ok(existing_index) = find_sorted_dir_entry(&self.entries, relative_path) {
             return Ok(Arc::clone(&self.entries[existing_index].1));
         }
-        if self.entries.len() >= RETAINED_DIRECTORY_HANDLES {
+        if self.entries.len() >= retained_directory_handles() {
             self.entries.clear();
         }
         let parent = relative_path.parent().unwrap_or(Path::new(""));
@@ -715,6 +715,37 @@ pub(super) fn push_entry(
         kind,
     });
     Ok(())
+}
+
+pub(crate) fn canonical_relative_path_cow(relative: &Path) -> std::borrow::Cow<'_, [u8]> {
+    let raw = relative.as_os_str().as_encoded_bytes();
+    #[cfg(not(windows))]
+    {
+        if !raw.is_empty()
+            && raw[0] != b'/'
+            && raw[raw.len() - 1] != b'/'
+            && raw
+                .split(|&byte| byte == b'/')
+                .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
+        {
+            return std::borrow::Cow::Borrowed(raw);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if !raw.is_empty()
+            && !raw.contains(&b'\\')
+            && !raw.contains(&b':')
+            && raw[0] != b'/'
+            && raw[raw.len() - 1] != b'/'
+            && raw
+                .split(|&byte| byte == b'/')
+                .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
+        {
+            return std::borrow::Cow::Borrowed(raw);
+        }
+    }
+    std::borrow::Cow::Owned(canonical_relative_path_bytes(relative))
 }
 
 pub(crate) fn canonical_relative_path_bytes(relative: &Path) -> Vec<u8> {
