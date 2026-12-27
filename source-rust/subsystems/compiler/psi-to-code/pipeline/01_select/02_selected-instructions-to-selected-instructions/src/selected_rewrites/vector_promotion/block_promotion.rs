@@ -619,6 +619,7 @@ pub(super) enum PromotionMode<'a> {
 pub(super) struct PromoteScratch {
     slots: slot_analysis::SlotScratch,
     baseline: BaselineScratch,
+    remap: ScratchRows<SelectedInstructionId, (bool, SelectedInstructionId)>,
     dce: cleanup::DceScratch,
     aegraph: crate::aegraph::AeGraphBodyScratch,
     if_convert: if_convert::IfConvertScratch,
@@ -1473,7 +1474,8 @@ pub(super) fn promote_function(
         &|v| multi_def_vregs.contains(&v),
         true,
     ) | address_cse::split_aarch64_large_address_offsets(function, environment);
-    let mut post_addr_mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
+    let post_addr_mem_remap = &mut scratch.remap;
+    post_addr_mem_remap.clear();
     if folded_addr {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
@@ -1484,7 +1486,9 @@ pub(super) fn promote_function(
         keys,
         |v| multi_def_vregs.contains(&v),
         |load_id, consumer_id| {
-            post_addr_mem_remap.insert(load_id, vec![(true, consumer_id)]);
+            let row = post_addr_mem_remap.row(load_id);
+            row.clear();
+            row.push((true, consumer_id));
         },
     );
     let remapped = original_parameters
@@ -1549,7 +1553,7 @@ pub(super) fn promote_function(
     for (old_id, entry) in
         cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
     {
-        post_addr_mem_remap.entry(old_id).or_default().push(entry);
+        post_addr_mem_remap.row(old_id).push(entry);
         post_fold = true;
         paired_any = true;
     }
@@ -1588,11 +1592,7 @@ pub(super) fn promote_function(
             &|v| multi_def_vregs.contains(&v),
             &|id| folded_ext_load_ids.contains(&id),
         );
-        reconcile_memory_accesses_with(
-            function,
-            |id| post_addr_mem_remap.get(&id).map(Vec::as_slice),
-            |_| false,
-        );
+        reconcile_memory_accesses_with(function, |id| post_addr_mem_remap.get(&id), |_| false);
         prune_dead_metadata(function);
         let mut post_addr_if_converted = false;
         if folded_addr {

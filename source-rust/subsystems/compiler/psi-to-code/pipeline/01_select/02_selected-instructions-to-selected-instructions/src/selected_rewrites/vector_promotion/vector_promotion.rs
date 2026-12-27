@@ -466,6 +466,7 @@ pub(crate) fn normalize_baseline_addressing(
     let mut cfg_cleanup_scratch =
         crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default();
     let mut baseline = BaselineScratch::default();
+    let mut mem_remap = ScratchRows::default();
     let mut address_fold_scratch = address_mode_fold::AddressFoldScratch::default();
     let mut address_cse_scratch = address_cse::AddressCseScratch::default();
     let mut any_changed = false;
@@ -492,7 +493,7 @@ pub(crate) fn normalize_baseline_addressing(
         {
             changed = true;
         }
-        let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
+        mem_remap.clear();
         baseline.refresh_definitions(function);
         if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
             &mut address_fold_scratch,
@@ -501,7 +502,9 @@ pub(crate) fn normalize_baseline_addressing(
             &keys,
             |register| baseline.multiple.contains(register.0),
             |load_id, consumer_id| {
-                mem_remap.insert(load_id, vec![(true, consumer_id)]);
+                let row = mem_remap.row(load_id);
+                row.clear();
+                row.push((true, consumer_id));
             },
         ) {
             changed = true;
@@ -509,17 +512,13 @@ pub(crate) fn normalize_baseline_addressing(
         for (old_id, entry) in
             cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, &keys)
         {
-            mem_remap.entry(old_id).or_default().push(entry);
+            mem_remap.row(old_id).push(entry);
             changed = true;
         }
         if changed {
             any_changed = true;
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(
-                function,
-                |id| mem_remap.get(&id).map(Vec::as_slice),
-                |_| false,
-            );
+            reconcile_memory_accesses_with(function, |id| mem_remap.get(&id), |_| false);
             prune_dead_metadata(function);
             renumber_function(function);
         }
@@ -695,7 +694,9 @@ use cleanup::{
     integer_value_to_u64, is_pure_provenance, make_operands, reconcile_memory_accesses_with,
 };
 pub(super) use flat_collections::ScratchArena;
-use flat_collections::{FlatMap, FlatSet, InstMap, InstSet, SlotMap, VregMap, VregSet};
+use flat_collections::{
+    FlatMap, FlatSet, InstMap, InstSet, ScratchRows, SlotMap, VregMap, VregSet,
+};
 #[cfg(test)]
 use slot_analysis::analyze_non_escaping_slots;
 use slot_analysis::{collect_multi_def_vregs, max_used_value_id};

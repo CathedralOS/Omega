@@ -1917,6 +1917,7 @@ mod liveness_worklist_tests {
         let protected = StampSet::new();
         assert!(
             !eliminate_entry_block_dead_zero_init(
+                &mut DseScratch::default(),
                 &mut entry_func,
                 &slot_sizes,
                 &frame_slot_ptr,

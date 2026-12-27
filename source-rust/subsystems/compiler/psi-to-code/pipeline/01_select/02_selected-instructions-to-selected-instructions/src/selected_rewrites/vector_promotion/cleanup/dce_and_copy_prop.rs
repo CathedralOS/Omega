@@ -1826,6 +1826,7 @@ fn run_dce_and_copy_prop(
                     changed = true;
                 }
                 if eliminate_entry_block_dead_zero_init(
+                    &mut scratch.dse_scratch,
                     function,
                     slot_sizes,
                     frame_slot_ptr,

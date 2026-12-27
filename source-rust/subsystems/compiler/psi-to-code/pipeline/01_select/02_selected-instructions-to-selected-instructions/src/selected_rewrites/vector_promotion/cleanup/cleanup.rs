@@ -38,7 +38,7 @@ mod dce;
 
 #[cfg(test)]
 pub(super) use analysis::dead_local_stores::eliminate_dead_local_stores_cfg;
-pub(super) use analysis::dead_local_stores::eliminate_entry_block_dead_zero_init;
+use analysis::dead_local_stores::eliminate_entry_block_dead_zero_init;
 use analysis::dead_local_stores::{DseFacts, DseScratch, collect_const_u64_into};
 use analysis::liveness::{
     build_predecessor_csr_into, solve_dead_store_liveness_worklist,

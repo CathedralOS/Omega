@@ -174,12 +174,57 @@ impl<T> InstMap<T> {
     pub(super) fn insert(&mut self, key: SelectedInstructionId, value: T) {
         self.inner.insert(key, value);
     }
+}
 
-    pub(super) fn entry(
-        &mut self,
-        key: SelectedInstructionId,
-    ) -> FlatMapEntry<'_, SelectedInstructionId, T> {
-        self.inner.entry(key)
+/// Associative rows whose backing storage belongs to a worker. A new
+/// function or memory barrier forgets the keys. Reinitialize each row only
+/// when the current analysis claims it, retaining its high-water capacity.
+pub(super) struct ScratchRows<Key, Value> {
+    indices: FlatMap<Key, usize>,
+    rows: ScratchArena<ScratchArena<Value>>,
+}
+
+impl<Key, Value> Default for ScratchRows<Key, Value> {
+    fn default() -> Self {
+        Self {
+            indices: FlatMap::default(),
+            rows: ScratchArena::default(),
+        }
+    }
+}
+
+impl<Key: Ord, Value: Copy> ScratchRows<Key, Value> {
+    pub(super) fn clear(&mut self) {
+        self.indices.clear();
+    }
+
+    pub(super) fn get(&self, key: &Key) -> Option<&[Value]> {
+        self.indices
+            .get(key)
+            .map(|&index| self.rows.entries[index].entries.as_slice())
+    }
+
+    pub(super) fn get_mut(&mut self, key: &Key) -> Option<&mut Vec<Value>> {
+        let index = *self.indices.get(key)?;
+        Some(&mut self.rows.entries[index].entries)
+    }
+
+    pub(super) fn row(&mut self, key: Key) -> &mut Vec<Value> {
+        let next = self.indices.entries.len();
+        let index = *self.indices.entry(key).or_insert(next);
+        if index == next {
+            if index == self.rows.entries.len() {
+                self.rows.entries.push(ScratchArena::default());
+            }
+            return self.rows.entries[index].reset();
+        }
+        &mut self.rows.entries[index].entries
+    }
+
+    pub(super) fn clear_row(&mut self, key: &Key) {
+        if let Some(row) = self.get_mut(key) {
+            row.clear();
+        }
     }
 }
 
@@ -567,5 +612,28 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.storage.entries.iter()
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::ScratchRows;
+
+    #[test]
+    fn reused_rows_do_not_leak_across_barriers_or_reordered_keys() {
+        let mut rows = ScratchRows::default();
+        rows.row(9).extend([1, 2]);
+        rows.row(3).push(4);
+        let capacity = rows.row(9).capacity();
+        rows.clear_row(&3);
+        assert!(rows.row(3).is_empty());
+        assert_eq!(rows.get(&9), Some([1, 2].as_slice()));
+        rows.clear();
+        assert!(rows.get(&9).is_none());
+        assert!(rows.row(3).is_empty());
+        assert_eq!(rows.row(3).capacity(), capacity);
+        rows.row(3).push(7);
+        assert!(rows.row(9).is_empty());
+        assert_eq!(rows.get(&3), Some([7].as_slice()));
     }
 }
