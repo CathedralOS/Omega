@@ -9426,6 +9426,26 @@ machine proves_variant_guarded(
             }
         }
 
+        machine unshifted_parameter_bound(
+            program: @|lpir|::LoweredProgram,
+            bound: |lpir|::EnsuresFieldBound,
+            leaf: u32
+        ) -> bool8 {
+            let param: u64 = bound.value_param as u64;
+            let id: u64 = leaf as u64;
+            transition {
+                bound.upper == bound.lower || bound.endpoint != 0u64 || bound.owner >= program.machines.length -> false,
+                param == 0u64 || param > program.locals.length || id == 0u64 || id > program.insts.length -> false,
+                _ -> {
+                    let machine_row: |lpir|::LoweredMachine = |lpir|::machines_at(program, bound.owner);
+                    let start: u64 = machine_row.param_start as u64;
+                    let local: |lpir|::LoweredLocal = |lpir|::locals_at(program, param - 1u64);
+                    param > start && param <= start + (machine_row.param_count as u64) && local.is_param && !local.is_mutable && local.type_id == |lowered_types|::TYPE_U64
+                        && |lpir|::insts_at(program, id - 1u64).type_id == |lowered_types|::TYPE_U64
+                }
+            }
+        }
+
         machine check_case_leaf_value(
             program: @|lpir|::LoweredProgram,
             block_idx: u32,
@@ -9472,7 +9492,9 @@ machine proves_variant_guarded(
                             direct_ok || eff_ok
                         },
                         false ->
-                            match !bound.lower && !bound.upper && !bound.strict {
+                            // Equality with the parameter also proves a non-strict
+                            // upper or lower bound on the same constructor leaf.
+                            match !bound.strict && ((!bound.lower && !bound.upper) || unshifted_parameter_bound(program, bound, leaf)) {
                                 false -> false,
                                 true -> {
                                     let same_param: bool8 = stable_or_param_local(program, leaf) == bound.value_param || stable_or_param_local(

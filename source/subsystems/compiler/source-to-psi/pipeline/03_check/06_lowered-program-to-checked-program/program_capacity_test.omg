@@ -21,7 +21,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -33,7 +34,8 @@ machine s06_test_make_program(
 public machine test_high_block_definition_must_reach_both_predecessors()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -82,7 +84,8 @@ public machine test_high_block_definition_must_reach_both_predecessors()
         remaining: u64
     ) -> u32
         reaches |vm|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> previous,
             false -> {
@@ -97,7 +100,8 @@ public machine test_high_block_definition_must_reach_both_predecessors()
 machine s06_test_make_verdict(
 ) -> |verdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |verdict|::verdict_create() {
         |verdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -116,7 +120,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition ok {
         true -> {},
         false -> {
@@ -128,7 +133,8 @@ machine check(
 machine make_workspace(
 ) -> |workspace|::MachineCheckWorkspace
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |workspace|::workspace_create() {
         |workspace|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -140,7 +146,8 @@ machine make_workspace(
 public machine test_block_call_sites_follow_prepared_storage()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     let first_new: u64 = |verdict|::MAX_CALL_EDGES;
     check(|workspace|::workspace_prepare_program(@mutable scratch, 2, 1, first_new + 1, 0));
@@ -160,7 +167,8 @@ public machine test_block_call_sites_follow_prepared_storage()
 public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     check(|workspace|::workspace_prepare_machine(@mutable scratch, 1, 1, 0));
     check(|workspace|::reset_machine_workspace(@mutable scratch, 1, 0, 0));
@@ -209,7 +217,8 @@ public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
         reaches |vm|::OsPageMemory
         crashes? Trap
         requires index <= 530u32
-        terminates by 530u32 - index {
+        terminates by 530u32 - index
+    {
         transition index == 530u32 {
             true -> {},
             false -> {
@@ -232,7 +241,8 @@ public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
 public machine test_machine_windows_shrink_after_a_large_machine()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     check(|workspace|::workspace_prepare_program(@mutable scratch, 2, 34, 65540, 16390));
     check(|workspace|::workspace_prepare_machine(@mutable scratch, 33, 65537, 16385));
@@ -282,7 +292,8 @@ machine append_comparisons(
 ) -> CountChain
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u32 {
         true -> chain,
         false -> {
@@ -302,7 +313,8 @@ machine append_comparisons(
 public machine test_compound_guard_establishes_each_projection_edge()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -324,9 +336,9 @@ public machine test_compound_guard_establishes_each_projection_edge()
     let selected: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     check(|workspace|::workspace_prepare_machine(@mutable scratch, 1u64, program.inst_count as u64, program.local_count as u64));
-    check(|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @selected, @empty));
-    check(!|projection_order|::at_most(@program, @scratch.history, chain.high, low, false, @guard[..], @selected, @empty));
-    check(!|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @empty, @selected));
+    check(|projection_order|::at_most(@program, @scratch.history, 1u32, low, chain.high, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, 1u32, chain.high, low, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, 1u32, low, chain.high, false, @guard[..], @empty, @selected));
     |workspace|::workspace_release(move scratch);
     |ir|::lowered_program_release(move program);
 }
@@ -334,7 +346,8 @@ public machine test_compound_guard_establishes_each_projection_edge()
 public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -377,7 +390,8 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
         preserved: u32
     )
         requires slot <= 65u64
-        terminates by 65u64 - slot {
+        terminates by 65u64 - slot
+    {
         transition slot == 65u64 {
             true -> |workspace|::set_dominator_effect(scratch, slot, |projections|::join(0, preserved, 66)),
             false -> {
@@ -397,7 +411,8 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
 public machine test_deep_restoration_requires_a_distinct_root()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -429,7 +444,8 @@ public machine test_deep_restoration_requires_a_distinct_root()
         remaining: u64
     ) -> u32
         reaches |vm|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> previous,
             false -> {
@@ -443,7 +459,8 @@ public machine test_deep_restoration_requires_a_distinct_root()
 public machine test_last_derived_reference_keeps_the_loan_live()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -476,7 +493,8 @@ public machine test_last_derived_reference_keeps_the_loan_live()
         remaining: u64
     ) -> u32
         reaches |vm|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> previous,
             false -> {
@@ -492,7 +510,8 @@ public machine test_last_derived_reference_keeps_the_loan_live()
 public machine test_field_obligations_after_the_first_2048_instructions()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
@@ -528,7 +547,8 @@ machine append_records(
     remaining: u64
 ) -> u32
     terminates by remaining
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition remaining == 0 {
         true -> program.inst_count,
         false -> {
@@ -545,7 +565,8 @@ machine append_records(
 public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     satisfies ProgramCapacityTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |ir|::init_lowered_program(@mutable program);
     // Cross the former whole-product limit without constructing a million rows.
@@ -609,7 +630,8 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
 public machine test_growing_dominance_uses_only_common_incoming_edges()
     satisfies ProgramCapacityTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |dominance|::scratch_create() {
         |dominance|::ScratchOutcome::Failed -> {
             crash Trap;
@@ -671,5 +693,71 @@ public machine test_growing_dominance_uses_only_common_incoming_edges()
         let row: |dominance|::Row = |dominance|::row_at(table, 8193u64);
         let blocks: |bounds|::BlockSet = |dominance|::view(table, row.blocks);
         row.effect == 29u32 && |bounds|::has_block(@blocks, 8193u64) && !|bounds|::has_block(@blocks, 4096u64)
+    }
+}
+
+public machine test_entry_order_follows_long_chains_and_stops_at_cycles()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let low: |ir|::GuardSubject = |ir|::GuardSubject {
+        local: |ir|::append_local(@mutable program, 41u32, |types|::TYPE_U64, true, false),
+        ..
+    };
+    let high: |ir|::GuardSubject = chain(@mutable program, low, 40u32);
+    let other: |ir|::GuardSubject = |ir|::GuardSubject {
+        local: |ir|::append_local(@mutable program, 42u32, |types|::TYPE_U64, true, false),
+        ..
+    };
+    edge(@mutable program, high, low);
+    // No machine index is available yet. The scan must still filter by owner.
+    check(|projection_order|::guard_subject_le(@program, 1u32, low, high));
+    check(!|projection_order|::guard_subject_le(@program, 2u32, low, high));
+    check(!|projection_order|::guard_subject_le(@program, 1u32, low, other));
+    |ir|::lowered_program_release(move program);
+
+    machine chain(
+        program: @mutable |ir|::LoweredProgram,
+        lower: |ir|::GuardSubject,
+        remaining: u32
+    ) -> |ir|::GuardSubject
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+        terminates by remaining
+    {
+        transition remaining == 0u32 {
+            true -> lower,
+            false -> {
+                let upper: |ir|::GuardSubject = |ir|::GuardSubject {
+                    local: |ir|::append_local(program, remaining, |types|::TYPE_U64, true, false),
+                    ..
+                };
+                edge(program, lower, upper);
+                chain(program, upper, remaining - 1u32)
+            }
+        }
+    }
+
+    machine edge(
+        program: @mutable |ir|::LoweredProgram,
+        lower: |ir|::GuardSubject,
+        upper: |ir|::GuardSubject
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+    {
+        check(|ir|::append_guard(
+            program,
+            |ir|::EntryGuard {
+                machine_id: 1u32,
+                carrier: |types|::TYPE_U64,
+                predicate: |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0u32 }
+            },
+            1u32
+        ));
     }
 }
