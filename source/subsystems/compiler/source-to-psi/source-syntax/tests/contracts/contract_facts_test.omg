@@ -124,6 +124,11 @@ public machine test_named_contract_diagnostics_and_rewind()
             refusal(@mutable file, "machine f() ensures p: a, b {}", 23, 24, count);
             refusal(@mutable file, "machine f() ensures p: true ensures p: a, b {}", 39, 40, count);
             refusal(@mutable file, "machine f() ensures p: true ensures q: false ensures p: x {}", 56, 57, "duplicate machine-wide public ensures selector `p`");
+            refusal(@mutable file, "machine f() ensures R::Ok->{a:x} ensures R::Ok->{b:y} {}", 41, 42, "duplicate outcome-specific ensures group for `R::Ok`");
+            refusal(@mutable file, "machine f() ensures a: x ensures R::Ok->{a:y} {}", 41, 42, "duplicate machine-wide public ensures selector `a`");
+            refusal(@mutable file, "machine f() ensures R::Ok->{} {}", 28, 29, "an outcome-specific ensures group must contain at least one guarantee");
+            refusal(@mutable file, "machine f() ensures R::Ok->{x in A & B} {}", 28, 29, "each outcome-specific ensures row must contain exactly one guarantee");
+            refusal(@mutable file, "machine f() ensures R::Ok->{a:x,b} {}", 31, 32, "expected `;` or `}` after outcome-specific ensures row");
             refusal(
                 @mutable file,
                 "machine f() requires p: true {}",
