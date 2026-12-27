@@ -19,8 +19,8 @@ machine fits(
     width: u32
 ) -> bool8 {
     let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
-    !literal.negative && !literal.is_large && (!literal.has_landing || (landed.kind == |numbers|::LANDED_FIXED && landed.carrier.sign == |carrier|::SIGN_UNSIGNED
-        && landed.carrier.width == (width as u64))) && within_width(literal.magnitude, width)
+    !literal.negative && !literal.is_large && (!literal.has_landing || (literal.landing.domain == |numeric|::ARITH_EXACT && landed.kind == |numbers|::LANDED_FIXED
+        && landed.carrier.sign == |carrier|::SIGN_UNSIGNED && landed.carrier.width == (width as u64))) && within_width(literal.magnitude, width)
 }
 
 machine within_width(

@@ -1244,8 +1244,11 @@ public machine value_arguments(
                             false -> false
                         },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        !value.negative && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && (!value.has_landing || fits_integer_suffix(value))
-                            && admits(integer_range(typed, carrier), value)
+                        !value.negative && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && literal_landing_matches_carrier(
+                            @typed.pool,
+                            carrier,
+                            value
+                        ) && (!value.has_landing || fits_integer_suffix(value)) && admits(integer_range(typed, carrier), value)
                     },
                     _ -> false
                 };
@@ -1257,6 +1260,41 @@ public machine value_arguments(
         };
         outcome
     }
+}
+
+// Require a landed StaticMachineArgument::ConstLiteral to carry ARITH_EXACT and
+// match the formal binder's integer carrier (including width-0 address, u, and i).
+machine literal_landing_matches_carrier(
+    pool: @|tside|::TypePool,
+    carrier: u32,
+    literal: |numbers|::IntegerLiteral
+) -> bool8 {
+    let outcome: bool8 = match !literal.has_landing {
+        true -> true,
+        false ->
+            match literal.landing.domain != |numeric|::ARITH_EXACT || |tside|::type_kind(pool, carrier) != |tside|::TY_KIND_INT {
+                true -> false,
+                false -> {
+                    let sign: u32 = |tside|::type_data_a(pool, carrier);
+                    let width: u32 = |tside|::type_data_b(pool, carrier);
+                    let unbounded: u32 = |tside|::type_data_c(pool, carrier);
+                    let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
+                    match width == 0u32 {
+                        true ->
+                            match {
+                                sign == 0u32 && unbounded == 0u32 -> landed.kind == |numbers|::LANDED_ADDR,
+                                sign == 0u32 && unbounded != 0u32 -> landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED,
+                                sign == 1u32 && unbounded != 0u32 -> landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED,
+                                _ -> false
+                            },
+                        false ->
+                            unbounded == 0u32 && landed.kind == |numbers|::LANDED_FIXED && landed.carrier.width == (width as u64) && ((sign == 1u32
+                                && landed.carrier.sign == |ic|::SIGN_SIGNED) || (sign == 0u32 && landed.carrier.sign == |ic|::SIGN_UNSIGNED))
+                    }
+                }
+            }
+    };
+    outcome
 }
 
 machine target_generic_param_is_value(
