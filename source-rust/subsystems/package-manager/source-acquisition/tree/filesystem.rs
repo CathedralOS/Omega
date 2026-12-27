@@ -3,7 +3,6 @@
 use std::ffi::OsStr;
 #[cfg(test)]
 use std::ffi::OsString;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use platform_custody::capability::fs::FollowSymlinks;
@@ -139,17 +138,11 @@ pub(crate) fn open_captured_directory_with_metadata(
     Ok((child, metadata))
 }
 
-pub(crate) const FILE_READ_BUFFER_BYTES: usize = 64 * 1024;
-
-/// How many directory handles one capture structure keeps open for reuse. Several
-/// structures are live at once, and macOS allows a process only 256 descriptors
-/// by default. Windows has no comparable limit and pays more to reopen a directory.
-#[cfg(target_os = "linux")]
-pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 512;
-#[cfg(all(not(windows), not(target_os = "linux")))]
-pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 48;
-#[cfg(windows)]
-pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 4096;
+/// Host-aware directory-handle retention ceiling derived from the host's
+/// descriptor limit (`RLIMIT_NOFILE` on Unix, 4096 on Windows).
+pub(crate) fn retained_directory_handles() -> usize {
+    platform_custody::capability::fs::recommended_retained_directory_handles()
+}
 
 #[cfg(all(test, unix))]
 pub(crate) fn read_capability_file_bounded(
@@ -159,7 +152,6 @@ pub(crate) fn read_capability_file_bounded(
     remaining: u64,
     limit: u64,
 ) -> Result<(Vec<u8>, bool), SourceResolveError> {
-    let mut chunk = Vec::new();
     let (_, bytes, executable) = read_capability_file_observed(
         directory,
         name,
@@ -168,15 +160,15 @@ pub(crate) fn read_capability_file_bounded(
         None,
         |_len| Ok(remaining),
         limit,
-        &mut chunk,
         true,
     )?;
     Ok((bytes.to_vec(), executable))
 }
 
 /// Open a regular file without following symlinks, reserve its byte budget from
-/// the opened handle's metadata, copy its bytes into memory, and verify both
-/// the handle and parent-relative entry stayed unchanged across the read.
+/// the opened handle's metadata, read directly into the final shared buffer in
+/// one OS read call, and verify both the handle and parent-relative entry stayed
+/// unchanged across the read.
 pub(crate) fn read_capability_file_observed(
     directory: &CapabilityDirectory,
     name: &OsStr,
@@ -185,7 +177,6 @@ pub(crate) fn read_capability_file_observed(
     reads: Option<&crate::source_acquisition::capture::reads::SourceReads>,
     reserve_budget: impl FnOnce(u64) -> Result<u64, SourceResolveError>,
     limit: u64,
-    chunk: &mut Vec<u8>,
     verify_closing: bool,
 ) -> Result<
     (
@@ -195,10 +186,6 @@ pub(crate) fn read_capability_file_observed(
     ),
     SourceResolveError,
 > {
-    // When scoped capture already fetched no-follow opening metadata for this
-    // explicit leaf (`expected_opening`), reuse an unchanged `SourceReads`
-    // observation directly; the closing `verify_captured_tree` sweep still
-    // re-verifies `symlink_metadata` against this opening observation.
     if let Some(opening) = expected_opening
         && !opening.is_symlink()
         && opening.is_file()
@@ -213,11 +200,6 @@ pub(crate) fn read_capability_file_observed(
         return Ok((opening.clone(), retained_bytes, executable));
     }
 
-    // `symlink_metadata(name)` yields full host file identity (Unix `dev`/`ino`
-    // or Windows `volume_serial_number`/`file_index`), permissions, size, and
-    // timestamps without opening the file for reading. Probe it only when
-    // `SourceReads` already holds an observation for this path so misses pay
-    // zero extra syscalls while hits avoid `open_with` + double metadata checks.
     if let Some(active_reads) = reads
         && active_reads.has_entry(display_path)
     {
@@ -274,29 +256,16 @@ pub(crate) fn read_capability_file_observed(
         require_unchanged_source_file(&metadata, &completed, display_path)?;
         retained_bytes
     } else {
-        if chunk.is_empty() {
-            chunk.resize(FILE_READ_BUFFER_BYTES, 0);
-        }
         read_opened_file_bytes(
             &mut file,
             &metadata,
             display_path,
             remaining,
             limit,
-            chunk,
-            ReadFileOptions {
-                share_payload: reads.is_some(),
-                is_omega_source,
-                verify_after_read: true,
-            },
+            is_omega_source,
         )?
     };
-    // When called from `capture_members`, `verify_captured_tree` immediately
-    // re-verifies every captured member against the closing parent listing so
-    // callers pass `verify_closing = false` to avoid a duplicate stat per file.
     if verify_closing {
-        // Resolve the closing metadata through the retained parent handle rather than
-        // `display_path` so a concurrent parent rename cannot redirect this check.
         let final_entry = match directory.symlink_metadata(name) {
             Ok(entry) => entry,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -315,13 +284,6 @@ pub(crate) fn read_capability_file_observed(
     Ok((metadata, bytes, executable))
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ReadFileOptions {
-    pub(crate) share_payload: bool,
-    pub(crate) is_omega_source: bool,
-    pub(crate) verify_after_read: bool,
-}
-
 #[cfg(test)]
 fn read_opened_file_bounded(
     file: &mut platform_custody::capability::fs::File,
@@ -329,21 +291,8 @@ fn read_opened_file_bounded(
     display_path: &Path,
     remaining: u64,
     limit: u64,
-    chunk: &mut [u8],
 ) -> Result<Vec<u8>, SourceResolveError> {
-    let bytes = read_opened_file_bytes(
-        file,
-        metadata,
-        display_path,
-        remaining,
-        limit,
-        chunk,
-        ReadFileOptions {
-            share_payload: false,
-            is_omega_source: false,
-            verify_after_read: true,
-        },
-    )?;
+    let bytes = read_opened_file_bytes(file, metadata, display_path, remaining, limit, false)?;
     Ok(bytes.to_vec())
 }
 
@@ -353,10 +302,11 @@ pub(crate) fn read_opened_file_bytes(
     display_path: &Path,
     remaining: u64,
     limit: u64,
-    chunk: &mut [u8],
-    options: ReadFileOptions,
+    is_omega_source: bool,
 ) -> Result<super::capture::FileBytes, SourceResolveError> {
     use super::capture::FileBytes;
+    use platform_custody::source_slab::{SharedFileReadOutcome, read_file_into_shared_payload};
+
     if !metadata.is_file() {
         return Err(SourceResolveError::UnsupportedFileType {
             path: display_path.to_path_buf(),
@@ -369,133 +319,25 @@ pub(crate) fn read_opened_file_bytes(
     let initial_capacity =
         usize::try_from(expected_len).map_err(|_| SourceResolveError::TooManyBytes { limit })?;
 
-    if initial_capacity < chunk.len() {
-        let first_count = loop {
-            match file.read(chunk) {
-                Ok(count) => break count,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(io_error(display_path, error)),
+    match read_file_into_shared_payload(file, initial_capacity, is_omega_source).at(display_path)? {
+        SharedFileReadOutcome::SizeChanged => {
+            if let Ok(completed) = file.metadata()
+                && completed.len() > remaining
+            {
+                return Err(SourceResolveError::TooManyBytes { limit });
             }
-        };
-        if (first_count as u64) > remaining {
-            return Err(SourceResolveError::TooManyBytes { limit });
+            Err(local_source_changed(display_path))
         }
-        if first_count > initial_capacity && first_count < chunk.len() {
-            return Err(local_source_changed(display_path));
-        }
-        if first_count == initial_capacity {
-            if options.verify_after_read {
-                let completed = file.metadata().at(display_path)?;
-                require_unchanged_source_file(metadata, &completed, display_path)?;
+        SharedFileReadOutcome::Complete(payload) => {
+            let completed = file.metadata().at(display_path)?;
+            if completed.len() > remaining {
+                return Err(SourceResolveError::TooManyBytes { limit });
             }
-            let slice = &chunk[..first_count];
-            record_source_file_read("tree_capture", display_path, first_count as u64);
-            return Ok(if options.share_payload {
-                let digest = std::sync::Arc::new(std::sync::OnceLock::new());
-                if options.is_omega_source
-                    && let Ok(text) = std::str::from_utf8(slice)
-                {
-                    FileBytes::Text {
-                        text: text.into(),
-                        digest,
-                    }
-                } else {
-                    FileBytes::Shared {
-                        bytes: slice.into(),
-                        digest,
-                    }
-                }
-            } else {
-                FileBytes::Owned(slice.to_vec())
-            });
+            require_unchanged_source_file(metadata, &completed, display_path)?;
+            record_source_file_read("tree_capture", display_path, expected_len);
+            Ok(FileBytes::from_shared_payload(payload, None))
         }
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(initial_capacity)
-            .map_err(|_| SourceResolveError::TooManyBytes { limit })?;
-        bytes.extend_from_slice(&chunk[..first_count]);
-        let bytes =
-            finish_bounded_read(file, metadata, display_path, remaining, limit, chunk, bytes)?;
-        return Ok(package_read_bytes(
-            display_path,
-            bytes,
-            options.share_payload,
-            options.is_omega_source,
-        ));
     }
-
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(initial_capacity)
-        .map_err(|_| SourceResolveError::TooManyBytes { limit })?;
-    let bytes = finish_bounded_read(file, metadata, display_path, remaining, limit, chunk, bytes)?;
-    Ok(package_read_bytes(
-        display_path,
-        bytes,
-        options.share_payload,
-        options.is_omega_source,
-    ))
-}
-
-fn package_read_bytes(
-    display_path: &Path,
-    bytes: Vec<u8>,
-    share_payload: bool,
-    is_omega_source: bool,
-) -> super::capture::FileBytes {
-    use super::capture::FileBytes;
-    record_source_file_read("tree_capture", display_path, bytes.len() as u64);
-    if share_payload {
-        let digest = std::sync::Arc::new(std::sync::OnceLock::new());
-        if is_omega_source && let Ok(text) = std::str::from_utf8(&bytes) {
-            FileBytes::Text {
-                text: text.into(),
-                digest,
-            }
-        } else {
-            FileBytes::Shared {
-                bytes: bytes.into(),
-                digest,
-            }
-        }
-    } else {
-        FileBytes::Owned(bytes)
-    }
-}
-
-fn finish_bounded_read(
-    file: &mut platform_custody::capability::fs::File,
-    metadata: &platform_custody::capability::fs::Metadata,
-    display_path: &Path,
-    remaining: u64,
-    limit: u64,
-    chunk: &mut [u8],
-    mut bytes: Vec<u8>,
-) -> Result<Vec<u8>, SourceResolveError> {
-    loop {
-        let count = match file.read(chunk) {
-            Ok(count) => count,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(io_error(display_path, error)),
-        };
-        if count == 0 {
-            break;
-        }
-        let next_len = (bytes.len() as u64)
-            .checked_add(count as u64)
-            .ok_or(SourceResolveError::TooManyBytes { limit })?;
-        if next_len > remaining {
-            return Err(SourceResolveError::TooManyBytes { limit });
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-
-    if bytes.len() as u64 != metadata.len() {
-        return Err(local_source_changed(display_path));
-    }
-    let completed = file.metadata().at(display_path)?;
-    require_unchanged_source_file(metadata, &completed, display_path)?;
-    Ok(bytes)
 }
 
 #[cfg(test)]

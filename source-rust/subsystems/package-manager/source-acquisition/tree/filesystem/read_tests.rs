@@ -75,8 +75,7 @@ fn assert_change_rejects(original: &[u8], replacement: &[u8]) {
     let (mut file, initial) = fixture.open();
     fixture.replace_bytes(replacement, &initial);
     let path = fixture.root.join("source.bin");
-    let mut scratch = vec![0_u8; super::FILE_READ_BUFFER_BYTES];
-    let error = read_opened_file_bounded(&mut file, &initial, &path, 1024, 1024, &mut scratch)
+    let error = read_opened_file_bounded(&mut file, &initial, &path, 1024, 1024)
         .expect_err("changed input must not become a captured source file");
     assert!(
         matches!(error, SourceResolveError::LocalSourceChanged { path: observed } if observed == path)
@@ -111,14 +110,13 @@ fn bounded_copy_keeps_budget_exhaustion_distinct_from_source_drift() {
     let fixture = SourceFixture::new(b"small");
     let (mut file, initial) = fixture.open();
     let path = fixture.root.join("source.bin");
-    let mut scratch = vec![0_u8; super::FILE_READ_BUFFER_BYTES];
     assert!(matches!(
-        read_opened_file_bounded(&mut file, &initial, &path, 4, 100, &mut scratch),
+        read_opened_file_bounded(&mut file, &initial, &path, 4, 100),
         Err(SourceResolveError::TooManyBytes { limit: 100 })
     ));
     fixture.replace_bytes(b"larger than budget", &initial);
     assert!(matches!(
-        read_opened_file_bounded(&mut file, &initial, &path, 10, 100, &mut scratch),
+        read_opened_file_bounded(&mut file, &initial, &path, 10, 100),
         Err(SourceResolveError::TooManyBytes { limit: 100 })
     ));
 }
@@ -133,9 +131,8 @@ fn bounded_copy_rejects_executable_mode_changes_and_preserves_stable_modes() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let (mut file, initial) = fixture.open();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut scratch = vec![0_u8; super::FILE_READ_BUFFER_BYTES];
     assert!(matches!(
-        read_opened_file_bounded(&mut file, &initial, &path, 100, 100, &mut scratch),
+        read_opened_file_bounded(&mut file, &initial, &path, 100, 100),
         Err(SourceResolveError::LocalSourceChanged { .. })
     ));
     for (mode, executable) in [(0o600, false), (0o700, true)] {
@@ -182,7 +179,6 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
     let fixture = SourceFixture::new(b"public machine sample() -> i32 { 1 }\n");
     let path = fixture.root.join("source.bin");
     let reads = crate::source_acquisition::capture::reads::SourceReads::default();
-    let mut scratch = Vec::new();
 
     let (first_meta, first_bytes, first_exec) = super::read_capability_file_observed(
         &fixture.directory,
@@ -192,14 +188,12 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         Some(&reads),
         |_len| Ok(1024),
         1024,
-        &mut scratch,
         true,
     )
     .expect("initial read populates SourceReads");
     assert!(!first_exec);
     assert!(reads.has_entry(&path));
 
-    let mut untouched_scratch = Vec::new();
     let (second_meta, second_bytes, second_exec) = super::read_capability_file_observed(
         &fixture.directory,
         OsStr::new("source.bin"),
@@ -208,15 +202,10 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         Some(&reads),
         |_len| Ok(1024),
         1024,
-        &mut untouched_scratch,
         true,
     )
     .expect("unchanged second read hits fast path");
     assert!(std::ptr::eq(&*first_bytes, &*second_bytes));
-    assert!(
-        untouched_scratch.is_empty(),
-        "hit should not allocate scratch"
-    );
     assert_eq!(second_meta.len(), first_meta.len());
     assert!(!second_exec);
 
@@ -230,7 +219,6 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         Some(&reads),
         |_len| Ok(1024),
         1024,
-        &mut scratch,
         true,
     )
     .expect("mode change falls through cleanly");
@@ -247,7 +235,6 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         Some(&reads),
         |_len| Ok(1024),
         1024,
-        &mut scratch,
         true,
     )
     .expect("edited content falls through cleanly");

@@ -53,6 +53,7 @@ pub mod file_publication;
 pub mod lock_file;
 #[path = "record_file/record_file.rs"]
 pub mod record_file;
+pub mod source_slab;
 pub mod temporary_directory;
 
 use std::{fs::File, io, path::Path};

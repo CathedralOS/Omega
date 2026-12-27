@@ -6,7 +6,8 @@ use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree}
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::capture::{
-    SourceTreePolicy, canonical_relative_path_bytes, excluded_from_capture,
+    SourceTreePolicy, canonical_relative_path_bytes, canonical_relative_path_cow,
+    excluded_from_capture,
 };
 use crate::source_acquisition::tree::filesystem::io_error;
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
@@ -50,43 +51,64 @@ impl CapturedLocalSource {
                 )
             })
         });
-        let mut sorted = true;
-        let mut indexed: Vec<(Vec<u8>, usize)> = Vec::with_capacity(observed.len());
-        for (slot, (path, _, _, _)) in observed.iter().enumerate() {
-            let relative_bytes = canonical_relative_path_bytes(path);
-            if let Some((last, _)) = indexed.last()
-                && *last > relative_bytes
+        let mut already_sorted = true;
+        for pair in observed.windows(2) {
+            if canonical_relative_path_cow(&pair[0].0).as_ref()
+                > canonical_relative_path_cow(&pair[1].0).as_ref()
             {
-                sorted = false;
+                already_sorted = false;
+                break;
             }
-            indexed.push((relative_bytes, slot));
         }
-        if !sorted {
-            indexed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        }
-        let mut identity = SourceIdentityHasher::new(indexed.len());
+        let mut identity = SourceIdentityHasher::new(observed.len());
         let mut file_count = 0;
         let mut has_symlink = false;
-        for (relative_bytes, slot) in &indexed {
-            match &observed[*slot].1 {
-                CapturedSourceNode::Directory => {
-                    identity.add_directory(relative_bytes, CANONICAL_DIRECTORY_MODE);
-                }
-                CapturedSourceNode::File { bytes, executable } => {
-                    identity.add_file(relative_bytes, *executable, bytes)?;
-                    file_count += 1;
-                }
-                CapturedSourceNode::Symlink { target } => {
-                    identity.add_symlink(relative_bytes, target.as_os_str().as_encoded_bytes());
-                    file_count += 1;
-                    has_symlink = true;
+        if already_sorted {
+            for (path, node, _, _) in &observed {
+                let relative_bytes = canonical_relative_path_cow(path);
+                match node {
+                    CapturedSourceNode::Directory => {
+                        identity.add_directory(&relative_bytes, CANONICAL_DIRECTORY_MODE);
+                    }
+                    CapturedSourceNode::File { bytes, executable } => {
+                        identity.add_file(&relative_bytes, *executable, bytes)?;
+                        file_count += 1;
+                    }
+                    CapturedSourceNode::Symlink { target } => {
+                        identity
+                            .add_symlink(&relative_bytes, target.as_os_str().as_encoded_bytes());
+                        file_count += 1;
+                        has_symlink = true;
+                    }
                 }
             }
-        }
-        if !sorted {
-            let mut reordered = Vec::with_capacity(observed.len());
+        } else {
+            let mut indexed: Vec<(std::borrow::Cow<'_, [u8]>, usize)> = observed
+                .iter()
+                .enumerate()
+                .map(|(slot, (path, _, _, _))| (canonical_relative_path_cow(path), slot))
+                .collect();
+            indexed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            for (relative_bytes, slot) in &indexed {
+                match &observed[*slot].1 {
+                    CapturedSourceNode::Directory => {
+                        identity.add_directory(relative_bytes, CANONICAL_DIRECTORY_MODE);
+                    }
+                    CapturedSourceNode::File { bytes, executable } => {
+                        identity.add_file(relative_bytes, *executable, bytes)?;
+                        file_count += 1;
+                    }
+                    CapturedSourceNode::Symlink { target } => {
+                        identity.add_symlink(relative_bytes, target.as_os_str().as_encoded_bytes());
+                        file_count += 1;
+                        has_symlink = true;
+                    }
+                }
+            }
+            let order: Vec<usize> = indexed.into_iter().map(|(_, slot)| slot).collect();
             let mut slots: Vec<Option<_>> = observed.drain(..).map(Some).collect();
-            for (_, slot) in indexed {
+            let mut reordered = Vec::with_capacity(order.len());
+            for slot in order {
                 if let Some(item) = slots[slot].take() {
                     reordered.push(item);
                 }

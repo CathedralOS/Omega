@@ -1,17 +1,20 @@
 // Invocation-scoped observation table for overlapping local compilation captures; callers still re-verify file identity and charge full capture budgets.
 
 use crate::source_acquisition::limits::{SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_ENTRY_ABSOLUTE_LIMIT};
-use crate::source_acquisition::tree::capture::FileBytes;
+use crate::source_acquisition::tree::capture::{FileBytes, workspace_arena};
 use crate::source_acquisition::tree::filesystem::{
-    RETAINED_DIRECTORY_HANDLES, require_unchanged_entry,
+    require_unchanged_entry, retained_directory_handles,
 };
 use platform_custody::capability::{
     ambient_authority,
     fs::{Dir as CapabilityDir, FollowSymlinks, Metadata, OpenOptions as CapabilityOpenOptions},
 };
+use platform_custody::source_slab::{
+    SharedFilePayload, SharedFileReadOutcome, read_file_into_shared_payload,
+};
 use std::cell::RefCell;
 use std::ffi::OsStr;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -27,7 +30,7 @@ struct Observation {
     path: PathBuf,
     metadata: Metadata,
     payload: ObservedPayload,
-    content_digest: Arc<OnceLock<[u8; 32]>>, // Lazily populated BLAKE3 content digest bound to `payload`.
+    content_digest: OnceLock<[u8; 32]>, // Inline BLAKE3 content digest bound to `payload`.
 }
 
 #[derive(Default)]
@@ -46,6 +49,11 @@ impl ShardInventory {
                 .as_os_str()
                 .cmp(path.as_os_str())
         })
+    }
+
+    fn insert_index(&mut self, position: usize, index: u32) {
+        self.by_path.push(index);
+        self.by_path[position..].rotate_right(1);
     }
 }
 
@@ -100,8 +108,6 @@ pub fn with_source_reads<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// Capture the current thread's observation scope so parallel multi-package
-/// workers can share verified file observations within the same invocation.
 /// Run `work` inside the current thread's observation scope if one is already
 /// active, otherwise establish a fresh scope for the duration of `work`.
 pub fn with_source_reads_or_current<T>(work: impl FnOnce() -> T) -> T {
@@ -175,6 +181,11 @@ impl SourceReads {
         }
     }
 
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.total_entries.load(Ordering::Relaxed) == 0
+    }
+
     pub(crate) fn has_entry(&self, path: &Path) -> bool {
         let Ok(shard) = self.0.shards[shard_index_for(path)].read() else {
             return false;
@@ -187,7 +198,7 @@ impl SourceReads {
         let position = shard.position(path).ok()?;
         let file = &shard.files[shard.by_path[position] as usize];
         require_unchanged_entry(&file.metadata, metadata, path).ok()?;
-        let digest = Arc::clone(&file.content_digest);
+        let digest = file.content_digest.get().copied();
         Some(match &file.payload {
             ObservedPayload::Text(text) => FileBytes::Text {
                 text: Arc::clone(text),
@@ -205,28 +216,24 @@ impl SourceReads {
             path,
             metadata,
             ObservedPayload::Text(Arc::clone(text)),
-            Arc::new(OnceLock::new()),
+            None,
         );
     }
 
     /// Records this read, or returns the observation an overlapping capture
     /// recorded first when it holds the same unchanged file and bytes. Adopting
-    /// that observation keeps one buffer and one content digest per file.
+    /// that observation keeps one buffer per file.
     pub(crate) fn retain_file(
         &self,
         path: &Path,
         metadata: &Metadata,
         bytes: FileBytes,
     ) -> FileBytes {
-        let (payload, content_digest) = match &bytes {
-            FileBytes::Text { text, digest } => {
-                (ObservedPayload::Text(Arc::clone(text)), Arc::clone(digest))
+        let (payload, incoming_digest) = match &bytes {
+            FileBytes::Text { text, digest } => (ObservedPayload::Text(Arc::clone(text)), *digest),
+            FileBytes::Shared { bytes, digest } => {
+                (ObservedPayload::Bytes(Arc::clone(bytes)), *digest)
             }
-            FileBytes::Shared { bytes, digest } => (
-                ObservedPayload::Bytes(Arc::clone(bytes)),
-                Arc::clone(digest),
-            ),
-            FileBytes::Owned(_) => return bytes,
         };
         let shard_slot = shard_index_for(path);
         let Ok(mut shard) = self.0.shards[shard_slot].write() else {
@@ -241,7 +248,10 @@ impl SourceReads {
                         ObservedPayload::Bytes(existing_bytes) => existing_bytes,
                     };
                     if std::ptr::eq(existing_slice, &*bytes) || existing_slice == &*bytes {
-                        let digest = Arc::clone(&existing.content_digest);
+                        if let Some(digest) = incoming_digest {
+                            let _ = existing.content_digest.set(digest);
+                        }
+                        let digest = existing.content_digest.get().copied();
                         return match &existing.payload {
                             ObservedPayload::Text(text) => FileBytes::Text {
                                 text: Arc::clone(text),
@@ -262,7 +272,11 @@ impl SourceReads {
                     return bytes;
                 }
                 let index = u32::try_from(shard.files.len()).expect("bounded source count");
-                shard.by_path.insert(position, index);
+                let content_digest = OnceLock::new();
+                if let Some(digest) = incoming_digest {
+                    let _ = content_digest.set(digest);
+                }
+                shard.insert_index(position, index);
                 shard.files.push(Observation {
                     path: path.to_owned(),
                     metadata: metadata.clone(),
@@ -279,7 +293,7 @@ impl SourceReads {
         path: &Path,
         metadata: &Metadata,
         payload: ObservedPayload,
-        content_digest: Arc<OnceLock<[u8; 32]>>,
+        incoming_digest: Option<[u8; 32]>,
     ) {
         let shard_slot = shard_index_for(path);
         {
@@ -303,7 +317,11 @@ impl SourceReads {
             return;
         };
         let index = u32::try_from(shard.files.len()).expect("bounded source count");
-        shard.by_path.insert(position, index);
+        let content_digest = OnceLock::new();
+        if let Some(digest) = incoming_digest {
+            let _ = content_digest.set(digest);
+        }
+        shard.insert_index(position, index);
         shard.files.push(Observation {
             path: path.to_owned(),
             metadata: metadata.clone(),
@@ -344,6 +362,9 @@ fn split_parent_and_normal_file_name(path: &Path) -> io::Result<(&Path, &OsStr)>
 /// capability capture runs.
 pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
     let (parent, file_name) = split_parent_and_normal_file_name(path)?;
+    if let Some(result) = workspace_arena::try_discovery_read_file(parent, file_name) {
+        return result;
+    }
     let parent_dir = CapabilityDir::open_ambient_dir(parent, ambient_authority())?;
     discovery_text_in_dir(&parent_dir, file_name, path)
 }
@@ -378,7 +399,7 @@ pub fn discovery_text_in_dir(
         .read(true)
         .follow(FollowSymlinks::No)
         .nonblock(true);
-    let capability_file = parent_dir.open_with(file_name, &open_options)?;
+    let mut capability_file = parent_dir.open_with(file_name, &open_options)?;
     let before = capability_file.metadata()?;
     if before.is_symlink() || !before.is_file() {
         return Err(io::Error::new(
@@ -404,28 +425,27 @@ pub fn discovery_text_in_dir(
             "source discovery file exceeds host addressable memory",
         )
     })?;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(expected_len).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::OutOfMemory,
-            "cannot reserve memory for source discovery file",
-        )
-    })?;
-    let limit = SOURCE_BYTE_ABSOLUTE_LIMIT.saturating_add(1);
-    let file = capability_file.into_std();
-    (&file).take(limit).read_to_end(&mut bytes)?;
-    if (bytes.len() as u64) > SOURCE_BYTE_ABSOLUTE_LIMIT {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "source discovery file exceeds maximum byte limit",
-        ));
-    }
-    let text = String::from_utf8(bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let text: Arc<str> = text.into();
+    let payload = match read_file_into_shared_payload(&mut capability_file, expected_len, true)? {
+        SharedFileReadOutcome::Complete(payload) => payload,
+        SharedFileReadOutcome::SizeChanged => {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "source discovery file size changed while reading",
+            ));
+        }
+    };
+    let text = match payload {
+        SharedFilePayload::Text(text) => text,
+        SharedFilePayload::Bytes(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "source discovery file did not contain valid UTF-8",
+            ));
+        }
+    };
     if let Some(reads) = reads
         && before.len() == text.len() as u64
-        && let Ok(after) = Metadata::from_file(&file)
+        && let Ok(after) = capability_file.metadata()
         && require_unchanged_entry(&before, &after, display_path).is_ok()
     {
         reads.retain(display_path, &before, &text);
@@ -434,20 +454,31 @@ pub fn discovery_text_in_dir(
 }
 
 /// Reuses no-follow capability handles rooted at a project directory while
-/// reading BFS discovery waves, retaining verified observations in `SourceReads`.
+/// reading BFS discovery waves, delegating directly to the active
+/// `WorkspaceTreeArena` whenever one is live.
 pub struct LocalDiscoveryReader {
     root: PathBuf,
+    use_workspace_arena: bool,
     root_dir: Option<Arc<CapabilityDir>>,
     subdirs: Vec<(String, Option<Arc<CapabilityDir>>)>, // Sorted by slash-separated relative dir path.
 }
 
 impl LocalDiscoveryReader {
     pub fn new(root: &Path) -> Self {
+        if workspace_arena::has_active_workspace_tree() {
+            return Self {
+                root: root.to_path_buf(),
+                use_workspace_arena: true,
+                root_dir: None,
+                subdirs: Vec::new(),
+            };
+        }
         let root_dir = CapabilityDir::open_ambient_dir(root, ambient_authority())
             .ok()
             .map(Arc::new);
         Self {
             root: root.to_path_buf(),
+            use_workspace_arena: false,
             root_dir,
             subdirs: Vec::new(),
         }
@@ -471,18 +502,24 @@ impl LocalDiscoveryReader {
             .open_subdir(parent_rel)
             .and_then(|parent| parent.open_dir_nofollow(leaf).ok())
             .map(Arc::new);
-        if self.subdirs.len() < RETAINED_DIRECTORY_HANDLES {
+        if self.subdirs.len() < retained_directory_handles() {
             let insert_at = self
                 .subdirs
                 .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
                 .unwrap_or_else(|index| index);
-            self.subdirs
-                .insert(insert_at, (relative_dir.to_owned(), opened.clone()));
+            self.subdirs.push((relative_dir.to_owned(), opened.clone()));
+            self.subdirs[insert_at..].rotate_right(1);
         }
         opened
     }
 
     pub fn is_regular_file(&mut self, relative_path: &str) -> bool {
+        if self.use_workspace_arena
+            && let Some(answer) =
+                workspace_arena::try_discovery_is_regular_file(&self.root, relative_path)
+        {
+            return answer;
+        }
         if self.root_dir.is_none() {
             return self.root.join(relative_path).is_file();
         }
@@ -499,6 +536,12 @@ impl LocalDiscoveryReader {
     }
 
     pub fn read_wave(&mut self, relative_paths: &[String]) -> Vec<Option<Arc<str>>> {
+        if self.use_workspace_arena
+            && let Some(texts) =
+                workspace_arena::try_discovery_read_wave(&self.root, relative_paths)
+        {
+            return texts;
+        }
         // Each parent handle is dropped before the next file opens unless
         // `open_subdir` retained it, so a wide wave stays within its handle limit.
         let mut texts = Vec::with_capacity(relative_paths.len());
@@ -570,7 +613,6 @@ mod tests {
     #[test]
     fn a_racing_read_adopts_equal_bytes_and_keeps_different_ones() {
         use super::{FileBytes, Metadata, SourceReads};
-        use std::sync::OnceLock;
 
         let temp = TemporaryDirectory::create("racing-reads", false).unwrap();
         let path = temp.path().join("main.omg");
@@ -578,7 +620,7 @@ mod tests {
         let metadata = Metadata::from_file(&std::fs::File::open(&path).unwrap()).unwrap();
         let observed = |text: &str| FileBytes::Text {
             text: Arc::from(text),
-            digest: Arc::new(OnceLock::new()),
+            digest: None,
         };
 
         let reads = SourceReads::default();
@@ -603,8 +645,7 @@ mod tests {
         )
         .unwrap();
         let file_path = temp.path().join("sample.omg");
-        let content = "public machine sample() -> i32 { 42 }
-";
+        let content = "public machine sample() -> i32 { 42 }\n";
         std::fs::write(&file_path, content).unwrap();
 
         with_source_reads_or_current(|| {
@@ -651,10 +692,7 @@ mod tests {
         for index in 0..6 {
             std::fs::write(
                 nested.join(format!("unit_{index}.omg")),
-                format!(
-                    "public machine m_{index}() {{}}
-"
-                ),
+                format!("public machine m_{index}() {{}}\n"),
             )
             .unwrap();
         }
@@ -670,13 +708,7 @@ mod tests {
             for (index, item) in first.iter().enumerate() {
                 assert_eq!(
                     item.as_deref(),
-                    Some(
-                        format!(
-                            "public machine m_{index}() {{}}
-"
-                        )
-                        .as_str()
-                    )
+                    Some(format!("public machine m_{index}() {{}}\n").as_str())
                 );
             }
             let second = reader.read_wave(&paths);

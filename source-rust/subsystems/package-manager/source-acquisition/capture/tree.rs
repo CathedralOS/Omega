@@ -23,20 +23,14 @@ impl VerifiedContentDigest {
     }
 }
 
-enum DigestSlot {
-    Shared(Arc<OnceLock<[u8; 32]>>),
-    Computed([u8; 32]),
-}
-
 #[derive(Default)]
 pub struct CapturedSourceTree {
     entries: Vec<(PathBuf, CapturedSourceNode)>, // Strictly sorted unique canonical relative paths; every ancestor is an explicit `Directory`.
     // Lazily validated UTF-8 views indexed alongside `entries` so repeated
     // reads share one `Arc<str>` without re-validating or copying bytes.
     utf8_views: Box<[OnceLock<Option<Arc<str>>>]>,
-    // Lazily computed BLAKE3 content digests indexed alongside `entries`;
-    // shared across overlapping local captures via `SourceReads`.
-    content_digests: Box<[OnceLock<DigestSlot>]>,
+    // Inline BLAKE3 content digests indexed alongside `entries` (zero per-file Arc allocations).
+    content_digests: Box<[OnceLock<[u8; 32]>]>,
     has_symlinks: bool, // Without links, a canonical spelling absent from `entries` names nothing.
     tree_digest: OnceLock<[u8; 32]>, // Canonical `omega-source-tree-v4` digest of `entries`.
 }
@@ -123,15 +117,13 @@ impl CapturedSourceTree {
 
     pub fn tree_digest(&self) -> [u8; 32] {
         *self.tree_digest.get_or_init(|| {
-            let mut rows: Vec<(Vec<u8>, usize)> = self
+            let mut rows: Vec<(std::borrow::Cow<'_, [u8]>, usize)> = self
                 .entries
                 .iter()
                 .enumerate()
                 .map(|(index, (path, _))| {
                     (
-                        crate::source_acquisition::tree::capture::canonical_relative_path_bytes(
-                            path,
-                        ),
+                        crate::source_acquisition::tree::capture::canonical_relative_path_cow(path),
                         index,
                     )
                 })
@@ -174,18 +166,9 @@ impl CapturedSourceTree {
         let (_, CapturedSourceNode::File { bytes, .. }) = self.entries.get(index)? else {
             return None;
         };
-        let digest = match self.content_digests[index].get() {
-            Some(DigestSlot::Shared(cell)) => *cell.get_or_init(|| {
-                crate::source_acquisition::digest_encoder::content_identity(bytes.as_ref())
-            }),
-            Some(DigestSlot::Computed(digest)) => *digest,
-            None => {
-                let computed =
-                    crate::source_acquisition::digest_encoder::content_identity(bytes.as_ref());
-                let _ = self.content_digests[index].set(DigestSlot::Computed(computed));
-                computed
-            }
-        };
+        let digest = *self.content_digests[index].get_or_init(|| {
+            crate::source_acquisition::digest_encoder::content_identity(bytes.as_ref())
+        });
         Some(VerifiedContentDigest(digest))
     }
 
@@ -265,7 +248,7 @@ impl CapturedSourceTree {
             PathBuf,
             CapturedSourceNode,
             Option<Arc<str>>,
-            Option<Arc<OnceLock<[u8; 32]>>>,
+            Option<[u8; 32]>,
         )>,
         precomputed_digest: Option<[u8; 32]>,
     ) -> io::Result<Self> {
@@ -307,7 +290,7 @@ impl CapturedSourceTree {
             let digest_slot = OnceLock::new();
             if let Some(digest) = shared_digest {
                 debug_assert!(matches!(node, CapturedSourceNode::File { .. }));
-                let _ = digest_slot.set(DigestSlot::Shared(digest));
+                let _ = digest_slot.set(digest);
             }
             entries.push((path, node));
             utf8_views.push(view_slot);
@@ -341,7 +324,7 @@ impl CapturedSourceTree {
         PathBuf,
         CapturedSourceNode,
         Option<Arc<str>>,
-        Option<Arc<OnceLock<[u8; 32]>>>,
+        Option<[u8; 32]>,
     )> {
         let start = self.prefix_start(prefix);
         let mut observed = Vec::new();
@@ -359,16 +342,8 @@ impl CapturedSourceTree {
             let text_view = self.utf8_views[index]
                 .get()
                 .and_then(|value| value.as_ref().map(Arc::clone));
-            let shared_digest = match self.content_digests[index].get() {
-                Some(DigestSlot::Shared(cell)) => Some(Arc::clone(cell)),
-                Some(DigestSlot::Computed(digest)) => {
-                    let cell = Arc::new(OnceLock::new());
-                    let _ = cell.set(*digest);
-                    Some(cell)
-                }
-                None => None,
-            };
-            observed.push((relative.to_owned(), node.clone(), text_view, shared_digest));
+            let content_digest = self.content_digests[index].get().copied();
+            observed.push((relative.to_owned(), node.clone(), text_view, content_digest));
         }
         observed
     }

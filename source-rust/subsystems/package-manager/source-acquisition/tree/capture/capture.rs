@@ -18,7 +18,9 @@ mod selection;
 mod traversal;
 mod traversal_observations;
 pub mod workspace_arena;
-pub(crate) use traversal::{canonical_relative_path_bytes, excluded_from_capture};
+pub(crate) use traversal::{
+    canonical_relative_path_bytes, canonical_relative_path_cow, excluded_from_capture,
+};
 
 use std::path::{Path, PathBuf};
 
@@ -95,9 +97,8 @@ pub(crate) fn capture_selected_local_source(
     selected: &SourceCaptureRequest,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
     if policy == SourceTreePolicy::LocalPackage
-        && selected.is_entire_tree()
         && let Some(captured) =
-            workspace_arena::try_capture_local_entire_tree(requested_root, limits)?
+            workspace_arena::try_capture_local_selected(requested_root, limits, selected)?
     {
         return Ok(captured);
     }
