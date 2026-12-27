@@ -18,9 +18,10 @@ machine check_frame(
 }
 
 machine allocate(
-    count: u64
+    count: u64,
+    out: @mutable [u64]
 ) -> bool8
-    requires count >= 1 && count <= 1024
+    requires count >= 1 && count <= 1024 && out.length > 0
     reaches |vm|::OsPageMemory {
     let stack_cap: u64 = count * 2u64 + 2u64;
     match |dyn|::allocate_zeroed::<Frame>(stack_cap) {
@@ -30,6 +31,7 @@ machine allocate(
             let stack: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable stack_buf);
             stack[0u64] = Frame { start: 1u64, count: count, active: true };
             let ok: bool8 = check_frame(stack, count);
+            out[0u64] = stack[0u64].count;
             |dyn|::release::<Frame>(move stack_buf);
             ok
         }
@@ -39,7 +41,8 @@ machine allocate(
 machine main()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition allocate(2) {
+    mutable out: [u64; 1] = [0u64];
+    transition allocate(2, @mutable out[..]) && out[0u64] == 2u64 {
         true -> {},
         false -> {
             crash Trap;

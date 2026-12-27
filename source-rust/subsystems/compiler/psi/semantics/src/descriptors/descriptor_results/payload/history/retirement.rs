@@ -295,9 +295,8 @@ pub(super) fn observe_scalar(
     None
 }
 
-// A write through a reference supplied at entry cannot replace an owned
-// value in this invocation. Its referent may still alias other incoming
-// storage, so only grants independent of contents survive on inline values.
+// Only an entry borrow or an out-of-line referent of an owned input
+// identifies external storage. Replacing the owned input itself does not.
 pub(super) fn retire_incoming_write(
     types: &[StructuralTypeDeclaration],
     machine: &DescriptorMachine,
@@ -320,7 +319,23 @@ pub(super) fn retire_incoming_write(
     {
         return clear(state);
     }
-    retain_private_grants(types, machine, content_independent, state, |_| true);
+    retire_external_write(types, machine, content_independent, state);
+}
+
+pub(super) fn retire_external_write(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+) {
+    filter_private_grants(
+        types,
+        machine,
+        content_independent,
+        state,
+        |_| true,
+        GrantSource::ExternalStore,
+    );
 }
 
 pub(super) fn writes_incoming_bytes(
@@ -455,7 +470,7 @@ pub(super) fn retain_private_grants(
 
 pub(super) enum GrantSource {
     Store,
-    ProviderAccessViewStore,
+    ExternalStore,
     UnknownCall,
 }
 
@@ -478,14 +493,11 @@ pub(super) fn filter_private_grants(
         let independent = machine
             .place_definition(*root)
             .is_some_and(DescriptorDefinition::has_independent_storage);
-        // An unknown call can change external storage, including referents
-        // of a private descriptor. Only a wholly owned, unexposed image
-        // has no such dependencies. A write through a checked external
-        // provider access view (`CoreResident::Borrow*`, `CoreEach::Borrow*`,
-        // `AccessView`, `LeaseGetMutable`) writes resident or
-        // paused storage rather than any local's inline fields, so wholly
-        // owned local values in typed memory without native write reach also
-        // keep their inline and erased-field memberships.
+        // Unknown calls require an unexposed value. A store proven to
+        // target incoming storage or a provider access view cannot change
+        // an independent local's inline fields in typed memory. Borrows
+        // may still alias the destination, so the shape check applies to
+        // the entire owner before we keep content-dependent memberships.
         let storage = &machine.private_storage;
         let owned = match source {
             GrantSource::UnknownCall => {
@@ -494,7 +506,7 @@ pub(super) fn filter_private_grants(
                     && storage.no_native_write_reach
                     && (storage.unexposed_locals.binary_search(root).is_ok() || unexposed(*root))
             }
-            GrantSource::ProviderAccessViewStore => {
+            GrantSource::ExternalStore => {
                 independent && storage.typed_memory && storage.no_native_write_reach
             }
             GrantSource::Store => false,
