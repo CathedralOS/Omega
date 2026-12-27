@@ -3,11 +3,13 @@
 // `PROFILE_LINUX_RISCV64` through `backend_isa_riscv64` into a static `EM_RISCV`
 // ELF64 executable via `native_image_elf/static_executable.omg`.
 // Supports LP64D scalar parameters/arguments (`a0..a7` / `fa0..fa7`, return in
-// `a0` / `fa0`), internal direct calls patched via `auipc+jalr`, and `_start`
-// trampoline patching to `entry_machine_id`.
+// `a0` / `fa0`), internal direct calls patched via `auipc+jalr`, `_start`
+// trampoline patching to `entry_machine_id`, local frame addresses, integer
+// widening/exact casts, base-RV64I scalar bit operations (`u32`/`u64`), and
+// trapping integer arithmetic/shifts/conversions.
 // Fails closed on target mismatches, external imports/calls, missing/duplicate
 // callees, arity/type mismatches, >8 args, unsupported operations, capacity
-// exhaustion, or out-of-range branches/calls.
+// exhaustion, or out-of-range branches/calls/frames.
 
 use {backend_isa_riscv64}/isa_riscv64.omg as rv;
 use {backend_isa_riscv64}/encoding.omg as rv_enc;
@@ -26,6 +28,8 @@ const MAX_RV_FUNCTIONS: u64 = 32u64;
 const MAX_RV_BLOCKS: u64 = 64u64;
 const MAX_RV_STAGE: u64 = 48u64;
 const MAX_RV_CALL_ARGS: u64 = 8u64;
+const MAX_RV_LOCALS: u64 = 64u64;
+const MAX_RV_FRAME_BYTES: u64 = 2032u64;
 const LINUX_RISCV64_SYS_EXIT_GROUP: i64 = 94i64;
 const MAX_U64: u64 = 18446744073709551615u64;
 const I64_MIN_MAG: u64 = 9223372036854775808u64;
@@ -61,6 +65,11 @@ data RvState {
     slot_count: u64;
     stage_base_slot: u64;
     max_edge_count: u64;
+    local_op_sites: [u64; 64];
+    local_offsets: [u64; 64];
+    local_count: u64;
+    local_region_bytes: u64;
+    local_base_bytes: u64;
     frame_size: i64;
     ra_offset: i64;
     block_offsets: [u64; 64];
@@ -287,6 +296,242 @@ machine srai_word(
     requires shift >= 0i64 && shift < 64i64
 {
     |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 5u32, destination, source, 0u8), 1024i64 + shift)
+}
+
+machine andi_word(
+    destination: u8,
+    source: u8,
+    immediate: i64
+) -> u32 {
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 7u32, destination, source, 0u8), immediate)
+}
+
+machine is_standard_int_type(
+    scalar_type: u8
+) -> bool8 {
+    let bits: u16 = |ir|::integer_bits(scalar_type);
+    bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16
+}
+
+machine emit_trap_if_branch_false(
+    state: @mutable RvState,
+    condition: u8,
+    left: u8,
+    right: u8,
+    site: u64
+) -> bool8 {
+    let skip: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(condition, left, right, 8i64);
+    let br_ok: bool8 = skip.ok && emit_word(state, skip.word, site);
+    let trap_word: u32 = |rv_enc|::rv_trap_word();
+    transition br_ok {
+        false -> false,
+        true -> emit_word(state, trap_word, site)
+    }
+}
+
+machine patch_local_branch(
+    state: @mutable RvState,
+    word_index: u64,
+    condition: u8,
+    left: u8,
+    right: u8,
+    target_word: u64,
+    site: u64
+) -> bool8 {
+    let diff_ok: bool8 = match target_word >= word_index {
+        true -> target_word - word_index <= 1023u64,
+        false -> word_index - target_word <= 1024u64
+    };
+    transition !diff_ok || word_index >= state.words.length {
+        true -> fail_local_branch(state, site),
+        false -> write_local_branch(state, word_index, condition, left, right, target_word, site)
+    }
+
+    machine fail_local_branch(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, site);
+        false
+    }
+
+    machine write_local_branch(
+        state: @mutable RvState,
+        word_index: u64,
+        condition: u8,
+        left: u8,
+        right: u8,
+        target_word: u64,
+        site: u64
+    ) -> bool8
+        requires word_index < state.words.length
+    {
+        let diff_ok_inner: bool8 = match target_word >= word_index {
+            true -> target_word - word_index <= 1023u64,
+            false -> word_index - target_word <= 1024u64
+        };
+        let byte_offset: i64 = match diff_ok_inner {
+            false -> 0i64,
+            true ->
+                match target_word >= word_index {
+                    true -> ((target_word - word_index) as i64) * 4i64,
+                    false -> 0i64 - (((word_index - target_word) as i64) * 4i64)
+                }
+        };
+        let encoded: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(condition, left, right, byte_offset);
+        transition !diff_ok_inner || !encoded.ok {
+            true -> fail_local_branch(state, site),
+            false -> store_local_branch(state, word_index, encoded.word)
+        }
+    }
+
+    machine store_local_branch(
+        state: @mutable RvState,
+        word_index: u64,
+        word: u32
+    ) -> bool8
+        requires word_index < state.words.length
+    {
+        state.words[word_index] = word;
+        true
+    }
+}
+
+machine emit_local_jal(
+    state: @mutable RvState,
+    target_word: u64,
+    site: u64
+) -> bool8 {
+    let word_index: u64 = state.word_count;
+    let diff_ok: bool8 = match target_word >= word_index {
+        true -> target_word - word_index <= 262143u64,
+        false -> word_index - target_word <= 262144u64
+    };
+    let byte_offset: i64 = match diff_ok {
+        false -> 0i64,
+        true ->
+            match target_word >= word_index {
+                true -> ((target_word - word_index) as i64) * 4i64,
+                false -> 0i64 - (((word_index - target_word) as i64) * 4i64)
+            }
+    };
+    let encoded: |rv_enc|::EncodeWordResult = |rv|::riscv64_jal_word(|rv_enc|::RV_ZERO, byte_offset);
+    transition !diff_ok || !encoded.ok {
+        true -> fail_local_jal(state, site),
+        false -> emit_word(state, encoded.word, site)
+    }
+
+    machine fail_local_jal(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, site);
+        false
+    }
+}
+
+machine find_local_offset_step(
+    local_op_sites: @[u64],
+    count: u64,
+    op_site: u64,
+    index: u64
+) -> RvSlotLookup
+    requires count <= local_op_sites.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> RvSlotLookup { found: false, slot: 0u64 },
+        false -> check_local_site(local_op_sites, count, op_site, index)
+    }
+
+    machine check_local_site(
+        local_op_sites: @[u64],
+        count: u64,
+        op_site: u64,
+        index: u64
+    ) -> RvSlotLookup
+        requires count <= local_op_sites.length
+        requires index < count
+        terminates by count - index
+    {
+        let matched: bool8 = local_op_sites[index] == op_site;
+        transition matched {
+            true -> RvSlotLookup { found: true, slot: index },
+            false -> find_local_offset_step(local_op_sites, count, op_site, index + 1u64)
+        }
+    }
+}
+
+machine record_local_frame_address(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    op_site: u64
+) -> bool8 {
+    let valid_operand: bool8 = op.local_storage_bytes != 0u32 && op.result_value_id != 0u64 && op.result_scalar_type == |ir|::SCALAR_TYPE_U64
+        && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.left_value_id == 0u64 && op.right_value_id == 0u64;
+    transition !valid_operand {
+        true -> fail_local_operand(state, op_site),
+        false -> allocate_local_region(state, op.local_storage_bytes as u64, op_site)
+    }
+
+    machine fail_local_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_local_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
+    machine allocate_local_region(
+        state: @mutable RvState,
+        raw_bytes: u64,
+        site: u64
+    ) -> bool8 {
+        let align_mask: u64 = match raw_bytes > 8u64 {
+            true -> 15u64,
+            false -> 7u64
+        };
+        let inv_mask: u64 = match raw_bytes > 8u64 {
+            true -> 18446744073709551600u64,
+            false -> 18446744073709551608u64
+        };
+        let aligned_cursor: u64 = (state.local_region_bytes +| align_mask) & inv_mask;
+        let aligned_size: u64 = (raw_bytes +| align_mask) & inv_mask;
+        let count: u64 = state.local_count;
+        transition raw_bytes > MAX_RV_FRAME_BYTES || aligned_size > MAX_RV_FRAME_BYTES || aligned_cursor > MAX_RV_FRAME_BYTES - aligned_size || count >= MAX_RV_LOCALS
+                || count >= state.local_op_sites.length || count >= state.local_offsets.length {
+            true -> fail_local_capacity(state, site),
+            false -> commit_local_region(state, count, aligned_cursor, aligned_size, site)
+        }
+    }
+
+    machine commit_local_region(
+        state: @mutable RvState,
+        count: u64,
+        aligned_cursor: u64,
+        aligned_size: u64,
+        site: u64
+    ) -> bool8
+        requires count < state.local_op_sites.length
+        requires count < state.local_offsets.length
+        requires aligned_size <= MAX_RV_FRAME_BYTES
+        requires aligned_cursor <= MAX_RV_FRAME_BYTES - aligned_size
+    {
+        state.local_op_sites[count] = site;
+        state.local_offsets[count] = aligned_cursor;
+        state.local_count = count + 1u64;
+        state.local_region_bytes = aligned_cursor + aligned_size;
+        true
+    }
 }
 
 machine slot_offset_i64(
@@ -1512,6 +1757,760 @@ machine emit_call_machine_op(
     }
 }
 
+machine emit_frame_address_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let valid_operand: bool8 = op.local_storage_bytes != 0u32 && op.result_value_id != 0u64 && op.result_scalar_type == |ir|::SCALAR_TYPE_U64
+        && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.left_value_id == 0u64 && op.right_value_id == 0u64;
+    transition {
+        !valid_operand -> fail_frame_operand(state, site),
+        state.local_count > state.local_op_sites.length || state.local_count > state.local_offsets.length -> fail_frame_capacity(state, site),
+        _ -> emit_checked_frame_address(state, op, site)
+    }
+
+    machine fail_frame_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_frame_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
+    machine emit_checked_frame_address(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8
+        requires state.local_count <= state.local_op_sites.length
+        requires state.local_count <= state.local_offsets.length
+    {
+        let found: RvSlotLookup = find_local_offset_step(@state.local_op_sites[..], state.local_count, site, 0u64);
+        transition !found.found || found.slot >= state.local_offsets.length {
+            true -> fail_frame_capacity(state, site),
+            false -> emit_frame_sp_add(state, op, state.local_offsets[found.slot], site)
+        }
+    }
+
+    machine emit_frame_sp_add(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        rel_offset: u64,
+        site: u64
+    ) -> bool8 {
+        let full_offset: u64 = state.local_base_bytes +| rel_offset;
+        transition state.ra_offset < 0i64 || full_offset > MAX_RV_FRAME_BYTES || full_offset >= (state.ra_offset as u64) {
+            true -> fail_frame_capacity(state, site),
+            false -> store_frame_address(state, op, full_offset as i64, site)
+        }
+    }
+
+    machine store_frame_address(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        full_offset: i64,
+        site: u64
+    ) -> bool8 {
+        let addr_ok: bool8 = emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_SP, full_offset), site);
+        transition addr_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_U64, site)
+        }
+    }
+}
+
+machine emit_trap_if_out_of_narrow(
+    state: @mutable RvState,
+    val_reg: u8,
+    bits: u16,
+    is_signed: bool8,
+    site: u64
+) -> bool8
+    requires bits > 0u16 && bits < 64u16
+{
+    transition is_signed {
+        true -> emit_signed_narrow_trap(state, val_reg, (64u16 - bits) as i64, site),
+        false -> emit_unsigned_narrow_trap(state, val_reg, bits as i64, site)
+    }
+
+    machine emit_signed_narrow_trap(
+        state: @mutable RvState,
+        val_reg: u8,
+        shift: i64,
+        site: u64
+    ) -> bool8
+        requires shift > 0i64 && shift < 64i64
+    {
+        let shl_ok: bool8 = emit_word(state, slli_word(|rv_enc|::RV_T3, val_reg, shift), site);
+        let shr_ok: bool8 = shl_ok && emit_word(state, srai_word(|rv_enc|::RV_T3, |rv_enc|::RV_T3, shift), site);
+        transition shr_ok {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, val_reg, site)
+        }
+    }
+
+    machine emit_unsigned_narrow_trap(
+        state: @mutable RvState,
+        val_reg: u8,
+        shift: i64,
+        site: u64
+    ) -> bool8
+        requires shift > 0i64 && shift < 64i64
+    {
+        let shr_ok: bool8 = emit_word(state, srli_word(|rv_enc|::RV_T3, val_reg, shift), site);
+        transition shr_ok {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, site)
+        }
+    }
+}
+
+// Checks that the normalized source integer in `t0` fits within `dst_type`.
+// Uses `t3` as scratch and preserves `t0` and `t1`.
+machine emit_exact_convert_checks(
+    state: @mutable RvState,
+    src_type: u8,
+    dst_type: u8,
+    site: u64
+) -> bool8 {
+    let src_bits: u16 = |ir|::integer_bits(src_type);
+    let src_signed: bool8 = |ir|::signed_integer(src_type);
+    let dst_bits: u16 = |ir|::integer_bits(dst_type);
+    let dst_signed: bool8 = |ir|::signed_integer(dst_type);
+    let check_signed_narrow: bool8 = src_signed && dst_signed && src_bits > dst_bits;
+    let check_unsigned_max: bool8 = (!src_signed && dst_signed && src_bits >= dst_bits) || ((!src_signed || !dst_signed) && src_bits > dst_bits);
+    let check_non_negative: bool8 = src_signed && !dst_signed && !check_unsigned_max;
+    let narrow_ok: bool8 = match check_signed_narrow && dst_bits > 0u16 && dst_bits < 64u16 {
+        true -> emit_trap_if_out_of_narrow(state, |rv_enc|::RV_T0, dst_bits, true, site),
+        false -> true
+    };
+    let non_neg_ok: bool8 = narrow_ok && match check_non_negative {
+        true -> emit_trap_if_branch_false(state, |rv_enc|::COND_GE, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, site),
+        false -> true
+    };
+    let max_ok: bool8 = non_neg_ok && match check_unsigned_max {
+        true -> emit_unsigned_max_check(state, dst_bits, dst_signed, site),
+        false -> true
+    };
+    max_ok
+
+    machine emit_unsigned_max_check(
+        state: @mutable RvState,
+        dst_bits: u16,
+        dst_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let shift_bits: u16 = match dst_signed {
+            true -> dst_bits -| 1u16,
+            false -> dst_bits
+        };
+        transition {
+            dst_signed && dst_bits == 64u16 -> emit_trap_if_branch_false(state, |rv_enc|::COND_GE, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, site),
+            shift_bits > 0u16 && shift_bits < 64u16 -> emit_unsigned_shift_trap(state, shift_bits as i64, site),
+            _ -> fail_bad_convert(state, site)
+        }
+    }
+
+    machine emit_unsigned_shift_trap(
+        state: @mutable RvState,
+        shift: i64,
+        site: u64
+    ) -> bool8
+        requires shift > 0i64 && shift < 64i64
+    {
+        let shr_ok: bool8 = emit_word(state, srli_word(|rv_enc|::RV_T3, |rv_enc|::RV_T0, shift), site);
+        transition shr_ok {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, site)
+        }
+    }
+
+    machine fail_bad_convert(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+}
+
+machine emit_integer_conversion_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    exact_cast: bool8,
+    site: u64
+) -> bool8 {
+    let valid_conv: bool8 = |ir|::valid_integer_conversion(op.operation_kind, op.psi_operation, op.conversion_source_type, op.result_scalar_type, op.obligation);
+    let operand_ok: bool8 = valid_conv && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.right_value_id == 0u64 && op.left_value_id != 0u64
+        && op.result_value_id != 0u64 && op.overflow_policy == 0u8;
+    let src_std: bool8 = is_standard_int_type(op.conversion_source_type);
+    let dst_std: bool8 = is_standard_int_type(op.result_scalar_type);
+    transition {
+        !operand_ok -> fail_conv_operand(state, site),
+        !src_std || !dst_std -> fail_conv_unsupported(state, site),
+        exact_cast -> emit_checked_exact_cast(state, op, site),
+        _ -> emit_checked_widen(state, op, site)
+    }
+
+    machine fail_conv_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_conv_unsupported(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_checked_widen(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T2, op.left_value_id, site);
+        let norm_ok: bool8 = load_ok && emit_normalize_width(state, |rv_enc|::RV_T2, op.conversion_source_type, site);
+        transition norm_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_checked_exact_cast(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let norm_ok: bool8 = load_ok && emit_normalize_width(state, |rv_enc|::RV_T0, op.conversion_source_type, site);
+        let check_ok: bool8 = norm_ok && emit_exact_convert_checks(state, op.conversion_source_type, op.result_scalar_type, site);
+        let mv_ok: bool8 = check_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine emit_scalar_bit_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let operand_ok: bool8 = op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.right_value_id == 0u64 && op.left_value_id != 0u64
+        && op.result_value_id != 0u64;
+    let valid_bit: bool8 = |ir|::valid_scalar_bit_op(op.operation_kind, op.result_scalar_type);
+    let bits: u16 = |ir|::integer_bits(op.result_scalar_type);
+    let width_ok: bool8 = bits == 32u16 || bits == 64u16;
+    transition {
+        !operand_ok -> fail_bit_operand(state, site),
+        !valid_bit || !width_ok -> fail_bit_unsupported(state, site),
+        _ -> dispatch_bit_op(state, op, bits, site)
+    }
+
+    machine fail_bit_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_bit_unsupported(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine dispatch_bit_op(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let kind: u8 = op.operation_kind;
+        transition {
+            kind == |ir|::ADMIT_OP_LEADING_ZEROS -> emit_leading_zeros(state, op, bits, site),
+            kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> emit_trailing_zeros(state, op, bits, site),
+            kind == |ir|::ADMIT_OP_COUNT_ONES -> emit_count_ones(state, op, bits, site),
+            kind == |ir|::ADMIT_OP_SWAP_BYTES -> emit_swap_bytes(state, op, bits, site),
+            _ -> fail_bit_unsupported(state, site)
+        }
+    }
+
+    machine emit_clz_ctz_step(
+        state: @mutable RvState,
+        is_leading: bool8,
+        width: i64,
+        check_shift: i64,
+        site: u64
+    ) -> bool8
+        requires check_shift > 0i64 && check_shift < 64i64
+        requires width > 0i64 && width < 64i64
+    {
+        let probe_word: u32 = match is_leading {
+            true -> srli_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, check_shift),
+            false -> slli_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, check_shift)
+        };
+        let shift_word: u32 = match is_leading {
+            true -> slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, width),
+            false -> srli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, width)
+        };
+        let skip: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_NE, |rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 12i64);
+        let probe_ok: bool8 = emit_word(state, probe_word, site);
+        let br_ok: bool8 = probe_ok && skip.ok && emit_word(state, skip.word, site);
+        let add_ok: bool8 = br_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, width), site);
+        transition add_ok {
+            false -> false,
+            true -> emit_word(state, shift_word, site)
+        }
+    }
+
+    machine emit_leading_zeros(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let prep_ok: bool8 = load_ok && match bits == 32u16 {
+            true -> emit_word(state, slli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 32i64), site),
+            false -> true
+        };
+        let init_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, bits as i64), site);
+        let done_br_word: u64 = state.word_count;
+        let ph_ok: bool8 = init_ok && emit_word(state, 0u32, site);
+        let zero_ok: bool8 = ph_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, 0i64), site);
+        let s32_ok: bool8 = zero_ok && match bits == 64u16 {
+            true -> emit_clz_ctz_step(state, true, 32i64, 32i64, site),
+            false -> true
+        };
+        let s16_ok: bool8 = s32_ok && emit_clz_ctz_step(state, true, 16i64, 48i64, site);
+        let s8_ok: bool8 = s16_ok && emit_clz_ctz_step(state, true, 8i64, 56i64, site);
+        let s4_ok: bool8 = s8_ok && emit_clz_ctz_step(state, true, 4i64, 60i64, site);
+        let s2_ok: bool8 = s4_ok && emit_clz_ctz_step(state, true, 2i64, 62i64, site);
+        let skip_last: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_LT, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, 8i64);
+        let last_br_ok: bool8 = s2_ok && skip_last.ok && emit_word(state, skip_last.word, site);
+        let last_add_ok: bool8 = last_br_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, 1i64), site);
+        let patch_ok: bool8 = last_add_ok && patch_local_branch(
+            state,
+            done_br_word,
+            |rv_enc|::COND_EQ,
+            |rv_enc|::RV_T0,
+            |rv_enc|::RV_ZERO,
+            state.word_count,
+            site
+        );
+        let mv_ok: bool8 = patch_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T1, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_trailing_zeros(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let prep_ok: bool8 = load_ok && match bits == 32u16 {
+            true -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
+            false -> true
+        };
+        let init_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, bits as i64), site);
+        let done_br_word: u64 = state.word_count;
+        let ph_ok: bool8 = init_ok && emit_word(state, 0u32, site);
+        let zero_ok: bool8 = ph_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, 0i64), site);
+        let s32_ok: bool8 = zero_ok && match bits == 64u16 {
+            true -> emit_clz_ctz_step(state, false, 32i64, 32i64, site),
+            false -> true
+        };
+        let s16_ok: bool8 = s32_ok && emit_clz_ctz_step(state, false, 16i64, 48i64, site);
+        let s8_ok: bool8 = s16_ok && emit_clz_ctz_step(state, false, 8i64, 56i64, site);
+        let s4_ok: bool8 = s8_ok && emit_clz_ctz_step(state, false, 4i64, 60i64, site);
+        let s2_ok: bool8 = s4_ok && emit_clz_ctz_step(state, false, 2i64, 62i64, site);
+        let mask_ok: bool8 = s2_ok && emit_word(state, andi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 1i64), site);
+        let skip_last: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_NE, |rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 8i64);
+        let last_br_ok: bool8 = mask_ok && skip_last.ok && emit_word(state, skip_last.word, site);
+        let last_add_ok: bool8 = last_br_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, 1i64), site);
+        let patch_ok: bool8 = last_add_ok && patch_local_branch(
+            state,
+            done_br_word,
+            |rv_enc|::COND_EQ,
+            |rv_enc|::RV_T0,
+            |rv_enc|::RV_ZERO,
+            state.word_count,
+            site
+        );
+        let mv_ok: bool8 = patch_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T1, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_count_ones(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let prep_ok: bool8 = load_ok && match bits == 32u16 {
+            true -> emit_clear_upper_32(state, |rv_enc|::RV_T0, site),
+            false -> true
+        };
+        let zero_ok: bool8 = prep_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_ZERO, 0i64), site);
+        let loop_head: u64 = state.word_count;
+        let done_br_ok: bool8 = zero_ok && emit_word(state, 0u32, site);
+        let dec_ok: bool8 = done_br_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, -1i64), site);
+        let and_ok: bool8 = dec_ok && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_AND, |rv_enc|::RV_T0, |rv_enc|::RV_T0, |rv_enc|::RV_T2), site);
+        let inc_ok: bool8 = and_ok && emit_word(state, addi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, 1i64), site);
+        let back_ok: bool8 = inc_ok && emit_local_jal(state, loop_head, site);
+        let patch_ok: bool8 = back_ok && patch_local_branch(state, loop_head, |rv_enc|::COND_EQ, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, state.word_count, site);
+        let mv_ok: bool8 = patch_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T1, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_swap_bytes_loop(
+        state: @mutable RvState,
+        byte_count: u8,
+        index: u8,
+        site: u64
+    ) -> bool8
+        requires byte_count <= 8u8
+        requires index <= byte_count
+        terminates by byte_count - index
+    {
+        transition index == byte_count {
+            true -> true,
+            false -> emit_one_swapped_byte(state, byte_count, index, site)
+        }
+    }
+
+    machine emit_one_swapped_byte(
+        state: @mutable RvState,
+        byte_count: u8,
+        index: u8,
+        site: u64
+    ) -> bool8
+        requires byte_count <= 8u8
+        requires index < byte_count
+        terminates by byte_count - index
+    {
+        let step_ok: bool8 = match index == 0u8 {
+            true -> emit_word(state, andi_word(|rv_enc|::RV_T1, |rv_enc|::RV_T0, 255i64), site),
+            false -> {
+                let shl_ok: bool8 = emit_word(state, slli_word(|rv_enc|::RV_T1, |rv_enc|::RV_T1, 8i64), site);
+                let mask_ok: bool8 = shl_ok && emit_word(state, andi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 255i64), site);
+                mask_ok && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_OR, |rv_enc|::RV_T1, |rv_enc|::RV_T1, |rv_enc|::RV_T2), site)
+            }
+        };
+        let shift_ok: bool8 = step_ok && match index + 1u8 < byte_count {
+            true -> emit_word(state, srli_word(|rv_enc|::RV_T0, |rv_enc|::RV_T0, 8i64), site),
+            false -> true
+        };
+        transition shift_ok {
+            false -> false,
+            true -> emit_swap_bytes_loop(state, byte_count, index + 1u8, site)
+        }
+    }
+
+    machine emit_swap_bytes(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let byte_count: u8 = match bits == 32u16 {
+            true -> 4u8,
+            false -> 8u8
+        };
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let loop_ok: bool8 = load_ok && emit_swap_bytes_loop(state, byte_count, 0u8, site);
+        let mv_ok: bool8 = loop_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T1, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine emit_trapping_integer_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let valid_site: bool8 = |ir|::valid_trapping_integer(op.psi_operation, op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0u64
+        && op.result_value_id != 0u64 && !op.has_immediate && op.obligation == 0u64 && op.overflow_policy == 0u8 && op.register_class == |ir|::REG_CLASS_GPR64;
+    let res_std: bool8 = is_standard_int_type(op.result_scalar_type);
+    let operand_std: bool8 = is_standard_int_type(op.trapping.operand_type);
+    transition {
+        !valid_site -> fail_trap_operand(state, site),
+        !res_std || !operand_std -> fail_trap_unsupported(state, site),
+        _ -> dispatch_trapping_primitive(state, op, op.trapping.primitive, site)
+    }
+
+    machine fail_trap_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_trap_unsupported(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine signed_min_for_bits(
+        bits: u16
+    ) -> i64 {
+        transition {
+            bits == 8u16 -> -128i64,
+            bits == 16u16 -> -32768i64,
+            bits == 32u16 -> -2147483648i64,
+            _ -> I64_MIN_VAL
+        }
+    }
+
+    machine dispatch_trapping_primitive(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        primitive: u8,
+        site: u64
+    ) -> bool8 {
+        let bits: u16 = |ir|::integer_bits(op.result_scalar_type);
+        let is_signed: bool8 = |ir|::signed_integer(op.result_scalar_type);
+        transition {
+            primitive == |ir|::TRAPPING_CONVERT -> emit_trapping_convert(state, op, site),
+            primitive == |ir|::TRAPPING_ADD -> emit_trapping_add_sub_mul(state, op, primitive, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_SUBTRACT -> emit_trapping_add_sub_mul(state, op, primitive, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_MULTIPLY -> emit_trapping_add_sub_mul(state, op, primitive, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_DIVIDE -> emit_trapping_div_rem(state, op, true, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_REMAINDER -> emit_trapping_div_rem(state, op, false, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_SHIFT_LEFT -> emit_trapping_shift(state, op, true, bits, is_signed, site),
+            primitive == |ir|::TRAPPING_SHIFT_RIGHT -> emit_trapping_shift(state, op, false, bits, is_signed, site),
+            _ -> fail_trap_unsupported(state, site)
+        }
+    }
+
+    machine emit_trapping_convert(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let norm_ok: bool8 = load_ok && emit_normalize_width(state, |rv_enc|::RV_T0, op.trapping.operand_type, site);
+        let check_ok: bool8 = norm_ok && emit_exact_convert_checks(state, op.trapping.operand_type, op.result_scalar_type, site);
+        let mv_ok: bool8 = check_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 0i64), site);
+        transition mv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_load_binary_normalized(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let left_norm: bool8 = left_ok && emit_normalize_width(state, |rv_enc|::RV_T0, op.result_scalar_type, site);
+        let right_ok: bool8 = left_norm && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        transition right_ok {
+            false -> false,
+            true -> emit_normalize_width(state, |rv_enc|::RV_T1, op.trapping.operand_type, site)
+        }
+    }
+
+    machine emit_trapping_add_sub_mul(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        primitive: u8,
+        bits: u16,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let alu_op: u8 = match {
+            primitive == |ir|::TRAPPING_ADD -> |rv_enc|::ALU_ADD,
+            primitive == |ir|::TRAPPING_SUBTRACT -> |rv_enc|::ALU_SUB,
+            _ -> |rv_enc|::ALU_MUL
+        };
+        let loaded: bool8 = emit_load_binary_normalized(state, op, site);
+        let alu_ok: bool8 = loaded && emit_word(state, |rv|::riscv64_binary_word(alu_op, |rv_enc|::RV_T2, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        let guard_ok: bool8 = alu_ok && match bits > 0u16 && bits < 64u16 {
+            true -> emit_trap_if_out_of_narrow(state, |rv_enc|::RV_T2, bits, is_signed, site),
+            false -> emit_64bit_overflow_trap(state, primitive, is_signed, site)
+        };
+        transition guard_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_64bit_overflow_trap(
+        state: @mutable RvState,
+        primitive: u8,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        transition {
+            is_signed && primitive == |ir|::TRAPPING_ADD -> emit_signed_add_trap64(state, site),
+            is_signed && primitive == |ir|::TRAPPING_SUBTRACT -> emit_signed_sub_trap64(state, site),
+            is_signed -> emit_signed_mul_trap64(state, site),
+            primitive == |ir|::TRAPPING_ADD -> emit_trap_if_branch_false(state, |rv_enc|::COND_GEU, |rv_enc|::RV_T2, |rv_enc|::RV_T0, site),
+            primitive == |ir|::TRAPPING_SUBTRACT -> emit_trap_if_branch_false(state, |rv_enc|::COND_GEU, |rv_enc|::RV_T0, |rv_enc|::RV_T1, site),
+            _ -> emit_unsigned_mul_trap64(state, site)
+        }
+    }
+
+    machine emit_signed_add_trap64(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let s1: bool8 = emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_XOR, |rv_enc|::RV_T3, |rv_enc|::RV_T0, |rv_enc|::RV_T2), site);
+        let s2: bool8 = s1 && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_XOR, |rv_enc|::RV_T4, |rv_enc|::RV_T1, |rv_enc|::RV_T2), site);
+        let s3: bool8 = s2 && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_AND, |rv_enc|::RV_T3, |rv_enc|::RV_T3, |rv_enc|::RV_T4), site);
+        transition s3 {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_GE, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, site)
+        }
+    }
+
+    machine emit_signed_sub_trap64(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let s1: bool8 = emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_XOR, |rv_enc|::RV_T3, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        let s2: bool8 = s1 && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_XOR, |rv_enc|::RV_T4, |rv_enc|::RV_T0, |rv_enc|::RV_T2), site);
+        let s3: bool8 = s2 && emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_AND, |rv_enc|::RV_T3, |rv_enc|::RV_T3, |rv_enc|::RV_T4), site);
+        transition s3 {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_GE, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, site)
+        }
+    }
+
+    machine emit_signed_mul_trap64(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let hi_ok: bool8 = emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_MULH, |rv_enc|::RV_T3, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        let sgn_ok: bool8 = hi_ok && emit_word(state, srai_word(|rv_enc|::RV_T4, |rv_enc|::RV_T2, 63i64), site);
+        transition sgn_ok {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_T4, site)
+        }
+    }
+
+    machine emit_unsigned_mul_trap64(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let hi_ok: bool8 = emit_word(state, |rv|::riscv64_binary_word(|rv_enc|::ALU_MULHU, |rv_enc|::RV_T3, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        transition hi_ok {
+            false -> false,
+            true -> emit_trap_if_branch_false(state, |rv_enc|::COND_EQ, |rv_enc|::RV_T3, |rv_enc|::RV_ZERO, site)
+        }
+    }
+
+    machine emit_trapping_div_rem(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        is_div: bool8,
+        bits: u16,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let loaded: bool8 = emit_load_binary_normalized(state, op, site);
+        let nz_ok: bool8 = loaded && emit_trap_if_branch_false(state, |rv_enc|::COND_NE, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, site);
+        let min_ok: bool8 = nz_ok && match is_signed {
+            true -> emit_signed_min_div_trap(state, bits, site),
+            false -> true
+        };
+        let alu_op: u8 = match {
+            is_div && is_signed -> |rv_enc|::ALU_DIV,
+            is_div -> |rv_enc|::ALU_DIVU,
+            is_signed -> |rv_enc|::ALU_REM,
+            _ -> |rv_enc|::ALU_REMU
+        };
+        let div_ok: bool8 = min_ok && emit_word(state, |rv|::riscv64_binary_word(alu_op, |rv_enc|::RV_T2, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        transition div_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_signed_min_div_trap(
+        state: @mutable RvState,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let min_val: i64 = signed_min_for_bits(bits);
+        let c_ok: bool8 = emit_constant(state, |rv_enc|::RV_T3, min_val, site);
+        let br0_word: u64 = state.word_count;
+        let p0_ok: bool8 = c_ok && emit_word(state, 0u32, site);
+        let neg1_ok: bool8 = p0_ok && emit_word(state, addi_word(|rv_enc|::RV_T4, |rv_enc|::RV_ZERO, -1i64), site);
+        let br1_word: u64 = state.word_count;
+        let p1_ok: bool8 = neg1_ok && emit_word(state, 0u32, site);
+        let trap_ok: bool8 = p1_ok && emit_word(state, |rv_enc|::rv_trap_word(), site);
+        let done_word: u64 = state.word_count;
+        let patch0_ok: bool8 = trap_ok && patch_local_branch(state, br0_word, |rv_enc|::COND_NE, |rv_enc|::RV_T0, |rv_enc|::RV_T3, done_word, site);
+        transition patch0_ok {
+            false -> false,
+            true -> patch_local_branch(state, br1_word, |rv_enc|::COND_NE, |rv_enc|::RV_T1, |rv_enc|::RV_T4, done_word, site)
+        }
+    }
+
+    machine emit_trapping_shift(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        is_left: bool8,
+        bits: u16,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let loaded: bool8 = emit_load_binary_normalized(state, op, site);
+        let lim_ok: bool8 = loaded && emit_word(state, addi_word(|rv_enc|::RV_T3, |rv_enc|::RV_ZERO, bits as i64), site);
+        let guard_ok: bool8 = lim_ok && emit_trap_if_branch_false(state, |rv_enc|::COND_LTU, |rv_enc|::RV_T1, |rv_enc|::RV_T3, site);
+        let alu_op: u8 = match {
+            is_left -> |rv_enc|::ALU_SLL,
+            is_signed -> |rv_enc|::ALU_SRA,
+            _ -> |rv_enc|::ALU_SRL
+        };
+        let sh_ok: bool8 = guard_ok && emit_word(state, |rv|::riscv64_binary_word(alu_op, |rv_enc|::RV_T2, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+        transition sh_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
 machine emit_op(
     state: @mutable RvState,
     input_arg_count: u64,
@@ -1541,6 +2540,14 @@ machine emit_op(
         kind == |ir|::ADMIT_OP_NOT -> emit_not_op(state, op, site),
         kind == |ir|::ADMIT_OP_COMPARE -> emit_compare_op(state, op, site),
         kind == |ir|::ADMIT_OP_ZEXT || kind == |ir|::ADMIT_OP_SEXT -> emit_copy(state, op, site),
+        kind == |ir|::ADMIT_OP_INTEGER_WIDEN -> emit_integer_conversion_op(state, op, false, site),
+        kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST -> emit_integer_conversion_op(state, op, true, site),
+        kind == |ir|::ADMIT_OP_LEADING_ZEROS -> emit_scalar_bit_op(state, op, site),
+        kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> emit_scalar_bit_op(state, op, site),
+        kind == |ir|::ADMIT_OP_SWAP_BYTES -> emit_scalar_bit_op(state, op, site),
+        kind == |ir|::ADMIT_OP_COUNT_ONES -> emit_scalar_bit_op(state, op, site),
+        kind == |ir|::ADMIT_OP_TRAPPING_INTEGER -> emit_trapping_integer_op(state, op, site),
+        kind == |ir|::ADMIT_OP_FRAME_ADDRESS -> emit_frame_address_op(state, op, site),
         kind == |ir|::ADMIT_OP_MIN -> emit_minmax_op(state, op, true, site),
         kind == |ir|::ADMIT_OP_MAX -> emit_minmax_op(state, op, false, site),
         kind == |ir|::ADMIT_OP_SCALAR_FLOAT -> emit_scalar_float_op(state, op, site),
@@ -1864,12 +2871,17 @@ machine precollect_block_slots(
         requires offset < op_len
         terminates by op_len - offset
     {
-        let res_id: u64 = ad_ops[op_start + offset].result_value_id;
-        let ok: bool8 = match res_id != 0u64 {
-            true -> ensure_slot(state, res_id, op_start + offset).found,
+        let op_site: u64 = op_start + offset;
+        let op: |ir|::AdmittedOpInput = ad_ops[op_site];
+        let slot_ok: bool8 = match op.result_value_id != 0u64 {
+            true -> ensure_slot(state, op.result_value_id, op_site).found,
             false -> true
         };
-        transition ok {
+        let local_ok: bool8 = slot_ok && match op.operation_kind == |ir|::ADMIT_OP_FRAME_ADDRESS {
+            true -> record_local_frame_address(state, op, op_site),
+            false -> true
+        };
+        transition local_ok {
             false -> false,
             true -> scan_op_results(state, ad_ops, op_start, op_len, offset + 1u64)
         }
@@ -3128,6 +4140,9 @@ machine emit_all_functions(
         state.function_offsets[fn_index] = state.word_count;
         state.slot_count = 0u64;
         state.max_edge_count = 0u64;
+        state.local_count = 0u64;
+        state.local_region_bytes = 0u64;
+        state.local_base_bytes = 0u64;
         state.fixup_count = 0u64;
         state.op_count = 0u64;
         state.current_result_kind = fn_in.result_kind;
@@ -3190,10 +4205,70 @@ machine emit_all_functions(
         requires param_count <= ad_types.length - param_start
         terminates by fn_count - fn_index
     {
-        let raw_bytes: u64 = total_slots * 8u64;
-        let aligned_bytes: u64 = (raw_bytes + 15u64) & 18446744073709551600u64;
-        let frame_size: i64 = aligned_bytes as i64;
+        let base_slots: u64 = total_slots -| 1u64;
+        let slot_bytes: u64 = base_slots * 8u64;
+        let local_base_bytes: u64 = (slot_bytes +| 15u64) & 18446744073709551600u64;
+        let raw_total: u64 = local_base_bytes +| state.local_region_bytes +| 8u64;
+        let aligned_bytes: u64 = (raw_total +| 15u64) & 18446744073709551600u64;
+        transition local_base_bytes > MAX_RV_FRAME_BYTES || state.local_region_bytes > MAX_RV_FRAME_BYTES - local_base_bytes || aligned_bytes < 8u64
+                || aligned_bytes > MAX_RV_FRAME_BYTES {
+            true -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_index),
+            false ->
+                emit_fn_with_checked_frame(
+                    state,
+                    local_base_bytes,
+                    aligned_bytes as i64,
+                    input_arg_count,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_fns,
+                    fn_count,
+                    ad_blks,
+                    ad_ops,
+                    fn_index,
+                    machine_id,
+                    blocks_start,
+                    blocks_len,
+                    entry_block_index,
+                    param_start,
+                    param_count
+                )
+        }
+    }
+
+    machine emit_fn_with_checked_frame(
+        state: @mutable RvState,
+        local_base_bytes: u64,
+        frame_size: i64,
+        input_arg_count: u64,
+        ad_types: @[u8],
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        fn_count: u64,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        fn_index: u64,
+        machine_id: u64,
+        blocks_start: u64,
+        blocks_len: u64,
+        entry_block_index: u64,
+        param_start: u64,
+        param_count: u64
+    ) -> bool8
+        requires frame_size >= 8i64 && frame_size <= (MAX_RV_FRAME_BYTES as i64)
+        requires fn_count <= ad_fns.length
+        requires fn_index < fn_count
+        requires param_count <= MAX_RV_CALL_ARGS
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires param_start <= ad_types.length
+        requires param_count <= ad_types.length - param_start
+        terminates by fn_count - fn_index
+    {
         state.stage_base_slot = state.slot_count;
+        state.local_base_bytes = local_base_bytes;
         state.frame_size = frame_size;
         state.ra_offset = frame_size - 8i64;
         state.total_op_count = state.total_op_count +| state.op_count;
