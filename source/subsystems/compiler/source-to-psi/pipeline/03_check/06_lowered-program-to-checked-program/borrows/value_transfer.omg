@@ -819,7 +819,7 @@ public machine finish_partial_moves(
                     true -> {},
                     false -> {
                         let row: |check_workspace|::PartialFieldMove = rows[index];
-                        let carried_param: bool8 = row.is_param && (terminator_kind == |lpir|::TERM_BRANCH || terminator_kind == |lpir|::TERM_JUMP);
+                        let carried_param: bool8 = row.is_param && terminator_kind == |lpir|::TERM_BRANCH;
                         match terminator_kind == |lpir|::TERM_RETURN || carried_param {
                             true -> {
                                 retire_root_loads(program, row.root_local, block_id, block_inst_end, workspace);

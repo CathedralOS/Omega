@@ -7453,12 +7453,18 @@ machine check_instruction(
                 false -> {}
             };
             |check_workspace|::set_val_def_block(workspace, inst_slot, (block_local_slot + 1u64) as u32);
-            // Forming a shared view observes storage, like a shared call.
-            // Its loan still participates in conflict checks.
+            // Forming a shared view, initializing an immutable local, casting, or
+            // building a fresh value never mutates existing storage.
+            let immutable_local_store: bool8 = op == |lpir|::OP_STORE_LOCAL && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.locals.length
+                && !|lpir|::locals_at(program, (inst.arg_a as u64) - 1u64).is_mutable;
+            let shared_borrow_only: bool8 = op == |lpir|::OP_BORROW && !|s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b));
+            let pure_value_ctor: bool8 = op == |lpir|::OP_CAST || op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_ARRAY_INIT
+                || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let history_op: u8 = match {
                 op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, inst) -> |lpir|::OP_LOAD_LOCAL,
                 op == |lpir|::OP_COLLECTION_WINDOW && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED ->
                     |lpir|::OP_LOAD_LOCAL,
+                immutable_local_store || shared_borrow_only || pure_value_ctor -> |lpir|::OP_LOAD_LOCAL,
                 _ -> op
             };
             |projection_bounds|::record(@mutable workspace.history, inst_slot, history_op);
