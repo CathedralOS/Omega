@@ -404,30 +404,30 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                     input.current_source_span(),
                 ));
             }
-            _ => {}
-        }
+            _ => {
+                if input.at_punctuation(PunctuationKind::Arrow) {
+                    let (parsed, rest) = parse_optional_return_type(syntax_trees, input)?;
+                    return_type = parsed;
+                    input = rest;
+                    continue;
+                }
 
-        if input.at_punctuation(PunctuationKind::Arrow) {
-            let (parsed, rest) = parse_optional_return_type(syntax_trees, input)?;
-            return_type = parsed;
-            input = rest;
-            continue;
+                return Err(input.expected_one_of_here(&[
+                    "`terminates`",
+                    "`decreases`",
+                    "`reaches`",
+                    "`invokes <binding>`",
+                    "`suspends`",
+                    "`blocks`",
+                    "`crashes <Cause>`",
+                    "`boundary`",
+                    "`requires`",
+                    "`ensures`",
+                    "`->`",
+                    "`{`",
+                ]));
+            }
         }
-
-        return Err(input.expected_one_of_here(&[
-            "`terminates`",
-            "`decreases`",
-            "`reaches`",
-            "`invokes <binding>`",
-            "`suspends`",
-            "`blocks`",
-            "`crashes <Cause>`",
-            "`boundary`",
-            "`requires`",
-            "`ensures`",
-            "`->`",
-            "`{`",
-        ]));
     }
 
     let declares_no_crash_route = !contracts.iter().any(|contract: &CapabilityContract| {

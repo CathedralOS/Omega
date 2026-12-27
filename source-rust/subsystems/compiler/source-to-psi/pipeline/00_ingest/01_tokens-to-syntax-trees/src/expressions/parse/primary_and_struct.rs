@@ -90,71 +90,66 @@ impl Machine {
             return Err(input.error_here("expected expression"));
         };
         match first.kind {
-            tokens::TokenKind::Identifier => {
-                let bytes = input.spelling(first).as_bytes();
-                if matches!(
-                    (bytes.len(), bytes.first().copied()),
-                    (10, Some(b'z')) | (5, Some(b'u' | b's'))
-                ) {
-                    match input.spelling(first) {
-                        "zero_value" => {
-                            let after_name = input.take_contextual("zero_value")?;
-                            if after_name.at_expression_arguments() {
-                                let after_separator = after_name
-                                    .take_punctuation(PunctuationKind::ColonColon, "::")?;
-                                let after_less =
-                                    after_separator.take_punctuation(PunctuationKind::Less, "<")?;
-                                let (type_reference, rest) =
-                                    parse_type_reference_handle(syntax_trees, after_less)?;
-                                let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
-                                let rest =
-                                    rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                                let rest =
-                                    rest.take_punctuation(PunctuationKind::RightParen, ")")?;
-                                return Ok(Step::Value(
-                                    syntax_trees
-                                        .expressions
-                                        .insert(ExpressionNode::ZeroValue(type_reference)),
-                                    rest,
-                                ));
-                            }
-                        }
-                        "utf16" if input.at_contextual_then_string("utf16") => {
-                            let literal_start = input;
-                            let input = input.take_contextual("utf16")?;
-                            let (literal_text, input) = input.take_string()?;
-                            let mut elements = HandleSpan::empty();
-                            for unit in literal_text.encode_utf16() {
-                                let value = IntegerLiteral::from_value(i64::from(unit));
-                                let element = syntax_trees
-                                    .expressions
-                                    .insert(ExpressionNode::Integer(value));
-                                elements.push_contiguous(
-                                    syntax_trees.expressions.append_expression_handle(element),
-                                );
-                            }
-                            let expression = spanned(
-                                syntax_trees,
-                                ExpressionNode::ArrayLiteral(elements),
-                                literal_start.source_span_until(input),
-                            );
-                            return Ok(Step::Value(expression, input));
-                        }
-                        "spawn"
-                            if context.allows_struct_literal()
-                                && input
-                                    .restarted_after_first()
-                                    .at_punctuation(PunctuationKind::LeftBrace) =>
-                        {
-                            return Err(input.error_here(
-                            "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
-                        ));
-                        }
-                        _ => {}
-                    }
+            tokens::TokenKind::Identifier => match input.spelling(first) {
+                "zero_value" if input.restarted_after_first().at_expression_arguments() => {
+                    let after_name = input.after_raw_prefix(1);
+
+                    let after_separator =
+                        after_name.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                    let after_less =
+                        after_separator.take_punctuation(PunctuationKind::Less, "<")?;
+                    let (type_reference, rest) =
+                        parse_type_reference_handle(syntax_trees, after_less)?;
+                    let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
+                    let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                    let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+                    Ok(Step::Value(
+                        syntax_trees
+                            .expressions
+                            .insert(ExpressionNode::ZeroValue(type_reference)),
+                        rest,
+                    ))
                 }
-                self.primary_identifier_head(syntax_trees, input, input.source_span(first), context)
-            }
+                "utf16" if input.at_contextual_then_string("utf16") => {
+                    let literal_start = input;
+                    let input = input.take_contextual("utf16")?;
+                    let (literal_text, input) = input.take_string()?;
+                    let mut elements = HandleSpan::empty();
+                    for unit in literal_text.encode_utf16() {
+                        let value = IntegerLiteral::from_value(i64::from(unit));
+                        let element = syntax_trees
+                            .expressions
+                            .insert(ExpressionNode::Integer(value));
+                        elements.push_contiguous(
+                            syntax_trees.expressions.append_expression_handle(element),
+                        );
+                    }
+                    let expression = spanned(
+                        syntax_trees,
+                        ExpressionNode::ArrayLiteral(elements),
+                        literal_start.source_span_until(input),
+                    );
+                    Ok(Step::Value(expression, input))
+                }
+                "spawn"
+                    if context.allows_struct_literal()
+                        && input
+                            .restarted_after_first()
+                            .at_punctuation(PunctuationKind::LeftBrace) =>
+                {
+                    Err(input.error_here(
+                            "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
+                        ))
+                }
+                _ => {
+                    self.primary_identifier_head(
+                        syntax_trees,
+                        input,
+                        input.source_span(first),
+                        context,
+                    )
+                }
+            },
             tokens::TokenKind::NumericLiteral(tokens::NumericLiteralKind::Integer(_)) => {
                 let source_span = input.source_span(first);
                 let (literal, input) = input.take_integer_literal()?;
@@ -238,7 +233,7 @@ impl Machine {
                         input
                     };
                     self.pending_matches.push(state);
-                    self.frames.push(Frame::Match);
+                    self.suspend(Frame::Match);
                     Ok(Step::Descend(
                         Descent::Expression(ExpressionContext::NoStructLiteral),
                         input,
@@ -287,7 +282,7 @@ impl Machine {
                 }
                 PunctuationKind::LeftParen => {
                     let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                    self.frames.push(Frame::Group);
+                    self.suspend(Frame::Group);
                     Ok(Step::Descend(Descent::Expression(context.grouped()), input))
                 }
                 PunctuationKind::LeftBracket => {
@@ -314,7 +309,7 @@ impl Machine {
                             input,
                         );
                     }
-                    self.frames.push(Frame::ArrayLiteral {
+                    self.suspend(Frame::ArrayLiteral {
                         byte_start: byte_start as u32,
                         value_base: value_base as u32,
                     });
@@ -632,8 +627,6 @@ impl Machine {
                         name,
                         value: ExpressionHandle::invalid(),
                     });
-                    let frame_base = self.frames.len();
-                    let struct_base = self.pending_structs.len();
                     let prev_inline_parent = self.inline_parent;
                     let prev_inline_depth = self.inline_depth;
                     self.inline_parent = InlineParent::Isolated;
@@ -666,8 +659,9 @@ impl Machine {
                             input = cursor;
                         }
                         InlineStep::Descend(descent) => {
-                            self.pending_structs.insert(struct_base, frame);
-                            self.insert_frame_at(frame_base, Frame::StructLiteral);
+                            self.pending_structs.push(frame);
+                            self.suspended.structs += 1;
+                            self.suspend(Frame::StructLiteral);
                             return Ok(Step::Descend(descent, cursor));
                         }
                         InlineStep::Error => return Err(self.take_error()),
@@ -683,7 +677,8 @@ impl Machine {
                 });
                 let context = frame.context;
                 self.pending_structs.push(frame);
-                self.frames.push(Frame::StructLiteral);
+                self.suspended.structs += 1;
+                self.suspend(Frame::StructLiteral);
                 return Ok(Step::Descend(Descent::Expression(context), input));
             }
         }

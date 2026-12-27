@@ -1026,3 +1026,44 @@ fn invoke_prefix_parses_runtime_calls_and_rejects_invalid_forms() {
         );
     }
 }
+
+#[test]
+fn suspended_calls_indexes_and_structs_keep_their_own_payloads_after_an_error() {
+    let source = "outer(a[Left { field: inner(b[Right { value: [leaf] }]) }])";
+    let malformed = source.replace("[leaf]", "[leaf + ]");
+    let tokens = Lexer::new(&malformed).tokenize().unwrap();
+    let source_id = source_text::SourceId::default();
+    let mut trees = SyntaxTrees::new(source_id);
+    let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut trees);
+    assert!(parse_expression_handle(&mut trees, input).is_err());
+
+    let (parsed, mut current) = parse_expression(source);
+    let expressions = &parsed.expressions;
+    for (collection, constructor, field) in [("a", "Left", "field"), ("b", "Right", "value")] {
+        let ExpressionNode::Call(call) = expressions.expression(current) else {
+            panic!("expected call");
+        };
+        let &[argument] = expressions.expression_handles(call.arguments) else {
+            panic!("expected one argument");
+        };
+        let ExpressionNode::Indexed(indexed) = expressions.expression(argument) else {
+            panic!("expected index");
+        };
+        let span = expressions.source_span(indexed.collection).span;
+        assert_eq!(&source[span.start..span.end], collection);
+        let ExpressionNode::StructLiteral(handle) = expressions.expression(indexed.index) else {
+            panic!("expected struct literal");
+        };
+        let literal = expressions.struct_literal(*handle);
+        assert_eq!(literal.constructor_name.as_str(&parsed), constructor);
+        let [member] = expressions.struct_fields(literal.fields) else {
+            panic!("expected one field");
+        };
+        assert_eq!(member.name.as_str(&parsed), field);
+        current = member.value;
+    }
+    assert!(matches!(
+        expressions.expression(current),
+        ExpressionNode::ArrayLiteral(_)
+    ));
+}

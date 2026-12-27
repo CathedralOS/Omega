@@ -25,7 +25,6 @@ impl Machine {
         input: &mut Input<'tokens, 'source>,
     ) -> InlineStep {
         let base = self.operators.len();
-        let frame_base = self.frames.len();
         let prev_inline_base = self.inline_op_base;
         self.inline_op_base = base;
 
@@ -48,16 +47,13 @@ impl Machine {
             }
             InlineStep::Descend(descent) => {
                 self.inline_op_base = prev_inline_base;
-                self.insert_frame_at(
-                    frame_base,
-                    Frame::Expr {
-                        mode,
-                        context,
-                        flags,
-                        depth,
-                        base: base as u32,
-                    },
-                );
+                self.suspend(Frame::Expr {
+                    mode,
+                    context,
+                    flags,
+                    depth,
+                    base: base as u32,
+                });
                 InlineStep::Descend(descent)
             }
             InlineStep::Error => {
@@ -137,8 +133,13 @@ impl Machine {
                     {
                         break;
                     }
-                    expression =
-                        self.reduce_operators_above(syntax_trees, base, PREC_ARITH_MIN, expression);
+                    expression = self.reduce_operators_above(
+                        syntax_trees,
+                        base,
+                        input.source_id,
+                        PREC_ARITH_MIN,
+                        expression,
+                    );
                     match extend_membership(syntax_trees, expression, *input, context) {
                         Ok((membership_expression, after_membership)) => {
                             expression = membership_expression;
@@ -155,8 +156,13 @@ impl Machine {
             };
 
             if precedence == PREC_EQUALITY || precedence == PREC_ORDERING {
-                expression =
-                    self.reduce_operators_above(syntax_trees, base, PREC_ARITH_MIN, expression);
+                expression = self.reduce_operators_above(
+                    syntax_trees,
+                    base,
+                    input.source_id,
+                    PREC_ARITH_MIN,
+                    expression,
+                );
                 if let Some(pending) = self.operators[base..].last()
                     && pending.precedence >= PREC_EQUALITY
                 {
@@ -173,7 +179,13 @@ impl Machine {
                 }
             }
 
-            expression = self.reduce_operators_above(syntax_trees, base, precedence, expression);
+            expression = self.reduce_operators_above(
+                syntax_trees,
+                base,
+                input.source_id,
+                precedence,
+                expression,
+            );
 
             if policy != ArithmeticDomain::Exact && after_operator.constant_position() {
                 self.inline_op_base = prev_inline_base;
@@ -195,28 +207,26 @@ impl Machine {
                 left: expression,
                 operator,
                 precedence,
-                span: operator_span,
+                byte_start: operator_span.span.start as u32,
+                byte_length: u8::try_from(operator_span.span.len())
+                    .expect("operator spelling fits in a byte"),
                 policy,
             });
 
             *input = after_operator;
-            let frame_base = self.frames.len();
             match self.parse_operand_inline(syntax_trees, context, input) {
                 InlineStep::Value(next_expression) => {
                     expression = next_expression;
                 }
                 InlineStep::Descend(descent) => {
                     self.inline_op_base = prev_inline_base;
-                    self.insert_frame_at(
-                        frame_base,
-                        Frame::Expr {
-                            mode,
-                            context,
-                            flags,
-                            depth,
-                            base: base as u32,
-                        },
-                    );
+                    self.suspend(Frame::Expr {
+                        mode,
+                        context,
+                        flags,
+                        depth,
+                        base: base as u32,
+                    });
                     return InlineStep::Descend(descent);
                 }
                 InlineStep::Error => {
@@ -227,7 +237,8 @@ impl Machine {
         }
 
         self.inline_op_base = prev_inline_base;
-        expression = self.reduce_operators_above(syntax_trees, base, 0, expression);
+        expression =
+            self.reduce_operators_above(syntax_trees, base, input.source_id, 0, expression);
         let mut finished = input.with_depth(depth);
         if (flags & FLAG_RESTORE_CONSTANT) != 0 {
             finished = finished.with_constant_position((flags & FLAG_SAVED_CONSTANT) != 0);
@@ -473,7 +484,6 @@ impl Machine {
                 Ok(deepened_input) => deepened_input,
                 Err(error) => return self.fail(error),
             };
-            let frame_base = self.frames.len();
             let prev_inline_parent = self.inline_parent;
             let prev_inline_depth = self.inline_depth;
             self.inline_parent = InlineParent::Group {
@@ -522,17 +532,14 @@ impl Machine {
                 }
                 InlineStep::Descend(descent) => {
                     // Inner expression suspended: place `Suffixes` then `Group` under its frames.
-                    self.insert_frame_at(frame_base, Frame::Group);
-                    self.insert_frame_at(
-                        frame_base,
-                        Frame::Suffixes {
-                            context: PostfixContext {
-                                expression: context,
-                                stage: SuffixStage::AfterPrefixes,
-                            },
-                            source_start_token: start_input.token_position(),
+                    self.suspend(Frame::Group);
+                    self.suspend(Frame::Suffixes {
+                        context: PostfixContext {
+                            expression: context,
+                            stage: SuffixStage::AfterPrefixes,
                         },
-                    );
+                        source_start_token: start_input.token_position(),
+                    });
                     *input = deepened;
                     return InlineStep::Descend(descent);
                 }
@@ -798,7 +805,6 @@ impl Machine {
                 Err(error) => return self.fail(error),
             }
         }
-        let frame_base = self.frames.len();
         match self.descend_postfix(
             syntax_trees,
             PostfixContext {
@@ -838,14 +844,11 @@ impl Machine {
                 }
             }
             Ok(Step::Descend(descent, next)) => {
-                self.insert_frame_at(
-                    frame_base,
-                    Frame::Unary {
-                        base: base as u32,
-                        context,
-                        source_start_token,
-                    },
-                );
+                self.suspend(Frame::Unary {
+                    base: base as u32,
+                    context,
+                    source_start_token,
+                });
                 *input = next;
                 InlineStep::Descend(descent)
             }

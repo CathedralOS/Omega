@@ -123,7 +123,7 @@ fn parse_statement_handle<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     leading_word: Option<&str>,
 ) -> ParseResult<'tokens, 'source, StatementHandle> {
-    match leading_word {
+    let (expression, input) = match leading_word {
         Some("if") => return parse_if_transition_statement_handle(syntax_trees, input),
         Some("relax") => {
             return Err(input.error_here(
@@ -144,6 +144,7 @@ fn parse_statement_handle<'tokens, 'source>(
             if after_underscore.at_punctuation(PunctuationKind::Equal) {
                 return parse_discard_statement_handle(syntax_trees, after_underscore);
             }
+            parse_expression_handle(syntax_trees, input)?
         }
         Some("trap") => {
             return Err(input.error_here(
@@ -185,10 +186,8 @@ fn parse_statement_handle<'tokens, 'source>(
                 input,
             ));
         }
-        _ => {}
-    }
-
-    let (expression, input) = parse_expression_handle(syntax_trees, input)?;
+        _ => parse_expression_handle(syntax_trees, input)?,
+    };
 
     reject_retired_root_receiver(syntax_trees, expression)?;
     if let ExpressionNode::Call(call) = syntax_trees.expressions.expression(expression)

@@ -209,3 +209,45 @@ fn huge_literals_and_wide_positional_patterns_parse_in_bounded_time() {
     );
     let _ = parse_on_small_stack("wide_positional_pattern_1000", wide_pattern);
 }
+#[test]
+fn long_bound_operands_rewrite_on_a_small_stack() {
+    for (label, operand) in [
+        ("binary", format!("payload{}", " + 1".repeat(8000))),
+        ("member", format!("payload{}", ".next".repeat(8000))),
+        ("prefix", format!("{}payload", "~".repeat(8000))),
+    ] {
+        let source = format!(
+            "machine inspect() {{ match packet {{ Packet {{ payload }} -> {operand}, _ -> 0 }} }}"
+        );
+        parse_on_small_stack(label, source).expect("long pattern binding");
+    }
+}
+
+/// Run the executable pinned to one CPU. Leave the first parse cold and
+/// reuse the destination page on the remaining repetitions.
+#[test]
+#[ignore = "manual single-core parser measurement"]
+fn arithmetic_throughput() {
+    let source: std::sync::Arc<str> =
+        format!("machine compute() -> u32 {{ {}1 }}", "1 + ".repeat(4998)).into();
+    let mut scratch = TokenScratch::default();
+    let tokens = lex_unit_reusing(&source, &mut scratch).expect("arithmetic input");
+    let source_id = SourceId(1);
+    let mut trees = SyntaxTrees::new(source_id);
+    let mut nodes = 0;
+    let started = Instant::now();
+    for _ in 0..452 {
+        trees.reset_retain_capacity(source_id);
+        let roots =
+            source_parser::parse_with_shared_source(&mut trees, source_id, source.clone(), &tokens)
+                .expect("arithmetic chain");
+        std::hint::black_box(roots);
+        nodes += trees.syntax_node_count();
+    }
+    let elapsed = started.elapsed();
+    assert_eq!(nodes, 4_520_000);
+    println!(
+        "{nodes} nodes in {elapsed:?}, {:.0} nodes/s",
+        nodes as f64 / elapsed.as_secs_f64()
+    );
+}

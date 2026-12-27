@@ -97,9 +97,8 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                         "the `invariant` clause is retired: a refinement narrows operational axes only",
                     ));
                 }
-                _ => {}
+                _ => input = input.take_keyword(KeywordKind::Machine, "machine")?,
             }
-            input = input.take_keyword(KeywordKind::Machine, "machine")?;
             let ((), next) =
                 parse_refinement_clause(syntax_trees, input, refines, &mut refinement_clauses)?;
             input = next;
@@ -156,7 +155,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                      `machine name(...)` without a token",
                 ));
             }
-            Some("machine") => {}
+            Some("machine") => input = input.take_keyword(KeywordKind::Machine, "machine")?,
             Some(_) if input.at_name_like() => {
                 let (field_name, after_field_name) = input.take_identifier()?;
                 let (relevance, after_relevance) =
@@ -183,9 +182,8 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 input = after_field;
                 continue;
             }
-            _ => {}
+            _ => input = input.take_keyword(KeywordKind::Machine, "machine")?,
         }
-        input = input.take_keyword(KeywordKind::Machine, "machine")?;
         let spelling = if input
             .first_punctuation()
             .is_some_and(|punctuation| punctuation != PunctuationKind::Semicolon)
