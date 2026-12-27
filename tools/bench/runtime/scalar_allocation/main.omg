@@ -193,6 +193,7 @@ machine repeat_allocation(
     terminates by remaining
         requires remaining > 0u64 {
             let status: u32 = |alloc_storage|::allocate_with_buffers(
+                ws.input.function_count,
                 @ws.si_carriers[..],
                 @ws.input,
                 @ws.si_functions[..],

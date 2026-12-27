@@ -163,7 +163,7 @@ machine load_all_files(
         }
 
         machine step_finish(args: @|h|::ArgList, index: u64, st: @mutable LexBenchState, tok: |h|::ArgToken) -> bool8
-        requires index < args.count && args.count <= |h|::MAX_ARGS
+        requires index < args.count && args.count <= |h|::MAX_ARGS && tok.len > 0 && tok.len <= |h|::ARG_CAP && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
@@ -380,7 +380,8 @@ machine run_pass(
         terminates?
             requires file < st.file_count
                     requires start <= end && end <= SRC_CAP
-                            requires !(st.count_only) {
+                            requires !(st.count_only)
+                                    requires stream.token_len <= stream.kinds.length && stream.token_len < stream.starts.length && stream.decoded_len <= stream.decoded_entries.length {
                                         let next: u64 = match verify {
                                             true -> fingerprint(stream, state),
                                             false -> state
