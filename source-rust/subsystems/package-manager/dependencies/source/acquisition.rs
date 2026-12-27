@@ -96,9 +96,12 @@ pub struct BuildSourceAcquisitions<'operation> {
     locked_activations: bool,
     pub(crate) local_members: Option<Arc<LocalWorkspaceMembers>>,
     git_sources: Vec<(GitSourceRequest, ResolvedGitSource)>, // Memoized per-operation Git acquisitions so reuse never re-fetches.
-    canonical_local_roots: Vec<(PathBuf, ExternalSourceContext, ExternalLocalLineage)>, // Sorted memo of local path canonicalizations within this operation.
-    source_indices_by_root: Vec<u32>, // Indices into `sources` sorted by `root_request`, rebuilt lazily when `sources.len()` grows.
-    pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
+    // A source's dense ID never changes. Only these small indexes move on insertion.
+    sources: Vec<AcquiredBuildSource>,
+    by_lineage: Vec<u32>,
+    local_trees: Vec<u32>, // Whole, link-free local trees in canonical root order.
+    source_indices_by_root: Vec<u32>,
+    local_requests: Vec<(PathBuf, ExternalSourceContext, u32)>,
     pub(super) bundled: Option<super::bundled::BundledPackages>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
 }
@@ -191,7 +194,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             locked_activations: false,
             local_members: None,
             git_sources: Vec::new(),
-            canonical_local_roots: Vec::new(),
+            local_requests: Vec::new(),
+            by_lineage: Vec::new(),
+            local_trees: Vec::new(),
             source_indices_by_root: Vec::new(),
             sources: Vec::new(),
             bundled: None,
@@ -276,21 +281,6 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
     ) -> Result<BuildSourceAcquisition, String> {
         let pending_root = pending.request.root_request();
         if pending_root != &self.root_request {
-            if self.source_indices_by_root.len() != self.sources.len() {
-                self.source_indices_by_root.clear();
-                self.source_indices_by_root.extend(
-                    (0..self.sources.len())
-                        .map(|index| u32::try_from(index).expect("source count fits in u32")),
-                );
-                let sources = &self.sources;
-                self.source_indices_by_root
-                    .sort_unstable_by(|&left, &right| {
-                        compare_root_request(
-                            &sources[left as usize].root_request,
-                            &sources[right as usize].root_request,
-                        )
-                    });
-            }
             let sources = &self.sources;
             let start = self.source_indices_by_root.partition_point(|&slot| {
                 compare_root_request(&sources[slot as usize].root_request, pending_root)
@@ -409,32 +399,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         lineage: &SourceLineage,
         navigation: &super::PackageSourceNavigation,
     ) -> Result<usize, usize> {
-        let Some(last) = self.sources.last() else {
-            return Err(0);
-        };
-        let last_index = self.sources.len() - 1;
-        match compare_acquired_source(last, lineage, navigation) {
-            std::cmp::Ordering::Less => return Err(self.sources.len()),
-            std::cmp::Ordering::Equal => return Ok(last_index),
-            std::cmp::Ordering::Greater => {}
-        }
-        if last_index == 0 {
-            return Err(0);
-        }
-        match compare_acquired_source(&self.sources[0], lineage, navigation) {
-            std::cmp::Ordering::Greater => return Err(0),
-            std::cmp::Ordering::Equal => return Ok(0),
-            std::cmp::Ordering::Less => {}
-        }
-        if last_index == 1 {
-            return Err(1);
-        }
-        match self.sources[1..last_index]
-            .binary_search_by(|source| compare_acquired_source(source, lineage, navigation))
-        {
-            Ok(offset) => Ok(offset + 1),
-            Err(offset) => Err(offset + 1),
-        }
+        self.by_lineage.binary_search_by(|&id| {
+            compare_acquired_source(&self.sources[id as usize], lineage, navigation)
+        })
     }
 
     pub(super) fn find_source(
@@ -444,7 +411,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
     ) -> Option<&AcquiredBuildSource> {
         self.lookup_source(lineage, navigation)
             .ok()
-            .map(|index| &self.sources[index])
+            .map(|slot| &self.sources[self.by_lineage[slot] as usize])
     }
 
     fn acquire_source(
@@ -481,94 +448,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                             .retain_source(source)
                             .map(AcquiredSourceSelection::Source);
                     }
-                    let context = lineage.source_context();
-                    let canonical_lineage = match self.canonical_local_roots.binary_search_by(
-                        |(existing_root, existing_context, _)| {
-                            existing_root
-                                .as_path()
-                                .cmp(root.as_path())
-                                .then_with(|| existing_context.cmp(context))
-                        },
-                    ) {
-                        Ok(slot) => self.canonical_local_roots[slot].2.clone(),
-                        Err(slot) => {
-                            let resolved = match build_consent::source_acquisition::capture::canonicalize_in_workspace(&root)
-                                .and_then(|canonical| {
-                                    canonical.to_str().map(|text| {
-                                        ExternalLocalLineage::from_canonical_path(
-                                            text.to_owned(),
-                                            context.clone(),
-                                        )
-                                    })
-                                }) {
-                                Some(Ok(lineage)) => lineage,
-                                Some(Err(_)) | None => {
-                                    ExternalLocalLineage::canonicalize(&root, context.clone())
-                                        .map_err(|error| error.to_string())?
-                                }
-                            };
-                            self.canonical_local_roots
-                                .insert(slot, (root.clone(), context.clone(), resolved.clone()));
-                            resolved
-                        }
-                    };
-                    let selected_lineage = SourceLineage::ExternalLocal(canonical_lineage);
-                    if let Some(source) =
-                        self.find_source(&selected_lineage, &super::PackageSourceNavigation::Root)
-                    {
-                        return Ok(AcquiredSourceSelection::Source(source.clone()));
-                    }
-                    let projected =
-                        if let SourceLineage::ExternalLocal(target_lineage) = &selected_lineage {
-                            let target_path = target_lineage.canonical_absolute_path();
-                            let bounded = requester.limits.compiler_bounded();
-                            let whole_tree =
-                            build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
-                            self.sources.iter().find_map(|ancestor| {
-                                if !matches!(ancestor.lineage, SourceLineage::ExternalLocal(_))
-                                    || !ancestor.capture.is_entire_tree_selection()
-                                    || ancestor.capture.tree().has_symlinks()
-                                {
-                                    return None;
-                                }
-                                let relative = target_path
-                                    .strip_prefix(ancestor.capture.canonical_live_root())
-                                    .ok()?;
-                                if relative.as_os_str().is_empty() {
-                                    return None;
-                                }
-                                let member_capture = ancestor
-                                    .capture
-                                    .workspace_member(relative, &whole_tree)
-                                    .ok()?;
-                                if member_capture.normalized().byte_count > bounded.max_bytes
-                                    || member_capture.tree().entries_slice().len()
-                                        > bounded.max_entries
-                                    || member_capture.tree().entries_slice().iter().any(
-                                        |(path, _)| path.components().count() > bounded.max_depth,
-                                    )
-                                {
-                                    return None;
-                                }
-                                AcquiredBuildSource::from_local_capture(
-                                    member_capture,
-                                    bounded,
-                                    lineage.source_context().clone(),
-                                )
-                                .ok()
-                            })
-                        } else {
-                            None
-                        };
-                    match projected {
-                        Some(source) => source,
-                        None => AcquiredBuildSource::capture_local(
-                            &root,
-                            requester.limits,
-                            lineage.source_context().clone(),
-                        )
-                        .map_err(|error| error.to_string())?,
-                    }
+                    return self
+                        .acquire_local(root, lineage.source_context(), requester.limits)
+                        .map(AcquiredSourceSelection::Source);
                 } else {
                     self.acquire_workspace_path(requester, location)?
                 }
@@ -612,6 +494,108 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             .map(AcquiredSourceSelection::Source)
     }
 
+    fn acquire_local(
+        &mut self,
+        root: PathBuf,
+        context: &ExternalSourceContext,
+        limits: LocalSourceLimits,
+    ) -> Result<AcquiredBuildSource, String> {
+        use build_consent::source_acquisition::capture::canonicalize_in_workspace;
+
+        let insert_at = match self
+            .local_requests
+            .binary_search_by(|(path, source_context, _)| {
+                path.as_os_str()
+                    .cmp(root.as_os_str())
+                    .then_with(|| source_context.cmp(context))
+            }) {
+            Ok(slot) => return Ok(self.sources[self.local_requests[slot].2 as usize].clone()),
+            Err(slot) => slot,
+        };
+        let canonical =
+            match canonicalize_in_workspace(&root).map_err(|error| error.to_string())? {
+                Some(path) => ExternalLocalLineage::from_canonical_path(
+                    path.into_os_string()
+                        .into_string()
+                        .map_err(|_| "local package path is not UTF-8")?,
+                    context.clone(),
+                ),
+                None => ExternalLocalLineage::canonicalize(&root, context.clone()),
+            }
+            .map_err(|error| error.to_string())?;
+        let lineage = SourceLineage::ExternalLocal(canonical);
+        let id = match self.lookup_source(&lineage, &super::PackageSourceNavigation::Root) {
+            Ok(slot) => self.by_lineage[slot],
+            Err(position) => {
+                let SourceLineage::ExternalLocal(local) = &lineage else {
+                    return Err("missing local package lineage".into());
+                };
+                let acquired = match self.project_local(local, limits.compiler_bounded())? {
+                    Some(source) => source,
+                    None => AcquiredBuildSource::capture_local(&root, limits, context.clone())
+                        .map_err(|error| error.to_string())?,
+                };
+                if acquired.lineage != lineage {
+                    return Err("local package root changed during acquisition".into());
+                }
+                if acquired.navigation != super::PackageSourceNavigation::Root {
+                    return Err("local package acquisition lost its root".into());
+                }
+                self.insert_source(position, acquired)?
+            }
+        };
+        self.local_requests
+            .insert(insert_at, (root, context.clone(), id));
+        Ok(self.sources[id as usize].clone())
+    }
+
+    // Only path prefixes can supply this member. Prefer the outermost complete
+    // inventory, as in lineage order, without scanning unrelated packages.
+    fn project_local(
+        &self,
+        local: &ExternalLocalLineage,
+        limits: LocalSourceLimits,
+    ) -> Result<Option<AcquiredBuildSource>, String> {
+        let target = local.canonical_absolute_path();
+        let mut projection = None;
+        for parent in target.ancestors().skip(1) {
+            let Ok(slot) = self.local_trees.binary_search_by(|&id| {
+                self.sources[id as usize]
+                    .capture
+                    .canonical_live_root()
+                    .as_os_str()
+                    .cmp(parent.as_os_str())
+            }) else {
+                continue;
+            };
+            let capture = &self.sources[self.local_trees[slot] as usize].capture;
+            let relative = target.strip_prefix(parent).expect("ancestor is a prefix");
+            if capture.tree().is_dir(relative) {
+                projection = Some((capture, relative));
+            }
+        }
+        let Some((capture, relative)) = projection else {
+            return Ok(None);
+        };
+        let selection = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+        let member = capture
+            .workspace_member(relative, &selection)
+            .map_err(|error| error.to_string())?;
+        if member.normalized().byte_count > limits.max_bytes
+            || member.tree().entries_slice().len() > limits.max_entries
+            || member
+                .tree()
+                .entries_slice()
+                .iter()
+                .any(|(path, _)| path.components().count() > limits.max_depth)
+        {
+            return Err("captured package member exceeds source limits".into());
+        }
+        AcquiredBuildSource::from_local_capture(member, limits, local.source_context().clone())
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn is_locked(&self) -> bool {
         self.locked_source.is_some()
     }
@@ -620,50 +604,58 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         &mut self,
         acquired: AcquiredBuildSource,
     ) -> Result<AcquiredBuildSource, String> {
-        match self.lookup_source(&acquired.lineage, &acquired.navigation) {
-            Ok(index) => {
-                let existing = &self.sources[index];
+        let insert_at = match self.lookup_source(&acquired.lineage, &acquired.navigation) {
+            Ok(slot) => {
+                let id = self.by_lineage[slot];
+                let existing = &self.sources[id as usize];
                 if existing.resolution != acquired.resolution
                     || existing.capture != acquired.capture
                 {
                     return Err("source requests select conflicting immutable content".into());
                 }
-                Ok(acquired)
+                return Ok(acquired);
             }
-            Err(insert_at) => {
-                if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
-                    return Err("acquired Build sources exceed the package resolution limit".into());
-                }
-                let prior_len = self.sources.len();
-                let had_root_index =
-                    self.source_indices_by_root.len() == prior_len && prior_len > 0;
-                if insert_at == prior_len {
-                    self.sources.push(acquired.clone());
-                } else {
-                    self.sources.insert(insert_at, acquired.clone());
-                }
-                if had_root_index {
-                    if insert_at < prior_len {
-                        for slot in &mut self.source_indices_by_root {
-                            if (*slot as usize) >= insert_at {
-                                *slot += 1;
-                            }
-                        }
-                    }
-                    let sources = &self.sources;
-                    let target_root = &sources[insert_at].root_request;
-                    let position = self.source_indices_by_root.partition_point(|&slot| {
-                        compare_root_request(&sources[slot as usize].root_request, target_root)
-                            == std::cmp::Ordering::Less
-                    });
-                    self.source_indices_by_root.push(insert_at as u32);
-                    if position < prior_len {
-                        self.source_indices_by_root[position..].rotate_right(1);
-                    }
-                }
-                Ok(acquired)
+            Err(slot) => slot,
+        };
+        self.insert_source(insert_at, acquired.clone())?;
+        Ok(acquired)
+    }
+
+    fn insert_source(
+        &mut self,
+        insert_at: usize,
+        acquired: AcquiredBuildSource,
+    ) -> Result<u32, String> {
+        if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
+            return Err("acquired Build sources exceed the package resolution limit".into());
+        }
+        let id =
+            u32::try_from(self.sources.len()).map_err(|_| "too many acquired Build sources")?;
+        let root_slot = self.source_indices_by_root.partition_point(|&slot| {
+            compare_root_request(
+                &self.sources[slot as usize].root_request,
+                &acquired.root_request,
+            ) == std::cmp::Ordering::Less
+        });
+        if matches!(acquired.lineage, SourceLineage::ExternalLocal(_))
+            && acquired.capture.is_entire_tree_selection()
+            && !acquired.capture.tree().has_symlinks()
+        {
+            let root = acquired.capture.canonical_live_root();
+            if let Err(slot) = self.local_trees.binary_search_by(|&existing| {
+                self.sources[existing as usize]
+                    .capture
+                    .canonical_live_root()
+                    .as_os_str()
+                    .cmp(root.as_os_str())
+            }) {
+                self.local_trees.insert(slot, id);
             }
         }
+        self.sources.push(acquired);
+        self.by_lineage.insert(insert_at, id);
+        self.source_indices_by_root.insert(root_slot, id);
+        Ok(id)
     }
 
     fn acquire_git(

@@ -586,61 +586,25 @@ impl SourceHost<'_, '_> {
         if self.deferred.is_empty() {
             return Ok(());
         }
-        let entries = self.deferred.take_all();
-        let mut pending: Vec<(
-            usize,
-            semantic_vocabulary::PackageKeyIdentity,
-            project_build::ReturnedPlanningStage,
-        )> = Vec::new();
-        let mut metadata: Vec<
-            Option<(
-                AcquiredBuildSource,
-                DeclaredBuildSource,
-                Vec<SettledRegistration>,
-            )>,
-        > = Vec::with_capacity(entries.len());
-        for entry in entries {
+        // IDs in the joined graph are final. Consume each unpromoted stage in
+        // registration order without copying it through parallel staging tables.
+        for entry in self.deferred.take_all() {
             if entry.promoted.is_some() {
-                metadata.push(None);
                 continue;
             }
-            let identity = entry.declaration.identity();
             let Some(stage) = entry.stage else {
                 return Err("deferred dependency Build lost its execution stage"
                     .to_owned()
                     .into());
             };
-            pending.push((metadata.len(), identity, stage));
-            metadata.push(Some((entry.source, entry.declaration, entry.registrations)));
-        }
-        let mut settled_results: Vec<
-            Option<Result<project_build::SettledDependency, PackageCommandError>>,
-        > = (0..metadata.len()).map(|_| None).collect();
-        let pending_len = pending.len();
-        if pending_len > 0 {
-            for (meta_index, identity, stage) in pending {
-                let settled = graph
-                    .compilation_inputs(identity)
-                    .map_err(PackageCommandError::from)
-                    .and_then(|inputs| {
-                        stage
-                            .settle_dependency(inputs)
-                            .map_err(PackageCommandError::from)
-                    });
-                settled_results[meta_index] = Some(settled);
-            }
-        }
-        for (meta_opt, result_opt) in metadata.into_iter().zip(settled_results) {
-            let Some((source, declaration, registrations)) = meta_opt else {
-                continue;
-            };
-            let settled = result_opt.expect("deferred settlement produced a result")?;
+            let inputs = graph.compilation_inputs(entry.declaration.identity())?;
+            let settled = stage.settle_dependency(inputs)?;
             self.session
                 .record_source_completion(settled.evaluated().source_completion_accounting.clone());
             self.remember_settled(SettledSource {
-                source,
-                declaration,
-                registrations,
+                source: entry.source,
+                declaration: entry.declaration,
+                registrations: entry.registrations,
                 build: settled,
                 graph: None,
                 stored_handoffs: Arc::from([]),
