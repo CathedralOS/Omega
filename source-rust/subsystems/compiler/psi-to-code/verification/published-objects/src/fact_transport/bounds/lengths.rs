@@ -122,26 +122,22 @@ impl LengthSources<'_> {
             let descriptors = self
                 .descriptors
                 .get_or_init(|| eliminated(self.machine, self.function));
+            fn unique_one<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+                let first = matches.next()?;
+                matches.next().is_none().then_some(first)
+            }
             let descriptor = if original.place == observed {
                 // A copied descriptor must precede this read in both programs.
                 let prior = &self.function.block(block)?.instructions[..position];
-                let mut matches = descriptors.iter().filter(|candidate| {
+                unique_one(descriptors.iter().filter(|candidate| {
                     operations[..index]
                         .iter()
                         .any(|row| candidate.shared_copy(row, prior) == Some(observed))
-                });
-                let (Some(descriptor), None) = (matches.next(), matches.next()) else {
-                    return None;
-                };
-                descriptor
+                }))?
             } else {
-                let mut matches = descriptors.iter().filter(|candidate| {
+                unique_one(descriptors.iter().filter(|candidate| {
                     candidate.root == observed && candidate.parameter.place == original.place
-                });
-                let (Some(descriptor), None) = (matches.next(), matches.next()) else {
-                    return None;
-                };
-                descriptor
+                }))?
             };
             parameter(descriptor.root)?
         };
@@ -675,15 +671,31 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     );
     assert!(bindings(&elements, &function).is_empty());
     assert!(bindings(&module, &lowered).is_empty());
+    fn byte_len_src(kind: &mut OperationKind) -> &mut StructuralArgument {
+        let OperationKind::ByteSequenceLength { source } = kind else {
+            panic!("expected ByteSequenceLength, got {kind:?}");
+        };
+        source
+    }
+    fn inst_len_mut(kind: &mut Instruction) -> (&mut StructuralArgument, &mut u32) {
+        let (Instruction::ByteSequenceLength {
+            source,
+            length_byte_offset,
+            ..
+        }
+        | Instruction::ElementViewLength {
+            source,
+            length_byte_offset,
+            ..
+        }) = kind
+        else {
+            panic!("expected length instruction, got {kind:?}");
+        };
+        (source, length_byte_offset)
+    }
     for index in [0, 1] {
         let mut changed = lowered.clone();
-        let Instruction::ElementViewLength {
-            length_byte_offset, ..
-        } = &mut changed.blocks[index].instructions[0].kind
-        else {
-            unreachable!()
-        };
-        *length_byte_offset = 0;
+        *inst_len_mut(&mut changed.blocks[index].instructions[0].kind).1 = 0;
         assert!(bindings(&elements, &changed).is_empty());
         let mut changed = elements.clone();
         changed.machines[0].blocks[index].operations[0].kind = OperationKind::ByteSequenceLength {
@@ -694,24 +706,15 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     check_multi_parameter_header(module.clone(), function.clone());
     check_shared_backedge_copy(elements, lowered);
     let mut direct = module.clone();
-    let OperationKind::ByteSequenceLength { source } =
-        &mut direct.machines[0].blocks[1].operations[0].kind
-    else {
-        unreachable!()
-    };
-    source.place = root.place;
+    byte_len_src(&mut direct.machines[0].blocks[1].operations[0].kind).place = root.place;
     assert_eq!(
         bindings(&direct, &function),
         [(machine, value(2), value(1))]
     );
     for index in [0, 1] {
         let mut changed = module.clone();
-        let OperationKind::ByteSequenceLength { source } =
-            &mut changed.machines[0].blocks[index].operations[0].kind
-        else {
-            unreachable!()
-        };
-        source.place = parameter(3).place;
+        byte_len_src(&mut changed.machines[0].blocks[index].operations[0].kind).place =
+            parameter(3).place;
         assert!(bindings(&changed, &function).is_empty());
         let mut changed = function.clone();
         changed.blocks[index].instructions[0].operation = OperationId::new(99).unwrap();
@@ -735,14 +738,8 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     for index in [0, 1] {
         for mutation in 0..3 {
             let mut changed = module.clone();
-            let Terminator::Jump {
-                structural_arguments,
-                ..
-            } = &mut changed.machines[0].blocks[index].terminator
-            else {
-                unreachable!()
-            };
-            let argument = &mut structural_arguments[0];
+            let argument =
+                &mut jump_term_mut(&mut changed.machines[0].blocks[index].terminator).0[0];
             match mutation {
                 0 => argument.place = parameter(3).place,
                 1 => argument.path.push(StructuralPathSegment::FixedIndex(0)),
@@ -754,21 +751,14 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     for mutation in 0..4 {
         let mut changed = function.clone();
         let block = &mut changed.blocks[1];
-        let Instruction::ByteSequenceLength {
-            source,
-            length_byte_offset,
-            ..
-        } = &mut block.instructions[0].kind
-        else {
-            unreachable!()
-        };
+        let (source, length_byte_offset) = inst_len_mut(&mut block.instructions[0].kind);
         match mutation {
             0 => source.place = parameter(2).place,
             1 => *length_byte_offset = 0,
             2 => source.path.push(StructuralPathSegment::FixedIndex(0)),
             _ => {
                 let Exit::Jump { successor, .. } = &mut block.terminator else {
-                    unreachable!()
+                    panic!("expected Exit::Jump, got {:?}", block.terminator);
                 };
                 successor.target = changed.entry_block;
             }
@@ -776,18 +766,30 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         assert!(bindings(&module, &changed).is_empty());
     }
     for block in &mut function.blocks {
-        let Instruction::ByteSequenceLength {
-            length_byte_offset, ..
-        } = &mut block.instructions[0].kind
-        else {
-            unreachable!()
-        };
-        *length_byte_offset = 0;
+        *inst_len_mut(&mut block.instructions[0].kind).1 = 0;
     }
     assert!(
         bindings(&module, &function).is_empty(),
         "both reads used the pointer word as a length"
     );
+}
+
+#[cfg(test)]
+fn jump_term_mut(
+    terminator: &mut Terminator,
+) -> (
+    &mut Vec<StructuralArgument>,
+    &mut Vec<terminal_psi::TerminalAffineCleanupAction>,
+) {
+    let Terminator::Jump {
+        structural_arguments,
+        cleanup_actions,
+        ..
+    } = terminator
+    else {
+        panic!("expected Terminator::Jump, got {terminator:?}");
+    };
+    (structural_arguments, cleanup_actions)
 }
 
 #[cfg(test)]
@@ -802,25 +804,11 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
     let root = body.contract.structural_parameters[0].clone();
     let temporary = PlaceId::new(3).unwrap();
     for block in &mut body.blocks {
-        let Terminator::Jump {
-            structural_arguments,
-            ..
-        } = &mut block.terminator
-        else {
-            unreachable!()
-        };
-        structural_arguments[0].access = shared;
+        jump_term_mut(&mut block.terminator).0[0].access = shared;
     }
     let header = &mut body.blocks[1];
     header.structural_parameters[0].access = shared;
-    let Terminator::Jump {
-        structural_arguments,
-        cleanup_actions,
-        ..
-    } = &mut header.terminator
-    else {
-        unreachable!()
-    };
+    let (structural_arguments, cleanup_actions) = jump_term_mut(&mut header.terminator);
     structural_arguments[0].place = temporary;
     cleanup_actions.push(TerminalAffineCleanupAction::RetireHome(temporary));
     let result = StructuralOperationResult {
@@ -887,7 +875,7 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
             ..
         } = &mut rows[0].kind
         else {
-            unreachable!()
+            panic!("expected StructuralLeafCopy");
         };
         match mutation {
             0 => *source = temporary,
@@ -897,13 +885,8 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
         }
         assert!(forwarded(&module, &changed).is_empty());
     }
-    let Terminator::Jump {
-        cleanup_actions, ..
-    } = &mut module.machines[0].blocks[1].terminator
-    else {
-        unreachable!()
-    };
-    cleanup_actions[0] = TerminalAffineCleanupAction::RetireHome(root.place);
+    jump_term_mut(&mut module.machines[0].blocks[1].terminator).1[0] =
+        TerminalAffineCleanupAction::RetireHome(root.place);
     assert!(forwarded(&module, &function).is_empty());
 }
 
@@ -932,18 +915,13 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
         .iter_mut()
         .zip([second_root.place, second_param.place])
     {
-        let Terminator::Jump {
-            structural_arguments,
-            ..
-        } = &mut block.terminator
-        else {
-            unreachable!()
-        };
-        structural_arguments.push(StructuralArgument {
-            place: extra,
-            path: vec![],
-            access: second_root.access,
-        });
+        jump_term_mut(&mut block.terminator)
+            .0
+            .push(StructuralArgument {
+                place: extra,
+                path: vec![],
+                access: second_root.access,
+            });
     }
     let forwarded = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
         let mut inputs = vec![];
@@ -960,27 +938,16 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
     // Cross-slot aliasing of slot 0's root or header parameter must fail closed.
     for (block_index, aliased) in [(0, first_root.place), (1, first_param.place)] {
         let mut changed = module.clone();
-        let Terminator::Jump {
-            structural_arguments,
-            ..
-        } = &mut changed.machines[0].blocks[block_index].terminator
-        else {
-            unreachable!()
-        };
-        structural_arguments[1].place = aliased;
+        jump_term_mut(&mut changed.machines[0].blocks[block_index].terminator).0[1].place = aliased;
         assert!(forwarded(&changed, &function).is_empty());
     }
 
     // Retiring another parameter's copy keeps slot 0 valid, while discarding any root
     // or retiring slot 0's own places fails closed.
     let mut retired_other = module.clone();
-    let Terminator::Jump {
-        cleanup_actions, ..
-    } = &mut retired_other.machines[0].blocks[1].terminator
-    else {
-        unreachable!()
-    };
-    cleanup_actions.push(TerminalAffineCleanupAction::RetireHome(unrelated));
+    jump_term_mut(&mut retired_other.machines[0].blocks[1].terminator)
+        .1
+        .push(TerminalAffineCleanupAction::RetireHome(unrelated));
     assert_eq!(forwarded(&retired_other, &function).len(), 1);
     for forbidden in [
         TerminalAffineCleanupAction::DiscardRoot(unrelated),
@@ -988,13 +955,9 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
         TerminalAffineCleanupAction::RetireHome(first_root.place),
     ] {
         let mut changed = module.clone();
-        let Terminator::Jump {
-            cleanup_actions, ..
-        } = &mut changed.machines[0].blocks[1].terminator
-        else {
-            unreachable!()
-        };
-        cleanup_actions.push(forbidden);
+        jump_term_mut(&mut changed.machines[0].blocks[1].terminator)
+            .1
+            .push(forbidden);
         assert!(forwarded(&changed, &function).is_empty());
     }
 }

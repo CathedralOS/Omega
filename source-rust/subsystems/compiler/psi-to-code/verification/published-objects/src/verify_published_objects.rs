@@ -84,18 +84,24 @@ impl RetainedPhysicalInputs {
         if original.physical.identity != self.machine.current_identity()
             || !std::sync::Arc::ptr_eq(&self.encoding.encoding, &original.encoding)
         {
-            return Err(diagnostics::Diagnostic::error(
-                "physical audit originals belong to another object",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+            return Err(pub_err("physical audit originals belong to another object"));
         }
         Ok(original)
     }
 }
 
-fn missing_originals() -> diagnostics::Diagnostic {
-    diagnostics::Diagnostic::error("physical audit requires retained originals (ReplayUnavailable)")
+fn pub_err(message: impl Into<String>) -> diagnostics::Diagnostic {
+    diagnostics::Diagnostic::error(message)
         .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+}
+
+fn stage_err(message: impl Into<String>) -> diagnostics::Diagnostic {
+    diagnostics::Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
+}
+
+fn missing_originals() -> diagnostics::Diagnostic {
+    pub_err("physical audit requires retained originals (ReplayUnavailable)")
 }
 
 /// The compilation report owns the inputs requested for independent verification.
@@ -134,10 +140,7 @@ impl RetainedStageInputs {
             private.sort_unstable_by_key(|(key, _)| key.to_bytes());
         }
         if private.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(diagnostics::Diagnostic::error(
-                "duplicate private body in retained stage inputs",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+            return Err(pub_err("duplicate private body in retained stage inputs"));
         }
         Ok(Self {
             root,
@@ -169,10 +172,9 @@ impl RetainedStageInputs {
                     std::sync::Arc::ptr_eq(&original.encoding.encoding, &other.encoding.encoding)
                 })
             {
-                return Err(diagnostics::Diagnostic::error(
+                return Err(pub_err(
                     "duplicate component object in retained stage inputs",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+                ));
             }
         }
         self.components = components;
@@ -232,10 +234,7 @@ pub fn verify_body_fixed_frame(
 ) -> Result<(), diagnostics::Diagnostic> {
     let encoded = originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(|| {
-        diagnostics::Diagnostic::error(
-            "fixed-frame audit requires retained originals (ReplayUnavailable)",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+        pub_err("fixed-frame audit requires retained originals (ReplayUnavailable)")
     })?;
     verify_physical_origins(artifact, replay)?;
     let current = replay.fragment_source().frame_application_for_audit();
@@ -243,29 +242,14 @@ pub fn verify_body_fixed_frame(
         replay.fragment_source().source(),
         current,
     )
-    .map_err(|error| {
-        diagnostics::Diagnostic::error(error.to_string())
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+    .map_err(|error| pub_err(error.to_string()))?;
     placement::validate_optimized_relocation_free_object_container(replay.fragment_source())
-        .map_err(|error| {
-            diagnostics::Diagnostic::error(error.to_string())
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-        })?;
+        .map_err(|error| pub_err(error.to_string()))?;
     let layout = current.relaxed_layout();
-    let requirements =
-        physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {
-            diagnostics::Diagnostic::error(format!(
-                "fixed-frame input verification failed: {error:?}"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-        })?;
-    placement::verify_reconstructed_frame_requirements(current, &requirements).map_err(
-        |error| {
-            diagnostics::Diagnostic::error(error.to_string())
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-        },
-    )?;
+    let requirements = physical::verify_originals(originals, &encoded.physical, layout)
+        .map_err(|error| pub_err(format!("fixed-frame input verification failed: {error:?}")))?;
+    placement::verify_reconstructed_frame_requirements(current, &requirements)
+        .map_err(|error| pub_err(error.to_string()))?;
     let original = retained_target(replay, &originals.target_operations, "fixed-frame")?;
     let expected = original
         .target_for_correspondence()
@@ -282,10 +266,9 @@ pub fn verify_body_fixed_frame(
         .identity()
         != expected
     {
-        return Err(diagnostics::Diagnostic::error(
+        return Err(pub_err(
             "fixed-frame allocation recovery differs from the selection physical planning used",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        ));
     }
     Ok(())
 }
@@ -300,18 +283,11 @@ fn verify_physical_origins(
     let program = &replay
         .original_encoding()
         .ok_or_else(|| {
-            diagnostics::Diagnostic::error(
-                "original physical instructions were not retained (ReplayUnavailable)",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+            pub_err("original physical instructions were not retained (ReplayUnavailable)")
         })?
         .physical;
     let facts = source.emission_facts();
     let physical = &facts.physical;
-    let mismatch = |message: &str| {
-        diagnostics::Diagnostic::error(message)
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    };
     register_allocation::PhysicalEmissionFactsAudit {
         program,
         layout: &current.program().frame,
@@ -321,9 +297,9 @@ fn verify_physical_origins(
         artifact_foreign: artifact.foreign_call_plans().as_ref(),
     }
     .verify()
-    .map_err(mismatch)?;
+    .map_err(pub_err)?;
     if installation_admission::selected::cpu_origins::capture(program) != physical.cpu {
-        return Err(mismatch(
+        return Err(pub_err(
             "CPU origins differ from retained physical instructions",
         ));
     }
@@ -332,7 +308,7 @@ fn verify_physical_origins(
         .map_err(String::as_str)
         != physical.faults.as_ref().map_err(std::sync::Arc::as_ref)
     {
-        return Err(mismatch(
+        return Err(pub_err(
             "fault origins differ from retained physical instructions",
         ));
     }
@@ -344,10 +320,7 @@ pub fn verify_retained_target_operations(
     archive: &RetainedStageInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
     let root = archive.root().ok_or_else(|| {
-        diagnostics::Diagnostic::error(
-            "target-operation audit requires retained target operations (ReplayUnavailable)",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+        pub_err("target-operation audit requires retained target operations (ReplayUnavailable)")
     })?;
     archive.check_bodies(artifact, root, verify_body_target_operations)
 }
@@ -357,10 +330,9 @@ pub fn verify_body_target_operations(
     originals: &RetainedPhysicalInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
     originals.check_object(artifact)?;
-    let replay = artifact.fragment_replay().ok_or_else(|| {
-        diagnostics::Diagnostic::error("target-operation audit requires retained target operations")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+    let replay = artifact
+        .fragment_replay()
+        .ok_or_else(|| pub_err("target-operation audit requires retained target operations"))?;
     let original = retained_target(replay, &originals.target_operations, "target-operation")?;
     verify_prepared_target_operations(original)?;
     // Object-backed targets additionally attest backing geometry and the
@@ -384,10 +356,7 @@ pub fn verify_prepared_target_operations(
         current.lowering_facts(),
         current.target(),
     )
-    .map_err(|error| {
-        diagnostics::Diagnostic::error(format!("target-operation source audit failed: {error:?}"))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+    .map_err(|error| pub_err(format!("target-operation source audit failed: {error:?}")))?;
     // The validator judges the plan published for this object,
     // not a plan prepared again here.
     target_lowering::replay::verify_execution_plan(
@@ -397,24 +366,15 @@ pub fn verify_prepared_target_operations(
         current.lowering_facts(),
         current.installation(),
     )
-    .map_err(|error| {
-        diagnostics::Diagnostic::error(error.to_string())
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+    .map_err(|error| pub_err(error.to_string()))?;
     let expected = current
         .lowering_facts()
         .replay_borrowed_storage_layouts(current.target())
-        .map_err(|error| {
-            diagnostics::Diagnostic::error(format!(
-                "borrowed storage geometry audit failed: {error}"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-        })?;
+        .map_err(|error| pub_err(format!("borrowed storage geometry audit failed: {error}")))?;
     if expected != current.execution_plan().plan().borrowed_storage_layouts {
-        return Err(diagnostics::Diagnostic::error(
+        return Err(pub_err(
             "published borrowed storage geometry differs from admitted declarations",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        ));
     }
     Ok(())
 }
@@ -428,10 +388,7 @@ pub fn verify_retained_fact_transport(
     strict: bool,
 ) -> Result<fact_transport::FactTransportAuditReport, diagnostics::Diagnostic> {
     let root = archive.root().ok_or_else(|| {
-        diagnostics::Diagnostic::error(
-            "fact-transport audit requires retained originals (ReplayUnavailable)",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+        pub_err("fact-transport audit requires retained originals (ReplayUnavailable)")
     })?;
     let mut combined = fact_transport::FactTransportAuditReport::default();
     verify_body_fact_transport_tree(archive, artifact, root, strict, &mut combined)?;
@@ -492,11 +449,10 @@ pub fn verify_body_fact_transport(
                 || report.format_report_line("rust", stage, "retained_body"),
                 |violation| format!("{violation:?}"),
             );
-            return Err(diagnostics::Diagnostic::error(format!(
+            return Err(pub_err(format!(
                 "fact-transport audit failed at {stage} ({} violation(s)): {first_detail}",
                 report.violations.len()
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+            )));
         }
         Ok(report)
     };
@@ -581,10 +537,9 @@ fn verify_retained_contracts<'body>(
     let original_target = retained_target(replay, &originals.target_operations, "fact-transport")?;
     let current_frame = replay.fragment_source().frame_application_for_audit();
     if originals.allocation.publication() != &current_frame.program().context.publication {
-        return Err(diagnostics::Diagnostic::error(
+        return Err(pub_err(
             "fact-transport audit: retained allocation belongs to another object",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        ));
     }
 
     let current_target = original_target.target_for_correspondence();
@@ -608,10 +563,9 @@ fn verify_retained_contracts<'body>(
             || plan.work_schedule != allocated_selected_plan.work_schedule
             || plan.contracts.publication() != allocated_selected_plan.contracts.publication()
     }) {
-        return Err(diagnostics::Diagnostic::error(
+        return Err(pub_err(
             "fact-transport audit: retained selection belongs to another publication",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        ));
     }
     let selected_stages = selected_stages.map(|plan| plan.contracts.proved_value_ranges());
 
@@ -668,10 +622,9 @@ fn verify_obligation_origins(
     let mut count = 0;
     let mut require = |row: RetainedObligation| {
         if rows.binary_search(&row).is_err() {
-            return Err(diagnostics::Diagnostic::error(format!(
-                "fact-transport audit lost obligation origin {row:?}",
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+            return Err(stage_err(format!(
+                "fact-transport audit lost obligation origin {row:?}"
+            )));
         }
         count += 1;
         Ok(())
@@ -729,10 +682,9 @@ fn verify_obligation_origins(
         }
     }
     if count != rows.len() {
-        return Err(diagnostics::Diagnostic::error(
+        return Err(stage_err(
             "unadmitted obligation origins in retained program",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+        ));
     }
     Ok(())
 }
@@ -784,11 +736,10 @@ fn verify_accepted_site_facts(
             continue;
         }
         let error = || {
-            diagnostics::Diagnostic::error(format!(
+            stage_err(format!(
                 "fact-transport audit lost or replaced sealed check {:?} on {:?} in {:?}",
                 fact.obligation, fact.owner, fact.machine,
             ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
         };
         let site = sites.next().ok_or_else(error)?;
         if site.machine != fact.machine
@@ -837,11 +788,10 @@ fn verify_accepted_site_facts(
         }
     }
     if let Some(extra) = sites.next() {
-        return Err(diagnostics::Diagnostic::error(format!(
+        return Err(stage_err(format!(
             "fact-transport audit found an unadmitted sealed check {:?} on {:?} in {:?}",
             extra.obligation, extra.owner, extra.machine,
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+        )));
     }
     Ok(())
 }
@@ -931,12 +881,11 @@ fn verify_range_transport_boundary(
     boundary: semantic_vocabulary::fact_transport::StageBoundary,
 ) -> Result<(), diagnostics::Diagnostic> {
     if obligation_origins(upstream) != obligation_origins(downstream) {
-        return Err(diagnostics::Diagnostic::error(format!(
+        return Err(stage_err(format!(
             "obligation provenance changed across {} -> {}",
             boundary.from_stage.canonical_name(),
             boundary.to_stage.canonical_name(),
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+        )));
     }
     // This ledger is indexed by the upstream inventory. A second, forged site
     // beside a genuine one must also fail, even when every original survives.
@@ -946,12 +895,11 @@ fn verify_range_transport_boundary(
             .map_or(0, |table| table.all_sealed_site_facts().len())
     };
     if sites(downstream) > sites(upstream) {
-        return Err(diagnostics::Diagnostic::error(format!(
+        return Err(stage_err(format!(
             "unadmitted sealed fact across {} -> {}",
             boundary.from_stage.canonical_name(),
             boundary.to_stage.canonical_name(),
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed));
+        )));
     }
     upstream
         .verify_transport_boundary(downstream, boundary)
@@ -962,12 +910,11 @@ fn verify_range_transport_boundary(
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("; ");
-            diagnostics::Diagnostic::error(format!(
+            stage_err(format!(
                 "semantic fact transport accounting failed across {} -> {}: {rendered_errors}",
                 boundary.from_stage.canonical_name(),
                 boundary.to_stage.canonical_name(),
             ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
         })
 }
 
@@ -982,10 +929,7 @@ fn verify_access_geometry(
     let selected = &replay
         .original_encoding()
         .ok_or_else(|| {
-            diagnostics::Diagnostic::error(
-                "original physical instructions were not retained (ReplayUnavailable)",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+            pub_err("original physical instructions were not retained (ReplayUnavailable)")
         })?
         .physical;
     let abstracted = current.optimized().plan();
@@ -1001,10 +945,8 @@ fn verify_access_geometry(
     if !forms_references {
         return Ok(());
     }
-    let graph = backing_geometry::completed_graph(abstracted, targeted).ok_or_else(|| {
-        diagnostics::Diagnostic::error("placed formation has no complete reference-origin graph")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-    })?;
+    let graph = backing_geometry::completed_graph(abstracted, targeted)
+        .ok_or_else(|| pub_err("placed formation has no complete reference-origin graph"))?;
     let mut geometry =
         backing_geometry::BackingGeometry::new(abstracted, selected, targeted, &graph);
     for function in &targeted.functions {
@@ -1025,11 +967,10 @@ fn verify_access_geometry(
                         correspondence,
                     )
                     .map_err(|reason| {
-                        diagnostics::Diagnostic::error(format!(
+                        pub_err(format!(
                             "placed backing geometry at {:?}/{psi_operation:?}: {reason}",
                             function.machine
                         ))
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
                     })?;
             }
         }
@@ -1049,9 +990,10 @@ fn verify_function_abis(
             .functions
             .windows(2)
             .all(|pair| pair[0].machine < pair[1].machine);
+    let missing_source = || pub_err("shared function has no unique current source");
     for (index, function) in artifact.functions().iter().enumerate() {
         let lowered = if targeted_strictly_increasing {
-            let candidate = targeted
+            targeted
                 .functions
                 .get(index)
                 .filter(|row| row.machine == function.machine)
@@ -1061,16 +1003,12 @@ fn verify_function_abis(
                         .binary_search_by_key(&function.machine, |row| row.machine)
                         .ok()
                         .map(|found| &targeted.functions[found])
-                });
-            candidate.ok_or_else(|| {
-                diagnostics::Diagnostic::error("shared function has no unique current source")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-            })?
+                })
         } else if targeted_sorted {
             let start = targeted
                 .functions
                 .partition_point(|row| row.machine < function.machine);
-            let unique = targeted
+            targeted
                 .functions
                 .get(start)
                 .filter(|row| row.machine == function.machine)
@@ -1079,24 +1017,15 @@ fn verify_function_abis(
                         .functions
                         .get(start + 1)
                         .is_none_or(|next| next.machine != function.machine)
-                });
-            unique.ok_or_else(|| {
-                diagnostics::Diagnostic::error("shared function has no unique current source")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
-            })?
+                })
         } else {
-            let mut lowered = targeted
+            let mut matches = targeted
                 .functions
                 .iter()
                 .filter(|row| row.machine == function.machine);
-            let (Some(lowered), None) = (lowered.next(), lowered.next()) else {
-                return Err(diagnostics::Diagnostic::error(
-                    "shared function has no unique current source",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
-            };
-            lowered
-        };
+            matches.next().filter(|_| matches.next().is_none())
+        }
+        .ok_or_else(missing_source)?;
         let graph = &lowered.graph;
         let publishes_parameters = target_operations::function_abi::publishes_parameter_abi(
             &graph.call_plan,
@@ -1116,10 +1045,9 @@ fn verify_function_abis(
             || function.mixed_structural_scalar_abi != lowered.mixed_structural_scalar_abi
             || !parameter_matches
         {
-            return Err(diagnostics::Diagnostic::error(
+            return Err(pub_err(
                 "shared object function differs from retained original",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+            ));
         }
     }
     Ok(())
@@ -1140,10 +1068,9 @@ fn retained_target<'replay>(
         || allocation.selection != optimized.selections().identity()
         || allocation.budget_per_pass != optimized.budget_per_pass()
     {
-        return Err(diagnostics::Diagnostic::error(format!(
+        return Err(pub_err(format!(
             "{audit} audit: retained target operations name another unit, selection or budget"
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        )));
     }
     Ok(original)
 }
@@ -1357,122 +1284,91 @@ mod fact_transport_accounting_tests {
 
     #[test]
     fn cross_stage_accounting_rejects_drop_between_native_02_04_and_native_05_07() {
-        let upstream = sample_proved_ranges(32);
-        let empty = ProvedValueRanges::empty();
-
-        // Dropping ranges between Native 00/02 (abstract) and Native 03 working fails closed.
-        let drop_at_target_working =
-            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-                abstract_operations: &upstream,
-                target_working: &empty,
-                execution_plan: &empty,
-                selected_stages: [&upstream; 5],
-                allocated_selected: &empty,
-                current_selected: None,
-                homed_selected: None,
-            })
-            .expect_err("drop from Native 00/02 to Native 03 working must fail closed");
-        assert!(
-            drop_at_target_working
-                .to_string()
-                .contains("native_admit_00 -> native_target_lower_04"),
-            "unexpected diagnostic: {drop_at_target_working}"
-        );
-        assert!(
-            drop_at_target_working
-                .to_string()
-                .contains("UnexplainedFactLoss"),
-            "unexpected diagnostic: {drop_at_target_working}"
-        );
-
-        // Dropping ranges between Native 03 working and Native 03/04 execution plan fails closed.
-        let drop_at_execution_plan =
-            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-                abstract_operations: &upstream,
-                target_working: &upstream,
-                execution_plan: &empty,
-                selected_stages: [&upstream; 5],
-                allocated_selected: &empty,
-                current_selected: None,
-                homed_selected: None,
-            })
-            .expect_err(
+        let up = sample_proved_ranges(32);
+        let em = ProvedValueRanges::empty();
+        for (ranges, boundary, check_loss, msg) in [
+            (
+                CrossStageProvedValueRanges {
+                    abstract_operations: &up,
+                    target_working: &em,
+                    execution_plan: &em,
+                    selected_stages: [&up; 5],
+                    allocated_selected: &em,
+                    current_selected: None,
+                    homed_selected: None,
+                },
+                "native_admit_00 -> native_target_lower_04",
+                true,
+                "drop from Native 00/02 to Native 03 working must fail closed",
+            ),
+            (
+                CrossStageProvedValueRanges {
+                    abstract_operations: &up,
+                    target_working: &up,
+                    execution_plan: &em,
+                    selected_stages: [&up; 5],
+                    allocated_selected: &em,
+                    current_selected: None,
+                    homed_selected: None,
+                },
+                "native_target_lower_04 -> native_select_05",
+                true,
                 "drop from Native 03 working to Native 03/04 execution plan must fail closed",
-            );
-        assert!(
-            drop_at_execution_plan
-                .to_string()
-                .contains("native_target_lower_04 -> native_select_05"),
-            "unexpected diagnostic: {drop_at_execution_plan}"
-        );
-        assert!(
-            drop_at_execution_plan
-                .to_string()
-                .contains("UnexplainedFactLoss"),
-            "unexpected diagnostic: {drop_at_execution_plan}"
-        );
-
-        // Dropping ranges between Native 03/04 execution plan and Native 04/05/06 allocated plan
-        // fails closed even when allocated/current/homed plans are identical (closes D1).
-        let drop_at_allocated_selected =
-            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-                abstract_operations: &upstream,
-                target_working: &upstream,
-                execution_plan: &upstream,
-                selected_stages: [&upstream; 5],
-                allocated_selected: &empty,
-                current_selected: Some(&empty),
-                homed_selected: Some(&empty),
-            })
-            .expect_err("drop from Native 03/04 to Native 04/05/06 must fail closed");
-        assert!(
-            drop_at_allocated_selected
-                .to_string()
-                .contains("native_optimize_06 -> native_allocate_07"),
-            "unexpected diagnostic: {drop_at_allocated_selected}"
-        );
-        assert!(
-            drop_at_allocated_selected
-                .to_string()
-                .contains("UnexplainedFactLoss"),
-            "unexpected diagnostic: {drop_at_allocated_selected}"
-        );
-
-        // Dropping ranges across distinct intermediate selected/pre-allocation/homed stages fails closed.
-        let drop_at_pre_allocation =
-            verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-                abstract_operations: &upstream,
-                target_working: &upstream,
-                execution_plan: &upstream,
-                selected_stages: [&upstream, &empty, &empty, &empty, &empty],
-                allocated_selected: &empty,
-                current_selected: None,
-                homed_selected: None,
-            })
-            .expect_err("drop into pre-allocation selected plan must fail closed");
-        assert!(
-            drop_at_pre_allocation
-                .to_string()
-                .contains("native_select_05 -> native_optimize_06"),
-            "unexpected diagnostic: {drop_at_pre_allocation}"
-        );
-
-        let drop_at_homed = verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-            abstract_operations: &upstream,
-            target_working: &upstream,
-            execution_plan: &upstream,
-            selected_stages: [&upstream; 5],
-            allocated_selected: &upstream,
-            current_selected: None,
-            homed_selected: Some(&empty),
-        })
-        .expect_err("drop into register-homed selected plan must fail closed");
-        assert!(
-            drop_at_homed
-                .to_string()
-                .contains("native_allocate_07 -> native_emit_11"),
-            "unexpected diagnostic: {drop_at_homed}"
-        );
+            ),
+            (
+                CrossStageProvedValueRanges {
+                    abstract_operations: &up,
+                    target_working: &up,
+                    execution_plan: &up,
+                    selected_stages: [&up; 5],
+                    allocated_selected: &em,
+                    current_selected: Some(&em),
+                    homed_selected: Some(&em),
+                },
+                "native_optimize_06 -> native_allocate_07",
+                true,
+                "drop from Native 03/04 to Native 04/05/06 must fail closed",
+            ),
+            (
+                CrossStageProvedValueRanges {
+                    abstract_operations: &up,
+                    target_working: &up,
+                    execution_plan: &up,
+                    selected_stages: [&up, &em, &em, &em, &em],
+                    allocated_selected: &em,
+                    current_selected: None,
+                    homed_selected: None,
+                },
+                "native_select_05 -> native_optimize_06",
+                false,
+                "drop into pre-allocation selected plan must fail closed",
+            ),
+            (
+                CrossStageProvedValueRanges {
+                    abstract_operations: &up,
+                    target_working: &up,
+                    execution_plan: &up,
+                    selected_stages: [&up; 5],
+                    allocated_selected: &up,
+                    current_selected: None,
+                    homed_selected: Some(&em),
+                },
+                "native_allocate_07 -> native_emit_11",
+                false,
+                "drop into register-homed selected plan must fail closed",
+            ),
+        ] {
+            let err = verify_cross_stage_proved_value_ranges(ranges)
+                .expect_err(msg)
+                .to_string();
+            assert!(err.contains(boundary), "unexpected diagnostic: {err}");
+            if check_loss {
+                assert!(
+                    err.contains("UnexplainedFactLoss"),
+                    "unexpected diagnostic: {err}"
+                );
+            }
+        }
     }
 
     #[test]
