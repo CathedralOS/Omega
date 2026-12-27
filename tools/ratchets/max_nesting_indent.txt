@@ -788,14 +788,7 @@
 88 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/statements_and_transitions/statements.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/statements_and_transitions/transitions.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/carriers/record_transport.omg
-68 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/conversions/constant_values.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/domains/domains.omg
-72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/families/evidence_fields.omg
-72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/generics/static_contexts.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/laws/theorems_and_integers.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types/type_truth.omg
-72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order/natural_order.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/bounds/index_bounds.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/nominal_calls.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/gs_regime.omg
