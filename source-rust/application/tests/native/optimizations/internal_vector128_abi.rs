@@ -129,7 +129,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
@@ -277,7 +277,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -436,7 +436,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -842,7 +842,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -935,13 +935,19 @@ use {hardware}/aarch64/neon.omg;
 machine rgb24_tint_to_rgba32(
     source: @[u8; 48],
     destination: @mutable [u8; 64],
-    alpha_byte: u8
-) {
+    alpha_byte: u8,
+    steps: u64
+)
+    terminates by steps {
     let rgb: |aarch64|::Uint8x16x3 = |aarch64|::vld3q_u8(@source[..], 0u64);
     let one: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(1u8);
     let green_tinted: |aarch64|::Uint8x16 = |neon|::vaddq_u8(@rgb.plane1, @one);
     let alpha: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(alpha_byte);
     |aarch64|::vst4q_u8_lanes(destination, @rgb.plane0, @green_tinted, @rgb.plane2, @alpha);
+    transition steps > 1u64 {
+        true -> rgb24_tint_to_rgba32(source, destination, alpha_byte, steps - 1u64),
+        false -> {}
+    }
 }
 
 machine accumulate_quad_loop(
@@ -997,7 +1003,7 @@ terminates? reaches |process_exit|::ProcessExit {
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    rgb24_tint_to_rgba32(@rgb_input, @mutable rgba_output, 255u8);
+    rgb24_tint_to_rgba32(@rgb_input, @mutable rgba_output, 255u8, 1u64);
 
     let zero_plane: |aarch64|::Uint8x16 = |aarch64|::vdupq_n_u8(0u8);
     let initial_quad: |aarch64|::Uint8x16x4 = |aarch64|::Uint8x16x4 {
@@ -1057,7 +1063,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -1277,7 +1283,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -1628,7 +1634,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -1751,63 +1757,103 @@ use {hardware}/simd/u64x2.omg as u64x2;
 use {hardware}/simd/f32x4.omg as f32x4;
 use {hardware}/simd/f64x2.omg as f64x2;
 
-machine extract_u8(left: |simd|::Lanes<u8, 16>, right: |simd|::Lanes<u8, 16>) -> u64
-terminates? {
+machine extract_u8(left: |simd|::Lanes<u8, 16>, right: |simd|::Lanes<u8, 16>, steps: u64) -> u64
+terminates by steps {
     let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@left, @right);
-    (sum.values[0] as u64) + (sum.values[5] as u64) + (sum.values[15] as u64)
+    let out: u64 = (sum.values[0] as u64) + (sum.values[5] as u64) + (sum.values[15] as u64);
+    transition steps > 1u64 {
+        true -> extract_u8(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_u16(left: |simd|::Lanes<u16, 8>, right: |simd|::Lanes<u16, 8>) -> u64
-terminates? {
+machine extract_u16(left: |simd|::Lanes<u16, 8>, right: |simd|::Lanes<u16, 8>, steps: u64) -> u64
+terminates by steps {
     let sum: |simd|::Lanes<u16, 8> = |u16x8|::wrapping_add(@left, @right);
-    (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[2] as u64) + (sum.values[7] as u64)
+    let out: u64 = (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[2] as u64) + (sum.values[7] as u64);
+    transition steps > 1u64 {
+        true -> extract_u16(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_i16(left: |simd|::Lanes<i16, 8>, right: |simd|::Lanes<i16, 8>) -> i64
-terminates? {
+machine extract_i16(left: |simd|::Lanes<i16, 8>, right: |simd|::Lanes<i16, 8>, steps: u64) -> i64
+terminates by steps {
     let sum: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@left, @right);
-    (sum.values[0] as i64) + (sum.values[3] as i64) + (sum.values[7] as i64)
+    let out: i64 = (sum.values[0] as i64) + (sum.values[3] as i64) + (sum.values[7] as i64);
+    transition steps > 1u64 {
+        true -> extract_i16(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_u32(left: |simd|::Lanes<u32, 4>, right: |simd|::Lanes<u32, 4>) -> u64
-terminates? {
+machine extract_u32(left: |simd|::Lanes<u32, 4>, right: |simd|::Lanes<u32, 4>, steps: u64) -> u64
+terminates by steps {
     let sum: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@left, @right);
-    (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[3] as u64)
+    let out: u64 = (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[3] as u64);
+    transition steps > 1u64 {
+        true -> extract_u32(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_i32(left: |simd|::Lanes<i32, 4>, right: |simd|::Lanes<i32, 4>) -> i64
-terminates? {
+machine extract_i32(left: |simd|::Lanes<i32, 4>, right: |simd|::Lanes<i32, 4>, steps: u64) -> i64
+terminates by steps {
     let sum: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@left, @right);
-    (sum.values[0] as i64) + (sum.values[2] as i64) + (sum.values[3] as i64)
+    let out: i64 = (sum.values[0] as i64) + (sum.values[2] as i64) + (sum.values[3] as i64);
+    transition steps > 1u64 {
+        true -> extract_i32(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_u64(left: |simd|::Lanes<u64, 2>, right: |simd|::Lanes<u64, 2>) -> u64
-terminates? {
+machine extract_u64(left: |simd|::Lanes<u64, 2>, right: |simd|::Lanes<u64, 2>, steps: u64) -> u64
+terminates by steps {
     let sum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@left, @right);
-    sum.values[0] ^ sum.values[1]
+    let out: u64 = sum.values[0] ^ sum.values[1];
+    transition steps > 1u64 {
+        true -> extract_u64(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_f32(left: |simd|::Lanes<f32, 4>, right: |simd|::Lanes<f32, 4>) -> f32
-terminates? {
+machine extract_f32(left: |simd|::Lanes<f32, 4>, right: |simd|::Lanes<f32, 4>, steps: u64) -> f32
+terminates by steps {
     let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@left, @right);
-    sum.values[0] + sum.values[1] + sum.values[3]
+    let out: f32 = sum.values[0] + sum.values[1] + sum.values[3];
+    transition steps > 1u64 {
+        true -> extract_f32(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
-machine extract_f64(left: |simd|::Lanes<f64, 2>, right: |simd|::Lanes<f64, 2>) -> f64
-terminates? {
+machine extract_f64(left: |simd|::Lanes<f64, 2>, right: |simd|::Lanes<f64, 2>, steps: u64) -> f64
+terminates by steps {
     let sum: |simd|::Lanes<f64, 2> = |f64x2|::add(@left, @right);
-    sum.values[0] + sum.values[1]
+    let out: f64 = sum.values[0] + sum.values[1];
+    transition steps > 1u64 {
+        true -> extract_f64(sum, right, steps - 1u64),
+        false -> out
+    }
 }
 
 machine mul_sub_i32(
     accumulator: |simd|::Lanes<i32, 4>,
     left: |simd|::Lanes<i32, 4>,
-    right: |simd|::Lanes<i32, 4>
+    right: |simd|::Lanes<i32, 4>,
+    steps: u64
 ) -> |simd|::Lanes<i32, 4>
-terminates? {
+terminates by steps {
     transition !|x86|::cpu_supports(|x86|::Feature::Sse2)
         || |x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-        true -> |i32x4|::wrapping_sub(@accumulator, @|i32x4|::wrapping_mul(@left, @right)),
+        true -> {
+            let out: |simd|::Lanes<i32, 4> =
+                |i32x4|::wrapping_sub(@accumulator, @|i32x4|::wrapping_mul(@left, @right));
+            transition steps > 1u64 {
+                true -> mul_sub_i32(out, left, right, steps - 1u64),
+                false -> out
+            }
+        },
         false -> |simd|::Lanes {
             values: [
                 |convert|::narrow_i64_to_i32_wrapping(
@@ -1833,27 +1879,31 @@ terminates? {
 
 public machine main()
 terminates? reaches |exit|::ProcessExit {
-    let u8_total: u64 = extract_u8(|u8x16|::splat(200u8), |u8x16|::splat(100u8));
+    let u8_total: u64 = extract_u8(|u8x16|::splat(200u8), |u8x16|::splat(100u8), 1u64);
     let u16_total: u64 = extract_u16(
         |simd|::Lanes { values: [1u16, 2u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16] },
-        |u16x8|::splat(10u16)
+        |u16x8|::splat(10u16),
+        1u64
     );
     let i16_total: i64 = extract_i16(
         |simd|::Lanes { values: [-1i16, 2i16, 3i16, -4i16, 5i16, 6i16, 7i16, -8i16] },
-        |i16x8|::splat(-10i16)
+        |i16x8|::splat(-10i16),
+        1u64
     );
     let u32_total: u64 = extract_u32(
         |simd|::Lanes { values: [4294967295u32, 1u32, 2u32, 3u32] },
-        |simd|::Lanes { values: [1u32, 1u32, 1u32, 1u32] }
+        |simd|::Lanes { values: [1u32, 1u32, 1u32, 1u32] },
+        1u64
     );
-    let i32_total: i64 = extract_i32(|i32x4|::splat(-7i32), |i32x4|::splat(-3i32));
-    let u64_total: u64 = extract_u64(|simd|::Lanes { values: [5u64, 9u64] }, |u64x2|::splat(1u64));
-    let f32_total: f32 = extract_f32(|f32x4|::splat(1.5f32), |f32x4|::splat(0.5f32));
-    let f64_total: f64 = extract_f64(|f64x2|::splat(1.25f64), |f64x2|::splat(0.25f64));
+    let i32_total: i64 = extract_i32(|i32x4|::splat(-7i32), |i32x4|::splat(-3i32), 1u64);
+    let u64_total: u64 = extract_u64(|simd|::Lanes { values: [5u64, 9u64] }, |u64x2|::splat(1u64), 1u64);
+    let f32_total: f32 = extract_f32(|f32x4|::splat(1.5f32), |f32x4|::splat(0.5f32), 1u64);
+    let f64_total: f64 = extract_f64(|f64x2|::splat(1.25f64), |f64x2|::splat(0.25f64), 1u64);
     let fused: |simd|::Lanes<i32, 4> = mul_sub_i32(
         |i32x4|::splat(100i32),
         |i32x4|::splat(7i32),
-        |simd|::Lanes { values: [1i32, 2i32, 3i32, 4i32] }
+        |simd|::Lanes { values: [1i32, 2i32, 3i32, 4i32] },
+        1u64
     );
     let ok: bool8 = u8_total == 132u64
         && u16_total == 54u64
@@ -1893,6 +1943,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
