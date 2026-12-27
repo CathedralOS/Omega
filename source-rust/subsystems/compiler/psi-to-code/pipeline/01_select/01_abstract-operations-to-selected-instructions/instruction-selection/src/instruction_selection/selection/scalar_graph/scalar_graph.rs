@@ -1493,10 +1493,10 @@ pub(crate) fn select_function(
         builder.x86_deployment_features,
     )?;
     if let Some(dissolved) = dissolved {
-        crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(
+        crate::instruction_selection::selection::shared_parameters::drop_copies(
             &mut selected,
             dissolved,
-            &mut fact_tracking.canonical_registers,
+            Some(&mut fact_tracking.canonical_registers),
         );
     }
     let local_wide_features = if wide_features.is_none()
@@ -1516,16 +1516,16 @@ pub(crate) fn select_function(
         Vec::new()
     };
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::jump_contraction::contract_in(
+        crate::instruction_selection::selection::jump_contraction::contract(
             &mut selected,
             constraints,
             catalog,
-            &mut fact_tracking,
-            &mut cleanup_scratch.jump_contraction,
+            Some(&mut fact_tracking),
+            Some(&mut cleanup_scratch.jump_contraction),
         )?;
     }
     if input.target_tail_call_optimization {
-        tail_call::promote_with_register_flags(
+        tail_call::promote(
             &mut selected,
             source,
             hardware_entry,
@@ -1535,24 +1535,26 @@ pub(crate) fn select_function(
         )?;
     }
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_in(
+        crate::instruction_selection::selection::view_descriptor_loads::cleanup(
             &mut selected,
-            environment.target(),
-            crate::instruction_selection::selection::view_descriptor_loads::ViewDescriptorCleanupContext {
-                register_flags: &mut fact_tracking.canonical_registers,
-                scratch: cleanup_scratch,
-                structural_override: if defer_contracts.structural {
-                    source.structural.as_ref()
-                } else {
-                    None
+            Some(environment.target()),
+            Some(
+                crate::instruction_selection::selection::view_descriptor_loads::ViewDescriptorCleanupContext {
+                    register_flags: &mut fact_tracking.canonical_registers,
+                    scratch: cleanup_scratch,
+                    structural_override: if defer_contracts.structural {
+                        source.structural.as_ref()
+                    } else {
+                        None
+                    },
                 },
-            },
+            ),
         );
-        crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_scratch(
+        crate::instruction_selection::selection::jump_contraction::forward_fixed_views(
             &mut selected,
             environment.physical(),
-            &mut fact_tracking.canonical_registers,
-            &mut cleanup_scratch.forward_fixed_views,
+            Some(&mut fact_tracking.canonical_registers),
+            Some(&mut cleanup_scratch.forward_fixed_views),
         );
     }
     if input.target_instruction_fusion {
@@ -1561,23 +1563,23 @@ pub(crate) fn select_function(
             constraints,
             catalog,
         )?;
-        crate::instruction_selection::selection::jump_contraction::fuse_multiply_add_with_register_flags(
+        crate::instruction_selection::selection::jump_contraction::fuse_multiply_add(
             &mut selected,
             constraints,
             catalog,
-            &mut fact_tracking.canonical_registers,
+            Some(&mut fact_tracking.canonical_registers),
         )?;
-        crate::instruction_selection::selection::jump_contraction::fuse_rotate_right_with_register_flags(
+        crate::instruction_selection::selection::jump_contraction::fuse_rotate_right(
             &mut selected,
             constraints,
             catalog,
-            &mut fact_tracking.canonical_registers,
+            Some(&mut fact_tracking.canonical_registers),
         )?;
-        crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu_with_register_flags(
+        crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu(
             &mut selected,
             constraints,
             catalog,
-            &mut fact_tracking.canonical_registers,
+            Some(&mut fact_tracking.canonical_registers),
         )?;
     }
     // Straight-line packing still assumes NEON. Counted loops below choose
@@ -1594,7 +1596,7 @@ pub(crate) fn select_function(
         )?;
     }
     if input.allow_auto_vectorize && input.allow_opportunistic_vector_registers {
-        vectorize_selected_loops_with_structural(
+        vectorize_selected_loops(
             &mut selected,
             input,
             constraints,
@@ -1643,15 +1645,6 @@ pub(crate) fn select_function(
 }
 
 pub(crate) fn vectorize_selected_loops(
-    selected: &mut SelectedFunction,
-    input: &crate::input::BoundExecutionPlan<'_>,
-    constraints: &SelectedConstraintKeys,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-) -> Result<(), SelectedInstructionError> {
-    vectorize_selected_loops_with_structural(selected, input, constraints, environment, None)
-}
-
-fn vectorize_selected_loops_with_structural(
     selected: &mut SelectedFunction,
     input: &crate::input::BoundExecutionPlan<'_>,
     constraints: &SelectedConstraintKeys,

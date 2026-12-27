@@ -218,44 +218,24 @@ fn for_each_vreg_fixed_view(
     }
 }
 
-#[cfg(test)]
 pub(crate) fn forward_fixed_views(
     function: &mut SelectedFunction,
     physical: &ValidatedPhysicalRegisterModel,
-) {
-    let mut scratch = ForwardFixedViewsScratch::default();
-    forward_fixed_views_inner(function, physical, None, &mut scratch);
-}
-
-#[allow(dead_code)]
-pub(crate) fn forward_fixed_views_with_register_flags(
-    function: &mut SelectedFunction,
-    physical: &ValidatedPhysicalRegisterModel,
-    register_flags: &mut Vec<bool>,
-) {
-    let mut scratch = ForwardFixedViewsScratch::default();
-    forward_fixed_views_inner(function, physical, Some(register_flags), &mut scratch);
-}
-
-pub(crate) fn forward_fixed_views_with_scratch(
-    function: &mut SelectedFunction,
-    physical: &ValidatedPhysicalRegisterModel,
-    register_flags: &mut Vec<bool>,
-    scratch: &mut ForwardFixedViewsScratch,
-) {
-    forward_fixed_views_inner(function, physical, Some(register_flags), scratch);
-}
-
-fn forward_fixed_views_inner(
-    function: &mut SelectedFunction,
-    physical: &ValidatedPhysicalRegisterModel,
     register_flags: Option<&mut Vec<bool>>,
-    scratch: &mut ForwardFixedViewsScratch,
+    scratch: Option<&mut ForwardFixedViewsScratch>,
 ) {
     let vreg_count = function.virtual_registers.len();
     if function.blocks.is_empty() || vreg_count == 0 {
         return;
     }
+    let mut local_scratch;
+    let scratch = match scratch {
+        Some(entry) => entry,
+        None => {
+            local_scratch = ForwardFixedViewsScratch::default();
+            &mut local_scratch
+        }
+    };
 
     // Fast exit before allocating per-vreg analysis tables when no block with
     // at least 2 instructions contains any copy eligible for forwarding.

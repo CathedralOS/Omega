@@ -276,6 +276,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                         &input,
                         constraints,
                         environment,
+                        None,
                     )?;
                     // A vector loop adds blocks and invalidates the old scalar range projection.
                     if function.blocks.len() != original_blocks {

@@ -298,38 +298,26 @@ fn prune_unreachable_blocks(
     (true, 0)
 }
 
-#[cfg(test)]
 pub(crate) fn contract(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    let mut scratch = JumpContractionScratch::default();
-    contract_inner(function, constraints, catalog, None, &mut scratch)
-}
-
-pub(crate) fn contract_in(
-    function: &mut SelectedFunction,
-    constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
-    tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
-    scratch: &mut JumpContractionScratch,
-) -> Result<(), SelectedInstructionError> {
-    contract_inner(function, constraints, catalog, Some(tracking), scratch)
-}
-
-fn contract_inner(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     mut tracking: Option<
         &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
     >,
-    scratch: &mut JumpContractionScratch,
+    scratch: Option<&mut JumpContractionScratch>,
 ) -> Result<(), SelectedInstructionError> {
     if function.blocks.len() <= 1 {
         return Ok(());
     }
+    let mut local_scratch;
+    let scratch = match scratch {
+        Some(entry) => entry,
+        None => {
+            local_scratch = JumpContractionScratch::default();
+            &mut local_scratch
+        }
+    };
     let (pruned_unreachable, pruned_max_block_id) = prune_unreachable_blocks(
         function,
         tracking
@@ -1188,19 +1176,12 @@ fn contract_inner(
 mod peephole_fusion;
 mod tail_dup_and_layout;
 pub(crate) use peephole_fusion::{
-    fuse_compare_zero_branches, fuse_multiply_add_with_register_flags,
-    fuse_rotate_right_with_register_flags,
+    fuse_compare_zero_branches, fuse_multiply_add, fuse_rotate_right,
 };
-#[cfg(test)]
-pub(crate) use peephole_fusion::{fuse_multiply_add, fuse_rotate_right};
 use tail_dup_and_layout::{order_blocks_for_fallthrough, tail_duplicate_empty_returns};
 
 pub(crate) mod forward_fixed_views;
-#[cfg(test)]
-pub(crate) use forward_fixed_views::forward_fixed_views;
-#[allow(unused_imports)]
-pub(crate) use forward_fixed_views::forward_fixed_views_with_register_flags;
-pub(crate) use forward_fixed_views::{ForwardFixedViewsScratch, forward_fixed_views_with_scratch};
+pub(crate) use forward_fixed_views::{ForwardFixedViewsScratch, forward_fixed_views};
 
 mod boolean_branch_fusion;
 use boolean_branch_fusion::{

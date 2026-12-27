@@ -136,11 +136,6 @@ fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn cleanup(function: &mut SelectedFunction) {
-    cleanup_inner(function, 0, false, None, None, None);
-}
-
 fn effective_callee_saved_fp_registers(
     function: &SelectedFunction,
     target: target::NativeTarget,
@@ -157,13 +152,7 @@ fn effective_callee_saved_fp_registers(
     base
 }
 
-#[cfg(test)]
-pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
-    let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
-    cleanup_inner(function, callee_saved_fp, true, None, None, None);
-}
-
-/// Worker-local reusable backing allocations for `cleanup_for_target_in`
+/// Worker-local reusable backing allocations for `cleanup`
 /// so multi-thousand-function builds avoid reallocating index vectors per function.
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
@@ -195,23 +184,6 @@ pub(crate) struct ViewDescriptorCleanupContext<'a> {
     pub(crate) register_flags: &'a mut Vec<bool>,
     pub(crate) scratch: &'a mut CleanupScratch,
     pub(crate) structural_override: Option<&'a legalized_operations::LegalizedStructuralContract>,
-}
-
-pub(crate) fn cleanup_for_target_in(
-    function: &mut SelectedFunction,
-    target: target::NativeTarget,
-    context: ViewDescriptorCleanupContext<'_>,
-) {
-    let callee_saved_fp_regs = effective_callee_saved_fp_registers(function, target);
-    let enable_loop_float_hoist = target.architecture == target::Architecture::X86_64;
-    cleanup_inner(
-        function,
-        callee_saved_fp_regs,
-        enable_loop_float_hoist,
-        Some(context.register_flags),
-        Some(context.scratch),
-        context.structural_override,
-    );
 }
 
 // Runs the six-stage cleanup pipeline right after `tail_call::promote`:
@@ -297,19 +269,31 @@ impl SharedCleanupIndexes {
     }
 }
 
-fn cleanup_inner(
+pub(crate) fn cleanup(
     function: &mut SelectedFunction,
-    callee_saved_fp_regs: usize,
-    enable_loop_float_hoist: bool,
-    register_flags: Option<&mut Vec<bool>>,
-    scratch: Option<&mut CleanupScratch>,
-    structural_override: Option<&legalized_operations::LegalizedStructuralContract>,
+    target: Option<target::NativeTarget>,
+    context: Option<ViewDescriptorCleanupContext<'_>>,
 ) {
     if function.blocks.is_empty()
         || (function.blocks.len() == 1 && function.blocks[0].instructions.len() < 2)
     {
         return;
     }
+    let (callee_saved_fp_regs, enable_loop_float_hoist) = match target {
+        Some(target) => (
+            effective_callee_saved_fp_registers(function, target),
+            target.architecture == target::Architecture::X86_64,
+        ),
+        None => (0, false),
+    };
+    let (register_flags, scratch, structural_override) = match context {
+        Some(context) => (
+            Some(context.register_flags),
+            Some(context.scratch),
+            context.structural_override,
+        ),
+        None => (None, None, None),
+    };
     let mut local_scratch;
     let scratch = match scratch {
         Some(entry) => entry,

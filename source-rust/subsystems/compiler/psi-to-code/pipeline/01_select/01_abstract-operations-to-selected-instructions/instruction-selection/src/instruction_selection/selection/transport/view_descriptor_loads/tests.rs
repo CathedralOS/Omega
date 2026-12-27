@@ -1,7 +1,9 @@
 // Unit tests for view-descriptor hoisting/reuse, local-slot forwarding,
 // call-free pure SSA CSE, cross-call float constant reuse, and loop hoisting.
 
-use super::cleanup;
+fn cleanup(function: &mut SelectedFunction) {
+    super::cleanup(function, None, None);
+}
 use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
@@ -2991,7 +2993,11 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
     // Windows x64 (`Coff`) has 10 callee-saved XMMs -> collapses the second
     // `MaterializeI64` + `BitsToFloat64` across the call and deletes the dead `MaterializeI64`.
     let mut win64_fn = build_fn();
-    super::cleanup_for_target(&mut win64_fn, target::NativeTarget::windows_x64());
+    super::cleanup(
+        &mut win64_fn,
+        Some(target::NativeTarget::windows_x64()),
+        None,
+    );
     let win64_convs = win64_fn.blocks[0]
         .instructions
         .iter()
@@ -3013,7 +3019,7 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
 
     // System V x86-64 (`Elf`) has 0 callee-saved XMMs -> must NOT extend across calls.
     let mut linux_fn = build_fn();
-    super::cleanup_for_target(&mut linux_fn, target::NativeTarget::linux_x64());
+    super::cleanup(&mut linux_fn, Some(target::NativeTarget::linux_x64()), None);
     let linux_convs = linux_fn.blocks[0]
         .instructions
         .iter()
@@ -3140,7 +3146,11 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
 
     // Win64 hoists the `MaterializeI64 + BitsToFloat64` pair into block 0 (preheader).
     let mut win64_fn = build_loop_fn();
-    super::cleanup_for_target(&mut win64_fn, target::NativeTarget::windows_x64());
+    super::cleanup(
+        &mut win64_fn,
+        Some(target::NativeTarget::windows_x64()),
+        None,
+    );
     assert!(
         win64_fn.blocks[0]
             .instructions
@@ -3158,7 +3168,7 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
 
     // System V x86-64 must NOT hoist across a call-containing loop.
     let mut linux_fn = build_loop_fn();
-    super::cleanup_for_target(&mut linux_fn, target::NativeTarget::linux_x64());
+    super::cleanup(&mut linux_fn, Some(target::NativeTarget::linux_x64()), None);
     assert!(
         linux_fn.blocks[0].instructions.is_empty(),
         "System V x86-64 must not hoist float constants out of call-containing loops"

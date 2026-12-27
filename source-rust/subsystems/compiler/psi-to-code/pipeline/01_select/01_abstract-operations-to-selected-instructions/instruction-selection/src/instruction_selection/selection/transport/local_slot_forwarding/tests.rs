@@ -1,6 +1,8 @@
 // Unit tests for local-slot load forwarding and dead store elimination.
 
-use super::super::cleanup;
+fn cleanup(function: &mut selected_instructions::SelectedFunction) {
+    super::super::cleanup(function, None, None);
+}
 use super::super::tests::make_view_function;
 use register_model::{
     RegisterClassId, RegisterConstraintKey, RegisterOperandAccess, RegisterViewId,

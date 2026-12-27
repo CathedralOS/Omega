@@ -270,7 +270,7 @@ fn collect_sorted_foreign_call_ops(function: &SelectedFunction) -> Vec<Operation
     foreign_call_ops
 }
 
-pub(crate) fn promote_with_register_flags(
+pub(crate) fn promote(
     function: &mut SelectedFunction,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
