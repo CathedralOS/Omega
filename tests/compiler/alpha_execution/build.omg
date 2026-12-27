@@ -1,0 +1,29 @@
+use alpha_execution_test.omg as test;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "alpha_execution_tests" };
+    let services: [BoundaryServiceReference; 4] = [
+        Build::service::<|process|::StandardInput>(builder),
+        Build::service::<|process|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/application/execution/alpha_entry" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[3..4]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../bootstrap/interpreted/alpha/reference/lib" }));
+    let group: TestGroup = builder.tests.group::<|test|::AlphaExecutionTests::run>();
+    // The compiler workspace uses typed page views the Psi interpreter
+    // cannot store through. Run the compiler and reference VM natively.
+    TestGroup::engine(group, linux_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+    TestGroup::engine(group, linux_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+    TestGroup::engine(group, macos_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+    TestGroup::engine(group, macos_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+    TestGroup::engine(group, windows_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+    TestGroup::engine(group, windows_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+}

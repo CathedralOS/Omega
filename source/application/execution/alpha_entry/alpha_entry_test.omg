@@ -28,7 +28,8 @@ machine response_for(
 ) -> |entry|::StandaloneDispatchOutcome
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response.length
-    crashes? Trap {
+    crashes? Trap
+{
     transition |entry|::dispatch(request, truncated, workspace, response) {
         |entry|::Dispatch::Respond { outcome } -> {
             let length: u64 = outcome.response_length;
@@ -55,7 +56,8 @@ machine authored_subject(
     response: @mutable [u8]
 ) -> |entry|::BuildSubject
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
-    crashes? Trap {
+    crashes? Trap
+{
     transition |entry|::dispatch(request, false, workspace, response) {
         |entry|::Dispatch::Activate { subject } -> subject,
         _ -> {
@@ -68,7 +70,8 @@ machine require_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -84,7 +87,8 @@ machine put_u32(
 ) -> u64
     requires buffer.length >= 4u64 && cursor <= buffer.length - 4u64
     ensures result == cursor + 4u64 && result <= buffer.length
-    reaches none {
+    reaches none
+{
     buffer[cursor] = (field_value & 255u32) as u8;
     buffer[cursor + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
     buffer[cursor + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
@@ -100,7 +104,8 @@ machine put_zeroes(
     requires byte_count <= buffer.length && cursor <= buffer.length - byte_count
     ensures result == cursor + byte_count && result <= buffer.length
     reaches none
-    terminates by byte_count {
+    terminates by byte_count
+{
     transition byte_count == 0u64 {
         true -> cursor,
         false -> {
@@ -118,7 +123,8 @@ machine put_u32_checked(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64);
     put_u32(buffer, cursor, field_value)
 }
@@ -131,7 +137,8 @@ machine put_zeroes_checked(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(byte_count <= buffer.length && cursor <= buffer.length - byte_count);
     put_zeroes(buffer, cursor, byte_count)
 }
@@ -145,7 +152,8 @@ machine copy_bytes_at(
     requires index <= source.length && cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index < source.length && cursor < buffer.length {
         false -> cursor,
         true -> {
@@ -161,7 +169,8 @@ machine put_revision(
     revision: [u8; 32]
 ) -> u64
     ensures result <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(buffer.length >= 32 && cursor <= buffer.length - 32);
     copy_bytes_at(buffer, cursor, @revision[..], 0)
 }
@@ -174,7 +183,8 @@ machine put_len_bytes(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64 && payload.length <= 4096u64);
     let after_len: u64 = put_u32(buffer, cursor, payload.length as u32);
     require_ok(payload.length <= buffer.length - after_len);
@@ -191,7 +201,8 @@ machine put_regular_file_snapshot(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let after_kind: u64 = put_u32_checked(buffer, cursor, |standalone|::SNAPSHOT_REGULAR_FILE);
     let after_path: u64 = put_len_bytes(buffer, after_kind, file_path);
     let after_exec: u64 = put_u32_checked(buffer, after_path, exec_flag);
@@ -206,7 +217,8 @@ machine put_named_workspace_identity(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let after_name: u64 = put_len_bytes(buffer, cursor, package_name);
     // Lineage payload: family=LINEAGE_WORKSPACE(3), 32-byte digest, length-prefixed path.
     let name_len: u64 = package_name.length;
@@ -238,7 +250,8 @@ machine put_ocreq_header_and_invocation(
     requires buffer.length >= 2048u64 && subject_end >= 16u64 && subject_end <= 1800u64 && target_name.length <= 64u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     buffer[0u64] = 79u8;
     buffer[1u64] = 67u8;
     buffer[2u64] = 82u8;
@@ -267,7 +280,8 @@ machine build_single_file_ocreq(
     requires buffer.length >= 2048u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
@@ -300,7 +314,8 @@ machine build_two_snapshot_ocreq(
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, build_kind);
@@ -345,7 +360,8 @@ machine put_edge(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let req: u64 = put_u32_checked(buffer, cursor, requester);
     let kind: u64 = put_u32_checked(buffer, req, scope);
     let name: u64 = put_len_bytes(buffer, kind, alias);
@@ -367,7 +383,8 @@ machine build_two_package_ocreq(
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 2u32);
     // Package 0: named dependency `my_lib` (ROLE_PACKAGE).
     let p0_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_NAMED);
@@ -427,7 +444,8 @@ machine put_local_owner(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let owner: u64 = put_u32_checked(buffer, cursor, |standalone|::OWNER_NAMED);
     let build: u64 = put_u32_checked(buffer, owner, |standalone|::BUILD_LOCAL);
     let core: u64 = put_revision(buffer, build, |installed|::snapshot());
@@ -448,7 +466,8 @@ machine build_owner_graph(
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = put_u32_checked(buffer, 16u64, 4u32);
     // Workspace PackageKey prefixes in canonical order: 3619, b08c, d6d6, fa58.
     let shared: u64 = put_local_owner(buffer, count, "shared", |standalone|::ROLE_PACKAGE);
@@ -473,7 +492,8 @@ machine contains_byte(
 ) -> bool8
     requires index <= bytes.length
     reaches none
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     transition index == bytes.length {
         true -> false,
         false -> {
@@ -494,7 +514,8 @@ machine check_expected_owner(
     files: @[|tree|::TreeEntryRef],
     edges: @[|content|::ResolvedDependencyEdgeRow]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable revisions: [[u8; 32]; 2];
     mutable count: u64 = 0;
     require_ok(|content|::retain_revision_in_slice(@mutable revisions[..], @mutable count, |installed|::snapshot()));
@@ -513,7 +534,8 @@ machine require_compiled_tape(
     needle_b: u8
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(out.encoded);
     require_ok(out.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
     let length: u64 = out.response_length;
@@ -549,7 +571,8 @@ machine check_framing_and_single_file(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
     let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
     let bad_outcome: |entry|::StandaloneDispatchOutcome = response_for(@bad_magic[..], false, workspace, response);
@@ -628,7 +651,8 @@ machine check_framing_multi_and_fib(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     // 8. Positive end-to-end multi-machine twin: compile helper calls + tail call
     //    (`double` + `add_three` + `main` -> 42 on Alpha VM) through `alpha_entry` (exit 0).
     let multi_source: @[u8] = "machine double(value: u8) -> u8 { value +% value }\nmachine add_three(a: u8, b: u8, c: u8) -> u8 { a +% b +% c }\nmachine main() -> u8 { add_three(double(15u8), 10u8, 2u8) }";
@@ -663,7 +687,8 @@ machine check_multi_file_same_package(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     // 8. Positive multi-file same-package twin: `main.omg` imports `helper.omg` and emits an Alpha tape.
     let mf_len: u64 = build_two_snapshot_ocreq(
         request_buffer,
@@ -692,7 +717,8 @@ machine check_build_members(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     // The two paths begin at byte 76 and byte 97 plus the first name length.
     // Each package starts a fresh raw-path ordering. A malformed path
     // cannot become a readable member or a Product entry.
@@ -867,7 +893,8 @@ machine reject_snapshot_paths(
     expected: u8
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = build_two_snapshot_ocreq(buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_REGULAR_FILE, first, "first", second, "second");
     let denied: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..length], false, workspace, response);
     require_ok(denied.encoded && denied.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9u64] == |standalone|::SPACE_REQUEST);
@@ -879,7 +906,8 @@ machine check_suppliers(
     sources: @|entry|::BuildSources
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let workspace: |suppliers|::Source = |suppliers|::Source::Workspace;
     let product: |suppliers|::Scope = |suppliers|::Scope::Product;
     let build: |suppliers|::Scope = |suppliers|::Scope::Build;
@@ -913,7 +941,8 @@ machine check_owner_graph(
     buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     let diamond: u64 = build_owner_graph(buffer, 0u32, 0u32, 2u32);
     let valid: |entry|::BuildSubject = authored_subject(@buffer[..diamond], workspace, response);
     require_ok(valid.root == 3 && valid.package_count == 4 && valid.member_count == 4 && valid.build_edge_count == 2 && valid.product_edge_count == 2);
@@ -976,7 +1005,8 @@ machine check_owner_graph_precedence(
     buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     let disconnected: u64 = build_owner_graph(buffer, 0u32, 0u32, 1u32);
     let stranded: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
     require_ok(stranded.encoded && stranded.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
@@ -1036,7 +1066,8 @@ machine check_cross_package_and_refusals(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap {
+    crashes? Trap
+{
     // 10. Positive cross-package + demand-driven deferral + same alias in both scopes.
     let xp_len: u64 = build_two_package_ocreq(
         request_buffer,
@@ -1222,13 +1253,35 @@ public data AlphaEntryTestBufs [linear] {
     workspace: |entry|::AlphaCompileWorkspace;
     response: |dyn|::DynamicBuffer<u8>;
     request_buffer: [u8; 2048];
+    tape_length: u64;
 }
 
 public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
+    mutable buffers: AlphaEntryTestBufs = allocate_alpha_entry_bufs();
+    Test(@mutable buffers);
+    release_alpha_entry_bufs(move buffers);
+}
+
+public machine release_alpha_entry_bufs(
+    buffers: AlphaEntryTestBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    let { workspace, response, request_buffer as _, tape_length as _ } = move buffers;
+    |dyn|::release::<u8>(move response);
+    |entry|::release_compile_workspace(move workspace);
+}
+
+public machine allocate_alpha_entry_bufs(
+) -> AlphaEntryTestBufs
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
     transition |entry|::allocate_compile_workspace() {
         |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
             crash Trap;
@@ -1241,15 +1294,12 @@ public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
                 },
                 |dyn|::CreateOutcome::Ok { buffer as owned_response } -> {
                     mutable request_buffer: [u8; 2048];
-                    mutable bufs: AlphaEntryTestBufs = AlphaEntryTestBufs {
+                    AlphaEntryTestBufs {
                         workspace: move owned,
                         response: move owned_response,
-                        request_buffer: request_buffer
-                    };
-                    Test(@mutable bufs);
-                    let { workspace, response, request_buffer as _ } = move bufs;
-                    |dyn|::release::<u8>(move response);
-                    |entry|::release_compile_workspace(move workspace);
+                        request_buffer: request_buffer,
+                        tape_length: 0u64
+                    }
                 }
             }
         }
@@ -1264,24 +1314,27 @@ public trait AlphaEntryAggregateTests {
         crashes? Trap;
 }
 
-machine assert_alpha_tape_compiles(
+public machine assert_alpha_tape_compiles(
     bufs: @mutable AlphaEntryTestBufs,
     source_bytes: @[u8]
 )
     requires source_bytes.length <= 512u64
-    crashes? Trap {
+    crashes? Trap
+{
     let response_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.response);
     require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
     let req_len: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, source_bytes, "alpha_bootstrap");
     let out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..req_len], false, @mutable bufs.workspace, response_slice);
     require_compiled_tape(@response_slice[..], out, false, 20u8, 0u8);
+    bufs.tape_length = out.response_length;
 }
 
 public machine test_alpha_entry_requires_the_root_callable(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let response_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.response);
     require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
     let imported: u64 = build_two_snapshot_ocreq(
@@ -1307,7 +1360,8 @@ public machine test_alpha_entry_publication_span(
 )
     satisfies AlphaEntryAggregateTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let response_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.response);
     require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
     let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
@@ -1339,7 +1393,8 @@ public machine test_alpha_entry_record_two_word_return(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Records: construction, field read/write, passing & 2-word direct return (R0/R9) -> exit 44.
     assert_alpha_tape_compiles(
         bufs,
@@ -1351,7 +1406,8 @@ public machine test_alpha_entry_record_three_word_sret(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Records: 3-word indirect sret return (> 16 bytes via R0) -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -1363,7 +1419,8 @@ public machine test_alpha_entry_record_mutable_borrow(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mutable record borrow across machine call -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -1375,7 +1432,8 @@ public machine test_alpha_entry_tagged_sum_dispatch(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Tagged sum: case construction, match discriminant dispatch, payload reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -1387,7 +1445,8 @@ public machine test_alpha_entry_fixed_array(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Fixed array [u8; 4]: construction, .length, and indexed reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -1399,7 +1458,8 @@ public machine test_alpha_entry_slice_loop(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Slice @[u8]: view creation, .length, and indexed reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -1411,7 +1471,8 @@ public machine test_alpha_entry_packed_import_chain(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable count: u64 = 16u64;
     count = put_u32_checked(@mutable bufs.request_buffer[..], count, 1u32);
     count = put_u32_checked(@mutable bufs.request_buffer[..], count, |standalone|::OWNER_ANONYMOUS);
@@ -1550,7 +1611,8 @@ machine run_alpha_entry_e2e(
     workspace: @mutable |entry|::AlphaCompileWorkspace
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |dyn|::allocate_zeroed::<u8>(|entry|::ALPHA_RESPONSE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
@@ -1573,7 +1635,8 @@ machine run_alpha_entry_e2e(
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |entry|::allocate_compile_workspace() {
         |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
             crash Trap;

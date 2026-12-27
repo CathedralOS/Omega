@@ -1,0 +1,263 @@
+use {alpha_entry}/alpha_entry_test.omg as fixture;
+use {alpha_ref_vm}/vm.omg as reference;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait AlphaExecutionTests {
+    machine run()
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// Observe exactly the emitted prefix. Unused capacity is zero-filled and
+// would turn a fall through the last instruction into an apparent halt.
+machine expect_exit(
+    buffers: |fixture|::AlphaEntryTestBufs,
+    expected: u32
+)
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let bytes: @[u8] = |buffer|::as_slice::<u8>(@buffers.response);
+    let length: u64 = buffers.tape_length;
+    mutable tags: [u64; 32];
+    mutable slots: [u64; 32];
+    mutable memory: [u8; 65536];
+    mutable output: [u8; 1];
+    let passed: bool8 = match length > 0u64 && length <= bytes.length {
+        false -> false,
+        true -> {
+            let outcome: |reference|::VmOutcome = |reference|::observe(
+                @bytes[..length],
+                "",
+                @mutable tags[..],
+                @mutable slots[..],
+                @mutable memory[..],
+                16u64,
+                @mutable output[..]
+            );
+            match outcome {
+                |reference|::VmOutcome::Halted { status, output_len } -> status == expected && output_len == 0u64,
+                |reference|::VmOutcome::Trapped { .. } -> false,
+                |reference|::VmOutcome::MemoryExhausted { .. } -> false
+            }
+        }
+    };
+    |fixture|::release_alpha_entry_bufs(move buffers);
+    transition passed {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_two_word_return()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_record_two_word_return(@mutable buffers);
+    expect_exit(move buffers, 44u32);
+}
+
+public machine test_record_three_word_sret()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_record_three_word_sret(@mutable buffers);
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_record_mutable_borrow()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_record_mutable_borrow(@mutable buffers);
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_tagged_sum_dispatch()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_tagged_sum_dispatch(@mutable buffers);
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_fixed_array()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_fixed_array(@mutable buffers);
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_slice_loop()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::test_alpha_entry_slice_loop(@mutable buffers);
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_nested_borrow()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Span { offset: u64; limit: u64; } data Block { id: u64; span: Span; } machine advance(span: @mutable Span) { span.offset = span.offset +% 5u64; } machine main() -> u64 { mutable block: Block = Block { id: 10u64, span: Span { offset: 7u64, limit: 20u64 } }; advance(@mutable block.span); block.id +% block.span.offset +% block.span.limit }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_wide_return()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Span [copy] { begin: u64; end: u64; } data Record [copy] { tag: u64; span: Span; mask: u64; } machine grow(row: Record) -> Record { Record { tag: row.mask, span: Span { begin: row.span.end, end: row.span.begin }, mask: row.tag } } machine main() -> u64 { let row: Record = grow(Record { tag: 4u64, span: Span { begin: 10u64, end: 7u64 }, mask: 11u64 }); row.tag +% row.span.begin +% (row.span.end *% 2u64) +% row.mask }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_mut_slice()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine update(bytes: @mutable [u8]) { match bytes.length >= 2u64 { true -> { bytes[1u64] = 34u8; }, false -> {} } } machine main() -> u8 { mutable bytes: [u8; 4] = [1u8, 3u8, 7u8, 4u8]; update(@mutable bytes[1u64..3u64]); bytes[0u64] +% bytes[1u64] +% bytes[2u64] +% bytes[3u64] }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_tag_record()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Row [copy] { key: u64; count: u64; } data Item [copy] { case Missing; case Found(row: Row); } machine find(key: u64) -> Item { Item::Found { row: Row { key: key, count: 30u64 } } } machine main() -> u64 { match find(12u64) { Item::Missing -> 0u64, Item::Found { row } -> row.count +% row.key } }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_copy_field()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Cursor [copy] { offset: u64; limit: u64; } machine main() -> u64 { mutable cursor: Cursor = Cursor { offset: 11u64, limit: 7u64 }; let saved: Cursor = cursor; cursor.offset = 24u64; saved.offset +% cursor.offset +% saved.limit }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_loop()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine count(bytes: @[u8], index: u64, sum: u8) -> u8 requires index <= bytes.length terminates by bytes.length - index { transition index < bytes.length { true -> count(bytes, index + 1u64, sum +% bytes[index]), false -> sum } } machine main() -> u8 { let values: [u8; 5] = [255u8, 5u8, 7u8, 11u8, 19u8]; count(@values[1u64..5u64], 0u64, 0u8) }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+// The final call can borrow local storage even when every argument fits
+// in registers. The addition case keeps the caller live past the read.
+public machine test_tail_call_read()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) }"
+    );
+    expect_exit(move buffers, 33u32);
+}
+
+public machine test_tail_call_read_then_add()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) +% 9u64 }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_tail_call_write()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Row [copy] { kind:u8; offset:u8; count:u8; } machine read(rows:@[Row], result_cell:@mutable [u8;1]) { match rows.length == 2 { true -> { let row:Row=rows[1]; result_cell[0]=row.kind +% row.offset +% row.count; },false -> {} } } machine send(result_cell:@mutable [u8;1]) { let row:Row=Row{kind:10,offset:20,count:12}; let rows:[Row;2]=[row,row]; read(@rows[..],result_cell); } machine main()->u8 { mutable result_cell:[u8;1]=[0]; send(@mutable result_cell); result_cell[0] }"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+public machine test_tail_call_read_first()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Row [copy] { kind: u32; offset: u32; count: u32; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[0u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u32, offset: 15u32, count: 7u32 }; let rows: [Row; 2] = [row, Row {..}]; inspect(@rows[..]) }"
+    );
+    expect_exit(move buffers, 33u32);
+}

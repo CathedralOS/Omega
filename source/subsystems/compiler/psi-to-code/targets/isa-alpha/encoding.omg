@@ -1990,8 +1990,12 @@ machine instructions(
                             };
                             let forwards_result: bool8 = term.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && !term.high_result.present
                                 && term.condition_preg == operation.destination_preg && term.condition_spill_slot == operation.destination_spill_slot;
-                            transition operation.outgoing_bytes == 0 && remaining == 1 && !operation.high_result.present && !indirect && (forwards_result
-                                    || (unit && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
+                            // A register argument can borrow an array or record in the caller's
+                            // spill/local area. Leaving before the jump would let the callee
+                            // overwrite it. Bound arguments carry locations without provenance.
+                            let can_release_frame: bool8 = func.spill_slot_count == 0u64 || operation.call_arg_count == 0u16;
+                            transition can_release_frame && operation.outgoing_bytes == 0 && remaining == 1 && !operation.high_result.present
+                                    && !indirect && (forwards_result || (unit && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
                                 true -> {
                                     |frame|::leave(table, out, func);
                                     |tape|::byte(table, out, |tape|::JMP);
