@@ -182,7 +182,8 @@ machine validate_selections(
     index: u64
 ) -> bool8
     requires index <= selections.length
-    terminates by selections.length - index {
+    terminates by selections.length - index
+{
     transition index == selections.length {
         true -> true,
         false -> {
@@ -215,7 +216,8 @@ machine emit(
     index: u64
 ) -> bool8
     requires index <= applications.length
-    terminates by applications.length - index {
+    terminates by applications.length - index
+{
     transition index == applications.length {
         true -> true,
         false -> {

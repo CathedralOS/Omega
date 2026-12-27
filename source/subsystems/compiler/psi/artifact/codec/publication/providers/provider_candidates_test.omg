@@ -43,7 +43,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -56,7 +57,8 @@ public machine test_static_candidates_retain_source_and_callable_identities(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service::run");
@@ -117,7 +119,8 @@ machine check_candidate_tail(
     bufs: @mutable |fixture|::PublishTestBufs,
     preceding: |candidates|::Row
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|candidates|::Row; 513];
     mutable edges: [|provenance|::ProviderCandidateEdge; 513];
     mutable output: [u8; 512];
@@ -161,7 +164,8 @@ machine publish(
 machine verify(
     artifact: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
@@ -188,7 +192,8 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
     let candidate: |candidates|::Candidate = |candidates|::Candidate { boundary: 4294967299u64, candidate: 4294967301u64, .. };
     let keys: |candidates|::Keys = |candidates|::Keys {
@@ -233,7 +238,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service::step");
@@ -359,7 +365,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         storage: @|fixture|::PublishTestBufs,
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable encoded: [u8; 32];
         let result: |encoded_bytes|::WriteResult = |recursive_calls|::write(
             @storage.input.recursion,
@@ -376,7 +383,8 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let input: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardInput");
     let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardOutput");
@@ -580,7 +588,8 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         result: @[u8],
         tag: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let path: |wire|::ByteSpan = |program|::text(@mutable bufs.input, name);
         let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, result);
         check(index < 2 && index < bufs.input.boundary_machines.length);
@@ -619,7 +628,8 @@ public machine test_process_exit_links_to_its_checked_requirement(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit::exit_process");

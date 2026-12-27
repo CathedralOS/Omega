@@ -172,7 +172,8 @@ machine emit_block_ops(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 )
-    requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base {
+    requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
+{
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
     step(resolved, typed, verdict, program, insts, inst_base, offset, inst_count, local_start, local_count, state, workspace, arenas, companion_names);
 
@@ -193,7 +194,8 @@ machine emit_block_ops(
         companion_names: @mutable |build_requests|::CompanionNamePools
     )
         requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
-        terminates by inst_count - offset {
+        terminates by inst_count - offset
+    {
         transition offset < inst_count {
             false -> finish_pending_views(inst_base, inst_count, state, workspace, arenas),
             true -> {
@@ -259,7 +261,8 @@ machine emit_one_inst(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 )
-    requires offset < inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base {
+    requires offset < inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
+{
     let inst_slot: u64 = inst_base + offset;
     let raw_opcode: u8 = original.op;
     workspace.diagnostic_inst = inst_slot +| 1u64;
@@ -519,7 +522,8 @@ machine emit_place_state(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     workspace.value_places_dirty = true;
     let current: |block_state|::MachineBlockState = $state;
     let next: |block_state|::MachineBlockState = |places|::emit_place(
@@ -612,7 +616,8 @@ machine emit_erased_or_place_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     transition |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
         true -> {},
         false -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
@@ -633,7 +638,8 @@ machine emit_field_read_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     transition {
         |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) -> {},
         instruction.imm_u64 != 0u64 && (|checked_verdict|::payload_case_at(verdict, inst_slot) as u64) != instruction.imm_u64 -> {
@@ -681,7 +687,8 @@ machine emit_borrow_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let type_id: u32 = instruction.type_id as u32;
     transition {
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
@@ -721,7 +728,8 @@ machine emit_deref_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let type_id: u32 = instruction.type_id as u32;
     transition {
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
@@ -747,7 +755,8 @@ machine emit_load_or_param(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let type_id: u32 = instruction.type_id as u32;
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
     transition {
@@ -915,7 +924,8 @@ machine emit_block_param(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires offset < inst_count {
+    requires offset < inst_count
+{
     let type_id: u32 = instruction.type_id as u32;
     transition offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id)) {
         true -> {
@@ -980,7 +990,8 @@ machine emit_store_local(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let type_id: u32 = instruction.type_id as u32;
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
     transition {
@@ -1203,7 +1214,8 @@ machine emit_indirect_call(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 )
-    requires inst_slot <= 2147483647u64 && offset < inst_count {
+    requires inst_slot <= 2147483647u64 && offset < inst_count
+{
     let target: u32 = |callbacks|::resolve_call(
         typed,
         program,
@@ -1253,7 +1265,8 @@ machine emit_call_or_boundary(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 )
-    requires inst_slot <= 2147483647u64 && offset < inst_count {
+    requires inst_slot <= 2147483647u64 && offset < inst_count
+{
     let opcode: u8 = instruction.op;
     transition {
         opcode == |lowered_ir|::OP_CALL && is_erased_call_inst(typed, program, instruction) -> {},
@@ -1334,7 +1347,8 @@ machine emit_machine_call(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 )
-    requires inst_slot <= 2147483647u64 && offset < inst_count {
+    requires inst_slot <= 2147483647u64 && offset < inst_count
+{
     let inst_one_based: u32 = (inst_slot + 1u64) as u32;
     let opcode: u8 = instruction.op;
     let result_shape: |machine_results|::Shape = |machine_results|::describe(
@@ -1516,7 +1530,8 @@ machine emit_cast_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let instruction: |lowered_ir|::LoweredInst = match !|checked_verdict|::exact_arithmetic_proved_at(verdict, inst_slot) {
         true -> |scalar_operations|::typed_literal(typed, program, verdict, inst_slot, original),
         false -> original
@@ -1892,7 +1907,8 @@ machine emit_other_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires inst_slot <= 2147483647u64 {
+    requires inst_slot <= 2147483647u64
+{
     let opcode: u8 = instruction.op;
     let is_place_op: bool8 = |place_uses|::establishes_storage(opcode) || |place_uses|::storage_query(opcode) || opcode == |lowered_ir|::OP_BYTE_PREDICATE
         || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_CONST_BYTES

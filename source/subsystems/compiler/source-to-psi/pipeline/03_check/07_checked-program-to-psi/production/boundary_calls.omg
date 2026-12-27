@@ -66,7 +66,8 @@ machine find(
     key: u32,
     count: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 || count > rows.length -> 0,
         rows[count - 1] == key -> count,
@@ -97,7 +98,8 @@ machine find_service(
     receiver: u32,
     count: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 || count > owners.length || count > receivers.length -> 0,
         owners[count - 1] == owner && receivers[count - 1] == receiver -> count,
@@ -188,7 +190,8 @@ machine bound_nonwaiting_provider(
     remaining: u64
 ) -> bool8
     requires remaining <= program.boundary_provider_selections.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || member == 0 -> false,
         _ -> {
@@ -322,7 +325,8 @@ machine append_application_suffix(
     ) -> u64
         requires digits.length == 10 && cursor > 0 && cursor <= 10
         ensures result < 10
-        terminates by cursor {
+        terminates by cursor
+    {
         let next: u64 = cursor - 1;
         digits[next] = (48 + (value % 10)) as u8;
         transition value >= 10 && next > 0 {
@@ -1063,7 +1067,8 @@ public machine publish_reach(
     slot: u64
 ) -> bool8
     requires slot <= |ir|::MAX_LOWERED_MACHINES
-    terminates by |ir|::MAX_LOWERED_MACHINES - slot {
+    terminates by |ir|::MAX_LOWERED_MACHINES - slot
+{
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     transition {
         slot == input.machine_count -> publish_parents(program, resolved, catalog, input, 0),
@@ -1100,7 +1105,8 @@ machine publish_row(
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
-    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
     let count: u64 = |ir|::service_row_count(rows, slot);
     transition {
         count == 0 -> true,
@@ -1144,7 +1150,8 @@ machine mark_services(
     at: u64
 ) -> bool8
     requires at <= count
-    terminates by count - at {
+    terminates by count - at
+{
     transition {
         at == count -> true,
         at >= row.length -> false,
@@ -1178,7 +1185,8 @@ machine append_services(
     at: u64
 ) -> bool8
     requires at <= selected.length
-    terminates by selected.length - at {
+    terminates by selected.length - at
+{
     let index: u64 = input.machine_service_id_count;
     let inner_index: u64 = input.root_service_reach_concrete_count;
     transition {
@@ -1208,7 +1216,8 @@ machine publish_parents(
     slot: u64
 ) -> bool8
     requires slot <= |codec|::CANONICAL_MAX_SERVICES
-    terminates by |codec|::CANONICAL_MAX_SERVICES - slot {
+    terminates by |codec|::CANONICAL_MAX_SERVICES - slot
+{
     let applied: bool8 = slot < catalog.owner_receivers.length && catalog.owner_receivers[slot] != 0u32;
     transition {
         program.service_closure_count == 0 || slot == input.service_count -> true,
@@ -1279,7 +1288,8 @@ machine publish_parents(
         owner: u64,
         count: u64
     ) -> u64
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 || count > rows.length -> 0,
             rows[count - 1].owner == owner -> count,
@@ -1295,7 +1305,8 @@ machine append_marked(
     at: u64
 ) -> bool8
     requires at <= selected.length
-    terminates by selected.length - at {
+    terminates by selected.length - at
+{
     let index: u64 = $used;
     transition {
         at == selected.length -> true,

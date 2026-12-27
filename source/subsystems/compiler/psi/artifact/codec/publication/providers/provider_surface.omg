@@ -157,7 +157,8 @@ machine retain_sources(
     index: u64
 ) -> bool8
     requires index <= methods.length
-    terminates by methods.length - index {
+    terminates by methods.length - index
+{
     transition {
         index == methods.length -> true,
         !retain_source(input, text, parameters, methods[index]) -> false,
@@ -251,7 +252,8 @@ machine retain_sources(
         index: u64
     ) -> bool8
         requires index <= types.length
-        terminates by types.length - index {
+        terminates by types.length - index
+    {
         transition index == types.length {
             true -> true,
             false -> {
@@ -288,7 +290,8 @@ machine identity(
     cursors: |ids|::ProviderIdentityCursors,
     id: u32
 ) -> @[u8]
-    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     let span: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, |ids|::ProviderIdentityId { raw: id });
     let start: u64 = span.start;
     let size: u64 = span.len;
@@ -308,7 +311,8 @@ machine insert(
     id: u32
 ) -> bool8
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    terminates by index {
+    terminates by index
+{
     transition {
         index >= order.length || id == 0 -> false,
         index != 0 && order[index - 1] == id -> false,
@@ -335,7 +339,8 @@ machine collect(
 ) -> bool8
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= parameters.length
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    terminates by parameters.length - index {
+    terminates by parameters.length - index
+{
     transition {
         index == parameters.length -> true,
         index >= parameter_ids.length -> false,
@@ -364,7 +369,8 @@ machine intern(
     index: u64
 ) -> bool8
     requires index <= methods.length
-    terminates by methods.length - index {
+    terminates by methods.length - index
+{
     transition {
         index == methods.length -> true,
         cursors.count > starts.length || cursors.count > lens.length || cursors.pool_len > pool.length -> false,
@@ -429,7 +435,8 @@ machine write_methods(
     index: u64
 ) -> u64
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= methods.length
-    terminates by methods.length - index {
+    terminates by methods.length - index
+{
     transition {
         index == methods.length -> offset,
         _ -> {
@@ -457,7 +464,8 @@ machine write_method(
     parameter_ids: @[u32],
     row: Method
 ) -> u64
-    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     let start: u64 = row.first;
     let count: u64 = row.count;
     let requirement: @[u8] = view(text, row.requirement);
@@ -604,7 +612,8 @@ machine fill(
     index: u64
 ) -> bool8
     requires index <= spans.length
-    terminates by spans.length - index {
+    terminates by spans.length - index
+{
     transition {
         index == spans.length -> true,
         index >= starts.length || index >= lens.length -> false,

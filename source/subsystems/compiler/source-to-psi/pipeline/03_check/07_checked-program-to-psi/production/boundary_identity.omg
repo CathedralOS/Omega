@@ -196,7 +196,8 @@ public machine format_service_identity(
         index: u64
     )
         requires index <= source.length && destination.length == source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition source.length - index >= 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));

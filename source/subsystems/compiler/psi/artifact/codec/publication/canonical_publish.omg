@@ -675,7 +675,8 @@ public machine has_empty_domain(
         start: u64
     ) -> bool8
         requires index <= input.requirement_list_count && input.requirement_list_count <= input.requirement_lists.length
-        terminates by input.requirement_list_count - index {
+        terminates by input.requirement_list_count - index
+    {
         transition {
             index == input.requirement_list_count -> false,
             _ -> {
@@ -788,7 +789,8 @@ machine requirement_bytes_compare(
     offset: u64
 ) -> i8
     requires offset <= left.length
-    terminates by left.length - offset {
+    terminates by left.length - offset
+{
     transition {
         offset == left.length && offset >= right.length -> 0i8,
         offset == left.length -> -1i8,
@@ -913,7 +915,8 @@ machine sum_req_sort_and_dedup_spans(
         spans: @mutable [SumReqSpan],
         index: u64
     )
-        terminates by index {
+        terminates by index
+    {
         transition index == 0u64 || index >= spans.length {
             true -> {},
             false ->
@@ -936,7 +939,8 @@ machine sum_req_sort_and_dedup_spans(
         index: u64
     )
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count || index >= spans.length {
             true -> {},
             false -> {
@@ -954,7 +958,8 @@ machine sum_req_sort_and_dedup_spans(
         write_index: u64
     ) -> u64
         requires read_index <= count && write_index <= read_index
-        terminates by count - read_index {
+        terminates by count - read_index
+    {
         transition read_index >= count || read_index >= spans.length || write_index >= spans.length {
             true -> write_index,
             false ->
@@ -979,7 +984,8 @@ machine sum_req_append_conjunct_atoms(
     atom_count: @mutable u64
 ) -> bool8
     requires index <= bounds.length
-    terminates by bounds.length - index {
+    terminates by bounds.length - index
+{
     transition index == bounds.length {
         true -> true,
         false -> {
@@ -1034,7 +1040,8 @@ machine sum_req_copy_spans(
     writer: @mutable |decl_wire|::WireWriter
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> true,
         index >= spans.length -> false,
@@ -1065,7 +1072,8 @@ machine sum_req_write_relocated_indices(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> true,
         base_row > SUM_REQ_MAX_U32 || index > SUM_REQ_MAX_U32 - base_row -> false,
@@ -1085,7 +1093,8 @@ machine sum_req_write_child_indices(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> true,
         index >= indices.length -> false,
@@ -1126,7 +1135,8 @@ public machine publish_sum_field_bounds(
         index: u64
     ) -> u64
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index == count || index >= ids.length -> count,
             ids[index] == target -> index,
@@ -1142,7 +1152,8 @@ public machine publish_sum_field_bounds(
         count: @mutable u64
     ) -> bool8
         requires index <= bounds.length
-        terminates by bounds.length - index {
+        terminates by bounds.length - index
+    {
         transition index == bounds.length {
             true -> true,
             false -> {
@@ -1253,7 +1264,8 @@ public machine publish_sum_field_bounds(
         spans: @mutable [SumReqSpan]
     ) -> bool8
         requires index <= case_count
-        terminates by case_count - index {
+        terminates by case_count - index
+    {
         transition {
             index == case_count -> true,
             index >= ids.length || index >= bare.length || index >= spans.length -> false,
@@ -1332,7 +1344,8 @@ public machine publish_sum_field_bounds(
         writer: @mutable |decl_wire|::WireWriter
     ) -> bool8
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index == count -> true,
             index >= spans.length || index >= roots.length -> false,
@@ -1361,7 +1374,8 @@ public machine publish_sum_field_bounds(
         accumulator: u64
     ) -> u64
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index == count || index >= spans.length {
             true -> accumulator,
             false -> sum_rows(spans, index + 1u64, count, accumulator +| spans[index].rows)
@@ -1725,7 +1739,8 @@ public machine guarded_crash_sites(
     body: @|scalar|::ScalarBodyResult,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || input.op_count > input.ops.length -> false,
@@ -1833,7 +1848,8 @@ machine clear_digest(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index {
+    terminates by 32u64 - byte_index
+{
     transition byte_index < 32u64 {
         true -> {
             target [byte_index] = 0u8;
@@ -1850,7 +1866,8 @@ public machine has_room(
     used: u64,
     capacity: u64
 ) -> bool8
-    ensures !result || used < capacity {
+    ensures !result || used < capacity
+{
     transition used < capacity {
         true -> true,
         false -> {
@@ -1878,7 +1895,8 @@ machine append_name_pool_slice(
         writer: @mutable |identity|::Writer
     )
         requires copied <= total
-        terminates by total - copied {
+        terminates by total - copied
+    {
         transition !writer.ok || copied == total {
             true -> {},
             false -> {
@@ -1957,7 +1975,8 @@ machine provider_schema(
     index: u64
 ) -> u64
     requires index <= schemas.length
-    terminates by schemas.length - index {
+    terminates by schemas.length - index
+{
     transition {
         index == schemas.length -> index,
         matches_text(pool, schemas[index].declaration, name) && matches_text(pool, schemas[index].application, name) -> index,
@@ -1973,7 +1992,8 @@ machine provider_slot(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> index,
         rows[index].schema_index == schema && matches_text(pool, rows[index].target, target) -> index,
@@ -2217,7 +2237,8 @@ public machine program_target_available(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
+        terminates by entries.length - index
+    {
         transition index < entries.length {
             false -> true,
             true -> {
@@ -2538,7 +2559,8 @@ public machine push_root_reach_dep_sorted(
         nl: u64
     ) -> bool8
         requires index < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
-        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns {
+        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
+    {
         let current: PublishedRootReachDependencySpec = input.root_reach_deps[index];
         let cs: u64 = current.req_name_start;
         let cl: u64 = current.req_name_len;
@@ -2556,7 +2578,8 @@ public machine push_root_reach_dep_sorted(
     ) -> u64
         requires index <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
         requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
-        terminates by input.root_reach_dep_count - index {
+        terminates by input.root_reach_dep_count - index
+    {
         transition index == input.root_reach_dep_count {
             true -> index,
             false -> {
@@ -2588,7 +2611,8 @@ public machine push_root_reach_dep_sorted(
         requires offset <= count
         requires src_first <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - src_first
         requires dst_first <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS, count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - dst_first
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset < count {
             true -> {
                 input.root_reach_dep_bounds[dst_first + offset] = input.boundary_service_ids[src_first + offset];
@@ -2604,7 +2628,8 @@ public machine push_root_reach_dep_sorted(
         index: u64
     )
         requires position <= index, index < CANONICAL_MAX_ROOT_REACH_DEPS
-        terminates by index - position {
+        terminates by index - position
+    {
         transition index > position {
             true -> {
                 input.root_reach_deps[index] = input.root_reach_deps[index - 1u64];
@@ -2666,7 +2691,8 @@ machine floating_parameters(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     let slot: u64 = first +| (count -| 1);
     transition {
         count == 0 || slot >= input.blocks.params.length -> false,
@@ -2883,7 +2909,8 @@ machine intern_storage_type(
     slot: u64
 ) -> u64
     requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot {
+    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+{
     transition {
         slot >= input.structural_types.length -> 0,
         element > input.structural_type_count || element > input.structural_types.length -> 0,
@@ -3059,7 +3086,8 @@ machine valid_scalar_carrier(
     carrier: u64,
     value: |places|::ScalarTypeWire
 ) -> bool8
-    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+{
     transition {
         carrier == 0 -> true,
         carrier >= owner -> false,
@@ -3123,7 +3151,8 @@ public machine publish_entry_abis(
         first: u64
     ) -> bool8
         requires index <= 128
-        terminates by 128 - index {
+        terminates by 128 - index
+    {
         transition {
             index == input.interfaces.entry_count -> true,
             index >= input.interfaces.entries.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
@@ -3150,7 +3179,8 @@ public machine publish_entry_abis(
         index: u64
     ) -> bool8
         requires index <= 256
-        terminates by 256 - index {
+        terminates by 256 - index
+    {
         transition {
             index == catalog.count -> true,
             index >= catalog.rows.length -> false,
@@ -3230,7 +3260,8 @@ public machine append_entry_abi(
         ordinal: u64
     ) -> bool8
         requires ordinal <= 4
-        terminates by 4 - ordinal {
+        terminates by 4 - ordinal
+    {
         transition {
             ordinal == key.parameter_count -> true,
             ordinal >= 4 || position >= input.interfaces.calling.parameters.length -> false,
@@ -3652,7 +3683,8 @@ public machine shared_scalar_reference_type(
         slot: u64
     ) -> u64
         requires slot <= rows.structural_types.length
-        terminates by rows.structural_types.length - slot {
+        terminates by rows.structural_types.length - slot
+    {
         transition {
             slot >= rows.structural_types.length || element == 0 || element > rows.structural_types.length -> 0,
             slot < rows.structural_type_count -> {
@@ -3922,7 +3954,8 @@ public machine push_zeroed_storage(
         parent_extent: u64,
         depth: u64
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         transition target > 0 && target < parent && target <= input.structural_types.length {
             false -> false,
             true -> {
@@ -3949,7 +3982,8 @@ machine relevant_field_count(
     remaining: u64,
     accumulator: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0u64 -> accumulator,
         first >= input.structural_field_count || first >= input.structural_fields.length -> accumulator,
@@ -4454,7 +4488,8 @@ machine push_projected_read(
         limit: u64
     ) -> bool8
         requires cursor <= limit, limit <= segments.length
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition {
             cursor == limit -> false,
             segments[cursor].tag == |places|::SEG_FIXED_INDEX -> true,
@@ -4491,7 +4526,8 @@ public machine boundary_parameter_coordinates(
     )
         requires order <= input.boundary_param_order_count, input.boundary_param_order_count <= input.boundary_param_order.length
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.boundary_param_order_count - order {
+        terminates by input.boundary_param_order_count - order
+    {
         transition {
             !writer.ok -> {},
             order == input.boundary_param_order_count -> {
@@ -4528,7 +4564,8 @@ public machine boundary_parameter_coordinates(
         index: u64
     ) -> u64
         requires index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - index {
+        terminates by input.structural_type_count - index
+    {
         transition index == input.structural_type_count {
             true -> 0,
             false -> {
@@ -4724,7 +4761,8 @@ public machine publish_source_with_candidates(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             count > segments.length || field_count > fields.length || field_count > names.length -> false,
             index == count -> true,
@@ -4910,7 +4948,8 @@ public machine retain_direct_boundary_sources(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index == count {
             true -> true,
             false -> {
@@ -4937,7 +4976,8 @@ public machine retain_direct_boundary_sources(
         index: u64
     ) -> bool8
         requires index <= count && count <= input.boundary_machines.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index == count {
             true -> true,
             false -> {
