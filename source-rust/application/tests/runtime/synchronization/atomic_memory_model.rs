@@ -274,6 +274,78 @@ public machine main() {
     }
 }
 
+// In this fixture the two u64 payloads precede the flag at byte offset 24.
+// The flag address may already be live from the preceding release stores.
+fn has_ordered_acquire_payload_access(instruction_words: &[u32]) -> bool {
+    instruction_words.windows(4).any(|window| {
+        let acquire_load = window[2];
+        let second_payload_load = window[3];
+        if acquire_load & 0xffff_fc00 != 0xc8df_fc00
+            || second_payload_load & 0xffff_fc00 != 0xf940_0400
+        {
+            return false;
+        }
+
+        // Accept only ADD Xd, Xn, #24 between the first access and LDAR,
+        // and only when it computes the address read by that LDAR.
+        let preceding_instruction = window[1];
+        let computes_flag_address = preceding_instruction & 0xffff_fc00 == 0x9100_6000
+            && preceding_instruction & 0x1f == (acquire_load >> 5) & 0x1f
+            && preceding_instruction & 0x3e0 == second_payload_load & 0x3e0;
+        let first_payload_access = if computes_flag_address {
+            window[0]
+        } else {
+            preceding_instruction
+        };
+        // Inlining can forward the preceding payload store into the first read.
+        matches!(
+            first_payload_access & 0xffff_fc00,
+            0xf940_0000 | 0xf900_0000
+        ) && first_payload_access & 0x3e0 == second_payload_load & 0x3e0
+    })
+}
+
+#[test]
+fn acquire_pattern_requires_ordered_accesses_to_the_same_payload() {
+    let store_first_payload = 0xf900_03e0;
+    let compute_flag_address = 0x9100_63e1;
+    let acquire_flag = 0xc8df_fc25;
+    let load_second_payload = 0xf940_07e4;
+    let load_from_different_base = 0xf940_0464;
+    let compute_unrelated_address = 0x9100_63e2;
+
+    assert!(has_ordered_acquire_payload_access(&[
+        compute_flag_address,
+        store_first_payload,
+        acquire_flag,
+        load_second_payload,
+    ]));
+    assert!(has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_flag_address,
+        acquire_flag,
+        load_second_payload,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        load_second_payload,
+        compute_flag_address,
+        acquire_flag,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_flag_address,
+        acquire_flag,
+        load_from_different_base,
+    ]));
+    assert!(!has_ordered_acquire_payload_access(&[
+        store_first_payload,
+        compute_unrelated_address,
+        acquire_flag,
+        load_second_payload,
+    ]));
+}
+
 #[test]
 fn aarch64_linux_and_macos_emit_ordered_atomic_instructions_without_reordering() {
     let app_build = r#"
@@ -473,18 +545,8 @@ stderr: {}",
             "{target}: expected CLREX in compare_exchange failure path"
         );
 
-        // Verify acquire_load_barrier ordering: non-atomic [base] (LDR, or STR when the
-        // preceding write forwards across inlining) -> ... -> LDAR -> non-atomic LDR [base, #8]
-        // (no hoisting or ldp pairing across LDAR).
-        let acquire_pattern_found = instruction_words.windows(6).any(|window| {
-            let is_base0_access = (window[0] & 0xffff_fc00) == 0xf940_0000
-                || (window[0] & 0xffff_fc00) == 0xf900_0000;
-            let is_ldar_64 = (window[2] & 0xffff_fc00) == 0xc8df_fc00;
-            let is_ldr_base8 = (window[3] & 0xffff_fc00) == 0xf940_0400;
-            is_base0_access && is_ldar_64 && is_ldr_base8
-        });
         assert!(
-            acquire_pattern_found,
+            has_ordered_acquire_payload_access(&instruction_words),
             "{target}: acquire_load_barrier must keep non-atomic LDR [base, #8] strictly after LDAR"
         );
 
