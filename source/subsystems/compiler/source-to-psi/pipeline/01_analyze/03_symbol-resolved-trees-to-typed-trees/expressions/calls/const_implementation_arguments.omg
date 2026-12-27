@@ -5,7 +5,9 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/type_declarations.omg as declarations;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -14,37 +16,140 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
+data StaticValueOperand [copy] {
+    case Absent;
+    case Expression(handle: |rel|::PageHandle);
+    case ConstLiteral(value: |numbers|::IntegerLiteral);
+}
+
+machine literal_matches_carrier(
+    pool: @|types|::TypePool,
+    carrier: u32,
+    literal: |numbers|::IntegerLiteral
+) -> bool8 {
+    let sign: u32 = |types|::type_data_a(pool, carrier);
+    let width: u32 = |types|::type_data_b(pool, carrier);
+    transition width == 0u32 || |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || literal.is_large {
+        true -> false,
+        false -> {
+            let expected_carrier_sign: u8 = match sign == 1u32 {
+                true -> |carriers|::SIGN_SIGNED,
+                false -> |carriers|::SIGN_UNSIGNED
+            };
+            let landing_ok: bool8 = !literal.has_landing || (literal.landing.domain == |numeric|::ARITH_EXACT && literal.landing.landed_type.kind == |numbers|::LANDED_FIXED
+                && literal.landing.landed_type.carrier.sign == expected_carrier_sign && literal.landing.landed_type.carrier.width == (width as u64));
+            let range_ok: bool8 = match {
+                sign == 0u32 -> !literal.negative && (width >= 64u32 || literal.magnitude < (1u64 << (width as u64))),
+                sign == 1u32 ->
+                    width > 64u32 || (width == 64u32 && ((!literal.negative && literal.magnitude < 9223372036854775808u64) || (literal.negative
+                        && literal.magnitude <= 9223372036854775808u64))) || (width < 64u32 && ((!literal.negative && literal.magnitude < (1u64 << ((width - 1u32) as u64)))
+                        || (literal.negative && literal.magnitude <= (1u64 << ((width - 1u32) as u64))))),
+                _ -> false
+            };
+            landing_ok && range_ok
+        }
+    }
+}
+
+machine integers_match_carrier(
+    pool: @|types|::TypePool,
+    carrier: u32,
+    left: |numbers|::IntegerLiteral,
+    right: |numbers|::IntegerLiteral
+) -> bool8 {
+    literal_matches_carrier(pool, carrier, left) && literal_matches_carrier(pool, carrier, right) && left.negative == right.negative && left.magnitude == right.magnitude
+}
+
+machine literal_matches_expr(
+    expressions: @|exprs|::ExpressionTable,
+    pool: @|types|::TypePool,
+    carrier: u32,
+    literal: |numbers|::IntegerLiteral,
+    handle: |rel|::PageHandle,
+    expected_generation: u32
+) -> bool8 {
+    let slot: u64 = handle.arena_index as u64;
+    transition handle.generation == 0u32 || handle.generation != expected_generation || slot == 0u64 || slot > expressions.nodes.length || slot > expressions.count {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(expressions, slot - 1u64) {
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length ->
+                    integers_match_carrier(pool, carrier, literal, |exprs|::expr_integer_expressions_get(expressions, int_slot as u64).value),
+                _ -> false
+            }
+    }
+}
+
+machine operands_match(
+    bytes: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: StaticValueOperand,
+    supplied: StaticValueOperand,
+    carrier: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool8 {
+    let generation: u32 = tables.text.sources[0].generation;
+    match expected {
+        StaticValueOperand::Absent -> false,
+        StaticValueOperand::Expression { handle as expected_handle } ->
+            match supplied {
+                StaticValueOperand::Absent -> false,
+                StaticValueOperand::Expression { handle as supplied_handle } ->
+                    same_value(bytes, tables, resolved, expected_handle, supplied_handle, carrier, typed),
+                StaticValueOperand::ConstLiteral { value as supplied_literal } ->
+                    literal_matches_expr(@tables.expressions, @typed.pool, carrier, supplied_literal, expected_handle, generation)
+            },
+        StaticValueOperand::ConstLiteral { value as expected_literal } ->
+            match supplied {
+                StaticValueOperand::Absent -> false,
+                StaticValueOperand::Expression { handle as supplied_handle } ->
+                    literal_matches_expr(@tables.expressions, @typed.pool, carrier, expected_literal, supplied_handle, generation),
+                StaticValueOperand::ConstLiteral { value as supplied_literal } ->
+                    integers_match_carrier(@typed.pool, carrier, expected_literal, supplied_literal)
+            }
+    }
+}
+
 machine operand(
     tables: @|trees|::SyntaxTreeTables,
     arguments: |rel|::PageHandleSpan,
     offset: u32
-) -> |rel|::PageHandle {
+) -> StaticValueOperand {
     let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
     let slot: u64 = index -| 1;
-    let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
     transition {
-        offset >= arguments.count || arguments.start.arena_index == 0 || arguments.start.generation != tables.text.sources[0].generation -> empty,
-        index == 0 || index >(tables.expressions.static_count as u64) -> empty,
-        slot >= tables.expressions.static_arguments.length -> empty,
-        _ -> {
-            let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, slot);
-            match argument {
+        offset >= arguments.count || arguments.start.arena_index == 0 || arguments.start.generation != tables.text.sources[0].generation ->
+            StaticValueOperand::Absent,
+        index == 0 || index >(tables.expressions.static_count as u64) -> StaticValueOperand::Absent,
+        slot >= tables.expressions.static_arguments.length -> StaticValueOperand::Absent,
+        _ ->
+            match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
                 |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
                     let reference: u64 = type_reference.arena_index as u64;
                     match reference > 0 && reference <= tables.type_references.count && reference <= tables.type_references.nodes.length && type_reference.generation == arguments.start.generation {
-                        true -> {
-                            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@tables.type_references, reference - 1);
-                            match node {
-                                |refs|::TypeReferenceNode::ConstExpression { expression } -> expression,
-                                _ -> empty
-                            }
-                        },
-                        false -> empty
+                        true ->
+                            match |refs|::tref_nodes_get(@tables.type_references, reference - 1) {
+                                |refs|::TypeReferenceNode::ConstExpression { expression } -> StaticValueOperand::Expression { handle: expression },
+                                |refs|::TypeReferenceNode::Unit -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Named { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Generic { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Reference { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::FixedArray { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Slice { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Callable { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::Constrained { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::SomeOpening { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::StaticSelection { .. } -> StaticValueOperand::Absent,
+                                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> StaticValueOperand::Absent
+                            },
+                        false -> StaticValueOperand::Absent
                     }
                 },
-                _ -> empty
+                |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> StaticValueOperand::ConstLiteral { value: value },
+                |exprs|::StaticMachineArgument::Name { .. } -> StaticValueOperand::Absent,
+                |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> StaticValueOperand::Absent
             }
-        }
     }
 }
 
@@ -88,8 +193,8 @@ public machine check(
                 let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, index - 2);
                 match argument {
                     |exprs|::StaticMachineArgument::Name { application,.. } -> {
-                        let supplied: |rel|::PageHandle = operand(tables, application.arguments, 0);
-                        match supplied.arena_index != 0 && |declarations|::lookup_symbol_kind(resolved, provider) == |symbols|::KIND_CONFORMANCE {
+                        let supplied: StaticValueOperand = operand(tables, application.arguments, 0);
+                        match !(supplied in StaticValueOperand::Absent) && |declarations|::lookup_symbol_kind(resolved, provider) == |symbols|::KIND_CONFORMANCE {
                             true -> {
                                 let formal: u64 = (formals.start.arena_index as u64) + (remaining as u64) -| 2;
                                 match application.arguments.count == 1 && application.lifetime_arguments.count == 0 && application.member.arena_index == 0
@@ -131,7 +236,7 @@ machine matches_provider(
     formal: u64,
     arguments: |rel|::PageHandleSpan,
     provider: u32,
-    supplied: |rel|::PageHandle,
+    supplied: StaticValueOperand,
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
     let selected: u64 = provider as u64;
@@ -144,7 +249,12 @@ machine matches_provider(
             let binder: |decl|::TypeParameterKind = |decl|::gen_types_get(@tables.generics, formal).kind;
             let reference: u64 = match binder {
                 |decl|::TypeParameterKind::Const { type_reference } -> type_reference.arena_index as u64,
-                _ -> 0
+                |decl|::TypeParameterKind::Type -> 0u64,
+                |decl|::TypeParameterKind::SomeType -> 0u64,
+                |decl|::TypeParameterKind::Value { .. } -> 0u64,
+                |decl|::TypeParameterKind::Proposition { .. } -> 0u64,
+                |decl|::TypeParameterKind::Machine -> 0u64,
+                |decl|::TypeParameterKind::InferredMachine -> 0u64
             };
             transition {
                 reference == 0 || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length || head.name == 0 || head.qualifier != 0 || head.subject_name == 0 ->
@@ -172,9 +282,9 @@ machine matches_provider(
                                 !|declarations|::binder_of(resolved, subject, owner) || id == 0 || id > resolved.symbol_decl_index.length -> false,
                                 _ -> {
                                     let position: u32 = argument_position(resolved, subject, formals);
-                                    let expected: |rel|::PageHandle = operand(tables, arguments, position);
+                                    let expected: StaticValueOperand = operand(tables, arguments, position);
                                     let carrier: u32 = |declarations|::get_sym_type(typed, subject);
-                                    carrier != 0 && carrier == |declarations|::get_sym_type(typed, parameter) && same_value(
+                                    carrier != 0 && carrier == |declarations|::get_sym_type(typed, parameter) && operands_match(
                                         bytes,
                                         tables,
                                         resolved,
@@ -503,9 +613,7 @@ machine scalar(
                                             @tables.expressions,
                                             right_slot as u64
                                         );
-                                        match |types|::is_int_type(@typed.pool, carrier) && !left_int.value.is_large && !right_int.value.is_large
-                                                && !left_int.value.has_landing && !right_int.value.has_landing && left_int.value.negative == right_int.value.negative
-                                                && left_int.value.magnitude == right_int.value.magnitude {
+                                        match integers_match_carrier(@typed.pool, carrier, left_int.value, right_int.value) {
                                             true -> count - 1,
                                             false -> count
                                         }
