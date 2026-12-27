@@ -1,3 +1,4 @@
+use {wire}/hashes/digest_encoder.omg as digest;
 use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use source-syntax/source_syntax.omg as syntax;
@@ -36,7 +37,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -64,7 +66,8 @@ public trait InstalledIdentityTests {
 
 public machine test_foundation_bytes_belong_only_to_the_foundation_path()
     satisfies InstalledIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: [u8; 256];
     let path: @[u8] = |core_files|::bundled_file_core_relative_path(|core_files|::BF_CORE_ACCESS);
     let start: u64 = |src|::append_bytes(@mutable storage[..], 0, path);
@@ -80,10 +83,45 @@ public machine test_foundation_bytes_belong_only_to_the_foundation_path()
 
 public machine test_installed_feature_identity_uses_the_declaration_file()
     satisfies InstalledIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The alias is deliberately identical in both compilations.
     verify_architecture("language/core/hardware/x86_64.omg", |hardware|::x86_64_bytes(), "x86_64::");
     verify_architecture("language/core/hardware/aarch64.omg", |hardware|::aarch64_bytes(), "aarch64::");
+}
+
+// The same file installed under a core root and embedded with its logical
+// import path must name one declaration in saved Psi.
+machine check_core_owner(
+    page: |custody|::SourceFile,
+    bytes: @[u8],
+    owner: |side|::FileOwner
+)
+    crashes? Trap
+{
+    mutable installed: |custody|::SourceFile = page;
+    let root: @[u8] = "language/core";
+    installed.package_root = |custody|::TextSpan { start: page.path.start, len: root.length };
+    mutable encoder: |digest|::DomainDigestEncoder;
+    mutable unit: [u8; 256];
+    mutable starts: [u64; 8];
+    mutable lengths: [u64; 8];
+    let expected: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
+        @mutable encoder,
+        installed,
+        bytes,
+        @mutable unit[..],
+        @mutable starts[..],
+        @mutable lengths[..]
+    );
+    check(expected.status == |custody|::CUSTODY_OK);
+    let span: |custody|::TextSpan = |custody|::TextSpan { start: 0, len: 32 };
+    match owner {
+        |side|::FileOwner::Package { .. } -> {
+            crash Trap;
+        },
+        |side|::FileOwner::Toolchain { revision } -> check(|custody|::text_span_eq(span, @revision[..], span, @expected.digest[..]))
+    }
 }
 
 machine verify_architecture(
@@ -91,7 +129,29 @@ machine verify_architecture(
     source: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            check_architecture(@mutable pages, path, source, expected);
+            |packed|::block_release(move pages);
+        }
+    };
+}
+
+// Every borrowed View of the packed pages ends with this call.
+machine check_architecture(
+    pages: @mutable |packed|::Block,
+    path: @[u8],
+    source: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
     mutable storage: [u8; 1024];
     let entry: @[u8] = "machine build() {}";
     let marker: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
@@ -99,18 +159,24 @@ machine verify_architecture(
     let start: u64 = |src|::append_bytes(@mutable storage[..], prelude, "use {omega}/");
     let end: u64 = |src|::append_bytes(@mutable storage[..], start, path);
     let body: u64 = |src|::append_bytes(@mutable storage[..], end, " as chip; public data Settings { feature: |chip|::Feature; }");
-    let limit: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    let stop: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    let entry_path: @[u8] = "build.omg";
+    let limit: u64 = |src|::append_bytes(@mutable storage[..], stop, entry_path);
     check(marker == entry.length);
     check(marker <= prelude);
     check(prelude <= start);
     check(start < end);
     check(end <= body);
-    check(body < limit);
+    check(body < stop);
+    check(stop <= limit && limit - stop == entry_path.length);
     mutable files: [|custody|::SourceFile; 3] = [
         file(0, 0, marker),
         file(1, prelude, body - prelude),
-        file(2, body, limit - body)
+        file(2, body, stop - body)
     ];
+    // Anonymous entries skip file retention. Use the Build path to check
+    // the same ownership record that publication consumes.
+    files[0].path = |custody|::TextSpan { start: stop, len: entry_path.length };
     files[1].path = |custody|::TextSpan { start: marker, len: prelude - marker };
     files[2].path = |custody|::TextSpan { start: start, len: end - start };
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
@@ -118,122 +184,114 @@ machine verify_architecture(
     files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+            mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+            mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+            mutable first: |resolve_batch|::ResolvedPage;
+            match |side|::resolved_syntax_side_table_create() {
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
                 },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
-                            check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                            check(|resolve_batch|::resolve_imported_with_entry(
-                                entry,
-                                files[0],
-                                @pages_entry.roots,
-                                @storage[..limit],
-                                |packed|::tail(|packed|::view(@pages)),
-                                |sources|::SourceRoots { shared_count: 1, .. },
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            ) in |resolve_batch|::ModuleResult::Complete);
-                            let config: u32 = |side|::lookup_lexical(
-                                @symbols,
-                                |side|::ROOT_SYMBOL,
-                                |side|::lookup_name_id(@symbols.names, "Settings"),
-                                |side|::NS_TYPE
-                            );
-                            check(config > 0);
-                            check((config as u64) <= symbols.build_prelude_data.length);
-                            check(|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
-                            let selected: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].type_syms, 0);
-                            check(selected != 0);
-                            check(selected == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
-                            check((selected as u64) <= symbols.symbol_parent.length);
-                            let slot: u64 = (selected - 1) as u64;
-                            let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
-                                @symbols,
-                                |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)
-                            );
-                            check(feature.found);
-                            check(feature.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE);
-                            check(feature.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS);
-                            check(!|side|::installed_intrinsic(@symbols, selected).found);
-                            let prefix: @[u8] = |side|::isa_module_prefix(@symbols, |side|::symbol_parent_get(@symbols, slot));
-                            check(|custody|::text_span_eq(
-                                |custody|::TextSpan { start: 0, len: prefix.length },
-                                prefix,
-                                |custody|::TextSpan { start: 0, len: expected.length },
-                                expected
-                            ));
-                            check(!|side|::build_prelude_data_get(@symbols, slot));
-                            check(|side|::isa_module_prefix(@symbols, selected).length == 0);
-                            mutable other: |custody|::SourceFile = files[2];
-                            other.has_package_identity = true;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            other = files[2];
-                            other.path.len = end - start - 1;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            let initial: u8 = storage[body];
-                            storage[body] = initial ^ 1u8;
-                            check(|foundation|::intrinsic_file(@storage[..limit], files[2]) == 0);
-                            storage[body] = initial;
-                            other = files[2];
-                            other.origin = |custody|::SOURCE_ORIGIN_USER;
-                            check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
-                            // Resolve again in the same tables with user-supplied lookalikes.
-                            mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1.origin = |custody|::SOURCE_ORIGIN_USER;
-                            |packed|::set_source_file(@mutable pages, 1, sf1);
-                            mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                            sf2.has_package_identity = true;
-                            |packed|::set_source_file(@mutable pages, 2, sf2);
-                            check(|resolve_batch|::resolve_imported_with_entry(
-                                entry,
-                                files[0],
-                                @pages_entry.roots,
-                                @storage[..limit],
-                                |packed|::tail(|packed|::view(@pages)),
-                                |sources|::SourceRoots { shared_count: 1, .. },
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            ) in |resolve_batch|::ModuleResult::Complete);
-                            check(!|side|::installed_intrinsic(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)).found);
-                            check(!|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
-                            check(|side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                    mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
+                    check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, pages) in |batch|::BatchResult::Complete);
+                    check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
+                    check(|resolve_batch|::resolve_imported_with_entry(
+                        entry,
+                        files[0],
+                        @pages_entry.roots,
+                        @storage[..limit],
+                        |packed|::tail(|packed|::view(pages)),
+                        |sources|::SourceRoots { shared_count: 1, .. },
+                        @imports[..],
+                        @mutable first,
+                        @mutable bindings[..],
+                        @mutable symbols
+                    ) in |resolve_batch|::ModuleResult::Complete);
+                    let config: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Settings"), |side|::NS_TYPE);
+                    check(config > 0);
+                    check((config as u64) <= symbols.build_prelude_data.length);
+                    check(|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
+                    let selected: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].type_syms, 0);
+                    check(selected != 0);
+                    check(selected == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
+                    check((selected as u64) <= symbols.symbol_parent.length);
+                    let slot: u64 = (selected - 1) as u64;
+                    let declared: |side|::ModuleFile = |side|::declaration_file(@symbols, bindings[1].module_scope);
+                    check(declared.filename != 0);
+                    check_core_owner(files[2], @storage[..limit], declared.owner);
+                    let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
+                        @symbols,
+                        |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)
+                    );
+                    check(feature.found);
+                    check(feature.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE);
+                    check(feature.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS);
+                    check(!|side|::installed_intrinsic(@symbols, selected).found);
+                    let prefix: @[u8] = |side|::isa_module_prefix(@symbols, |side|::symbol_parent_get(@symbols, slot));
+                    check(|custody|::text_span_eq(
+                        |custody|::TextSpan { start: 0, len: prefix.length },
+                        prefix,
+                        |custody|::TextSpan { start: 0, len: expected.length },
+                        expected
+                    ));
+                    check(!|side|::build_prelude_data_get(@symbols, slot));
+                    check(|side|::isa_module_prefix(@symbols, selected).length == 0);
+                    mutable other: |custody|::SourceFile = files[2];
+                    other.has_package_identity = true;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    other = files[2];
+                    other.path.len = end - start - 1;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    let initial: u8 = storage[body];
+                    storage[body] = initial ^ 1u8;
+                    check(|foundation|::intrinsic_file(@storage[..limit], files[2]) == 0);
+                    storage[body] = initial;
+                    other = files[2];
+                    other.origin = |custody|::SOURCE_ORIGIN_USER;
+                    check(|foundation|::intrinsic_file(@storage[..limit], other) == 0);
+                    // Resolve again in the same tables with user-supplied lookalikes.
+                    mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(pages), 1);
+                    sf1.origin = |custody|::SOURCE_ORIGIN_USER;
+                    |packed|::set_source_file(pages, 1, sf1);
+                    mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(pages), 2);
+                    sf2.has_package_identity = true;
+                    // A zero package key fails source admission before
+                    // the resolver can reject the intrinsic lookalike.
+                    sf2.package_identity.digest[0] = 18u8;
+                    |packed|::set_source_file(pages, 2, sf2);
+                    check(|resolve_batch|::resolve_imported_with_entry(
+                        entry,
+                        files[0],
+                        @pages_entry.roots,
+                        @storage[..limit],
+                        |packed|::tail(|packed|::view(pages)),
+                        |sources|::SourceRoots { shared_count: 1, .. },
+                        @imports[..],
+                        @mutable first,
+                        @mutable bindings[..],
+                        @mutable symbols
+                    ) in |resolve_batch|::ModuleResult::Complete);
+                    check(!|side|::installed_intrinsic(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)).found);
+                    check(!|side|::build_prelude_data_get(@symbols, (config - 1) as u64));
+                    check(|side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
+                    |side|::resolved_syntax_side_table_release(move symbols);
                 }
             };
-            |packed|::block_release(move pages);
+            |syntax|::parsed_text_release(move pages_entry);
         }
     };
 }
 
 public machine test_distinct_exported_types_survive_file_qualification()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine build(s: Settings) {}use {omega}/language/core/hardware/x86_64.omg as x86_features; use {omega}/language/core/hardware/aarch64.omg as aarch64_features; data Settings { arm: |aarch64_features|::Feature; x86: |x86_features|::Feature; }data Settings {}public data Feature { case Avx; }public data Feature { case Neon; }";
     let files: [|custody|::SourceFile; 5] = [
         file(0, 0, 29),
@@ -428,7 +486,8 @@ public machine test_distinct_exported_types_survive_file_qualification()
 
 public machine test_imported_constructor_and_case_use_the_selected_file()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine first() -> |src|::Shape { |src|::Shape {} } machine second() -> |src|::Mode { | src | :: Mode :: Ready {} }public data Shape {} public data Mode { case Ready; }",
         133,
@@ -438,7 +497,8 @@ public machine test_imported_constructor_and_case_use_the_selected_file()
 
 public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture("use a.omg as src; data Shape {} machine first() -> Shape { |src|::Shape {} }public data Other {}", 76, ConstructorResult::Missing);
     constructor_fixture(
         "use a.omg as src; data Mode { case Ready; } machine first() -> Mode { |src|::Mode::Ready {} }public data Mode { case NotReady; }",
@@ -450,7 +510,8 @@ public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
 
 public machine test_call_arguments_use_the_selected_constructor_destination()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
         99,
@@ -500,7 +561,8 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
 
 public machine test_nested_constructors_use_the_declared_field_type()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
         143,
@@ -550,7 +612,8 @@ public machine test_nested_constructors_use_the_declared_field_type()
 
 public machine test_imported_empty_cases_take_only_their_own_destination()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
         82,
@@ -615,7 +678,8 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
 
 public machine test_imported_constructor_width_inferred()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"123\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
         110,
@@ -625,7 +689,8 @@ public machine test_imported_constructor_width_inferred()
 
 public machine test_imported_constructor_width_conflicting()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"12\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
         109,
@@ -635,7 +700,8 @@ public machine test_imported_constructor_width_conflicting()
 
 public machine test_imported_constructor_width_nonbyte()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\" } } }public data Blob<const N: u64> { x: [u16; N]; } public data Outer { body: Blob<3>; }",
         100,
@@ -645,7 +711,8 @@ public machine test_imported_constructor_width_nonbyte()
 
 public machine test_imported_constructor_width_matching()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"a\\nb\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
         94,
@@ -655,7 +722,8 @@ public machine test_imported_constructor_width_matching()
 
 public machine test_imported_constructor_width_mismatch()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"abcd\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
         94,
@@ -665,7 +733,8 @@ public machine test_imported_constructor_width_mismatch()
 
 public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read(x: u64) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
         101,
@@ -705,7 +774,8 @@ public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments(
 
 public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
         92,
@@ -755,7 +825,8 @@ public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments
 
 public machine test_lifetime_only_constructors_keep_their_receiving_type()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
         110,
@@ -815,7 +886,8 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
 
 public machine test_byte_field_requires_the_selected_domain()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
         112,
@@ -855,7 +927,8 @@ public machine test_byte_field_requires_the_selected_domain()
 
 public machine test_policy_cast_retains_the_selected_domain()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -930,7 +1003,8 @@ public machine test_policy_cast_retains_the_selected_domain()
 
 public machine test_binary_expression_demands_its_deferred_candidates()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = "machine sum() -> u64 { (1u64 +% 2u64) + 3u64 }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -1006,7 +1080,8 @@ public machine test_binary_expression_demands_its_deferred_candidates()
 
 public machine test_shift_expression_demands_its_deferred_candidates()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = "machine halve() -> u64 { 8u64 >> 1 }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -1067,7 +1142,8 @@ public machine test_shift_expression_demands_its_deferred_candidates()
 
 public machine test_policy_operators_select_a_unique_declared_signature()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1130,7 +1206,8 @@ public machine test_policy_operators_select_a_unique_declared_signature()
 
 public machine test_imported_domain_binds_the_annotation_and_both_casts()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read() -> u64 { let x: u64 in |src|::Wrapping = 5u64 as + |src|::Wrapping; x as - |src|::Wrapping }public domain<T> T::Wrapping;",
         125,
@@ -1140,7 +1217,8 @@ public machine test_imported_domain_binds_the_annotation_and_both_casts()
 
 public machine test_imported_spelling_does_not_grant_policy_authority()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     constructor_fixture(
         "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }public data Trapping {}",
         95,
@@ -1171,7 +1249,8 @@ machine check_lifetime_instance(
     owner: u32,
     slot: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition slot < page.expr_types.length {
         false -> {
             crash Trap;
@@ -1199,7 +1278,8 @@ machine check_empty_cases(
     found: bool8
 )
     crashes? Trap
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> check(found),
         count > page.expr_types.length || count > bindings.expr_syms.length -> {
@@ -1231,7 +1311,8 @@ machine constructor_fixture(
     expected: ConstructorResult
 )
     requires split <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -1305,7 +1386,8 @@ machine constructor_fixture(
     )
         reaches |vm|::OsPageMemory
         crashes? Trap
-        requires bindings.length >= 1 {
+        requires bindings.length >= 1
+    {
         transition res {
             |resolve_batch|::ModuleResult::Complete -> {
                 transition |types|::typed_syntax_side_table_create() {
@@ -1473,7 +1555,8 @@ machine constructor_fixture(
 
 public machine test_const_callback_uses_the_selected_requirement()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("public boundary trait Spawner { machine spawn() reaches none; }", true);
     verify("public boundary trait Spawner { machine other() reaches none; } machine spawn() {}", false);
     verify("boundary trait Spawner { machine spawn() reaches none; }", false);
@@ -1482,7 +1565,8 @@ public machine test_const_callback_uses_the_selected_requirement()
         declaration: @[u8],
         accepted: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let entry: @[u8] = "machine entry() {}";
         let caller: @[u8] = "use a.omg as api; machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {} trait Spawner { machine spawn(); }";
         mutable buffer: [u8; 384];
@@ -1574,7 +1658,8 @@ public machine test_const_callback_uses_the_selected_requirement()
     )
         requires bindings.length >= 2
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         transition res {
             |resolve_batch|::ModuleResult::Complete -> {
                 check(accepted);
@@ -1630,7 +1715,8 @@ public machine test_const_callback_uses_the_selected_requirement()
 
 public machine test_private_type_and_constructor_use_importer_metadata()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine entry() {}use a.omg as src; machine first() -> |src|::Shape { |src|::Shape {} }data Shape {}";
     mutable files: [|custody|::SourceFile; 3] = [file(0, 0, 18), file(1, 18, 69), file(2, 87, 13)];
     files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
@@ -1713,7 +1799,8 @@ public machine test_private_type_and_constructor_use_importer_metadata()
 
 public machine test_product_query_filenames_belong_to_the_same_package()
     satisfies ImportedTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use defs.omg as model; public data Request { value: |model|::Header; }";
     let helper: @[u8] = "public data Header { size: u64; }";
     let bytes: @[u8] = "use defs.omg as model; public data Request { value: |model|::Header; }public data Header { size: u64; }page.omgdefs.omg";
@@ -1812,7 +1899,8 @@ public machine test_product_query_filenames_belong_to_the_same_package()
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     ) -> |resolve_batch|::ModuleResult
         requires pages.len > 0
-        crashes? Trap {
+        crashes? Trap
+    {
         let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
         mutable first: |resolve_batch|::ResolvedPage;
         match |syntax|::parsed_text_create() {

@@ -79,7 +79,8 @@ machine scalar_fields(
         end: u64
     ) -> bool8
         requires index <= end && end <= input.structural_fields.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition {
             index == end -> true,
             input.structural_fields[index].relevance == |field_wire|::TAG_RELEVANCE_ERASED -> step(input, index + 1, end),
@@ -119,7 +120,8 @@ public machine admits_storage(
         id: u64
     ) -> bool8
         requires id <= reached.length
-        terminates by id {
+        terminates by id
+    {
         transition {
             id == 0 -> true,
             !reached[id - 1] -> walk(input, purpose, reached, id - 1),
@@ -185,7 +187,8 @@ public machine admits_storage(
             end: u64
         ) -> bool8
             requires index <= end && end <= input.structural_fields.length
-            terminates by end - index {
+            terminates by end - index
+        {
             transition index == end {
                 true -> true,
                 false -> {
@@ -235,7 +238,8 @@ public machine admits_storage(
             end: u64
         ) -> bool8
             requires index <= end && end <= input.structural_cases.length
-            terminates by end - index {
+            terminates by end - index
+        {
             transition index == end {
                 true -> true,
                 false -> {
@@ -543,7 +547,8 @@ public machine push_declaration_path(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         fuel: u64
     ) -> Name
-        terminates by fuel {
+        terminates by fuel
+    {
         let slot: u64 = (symbol as u64) -| 1;
         transition {
             fuel == 0 || symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length ->
@@ -700,7 +705,8 @@ machine application_name(
         count: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> true,
             false -> {
@@ -729,7 +735,8 @@ machine application_name(
         count: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> true,
             false -> {
@@ -805,7 +812,8 @@ machine application_name(
             to: u64,
             remaining: u64
         ) -> bool8
-            terminates by remaining {
+            terminates by remaining
+        {
             transition {
                 remaining == 0 -> true,
                 from >= pool.length || to >= pool.length -> false,
@@ -920,7 +928,8 @@ public data TypeMapCreateOutcome {
 public machine create_type_map(
     type_capacity: u64
 ) -> TypeMapCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let cap: u64 = match type_capacity == 0u64 {
         true -> 1u64,
         false -> type_capacity
@@ -952,7 +961,8 @@ public machine create_type_map(
 public machine release_type_map(
     map: TypeMap
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ids, pending, bounds } = move map;
     |dyn|::release::<BoundIndex>(move bounds);
     |dyn|::release::<Frame>(move pending);
@@ -962,14 +972,16 @@ public machine release_type_map(
 public machine ids_slice(
     map: @TypeMap
 ) -> @[u64]
-    ensures result.length == map.ids.length {
+    ensures result.length == map.ids.length
+{
     |dyn|::as_slice::<u64>(@map.ids)
 }
 
 public machine ids_mut_slice(
     map: @mutable TypeMap
 ) -> @mutable [u64]
-    ensures result.length == map.ids.length {
+    ensures result.length == map.ids.length
+{
     |dyn|::as_mut_slice::<u64>(@mutable map.ids)
 }
 
@@ -1015,7 +1027,8 @@ public machine reset_ids(
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
+        terminates by slots.length - index
+    {
         transition index < slots.length {
             true -> {
                 slots[index] = 0;
@@ -1170,7 +1183,8 @@ machine set_frame(
     index: u64,
     ty: u32
 )
-    requires index < pending.length {
+    requires index < pending.length
+{
     pending[index] = Frame { ty: ty, .. };
 }
 
@@ -1198,7 +1212,8 @@ machine visit(
     depth: u64,
     fuel: u64
 ) -> Declaration
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         depth == 0 || depth > map.pending.length || fuel == 0 -> Declaration::Full,
         _ -> {
@@ -1533,9 +1548,15 @@ machine aggregate(
                         application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
                         _ -> {
                             spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
-                            let req_status: Declaration = match row.shape_tag == |type_wire|::TAG_SUM {
-                                true -> publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
-                                false -> result
+                            let req_status: Declaration = match {
+                                |lowered_ir|::is_empty_record(program, index) ->
+                                    match |canonical_publish|::push_empty_domain(input, spec.id) {
+                                        true -> result,
+                                        false -> Declaration::Full
+                                    },
+                                row.shape_tag == |type_wire|::TAG_SUM ->
+                                    publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
+                                _ -> result
                             };
                             transition !(req_status in Declaration::Ready) {
                                 true -> req_status,
@@ -1630,7 +1651,8 @@ machine publish_sum_requirements(
         index: u64
     ) -> bool8
         requires index <= program.field_bound_count
-        terminates by program.field_bound_count - index {
+        terminates by program.field_bound_count - index
+    {
         transition {
             index == program.field_bound_count -> true,
             index >= program.field_bounds.length -> false,
@@ -1661,7 +1683,8 @@ machine publish_sum_requirements(
         left: u64
     ) -> bool8
         requires left <= cases.length
-        terminates by left {
+        terminates by left
+    {
         transition left == 0 {
             true -> true,
             false -> {
@@ -1690,7 +1713,8 @@ machine publish_sum_requirements(
         out: @mutable [|canonical_publish|::StructuralFieldBoundSpec]
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset >= count {
             true -> true,
             false -> {
@@ -1771,7 +1795,8 @@ machine variants(
     consumed: u64
 ) -> Declaration
     requires offset <= cases.length && consumed <= fields.length
-    terminates by cases.length - offset {
+    terminates by cases.length - offset
+{
     let at: u64 = input.structural_case_count;
     transition {
         offset == cases.length && consumed == fields.length -> Declaration::Ready { id: spec.id },
@@ -1886,7 +1911,8 @@ machine members(
     offset: u64
 ) -> Declaration
     requires offset <= fields.length
-    terminates by fields.length - offset {
+    terminates by fields.length - offset
+{
     let at: u64 = input.structural_field_count;
     transition {
         offset == fields.length -> Declaration::Ready { id: spec.id },
@@ -2038,7 +2064,8 @@ machine emit_erased_member(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     at: u64
 ) -> Declaration
-    requires at < input.structural_fields.length {
+    requires at < input.structural_fields.length
+{
     let name: Name = push_name(resolved, field_symbol, "", input);
     transition {
         name.full -> Declaration::Full,

@@ -1,3 +1,5 @@
+use publication/providers/provider_surface.omg as surface;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use publication/identities/provider_identities.omg;
 use publication/sections/tables/service_sections.omg;
@@ -41,7 +43,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -54,7 +57,8 @@ public machine test_static_candidates_retain_source_and_callable_identities(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service::run");
@@ -115,7 +119,8 @@ machine check_candidate_tail(
     bufs: @mutable |fixture|::PublishTestBufs,
     preceding: |candidates|::Row
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|candidates|::Row; 513];
     mutable edges: [|provenance|::ProviderCandidateEdge; 513];
     mutable output: [u8; 512];
@@ -159,7 +164,8 @@ machine publish(
 machine verify(
     artifact: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
@@ -186,7 +192,8 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
     let candidate: |candidates|::Candidate = |candidates|::Candidate { boundary: 4294967299u64, candidate: 4294967301u64, .. };
     let keys: |candidates|::Keys = |candidates|::Keys {
@@ -231,7 +238,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service::step");
@@ -357,7 +365,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         storage: @|fixture|::PublishTestBufs,
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable encoded: [u8; 32];
         let result: |encoded_bytes|::WriteResult = |recursive_calls|::write(
             @storage.input.recursion,
@@ -374,7 +383,8 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let input: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardInput");
     let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardOutput");
@@ -578,7 +588,8 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         result: @[u8],
         tag: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let path: |wire|::ByteSpan = |program|::text(@mutable bufs.input, name);
         let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, result);
         check(index < 2 && index < bufs.input.boundary_machines.length);
@@ -609,4 +620,182 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
             ..
         };
     }
+}
+
+// Completion binds to a distinct requirement, even when the primitive is
+// declared first and IDs do not correspond to positions in the table.
+public machine test_process_exit_links_to_its_checked_requirement(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderCandidateTests::run
+    crashes? Trap
+{
+    |fixture|::unit_program(bufs);
+    let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit");
+    let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit::exit_process");
+    let primitive: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExitPrimitive");
+    let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Never");
+    let slot: u64 = bufs.input.structural_type_count;
+    check(slot < bufs.input.structural_types.length);
+    bufs.input.structural_types[slot] = |canon|::PublishedStructuralTypeSpec {
+        id: slot + 1,
+        name_start: output.start,
+        name_len: output.len,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    bufs.input.structural_type_count = slot + 1;
+    let argument: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "i32");
+    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
+    bufs.input.service_count = 1;
+    bufs.input.boundary_service_ids[0] = 1;
+    bufs.input.boundary_service_id_count = 1;
+    bufs.input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 1;
+    bufs.input.boundary_parameter_types[0] = argument;
+    check(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32 }));
+    mutable row: |canon|::PublishedBoundaryMachineSpec = |canon|::PublishedBoundaryMachineSpec {
+        id: 2,
+        name_start: primitive.start,
+        name_len: primitive.len,
+        owner_start: primitive.start,
+        owner_len: primitive.len,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        fixed_reach_count: 1,
+        service_ceiling_count: 1,
+        param_order_count: 1,
+        scalar_param_count: 1,
+        source: |canon|::PublishedBoundarySource {
+            present: true,
+            toolchain: true,
+            execution: |execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, id: 5, .. },
+            package_key: |program|::sample_digest(17),
+            path: primitive,
+            requirement: primitive,
+            result: output,
+            ..
+        },
+        result: |calling|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_STRUCTURAL,
+            structural_type: slot + 1,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            ..
+        },
+        ..
+    };
+    bufs.input.boundary_machines[0] = row;
+    row.id = 5;
+    row.name_start = member.start;
+    row.name_len = member.len;
+    row.owner_start = owner.start;
+    row.owner_len = owner.len;
+    row.kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    row.has_owning_service = true;
+    row.owning_service = 1;
+    row.source.execution = |execution|::Execution { tag: |execution|::PROVIDER, .. };
+    row.source.path = member;
+    row.source.requirement = member;
+    bufs.input.boundary_machines[1] = row;
+    bufs.input.boundary_machine_count = 2;
+    bufs.input.machine_service_ids[0] = 1;
+    bufs.input.machine_service_id_count = 1;
+    bufs.input.machines[0].service_reach_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32u16) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42,
+        ..
+    };
+    bufs.input.op_count = 1;
+    bufs.input.blocks.rows[0].op_count = 1;
+    bufs.input.external_exits[0] = |canon|::PublishedExternalExit {
+        block_slot: 0,
+        edge_id: 1,
+        boundary_id: 2,
+        kind: |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1
+    };
+    bufs.input.external_exit_count = 1;
+    check(!publish(bufs));
+    check(|canon|::push_empty_domain(@mutable bufs.input, slot + 1));
+    check(publish(bufs));
+    bufs.input.boundary_machines[1].result.tag = |tags|::CALL_RESULT_UNIT;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[1].result.tag = |tags|::CALL_RESULT_STRUCTURAL;
+    check(publish(bufs));
+    check(bufs.scratch.boundary_sources[0].execution.id == 5);
+    bufs.input.external_exits[0].boundary_id = 5;
+    check(publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.id = 2;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.id = 3;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.id = 5;
+    bufs.input.boundary_machines[1].source.toolchain = false;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[1].source.toolchain = true;
+    bufs.input.boundary_scalar_params[0].width_bits = 16;
+    check(!publish(bufs));
+
+    // In the source publisher IDs are assigned in encounter order. Attach a
+    // package implementation to the already retained core declaration.
+    bufs.input.boundary_scalar_params[0].width_bits = 32;
+    bufs.input.boundary_machines[0].id = 1;
+    bufs.input.boundary_machines[0].source.execution.id = 2;
+    bufs.input.boundary_machines[1].id = 2;
+    mutable declaration: |surface|::Declaration;
+    mutable text: [u8; 128];
+    mutable methods: [|surface|::Method; 1];
+    mutable parameters: [|surface|::TextSpan; 1];
+    mutable indices: [u32; 1];
+    mutable encoded: [u8; 2048];
+    |surface|::reset(@mutable declaration);
+    check(|surface|::begin_method(
+        @mutable declaration,
+        @mutable text[..],
+        @mutable methods[..],
+        "ProcessExit",
+        "exit_process",
+        |surface|::Method { boundary: 2, .. },
+        "Never"
+    ));
+    check(|surface|::append_parameter(@mutable declaration, @mutable text[..], @mutable methods[..], @mutable parameters[..], "i32"));
+    check(|surface|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "ProcessExit",
+        |program|::sample_digest(42),
+        "NativeProcessExit",
+        @mutable declaration,
+        @text[..],
+        @methods[..],
+        @parameters[..],
+        @mutable indices[..],
+        @mutable encoded[..]
+    ));
+    check(bufs.input.boundary_machines[1].source.toolchain);
+    check(bufs.input.boundary_machines[1].source.requirement.start == member.start);
+    check(bufs.input.boundary_machines[1].source.result.start == output.start);
+    check(bufs.input.boundary_parameter_types[0].start == argument.start);
+    bufs.input.boundary_machines[1].source.path = owner;
+    check(!|surface|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "ProcessExit",
+        |program|::sample_digest(42),
+        "NativeProcessExit",
+        @mutable declaration,
+        @text[..],
+        @methods[..],
+        @parameters[..],
+        @mutable indices[..],
+        @mutable encoded[..]
+    ));
 }

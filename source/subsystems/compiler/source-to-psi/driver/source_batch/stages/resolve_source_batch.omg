@@ -33,7 +33,8 @@ public machine resolve_parsed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
@@ -48,7 +49,8 @@ public machine resolve_file_headers(
     root_syms: @mutable [u32],
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
@@ -150,7 +152,8 @@ machine resolve_members(
     offset: u32
 )
     requires offset <= provider.members.count
-    terminates by provider.members.count - offset {
+    terminates by provider.members.count - offset
+{
     transition offset < provider.members.count && |rside|::is_ok(resolved) {
         false -> {},
         true -> {
@@ -240,7 +243,8 @@ machine index_roots(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
-    terminates by limit - root_index {
+    terminates by limit - root_index
+{
     match root_index == 0 {
         true -> |spelled_integers|::install_types_and_static_args(source, @roots.tables, resolved),
         false -> {}
@@ -361,7 +365,8 @@ machine index_build_prelude_root(
     sym: u32,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 )
-    requires sym > 0 && (sym as u64) <= resolved.symbol_name.length {
+    requires sym > 0 && (sym as u64) <= resolved.symbol_name.length
+{
     let slot: u64 = (sym - 1) as u64;
     let name: u32 = |rside|::symbol_name_get(resolved, slot);
     let boundary: bool8 = match root_entry {
@@ -430,7 +435,8 @@ machine resolve_alias_parameters(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 )
     requires offset <= parameters.type_parameters.count
-    terminates by parameters.type_parameters.count - offset {
+    terminates by parameters.type_parameters.count - offset
+{
     let first: u64 = parameters.type_parameters.start.arena_index as u64;
     let position: u64 = first + (offset as u64);
     transition {
@@ -499,7 +505,8 @@ machine predicate_carrier(
     symbol: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (symbol as u64) -| 1;
     let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
     transition {
@@ -530,7 +537,8 @@ machine resolve_roots(
     member_owner: u32,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
-    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length {
+    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
+{
     transition |stage02_resolve|::work_stack_create() {
         |stage02_resolve|::WorkStackCreateOutcome::Failed { table, requested } ->
             |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, 0u32, 0u32),
@@ -570,7 +578,8 @@ machine resolve_roots_with_stack(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
-    terminates by limit - root_index {
+    terminates by limit - root_index
+{
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
@@ -720,7 +729,8 @@ machine resolve_roots_with_stack(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     )
         requires offset <= declaration.machines.count
-        terminates by declaration.machines.count - offset {
+        terminates by declaration.machines.count - offset
+    {
         transition offset < declaration.machines.count && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
@@ -889,7 +899,8 @@ public machine resolve_module_pages(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     transition |packed|::length(pages) <= bindings.length {
@@ -916,7 +927,8 @@ machine resolve_module_pages_with_scratch(
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult
     requires pages.len <= bindings.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let page_count: u64 = |packed|::length(pages);
     transition {
         page_count > 0 && bindings.length > 0 -> {
@@ -983,7 +995,8 @@ machine resolve_captured_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Fast path (1.5 KiB vs 384 KiB): avoids touching 384 KiB stack on ordinary entries.
     mutable small_imports: [|selected|::SourceImportBinding; SMALL_ENTRY_IMPORTS];
     match bind_all_parsed_imports_from_entry(entry, file, roots, bytes, additional, @mutable small_imports[..]) {
@@ -1019,7 +1032,8 @@ machine resolve_captured_entry(
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> ModuleResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match |dyn|::allocate::<|selected|::SourceImportBinding>(0) {
             |dyn|::CreateOutcome::Failed -> module_capacity(resolved, file.source_id.index, |rside|::CapacityTable::SourceImports, 0, roots.import_count),
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -1064,7 +1078,8 @@ machine resolve_captured_entry(
         imports: @mutable |dyn|::DynamicBuffer<|selected|::SourceImportBinding>,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> ImportBindResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let first: ImportBindResult = append_imports(entry, file, roots, bytes, additional, imports, resolved);
         transition first in ImportBindResult::Complete {
             false -> first,
@@ -1094,7 +1109,8 @@ machine resolve_captured_entry(
         imports: @mutable |dyn|::DynamicBuffer<|selected|::SourceImportBinding>,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> ImportBindResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let written: u64 = imports.length;
         let needed: u64 = written +| roots.import_count;
         transition {
@@ -1126,7 +1142,8 @@ machine resolve_captured_entry(
     ) -> ImportBindResult
         requires index <= additional.len
         reaches |vm|::OsPageMemory
-        terminates by additional.len - index {
+        terminates by additional.len - index
+    {
         transition index == additional.len {
             true -> ImportBindResult::Complete { count: imports.length },
             false -> {
@@ -1160,7 +1177,8 @@ public machine resolve_with_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     transition {
@@ -1208,7 +1226,8 @@ machine resolve_with_entry_scratch(
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult
     requires additional.len <= bindings.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let invalid_first: bool8 = match additional.len > 0 {
         false -> false,
         true -> {
@@ -1243,7 +1262,8 @@ machine visit(
 ) -> ModuleResult
     requires index <= pages.len && pages.len <= bindings.length
     reaches |vm|::OsPageMemory
-    terminates by pages.len - index {
+    terminates by pages.len - index
+{
     transition index < pages.len {
         false -> ModuleResult::Complete,
         true -> {
@@ -1354,7 +1374,8 @@ machine index_outcome(
     index: u64
 )
     requires index <= |atomic_ops|::OUTCOME_IDENTITY_COUNT
-    terminates by |atomic_ops|::OUTCOME_IDENTITY_COUNT - index {
+    terminates by |atomic_ops|::OUTCOME_IDENTITY_COUNT - index
+{
     transition {
         index >= |atomic_ops|::OUTCOME_IDENTITY_COUNT || index >= resolved.atomic_outcomes.length -> {},
         !|rside|::name_equals(@resolved.names, name, |atomic_ops|::outcome_identity_name(index as u8)) ->
@@ -1561,7 +1582,8 @@ public machine save_binding(
     binding: @mutable ResolvedPage,
     expressions: u64
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |rside|::cover_expressions(resolved, expressions);
     let start: u64 = resolved.occurrence_count;
     match expressions <= 18446744073709551615u64 - start && expressions <= resolved.expr_syms.length && save_syntax_rows(resolved, binding, false)
@@ -1620,7 +1642,8 @@ machine record_expression_references(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 && remaining <= resolved.expr_syms.length {
         false -> {},
         true -> {
@@ -1738,7 +1761,8 @@ public machine resolve_imported_with_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::ParsedText, 0, 1),
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
@@ -1779,7 +1803,8 @@ public machine resolve_imported_headers(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::ParsedText, 0, 1),
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
@@ -1821,7 +1846,8 @@ public machine resolve_imported_member_headers(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition name.length == 0 {
         true -> ModuleResult::InvalidPage { index: 0 },
         false ->
@@ -1859,7 +1885,8 @@ machine member_owner_symbol(
     index: u64
 ) -> u32
     requires index <= roots.count
-    terminates by roots.count - index {
+    terminates by roots.count - index
+{
     transition {
         index >= roots.count || index >= binding.root_syms.length || index >= roots.items.length -> 0,
         _ -> {
@@ -1957,7 +1984,8 @@ machine bucket_for(
     capacity: u64
 ) -> u64
     requires capacity > 0
-    ensures result < capacity {
+    ensures result < capacity
+{
     let mixed: u64 = (key ^ (key >> 33u64)) *% 18397679294719823053u64;
     (mixed ^ (mixed >> 33u64)) % capacity
 }
@@ -1978,7 +2006,8 @@ machine page_bucket(
         remaining: u64
     ) -> u64
         requires bucket < slots.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> slots.length,
             slots[bucket].page == 0 || slots[bucket].source == source -> bucket,
@@ -2006,7 +2035,8 @@ machine index_pages(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index == count {
         true -> true,
         false -> {
@@ -2030,7 +2060,8 @@ machine mark_targets(
     index: u64
 )
     requires index <= imports.length
-    terminates by imports.length - index {
+    terminates by imports.length - index
+{
     match index < imports.length {
         true -> {
             let target: u64 = locate(slots, referenced.length, imports[index].declaration_source_id);
@@ -2068,7 +2099,8 @@ machine claim_alias(
         remaining: u64
     ) -> bool8
         requires bucket < buckets.length && aliases.length < |rside|::MAX_FILE_ALIASES
-        terminates by remaining {
+        terminates by remaining
+    {
         let row: u64 = buckets[bucket] as u64;
         transition {
             remaining == 0 || row > aliases.length -> false,
@@ -2237,7 +2269,8 @@ machine resolve_exact(
         product_entry: bool8
     ) -> ModuleResult
         requires imports.length <= resolved.file_aliases.length
-        requires selection.namespace_count <= selection.namespaces.length {
+        requires selection.namespace_count <= selection.namespaces.length
+    {
         let page_capacity: u64 = bindings.length *| 2;
         transition {
             bindings.length > 9223372036854775807u64 ->
@@ -2281,7 +2314,8 @@ machine resolve_exact(
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
         requires imports.length <= resolved.file_aliases.length
-        requires selection.namespace_count <= selection.namespaces.length {
+        requires selection.namespace_count <= selection.namespaces.length
+    {
         match |dyn|::allocate_zeroed::<PageSlot>(page_capacity) {
             |dyn|::CreateOutcome::Failed -> module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::PageSlots, 0, page_capacity),
             |dyn|::CreateOutcome::Ok { buffer as slot_buf } -> {
@@ -2355,7 +2389,8 @@ machine resolve_exact(
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
         requires imports.length <= resolved.file_aliases.length
-        requires selection.namespace_count <= selection.namespaces.length {
+        requires selection.namespace_count <= selection.namespaces.length
+    {
         match |selected|::create_selection() {
             |selected|::SelectionCreateOutcome::Failed ->
                 module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::PageTargets, 0, bindings.length),
@@ -2399,7 +2434,8 @@ machine resolve_exact(
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
         requires imports.length <= resolved.file_aliases.length
-        requires selection.namespace_count <= selection.namespaces.length {
+        requires selection.namespace_count <= selection.namespaces.length
+    {
         let count: u64 = bindings.length;
         let named: u64 = selection.namespace_count;
         let prefix: u64 = selection.implementations.length;
@@ -2464,7 +2500,8 @@ machine resolve_exact(
         targets: @mutable [bool8]
     ) -> ModuleResult
         requires imports.length <= resolved.file_aliases.length
-        requires selection.namespace_count <= selection.namespaces.length {
+        requires selection.namespace_count <= selection.namespaces.length
+    {
         transition !index_pages(additional, page_slots, 0, bindings.length) {
             true -> ModuleResult::InvalidPage { index: bindings.length },
             false -> {
@@ -2538,7 +2575,8 @@ machine resolve_exact(
         restored: @mutable |syntax|::ParsedText,
         product_entry: bool8
     ) -> ModuleResult
-        requires imports.length <= resolved.file_aliases.length {
+        requires imports.length <= resolved.file_aliases.length
+    {
         let alias_capacity: u64 = imports.length *| 2;
         transition {
             imports.length == 0 ->
@@ -2586,7 +2624,8 @@ machine resolve_exact(
         alias_capacity: u64
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
-        requires imports.length <= resolved.file_aliases.length {
+        requires imports.length <= resolved.file_aliases.length
+    {
         match |dyn|::allocate_zeroed::<u32>(alias_capacity) {
             |dyn|::CreateOutcome::Failed -> module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::AliasBuckets, 0, alias_capacity),
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -2643,7 +2682,8 @@ machine resolve_exact(
         product_entry: bool8,
         upper_bound: u64
     ) -> ModuleResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match |dyn|::allocate_zeroed::<bool8>(upper_bound) {
             |dyn|::CreateOutcome::Failed -> module_capacity(resolved, entry_file.source_id.index, |rside|::CapacityTable::SeenNames, 0, upper_bound),
             |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -2675,7 +2715,8 @@ machine resolve_exact(
         index: u64
     )
         requires index <= bindings.length
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         transition index < bindings.length {
             false -> {},
             true -> {
@@ -2757,7 +2798,8 @@ machine resolve_exact(
         index: u64
     ) -> ModuleResult
         requires index <= namespaces.length
-        terminates by namespaces.length - index {
+        terminates by namespaces.length - index
+    {
         transition index < namespaces.length {
             false -> ModuleResult::Complete,
             true -> {
@@ -2848,7 +2890,8 @@ machine resolve_exact(
         product_entry: bool8,
         seen: @mutable [bool8]
     ) -> ModuleResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         // The name is interned before its bytes are reused to encode a
         // toolchain unit. Keep the three allocations across the entire batch.
         transition |dyn|::allocate::<u8>(0) {
@@ -2906,7 +2949,8 @@ machine resolve_exact(
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         transition {
             index == bindings.length ->
                 match product_entry {
@@ -3017,7 +3061,8 @@ machine resolve_exact(
         lengths: @mutable [u64]
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
-        requires starts.length == lengths.length {
+        requires starts.length == lengths.length
+    {
         let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, bytes, path, starts, lengths);
         transition {
             name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length ->
@@ -3071,7 +3116,8 @@ machine resolve_exact(
         lengths: @mutable [u64]
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
-        requires starts.length == lengths.length {
+        requires starts.length == lengths.length
+    {
         mutable encoder: |digest|::DomainDigestEncoder;
         let revision: |custody|::DigestResult = toolchain_revision(@mutable encoder, file, bytes, unit, starts, lengths);
         transition {
@@ -3093,55 +3139,49 @@ machine resolve_exact(
         starts: @mutable [u64],
         lengths: @mutable [u64]
     ) -> |custody|::DigestResult
-        requires starts.length == lengths.length {
-        transition file.package_root.len > 0 {
-            true -> |custody|::toolchain_source_identity_digest(encoder, file, bytes, unit, starts, lengths),
-            false -> embedded_toolchain_revision(encoder, file, bytes, unit, starts, lengths)
-        }
-    }
-
-    machine embedded_toolchain_revision(
-        encoder: @mutable |digest|::DomainDigestEncoder,
-        file: |custody|::SourceFile,
-        bytes: @[u8],
-        unit: @mutable [u8],
-        starts: @mutable [u64],
-        lengths: @mutable [u64]
-    ) -> |custody|::DigestResult
-        requires starts.length == lengths.length {
+        requires starts.length == lengths.length
+    {
         let failed: |custody|::DigestResult = |custody|::DigestResult { status: |custody|::CUSTODY_ERR_INVALID_SPAN, .. };
         transition {
+            file.package_root.len > 0 -> |custody|::toolchain_source_identity_digest(encoder, file, bytes, unit, starts, lengths),
             !|custody|::source_origin_is_toolchain(file.origin) -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_NOT_TOOLCHAIN, .. },
             file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> failed,
             file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> failed,
             _ -> {
-                let rel: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
-                let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(rel, 0u64, starts, lengths);
-                transition comps.status == |custody|::CUSTODY_OK && comps.count <= starts.length {
-                    false -> |custody|::DigestResult { status: comps.status, .. },
+                // Embedded core pages retain the {omega} import spelling. File
+                // ownership uses the same namespace and path as installed core.
+                let path: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
+                let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
+                let offset: u64 = match prefix.ok {
+                    true -> prefix.offset,
+                    false -> 0
+                };
+                transition offset < path.length {
+                    false -> failed,
                     true -> {
-                        let content: [u8; 32] = |provenance|::source_content_digest(encoder, @bytes[file.source.start..file.source.start + file.source.len]);
-                        let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
-                            unit,
-                            0u64,
-                            |provenance|::UNIT_KIND_TOOLCHAIN_OWNED,
-                            false,
-                            |provenance|::package_key_zero(),
-                            true,
-                            "omega",
-                            rel,
-                            @starts[0u64..comps.count],
-                            @lengths[0u64..comps.count],
-                            file.source.len,
-                            content
-                        );
-                        transition encoded.status == |provenance|::UNIT_OK && encoded.written <= unit.length {
-                            false -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_ENCODE, .. },
-                            true ->
-                                |custody|::DigestResult {
-                                    status: |custody|::CUSTODY_OK,
-                                    digest: |provenance|::toolchain_source_revision_digest(encoder, @unit[0u64..encoded.written])
+                        let rel: @[u8] = @path[offset..];
+                        let namespace: @[u8] = match prefix.ok || |core_files|::bundled_file_from_core_relative_path(rel).found {
+                            true -> "core",
+                            false -> "omega"
+                        };
+                        let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(rel, 0u64, starts, lengths);
+                        transition {
+                            comps.status != |custody|::CUSTODY_OK -> |custody|::DigestResult { status: comps.status, .. },
+                            comps.count > starts.length -> failed,
+                            _ -> {
+                                let revision: |provenance|::DigestResult = |provenance|::toolchain_owned_identity_digest(
+                                    encoder,
+                                    namespace,
+                                    rel,
+                                    @starts[..comps.count],
+                                    @lengths[..comps.count],
+                                    @bytes[file.source.start..file.source.start + file.source.len]
+                                );
+                                transition revision.ok {
+                                    true -> |custody|::DigestResult { status: |custody|::CUSTODY_OK, digest: revision.digest },
+                                    false -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_ENCODE, .. }
                                 }
+                            }
                         }
                     }
                 }
@@ -3165,7 +3205,8 @@ machine resolve_exact(
         entry_index: u64
     ) -> ModuleResult
         requires entry_index <= imports.length && imports.length <= resolved.file_aliases.length
-        terminates by imports.length - entry_index {
+        terminates by imports.length - entry_index
+    {
         transition {
             !|rside|::is_ok(resolved) -> ModuleResult::Refused {
                     source_id: entry_file.source_id.index,
@@ -3294,7 +3335,8 @@ machine resolve_exact(
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         let member_query: bool8 = headers_only && !indexing && entry_binding.member_owner != |rside|::SYMBOL_NONE;
         transition {
             index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false, indexing, headers_only, member_query) ->
@@ -3363,7 +3405,8 @@ public machine complete_deferred_bodies(
         restored: @mutable |syntax|::ParsedText,
         fuel: u64
     ) -> ModuleResult
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             fuel == 0 -> module_capacity(resolved, 0, |rside|::CapacityTable::BodyDemands, resolved.symbol_count as u64, resolved.outstanding_bodies),
@@ -3386,7 +3429,8 @@ public machine complete_deferred_bodies(
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         transition {
             index >= bindings.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             _ -> {
@@ -3433,7 +3477,8 @@ public machine complete_deferred_bodies(
         index: u64
     )
         requires index <= items.length && items.length == symbols.length
-        terminates by items.length - index {
+        terminates by items.length - index
+    {
         transition index < items.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
@@ -3517,7 +3562,8 @@ public machine bind_all_parsed_imports(
     additional: |packed|::View,
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable importer: |custody|::SourceFile;
     importer.source_id.index = entry_source_id;
     bind_all_parsed_imports_from_entry(entry, importer, roots, bytes, additional, imports)
@@ -3533,7 +3579,8 @@ public machine bind_all_parsed_imports_from_entry(
     additional: |packed|::View,
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let first: ImportBindResult = bind_page_imports(entry, entry_file, roots, bytes, additional, imports, 0, 0);
     transition first {
         ImportBindResult::Complete { count } -> {
@@ -3565,7 +3612,8 @@ public machine bind_all_parsed_imports_from_entry(
     ) -> ImportBindResult
         requires page_index <= additional.len && written <= imports.length
         reaches |vm|::OsPageMemory
-        terminates by additional.len - page_index {
+        terminates by additional.len - page_index
+    {
         transition page_index == additional.len {
             true -> ImportBindResult::Complete { count: written },
             false -> {
@@ -3615,7 +3663,8 @@ machine bind_page_imports(
     ordinal: u64,
     written: u64
 ) -> ImportBindResult
-    requires written <= imports.length {
+    requires written <= imports.length
+{
     transition roots.import_count > roots.imports.length || ordinal > roots.import_count || roots.import_count - ordinal > imports.length - written {
         true -> ImportBindResult::Capacity,
         false -> bind_loop(source, importer, roots, bytes, additional, imports, ordinal, written)
@@ -3632,7 +3681,8 @@ machine bind_page_imports(
         written: u64
     ) -> ImportBindResult
         requires ordinal <= roots.import_count && roots.import_count <= roots.imports.length && written <= imports.length
-        terminates by roots.import_count - ordinal {
+        terminates by roots.import_count - ordinal
+    {
         transition ordinal == roots.import_count {
             true -> ImportBindResult::Complete { count: written },
             false -> {
@@ -3679,7 +3729,8 @@ machine bind_page_imports(
         cursor: u64
     ) -> u64
         requires cursor <= path.length
-        terminates by cursor {
+        terminates by cursor
+    {
         transition cursor == 0 {
             true -> 0,
             false -> {
@@ -3705,7 +3756,8 @@ machine bind_page_imports(
         scan: TargetScan
     ) -> TargetScan
         requires index <= pages.len
-        terminates by pages.len - index {
+        terminates by pages.len - index
+    {
         transition index == pages.len {
             true -> scan,
             false -> {
@@ -3850,7 +3902,8 @@ machine bind_page_imports(
         root_bytes: @[u8]
     ) -> bool8
         requires cursor <= path.length && remaining <= comps.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -3892,7 +3945,8 @@ machine bind_page_imports(
         end: u64,
         expected: @[u8]
     ) -> bool8
-        requires end <= path.length {
+        requires end <= path.length
+    {
         transition expected.length == 0 || end < expected.length {
             true -> false,
             false -> {
@@ -3922,7 +3976,8 @@ machine bind_page_imports(
         index: u64
     ) -> bool8
         requires index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             left.length != right.length -> false,
             index == left.length -> true,
@@ -3956,7 +4011,8 @@ machine restore_occurrences(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     index: u64
 )
-    requires index <= binding.occurrence_count {
+    requires index <= binding.occurrence_count
+{
     let start: u64 = binding.occurrence_start;
     let count: u64 = binding.occurrence_count;
     transition {
@@ -3997,7 +4053,8 @@ machine retain_occurrences(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     index: u64
 )
-    requires index <= binding.occurrence_count {
+    requires index <= binding.occurrence_count
+{
     let start: u64 = binding.occurrence_start;
     let count: u64 = binding.occurrence_count;
     transition {
