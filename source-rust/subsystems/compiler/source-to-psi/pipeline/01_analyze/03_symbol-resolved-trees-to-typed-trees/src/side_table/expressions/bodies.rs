@@ -172,6 +172,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_bodies(&mut self) {
         let mut operands = Vec::new();
+        let mut calls = 0usize;
         // Include contract operands that never receive an executable type.
         for (slot, handle) in self.dense_index.expressions.handles() {
             let node = self.ast.expressions.expression(handle);
@@ -190,7 +191,10 @@ impl<'input> SideTableTyper<'input> {
                         if let [name] = self.ast.expressions.identifier_path_members(*members)
                             && let Some(ty) = self.builtin_operand_type(
                                 name,
-                                self.resolved.expression_symbol(self.dense_index, handle),
+                                self.resolved
+                                    .expr_syms
+                                    .get_raw_slot(slot)
+                                    .and_then(SymbolId::new),
                             )
                         {
                             operands.push((name.source_span(), ty));
@@ -199,7 +203,10 @@ impl<'input> SideTableTyper<'input> {
                     }
                     Some(application) => &application.arguments[..],
                 },
-                ExpressionNode::Call(call) => &call.machine_arguments[..],
+                ExpressionNode::Call(call) => {
+                    calls += 1;
+                    &call.machine_arguments[..]
+                }
                 ExpressionNode::Binary(_)
                 | ExpressionNode::Unary(_)
                 | ExpressionNode::Match(_)
@@ -227,6 +234,9 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         self.typed.set_builtin_operands(operands);
+        self.typed
+            .call_targets
+            .reserve_exact(calls.saturating_sub(self.typed.call_targets.len()));
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
         for index in 0..self.inferred_constants.len() {
@@ -235,8 +245,106 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
-        for &item_handle in &self.ast.roots.items {
-            let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+        // Keep declaration and diagnostic order. Each syntax page is one
+        // source unit. Stage at most 16 KiB of symbol IDs at a time, leaving
+        // the rest of L2 for syntax, lexical bindings and the output columns.
+        let mut symbols = arena::Arena::<u32>::new();
+        for unit in self
+            .ast
+            .roots
+            .items
+            .chunk_by(|left, right| left.generation() == right.generation())
+        {
+            for tile in unit.chunks(4096) {
+                symbols.rewind_appended(0);
+                for &item in tile {
+                    symbols.insert(
+                        self.resolved
+                            .item_symbol(self.dense_index, item)
+                            .map_or(0, SymbolId::raw),
+                    );
+                }
+                self.type_body_tile(tile, symbols.storage_slice());
+            }
+        }
+
+        // Type-check mathematical definition bodies and `boundary let` assumptions so
+        // opaque quotient field accesses and ill-typed terms/signatures are diagnosed.
+        for &(symbol, handle) in &self.resolved.mathematical_definitions {
+            let definition = self.ast.root_mathematical_definition(handle);
+            let body_expr = match definition.body {
+                syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) => {
+                    body_expr.is_valid().then_some(body_expr)
+                }
+                syntax_trees::item::MathematicalDefinitionBody::Assumption => None,
+                syntax_trees::item::MathematicalDefinitionBody::DependentArrow { .. } => continue,
+            };
+            let saved_generics = self.push_existing_owner_generic_params(symbol.raw());
+            let saved_locals = self.local_bindings.len();
+            let saved_in_contract = self.in_contract;
+            self.in_contract = true;
+            for &param_handle in self
+                .ast
+                .items
+                .mathematical_parameters(definition.parameters)
+            {
+                let param = self.ast.items.mathematical_parameter(param_handle);
+                let param_ty = if param.ty.is_valid()
+                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+                        self.ast.items.mathematical_type(param.ty)
+                    && type_ref.is_valid()
+                {
+                    self.lower_type_reference(*type_ref, param.name.source_span())
+                        .unwrap_or(TypeId::UNIT)
+                } else {
+                    TypeId::UNIT
+                };
+                self.local_bindings.push(LocalBindingEntry {
+                    type_reference: TypeReferenceHandle::invalid(),
+                    symbol_id: None,
+                    name_text: param.name.as_str(self.ast),
+                    type_id: param_ty,
+                    domain: None,
+                    domain_unknown: false,
+                    is_parameter: true,
+                });
+            }
+            if body_expr.is_none()
+                && definition.result.is_valid()
+                && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+                    self.ast.items.mathematical_type(definition.result)
+                && type_ref.is_valid()
+            {
+                let _ = self.lower_type_reference(*type_ref, definition.name.source_span());
+            }
+            if let Some(body_expr) = body_expr {
+                let _ = self.type_expression(body_expr, None);
+            }
+            self.in_contract = saved_in_contract;
+            self.local_bindings.truncate(saved_locals);
+            self.active_generic_params.truncate(saved_generics);
+        }
+        // Proof-only type operands may have no executable use.
+        for (slot, handle) in self.dense_index.type_references.handles() {
+            if self.typed.type_reference_type(slot as u32).is_none()
+                && let TypeReferenceNode::Named(name) =
+                    self.ast.type_references.type_reference(handle)
+                && let Some(ty) = self.builtin_operand_type(
+                    name,
+                    self.resolved
+                        .type_syms
+                        .get_raw_slot(slot)
+                        .and_then(SymbolId::new),
+                )
+            {
+                self.typed.bind_type_reference_type(slot as u32, ty);
+            }
+        }
+    }
+
+    fn type_body_tile(&mut self, items: &[ItemHandle], symbols: &[u32]) {
+        for (&item_handle, &raw) in items.iter().zip(symbols) {
+            let symbol = SymbolId::new(raw);
             match self.ast.items.item(item_handle) {
                 Item::Const(constant) if constant.type_reference.is_valid() => {
                     let expected_type = self
@@ -608,74 +716,6 @@ impl<'input> SideTableTyper<'input> {
                 | Item::Package(_)
                 | Item::Use(_)
                 | Item::TypeAlias(_) => {}
-            }
-        }
-
-        // Type-check mathematical definition bodies and `boundary let` assumptions so
-        // opaque quotient field accesses and ill-typed terms/signatures are diagnosed.
-        for &(symbol, handle) in &self.resolved.mathematical_definitions {
-            let definition = self.ast.root_mathematical_definition(handle);
-            let body_expr = match definition.body {
-                syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) => {
-                    body_expr.is_valid().then_some(body_expr)
-                }
-                syntax_trees::item::MathematicalDefinitionBody::Assumption => None,
-                syntax_trees::item::MathematicalDefinitionBody::DependentArrow { .. } => continue,
-            };
-            let saved_generics = self.push_existing_owner_generic_params(symbol.raw());
-            let saved_locals = self.local_bindings.len();
-            let saved_in_contract = self.in_contract;
-            self.in_contract = true;
-            for &param_handle in self
-                .ast
-                .items
-                .mathematical_parameters(definition.parameters)
-            {
-                let param = self.ast.items.mathematical_parameter(param_handle);
-                let param_ty = if param.ty.is_valid()
-                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                        self.ast.items.mathematical_type(param.ty)
-                    && type_ref.is_valid()
-                {
-                    self.lower_type_reference(*type_ref, param.name.source_span())
-                        .unwrap_or(TypeId::UNIT)
-                } else {
-                    TypeId::UNIT
-                };
-                self.local_bindings.push(LocalBindingEntry {
-                    type_reference: TypeReferenceHandle::invalid(),
-                    symbol_id: None,
-                    name_text: param.name.as_str(self.ast),
-                    type_id: param_ty,
-                    domain: None,
-                    domain_unknown: false,
-                    is_parameter: true,
-                });
-            }
-            if body_expr.is_none()
-                && definition.result.is_valid()
-                && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                    self.ast.items.mathematical_type(definition.result)
-                && type_ref.is_valid()
-            {
-                let _ = self.lower_type_reference(*type_ref, definition.name.source_span());
-            }
-            if let Some(body_expr) = body_expr {
-                let _ = self.type_expression(body_expr, None);
-            }
-            self.in_contract = saved_in_contract;
-            self.local_bindings.truncate(saved_locals);
-            self.active_generic_params.truncate(saved_generics);
-        }
-        // Proof-only type operands may have no executable use.
-        for (slot, handle) in self.dense_index.type_references.handles() {
-            if self.typed.type_reference_type(slot as u32).is_none()
-                && let TypeReferenceNode::Named(name) =
-                    self.ast.type_references.type_reference(handle)
-                && let Some(ty) = self
-                    .builtin_operand_type(name, self.resolved.type_symbol(self.dense_index, handle))
-            {
-                self.typed.bind_type_reference_type(slot as u32, ty);
             }
         }
     }

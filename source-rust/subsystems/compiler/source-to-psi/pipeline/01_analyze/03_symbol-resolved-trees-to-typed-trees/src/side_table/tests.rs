@@ -353,6 +353,43 @@ fn width_arguments_determine_the_closed_parameter_and_result() {
 }
 
 #[test]
+fn body_tiles_preserve_forward_calls_and_refusal_order() {
+    use std::fmt::Write;
+    let mut source = String::from("machine first() -> u64 { last() }\n");
+    for ordinal in 1..4095 {
+        writeln!(source, "machine read{ordinal}() -> u64 {{ last() }}").unwrap();
+    }
+    source.push_str("machine before() -> u64 { true }\nmachine after() -> u64 { false }\nmachine last() -> u64 { 1u64 }");
+    let program = parse_resolve_and_type(&source);
+    assert!(program.resolved.is_ok());
+    let refusals = program.refusals();
+    assert_eq!(refusals.len(), 2, "{:?}", program.typing_diagnostics());
+    for (refusal, literal) in refusals.iter().zip(["true", "false"]) {
+        assert_eq!(refusal.kind, TypeRefusalKind::TypeMismatch);
+        assert_eq!(refusal.span.span.start, source.find(literal).unwrap());
+    }
+}
+
+#[test]
+fn domain_queries_start_fresh_for_each_use_of_an_inferred_constant() {
+    let source = "domain u64::Small;
+        const tagged = 4u64 as +Small;
+        const alias = tagged;
+        machine read() {
+            let first: u64 in Small = alias;
+            let second: u64 in Small = alias;
+        }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let invalid = parse_resolve_and_type(&source.replace("second: u64 in Small", "second: u64"));
+    assert!(
+        matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::DomainConstraint),
+        "{:?}",
+        invalid.typing_diagnostics()
+    );
+}
+
+#[test]
 fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
     let source = "const first = second;
         const second = flag();

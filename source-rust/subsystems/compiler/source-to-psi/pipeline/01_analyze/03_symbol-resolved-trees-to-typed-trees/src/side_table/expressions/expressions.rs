@@ -121,14 +121,14 @@ impl<'input> SideTableTyper<'input> {
                     && let Some(static_member) = self.ast.expressions.static_member(app.member)
                     && let Some(symbol) = resolved_symbol
                 {
-                    let selected: Vec<_> = static_member.selected_members(self.ast).collect();
-                    if let Some(&member_ident) = selected.last()
+                    let selected = static_member.selected_members(self.ast);
+                    if let Some(member_ident) = selected.clone().last()
                         && let Some(signature) =
                             self.member_signature(symbol, member_ident.as_str(self.ast))
                     {
                         return Some(signature);
                     }
-                    if !selected.is_empty()
+                    if selected.clone().next().is_some()
                         && (self.data_names.contains_key(symbol.raw())
                             || self.find_alias(symbol.raw()).is_some())
                     {
@@ -140,25 +140,23 @@ impl<'input> SideTableTyper<'input> {
                         }
                         if let Some(owner_name) = self.data_names.get(symbol.raw()).copied() {
                             let mut qualified = owner_name.to_owned();
-                            for &part in &selected {
+                            let mut parent_end = None;
+                            for part in selected.clone() {
+                                parent_end = Some(qualified.len());
                                 qualified.push_str("::");
                                 qualified.push_str(part.as_str(self.ast));
                             }
                             let mut nested_sym = self
                                 .lookup_data_symbol_by_name_in(&qualified, span.source_id)
                                 .or_else(|| self.lookup_data_symbol_by_name(&qualified));
-                            if nested_sym.is_none() && selected.len() >= 2 {
-                                let mut parent_qualified = owner_name.to_owned();
-                                for &part in &selected[..selected.len() - 1] {
-                                    parent_qualified.push_str("::");
-                                    parent_qualified.push_str(part.as_str(self.ast));
-                                }
+                            if nested_sym.is_none()
+                                && let Some(end) = parent_end
+                                && end > owner_name.len()
+                            {
+                                let parent = &qualified[..end];
                                 nested_sym = self
-                                    .lookup_data_symbol_by_name_in(
-                                        &parent_qualified,
-                                        span.source_id,
-                                    )
-                                    .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                                    .lookup_data_symbol_by_name_in(parent, span.source_id)
+                                    .or_else(|| self.lookup_data_symbol_by_name(parent));
                             }
                             if let Some(target_sym) = nested_sym {
                                 if self.find_alias(target_sym).is_some() {
@@ -178,7 +176,7 @@ impl<'input> SideTableTyper<'input> {
                                 return Some(ty);
                             }
                         }
-                        if selected.len() == 1 && !lowered_args.is_empty() {
+                        if selected.count() == 1 && !lowered_args.is_empty() {
                             // Applied nullary sum case on a generic alias or sum (`Bits::<u32>::Clear`, `Flag::<u32>::Clear`).
                             if self.find_alias(symbol.raw()).is_some() {
                                 return self.resolve_applied_alias_type(
@@ -1338,7 +1336,7 @@ impl<'input> SideTableTyper<'input> {
                     machine_ty
                 } else {
                     let owner = self.resolved.expression_symbol(self.dense_index, handle)?;
-                    let req_name = binding.requirement.as_str(self.ast).to_owned();
+                    let req_name = binding.requirement.as_str(self.ast);
                     let mut raw_args = Vec::new();
                     for &arg_handle in self
                         .ast
@@ -1349,7 +1347,7 @@ impl<'input> SideTableTyper<'input> {
                             raw_args.push(ty.raw());
                         }
                     }
-                    self.lookup_trait_method_by_symbol(owner.raw(), &req_name)
+                    self.lookup_trait_method_by_symbol(owner.raw(), req_name)
                         .map(|method| (method.id.trait_symbol, method.signature_type))
                         .map(|(trait_sym, sig)| {
                             if raw_args.is_empty() {

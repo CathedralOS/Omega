@@ -365,6 +365,7 @@ fn new_typer<'input>(
     // queried while lowering declarations, including in member-only queries.
     // Keep the first root for shared scope symbols, just like a source-order scan.
     let mut domains_by_source = FlatFnvMap::<usize, Vec<SymbolId>>::new();
+    let mut constant_slots = 0;
     let mut all_domain_items = Vec::new();
     let mut type_alias_items = Vec::new();
     let mut root_by_symbol = Vec::with_capacity(ast.roots.items.len());
@@ -394,6 +395,9 @@ fn new_typer<'input>(
                 }
             }
             let index = symbol.zero_based_index();
+            if matches!(ast.items.item(handle), Item::Const(_)) {
+                constant_slots = constant_slots.max(index + 1);
+            }
             if index >= root_by_symbol.len() {
                 root_by_symbol.resize(index + 1, ItemHandle::invalid());
             }
@@ -428,9 +432,7 @@ fn new_typer<'input>(
     typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(frozen_domains_by_source));
     typer.all_domain_items = DeclarationSlice::from_owned(all_domain_items);
     typer.type_alias_items = DeclarationSlice::from_owned(type_alias_items);
-    typer
-        .const_values_by_symbol
-        .resize(counts.symbol_count, None);
+    typer.const_values_by_symbol.resize(constant_slots, None);
     typer.const_symbols.resize(counts.symbol_count, false);
     typer
 }
@@ -484,6 +486,8 @@ fn empty_typer<'input>(
         attached_methods: DeclarationTable::default(),
         active_machine_states: Vec::new(),
         local_bindings: Vec::new(),
+        domain_visits: std::cell::RefCell::new(arena::EpochMarks::new(0)),
+        custody_work: Default::default(),
         local_borrow_bindings: Vec::new(),
         local_carried_lifetimes: Vec::new(),
         trait_schemas: DeclarationSlice::default(),
@@ -1075,7 +1079,9 @@ struct SideTableTyper<'input> {
     attached_methods: DeclarationTable<'input, AttachedMethods>,
     active_machine_states: Vec<(&'input str, TypeId)>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
-    local_borrow_bindings: Vec<(usize, std::sync::Arc<str>)>,
+    domain_visits: std::cell::RefCell<arena::EpochMarks>,
+    custody_work: std::cell::RefCell<arena::Arena<(ExpressionHandle, bool)>>,
+    local_borrow_bindings: Vec<(usize, &'input str)>,
     local_carried_lifetimes: Vec<(usize, Vec<LifetimeBinding>)>,
     trait_schemas: DeclarationSlice<'input, TraitSchemaEntry>,
     trait_schema_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
@@ -1101,7 +1107,7 @@ struct SideTableTyper<'input> {
     state_return_has_declared_lifetime: bool,
 
     // Constant evaluation and type-equation narrowing state.
-    const_values_by_symbol: DeclarationSlice<'input, Option<u64>>, // Dense slice sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    const_values_by_symbol: DeclarationSlice<'input, Option<u64>>, // Through the highest declared constant, excluding trailing local symbols.
     const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
     constant_depth: usize,
