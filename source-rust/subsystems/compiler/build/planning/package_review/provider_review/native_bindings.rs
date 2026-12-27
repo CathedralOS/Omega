@@ -8,7 +8,6 @@ use super::{
     super::{
         callables,
         declarations::{nominal_identity_from_parts, unavailable},
-        services::ReviewedService,
     },
     calling,
 };
@@ -193,9 +192,9 @@ pub(in crate::planning::package_review) fn project(
         module,
         reviewed_services,
         build_identity,
+        exact_toolchain_sources,
         package,
         target,
-        ..
     } = ctx;
     let review = providers
         .providers
