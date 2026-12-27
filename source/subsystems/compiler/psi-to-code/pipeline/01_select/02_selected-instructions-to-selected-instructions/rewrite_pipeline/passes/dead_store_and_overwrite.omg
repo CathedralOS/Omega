@@ -138,7 +138,7 @@ machine is_overwritable_row(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
     |operands|::removable_row(inst) && !inst.reads_flags && !inst.writes_flags && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
-        && inst.local_storage_bytes == 0u32
+        && inst.local_storage_bytes == 0u32 && inst.trapping_index == 0u16
 }
 
 machine is_memory_or_call_barrier(
@@ -146,7 +146,8 @@ machine is_memory_or_call_barrier(
 ) -> bool8 {
     operation == |selected_ir|::SEL_OP_LOAD_MEM || operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL
         || operation == |selected_ir|::SEL_OP_COPY_BYTES || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE
-        || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || operation == |selected_ir|::SEL_OP_RESULT_POINTER
+        || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || operation == |selected_ir|::SEL_OP_RESULT_POINTER || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER
+        || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER || operation == |selected_ir|::SEL_OP_DIV_RR || operation == |selected_ir|::SEL_OP_REM_RR
 }
 
 machine is_full_def_barrier(
@@ -154,7 +155,8 @@ machine is_full_def_barrier(
 ) -> bool8 {
     operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL || operation == |selected_ir|::SEL_OP_COPY_BYTES
         || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
-        || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER
+        || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER || operation == |selected_ir|::SEL_OP_DIV_RR
+        || operation == |selected_ir|::SEL_OP_REM_RR
 }
 
 machine sweep_step_store(
@@ -340,8 +342,8 @@ machine sweep_block_loop(
             let has_dst: bool8 = |operands|::writes_destination(operation);
             let reads_l: bool8 = |operands|::opcode_reads_left_operand(operation);
             let reads_r: bool8 = |operands|::opcode_reads_right_operand(operation);
-            let mem_barrier: bool8 = is_memory_or_call_barrier(operation);
-            let def_barrier: bool8 = is_full_def_barrier(operation);
+            let mem_barrier: bool8 = is_memory_or_call_barrier(operation) || inst.trapping_index != 0u16;
+            let def_barrier: bool8 = is_full_def_barrier(operation) || inst.trapping_index != 0u16;
             transition operation == |selected_ir|::SEL_OP_NOP {
                 true ->
                     sweep_block_loop(

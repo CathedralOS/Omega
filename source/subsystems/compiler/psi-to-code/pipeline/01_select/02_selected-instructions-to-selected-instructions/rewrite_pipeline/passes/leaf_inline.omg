@@ -121,12 +121,26 @@ machine find_callee_index(
     }
 }
 
+machine op_reads_flags(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.reads_flags || inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL || inst.opcode == |selected_ir|::SEL_OP_CSEL
+}
+
+machine op_sets_flags(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.writes_flags || inst.opcode == |selected_ir|::SEL_OP_CMP_RR || inst.opcode == |selected_ir|::SEL_OP_CMP_RI || inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO
+        || inst.opcode == |selected_ir|::SEL_OP_TEST_RR || inst.opcode == |selected_ir|::SEL_OP_TEST_RI
+}
+
 machine check_callee_ops(
     insts: @[|selected_ir|::SelectedInstructionEntry],
     start: u64,
     count: u64,
     index: u64,
-    defined: @mutable [bool8]
+    defined: @mutable [bool8],
+    flags_live: bool8
 ) -> bool8
     requires index <= count && count <= insts.length && start <= insts.length && count <= insts.length - start
     terminates by count - index {
@@ -140,8 +154,9 @@ machine check_callee_ops(
             let use_l: bool8 = op_uses_left(inst.opcode);
             let use_r: bool8 = op_uses_right(inst.opcode);
             let has_dst: bool8 = op_writes_dst(inst.opcode);
+            let reads_uninit_flags: bool8 = op_reads_flags(inst) && !flags_live;
             transition {
-                !is_pure_leaf_op(inst.opcode) || inst.high_result_vreg != 0u16 || inst.result_storage_bytes != 0u16 || inst.local_storage_bytes != 0u32 || inst.trapping_index != 0u16 ->
+                !is_pure_leaf_op(inst.opcode) || inst.high_result_vreg != 0u16 || inst.result_storage_bytes != 0u16 || inst.local_storage_bytes != 0u32 || inst.trapping_index != 0u16 || reads_uninit_flags ->
                     false,
                 use_l && (lhs == 0u64 || lhs >= defined.length || !defined[lhs]) -> false,
                 use_r && (rhs == 0u64 || rhs >= defined.length || !defined[rhs]) -> false,
@@ -153,7 +168,8 @@ machine check_callee_ops(
                         },
                         false -> {}
                     };
-                    check_callee_ops(insts, start, count, index + 1u64, defined)
+                    let next_flags_live: bool8 = flags_live || op_sets_flags(inst);
+                    check_callee_ops(insts, start, count, index + 1u64, defined, next_flags_live)
                 }
             }
         }
@@ -742,7 +758,7 @@ machine splice_inlined_callee(
         false -> {
             mutable defined: [bool8; LEAF_INLINE_MAX_VREG_ID];
             seed_defined(@mutable defined[..], cparams, 0u64);
-            let valid_body: bool8 = check_callee_ops(@si_instructions[..], cstart, clen, 0u64, @mutable defined[..]);
+            let valid_body: bool8 = check_callee_ops(@si_instructions[..], cstart, clen, 0u64, @mutable defined[..], false);
             let valid_ret: bool8 = !is_ret_val || (ret_vreg >= 1u64 && ret_vreg < defined.length && defined[ret_vreg]);
             transition !valid_body || !valid_ret {
                 true -> false,
