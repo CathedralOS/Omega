@@ -189,7 +189,7 @@ public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 public data ModuleCatalogTables {
     expanded: |expanded|::Storage;
     proof_cursor: u64;
-    evidence_rows: [u8; 163840];
+    evidence_rows: [u8; |expanded|::CAPACITY];
     dirty_scalar_invariant_limit: u64;
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;

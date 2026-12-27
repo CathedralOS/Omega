@@ -1,0 +1,200 @@
+// Optional Section 6 of a saved program. Verify the producer's proof
+// candidates without attaching them to the execution evidence index.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use publication/closed_module.omg as closed;
+
+public data Status [copy] {
+    case Valid;
+    case Invalid;
+    case ResourceLimit;
+}
+
+const BAD_COUNT: u64 = 4294967296;
+const HEADER: u64 = 80;
+const ROW: u64 = 128;
+
+public machine verify(
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    transition {
+        artifact.length < 112 || prefix > artifact.length - 112 -> Status::Invalid,
+        !|slice|::bytes_equal(@artifact[prefix..prefix + 8], "PSIALN\0\0") -> Status::Invalid,
+        |bytes|::load_u32_le(artifact, prefix + 8) != 2u32 -> Status::Invalid,
+        |closed|::load_account_charge(account, artifact.length) != |closed|::LOAD_OK -> Status::ResourceLimit,
+        |closed|::load_account_charge(account, artifact.length - prefix) != |closed|::LOAD_OK -> Status::ResourceLimit,
+        _ -> {
+            let end: u64 = artifact.length - 32;
+            mutable encoder: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable encoder, "");
+            |digest|::dde_raw(@mutable encoder, @artifact[..end]);
+            let commitment: [u8; 32] = |digest|::dde_finish(@encoder);
+            let count: u64 = |bytes|::load_u32_le(artifact, prefix + 12) as u64;
+            transition {
+                !|slice|::bytes_equal(@commitment[..], @artifact[end..]) -> Status::Invalid,
+                prefix + HEADER > end -> Status::Invalid,
+                _ -> {
+                    // Padding aligns the rows in the whole file. The two
+                    // digests in the header are opaque to artifact consumers.
+                    let start: u64 = prefix + HEADER;
+                    let padding: u64 = (64 - start % 64) % 64;
+                    |digest|::dde_init(@mutable encoder, "psi-terminal-semantic-fingerprint\0");
+                    |digest|::dde_bytes(@mutable encoder, semantic);
+                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+                        vocabulary_marker: 143,
+                        program_fingerprint: |digest|::dde_finish(@encoder)
+                    };
+                    read_tables(@artifact[start..end], padding, count, module, account)
+                }
+            }
+        }
+    }
+}
+
+machine read_tables(
+    payload: @[u8],
+    padding: u64,
+    count: u64,
+    module: |loading|::TerminalPsiIdentity,
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    let table_bytes: u64 = count *% ROW;
+    transition {
+        padding > payload.length || count > 4294967295 -> Status::Invalid,
+        table_bytes > payload.length - padding -> Status::Invalid,
+        !zeroes(@payload[..padding]) -> Status::Invalid,
+        _ -> {
+            let end: u64 = padding + table_bytes;
+            let machines: @[u8] = @payload[padding..end];
+            let total: u64 = check_machines(machines, 1, 0);
+            let graphs: @[u8] = @payload[end..];
+            let abi_end: u64 = graph_length(graphs, count);
+            transition {
+                total == BAD_COUNT || abi_end == 0 || abi_end > graphs.length -> Status::Invalid,
+                _ -> {
+                    let body: @[u8] = @graphs[abi_end..];
+                    let body_end: u64 = graph_length(body, count);
+                    transition body_end > 0 && body_end < body.length {
+                        false -> Status::Invalid,
+                        true -> {
+                            mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
+                            let receipt: |evidence|::Receipt = |evidence|::read_candidates(@body[body_end..], module, machines, @mutable work);
+                            account.used = work.used;
+                            transition receipt {
+                                |evidence|::Receipt::ResourceLimit -> Status::ResourceLimit,
+                                |evidence|::Receipt::Intact { seal_count } if seal_count == total -> Status::Valid,
+                                _ -> Status::Invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zeroes(
+    remaining: @[u8]
+) -> bool8
+    terminates by remaining.length
+{
+    transition {
+        remaining.length == 0 -> true,
+        remaining[0] != 0u8 -> false,
+        _ -> zeroes(@remaining[1..])
+    }
+}
+
+// Return the exact number of records covered by all the machine rows.
+machine check_machines(
+    rows: @[u8],
+    machine_id: u64,
+    first: u64
+) -> u64
+    terminates by rows.length
+{
+    transition {
+        rows.length == 0 -> first,
+        rows.length < ROW -> BAD_COUNT,
+        |bytes|::load_u64_le(rows, 0) != machine_id -> BAD_COUNT,
+        (|bytes|::load_u32_le(rows, 8) as u64) != first -> BAD_COUNT,
+        !zeroes(@rows[80..ROW]) -> BAD_COUNT,
+        _ -> {
+            let size: u64 = |bytes|::load_u32_le(rows, 12) as u64;
+            transition first >= BAD_COUNT || size >= BAD_COUNT - first {
+                true -> BAD_COUNT,
+                false -> check_machines(@rows[ROW..], machine_id +% 1, first +% size)
+            }
+        }
+    }
+}
+
+// Each reverse graph starts with count + 1 cumulative offsets, then
+// zero-based caller slots. Even the empty graph consumes its first zero.
+machine graph_length(
+    graph: @[u8],
+    count: u64
+) -> u64 {
+    let directory: u64 = (count +% 1) *% 4;
+    transition {
+        count > 4294967295 || graph.length < 4 || directory > graph.length -> 0,
+        |bytes|::load_u32_le(graph, 0) != 0u32 -> 0,
+        directory < 4 -> 0,
+        _ -> {
+            let total: u64 = check_offsets(@graph[4..directory], @graph[directory..], count, 0);
+            transition total == BAD_COUNT {
+                true -> 0,
+                false -> directory +% total *% 4
+            }
+        }
+    }
+}
+
+machine check_offsets(
+    offsets: @[u8],
+    callers: @[u8],
+    count: u64,
+    first: u64
+) -> u64
+    terminates by offsets.length
+{
+    transition {
+        offsets.length == 0 -> first,
+        offsets.length < 4 -> BAD_COUNT,
+        _ -> {
+            let end: u64 = |bytes|::load_u32_le(offsets, 0) as u64;
+            let size: u64 = (end -% first) *% 4;
+            transition {
+                end < first || size > callers.length -> BAD_COUNT,
+                !check_callers(@callers[..size], count, 0) -> BAD_COUNT,
+                _ -> check_offsets(@offsets[4..], @callers[size..], count, end)
+            }
+        }
+    }
+}
+
+machine check_callers(
+    slots: @[u8],
+    count: u64,
+    minimum: u64
+) -> bool8
+    terminates by slots.length
+{
+    transition {
+        slots.length == 0 -> true,
+        slots.length < 4 -> false,
+        _ -> {
+            let caller: u64 = |bytes|::load_u32_le(slots, 0) as u64;
+            transition caller < minimum || caller >= count {
+                true -> false,
+                false -> check_callers(@slots[4..], count, caller +% 1)
+            }
+        }
+    }
+}
