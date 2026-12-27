@@ -8,6 +8,13 @@ use syntax_trees::item::DataMember;
 use syntax_trees::item::ProofFact;
 use syntax_trees::types::TypeReferenceNode;
 
+fn type_operand(node: &ExpressionNode) -> Option<syntax_trees::types::TypeReferenceHandle> {
+    let ExpressionNode::TypeExpression(reference) = node else {
+        return None;
+    };
+    Some(*reference)
+}
+
 #[test]
 fn selected_types_keep_applications_on_their_own_names() {
     use syntax_trees::item::Item;
@@ -260,32 +267,7 @@ fn fixed_array_equation_operands_retain_type_structure_through_grouping_and_copy
             assert_eq!(equation.operator, BinaryOperator::Equal);
             let operand = [equation.left, equation.right]
                 .into_iter()
-                .find_map(|operand| match trees.expressions.expression(operand) {
-                    ExpressionNode::TypeExpression(type_reference) => Some(*type_reference),
-                    ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::ArrayLiteral(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Binary(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::Call(_)
-                    | ExpressionNode::Float(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Name { .. }
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::StructLiteral(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::ZeroValue(_) => None,
-                })
+                .find_map(|operand| type_operand(trees.expressions.expression(operand)))
                 .expect("one operand retains a type reference");
             let TypeReferenceNode::FixedArray {
                 element_type,
@@ -422,32 +404,7 @@ fn fixed_array_equation_elements_use_existing_generic_type_grammar() {
     let array = parsed
         .expressions
         .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::TypeExpression(type_reference) => Some(*type_reference),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+        .find_map(|(_, expression)| type_operand(expression))
         .expect("retained array type operand");
     let TypeReferenceNode::FixedArray { element_type, .. } =
         parsed.type_references.type_reference(array)
@@ -488,32 +445,7 @@ fn fixed_array_equation_operands_use_the_type_grammars_rejections() {
         let operand_type = parsed
             .expressions
             .iter_expressions()
-            .find_map(|(_, expression)| match expression {
-                ExpressionNode::TypeExpression(type_reference) => Some(*type_reference),
-                ExpressionNode::Match(_)
-                | ExpressionNode::Block(_)
-                | ExpressionNode::SavedSubject(_)
-                | ExpressionNode::ArrayLiteral(_)
-                | ExpressionNode::Atomic(_)
-                | ExpressionNode::Binary(_)
-                | ExpressionNode::Boolean(_)
-                | ExpressionNode::Cast(_)
-                | ExpressionNode::Call(_)
-                | ExpressionNode::Float(_)
-                | ExpressionNode::UndeterminedNaN(_)
-                | ExpressionNode::Indexed(_)
-                | ExpressionNode::Integer(_)
-                | ExpressionNode::Membership(_)
-                | ExpressionNode::Member(_)
-                | ExpressionNode::Borrow(_)
-                | ExpressionNode::Name { .. }
-                | ExpressionNode::Range(_)
-                | ExpressionNode::RequirementBinding(_)
-                | ExpressionNode::StructLiteral(_)
-                | ExpressionNode::String(_)
-                | ExpressionNode::Unary(_)
-                | ExpressionNode::ZeroValue(_) => None,
-            })
+            .find_map(|(_, expression)| type_operand(expression))
             .expect("the equation operand keeps its type role");
         let field = format!("data Buffer<Element, const Count: u64> {{ storage: {operand}; }}");
         let field_parsed = crate::tests::parse_source(&field);

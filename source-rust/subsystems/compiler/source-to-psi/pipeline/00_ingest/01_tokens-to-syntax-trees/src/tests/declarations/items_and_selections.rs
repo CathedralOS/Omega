@@ -784,39 +784,8 @@ fn provider_selection_retains_two_structural_type_paths() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "select_provider" => {
-                Some(call)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("provider-selection call");
+    let call =
+        crate::tests::call_named(&parsed, "select_provider").expect("provider-selection call");
 
     assert_eq!(call.machine_arguments.len(), 2);
     assert_eq!(
@@ -838,39 +807,8 @@ fn service_exclusion_retains_namespace_type_path_and_explicit_build_argument() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "exclude_service" => {
-                Some(call)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("service-exclusion call");
+    let call =
+        crate::tests::call_named(&parsed, "exclude_service").expect("service-exclusion call");
 
     assert_eq!(call.machine_arguments.len(), 1);
     assert_eq!(
@@ -909,39 +847,8 @@ fn empty_static_arguments_on_member_calls_are_rejected() {
 fn user_defined_receiver_methods_with_build_names_parse_as_calls() {
     let source = "machine demo(value: u32) -> u32 { _ = value.exclude_service::<u32>(1); 0 }";
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "exclude_service" => {
-                Some(call)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("user-defined receiver call");
+    let call =
+        crate::tests::call_named(&parsed, "exclude_service").expect("user-defined receiver call");
 
     assert!(!call.target_is_static);
     assert_eq!(call.machine_arguments.len(), 1);
@@ -977,39 +884,8 @@ fn provider_selection_retains_one_explicit_composition_mode_argument() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "select_provider" => {
-                Some(call)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("provider-selection call");
+    let call =
+        crate::tests::call_named(&parsed, "select_provider").expect("provider-selection call");
 
     assert_eq!(call.machine_arguments.len(), 2);
     let [builder, mode] = parsed.expressions.expression_handles(call.arguments) else {
@@ -1168,40 +1044,7 @@ fn opaque_representation_selection_retains_data_and_conformance_paths() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call)
-                if call.target.as_str(&parsed) == "select_representation" =>
-            {
-                Some(call)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let call = crate::tests::call_named(&parsed, "select_representation")
         .expect("opaque representation-selection call");
 
     assert_eq!(call.machine_arguments.len(), 2);
@@ -1236,31 +1079,11 @@ fn owns_non_utf8_string_literal_bytes_in_syntax_tree() {
     let bytes: Vec<&[u8]> = parsed
         .expressions
         .iter_expressions()
-        .filter_map(|(_, expression)| match expression {
-            ExpressionNode::String(bytes) => Some(bytes.as_ref()),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
+        .filter_map(|(_, expression)| {
+            let ExpressionNode::String(bytes) = expression else {
+                return None;
+            };
+            Some(bytes.as_ref())
         })
         .collect();
     assert_eq!(bytes, [&[128u8, 65u8][..]]);
@@ -1347,36 +1170,7 @@ fn parses_type_and_integer_const_mathematical_arguments() {
         let selected(): bool8 = indexed::<i32, 7>();
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "indexed" => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let call = crate::tests::call_named(&parsed, "indexed")
         .expect("mathematical definition should contain the indexed application");
 
     assert_eq!(call.machine_arguments.len(), 2);

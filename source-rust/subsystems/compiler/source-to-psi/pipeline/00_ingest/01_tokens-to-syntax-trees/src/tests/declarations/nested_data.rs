@@ -10,39 +10,16 @@ use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 fn data<'p>(parsed: &'p SyntaxTrees, name: &str) -> &'p DataDefinition {
     parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) if data.name.as_str(parsed) == name => Some(data),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .find(|data| data.name.as_str(parsed) == name)
         .unwrap_or_else(|| panic!("no root data declaration `{name}`"))
 }
 
 fn root_data_names(parsed: &SyntaxTrees) -> Vec<&str> {
     parsed
         .root_items()
-        .filter_map(|item| match item {
-            Item::Data(data) => Some(data.name.as_str(parsed)),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .map(|data| data.name.as_str(parsed))
         .collect()
 }
 
@@ -230,19 +207,7 @@ fn a_nested_declaration_keeps_its_own_parameters() {
     );
     let header = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::TypeAlias(alias) => Some(alias),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_) => None,
-        })
+        .find_map(crate::tests::as_type_alias)
         .expect("the nested alias is a root declaration");
     assert_eq!(header.name.as_str(&parsed), "Outer::Header");
     assert!(matches!(
@@ -373,36 +338,7 @@ fn qualifying_a_nested_callee_leaves_its_single_name_receiver_unqualified() {
         data Operation { case Stop; }
     }";
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("nested call");
+    let (_, call) = parsed.expressions.calls().next().expect("nested call");
     let head = |handle| {
         let ExpressionNode::Name { members, .. } = parsed.expressions.expression(handle) else {
             panic!("expected a name");

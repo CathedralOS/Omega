@@ -31,22 +31,7 @@ fn division_and_remainder_const_arguments_retain_operations_before_semantic_admi
             };
             let source = format!("data Main {{ value: {field_type}; }}");
             let syntax = crate::tests::parse_source(&source);
-            let data = syntax
-                .root_items()
-                .find_map(|item| match item {
-                    Item::Data(data) => Some(data),
-                    Item::Capability(_)
-                    | Item::Conformance(_)
-                    | Item::Const(_)
-                    | Item::Domain(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Use(_)
-                    | Item::Machine(_)
-                    | Item::Trait(_)
-                    | Item::TypeAlias(_) => None,
-                })
-                .expect("data");
+            let data = syntax.root_items().find_map(Item::as_data).expect("data");
             let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
                 panic!("field");
             };

@@ -8,7 +8,6 @@
 //! `as` target names, placed at the initializer. An initializer that names
 //! no type is refused there.
 
-use syntax_trees::item::Item;
 use syntax_trees::types::TypeReferenceNode;
 
 /// The declared type of the one constant in `source`, as the name it spells
@@ -17,19 +16,8 @@ fn declared_type(source: &str) -> (String, String) {
     let syntax = crate::tests::parse_source(source);
     let constant = syntax
         .root_items()
-        .find_map(|item| match item {
-            Item::Const(definition) => Some(definition.clone()),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(crate::tests::as_const)
+        .cloned()
         .expect("one constant");
     match syntax
         .type_references
@@ -119,19 +107,8 @@ fn an_initializer_whose_type_only_typing_finds_leaves_its_type_for_typing() {
         let syntax = crate::tests::parse_source(source);
         let constant = syntax
             .root_items()
-            .find_map(|item| match item {
-                Item::Const(definition) => Some(definition.clone()),
-                Item::Capability(_)
-                | Item::Conformance(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => None,
-            })
+            .find_map(crate::tests::as_const)
+            .cloned()
             .expect("one constant");
         assert!(
             !constant.type_reference.is_valid(),

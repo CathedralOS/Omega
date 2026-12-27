@@ -25,20 +25,8 @@ fn exact_requirement_application_parses_lifetimes_before_type_arguments() {
     let parsed = crate::tests::parse_source(source);
     let machine = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "read" => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "read")
         .expect("realizing machine");
     let [clause] = parsed.items.satisfies_clauses(machine.satisfies) else {
         panic!("one exact requirement application")
@@ -375,22 +363,8 @@ fn parses_zero_value_of_nested_generic_type_without_spacing_closes() {
     );
     let machine = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "zero_is_none" => {
-                Some(machine)
-            }
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "zero_is_none")
         .expect("zero_is_none machine");
     assert_eq!(
         parsed.items.state_handles(machine.states).len(),
@@ -967,22 +941,8 @@ fn parses_trait_header_evidence_binder() {
     let parsed = crate::tests::parse_source(source);
     let trait_definition = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Trait(trait_definition) if trait_definition.name.as_str(&parsed) == "Calling" => {
-                Some(trait_definition)
-            }
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_trait)
+        .find(|trait_definition| trait_definition.name.as_str(&parsed) == "Calling")
         .expect("generic trait");
     let parameters = parsed
         .items

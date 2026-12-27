@@ -201,22 +201,7 @@ fn qualified_static_arguments_distinguish_members_from_types() {
 fn touching_closers_end_a_nested_type_application() {
     let text = "data Packet { value: Outer<Inner<u8>>; }";
     let syntax = crate::tests::parse_source(text);
-    let data = syntax
-        .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) => Some(data),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
-        .unwrap();
+    let data = syntax.root_items().find_map(Item::as_data).unwrap();
     let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
         panic!("field");
     };
@@ -378,19 +363,7 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
             let argument = if owner == "implementation" {
                 let implementation = syntax
                     .root_items()
-                    .find_map(|item| match item {
-                        Item::Conformance(implementation) => Some(implementation),
-                        Item::Capability(_)
-                        | Item::Const(_)
-                        | Item::Data(_)
-                        | Item::Domain(_)
-                        | Item::Measure(_)
-                        | Item::Package(_)
-                        | Item::Use(_)
-                        | Item::Machine(_)
-                        | Item::Trait(_)
-                        | Item::TypeAlias(_) => None,
-                    })
+                    .find_map(crate::tests::as_conformance)
                     .unwrap();
                 let [argument] = syntax
                     .type_references
@@ -400,22 +373,7 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                 };
                 *argument
             } else {
-                let data = syntax
-                    .root_items()
-                    .find_map(|item| match item {
-                        Item::Data(data) => Some(data),
-                        Item::Capability(_)
-                        | Item::Conformance(_)
-                        | Item::Const(_)
-                        | Item::Domain(_)
-                        | Item::Measure(_)
-                        | Item::Package(_)
-                        | Item::Use(_)
-                        | Item::Machine(_)
-                        | Item::Trait(_)
-                        | Item::TypeAlias(_) => None,
-                    })
-                    .unwrap();
+                let data = syntax.root_items().find_map(Item::as_data).unwrap();
                 let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
                     panic!("field");
                 };
