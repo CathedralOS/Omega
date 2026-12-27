@@ -21,7 +21,8 @@ machine inherit_reference_loans(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by end - edge {
+    terminates by end - edge
+{
     transition {
         edge == end || !|cverdict|::is_ok(verdict) -> {},
         _ -> {
@@ -76,7 +77,8 @@ machine check_arg_list(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let uses_arg_b: bool8 = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_AUTHORED_ASSEMBLY
         || inst.op == |lpir|::OP_ATOMIC_OP || inst.op == |lpir|::OP_FLOAT_OPERATION;
     let first: u64 = match uses_arg_b {
@@ -163,7 +165,8 @@ machine check_arg_list(
     )
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS
         requires at <= |lpir|::MAX_LOWERED_ARGS && remaining <= |lpir|::MAX_LOWERED_ARGS - at
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && at < |lpir|::MAX_LOWERED_ARGS && |cverdict|::is_ok(verdict) {
             true -> {
                 let value: u32 = |lpir|::args_at(program, at);
@@ -224,7 +227,8 @@ machine transfer_value(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let source: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id as u32) as u64;
@@ -255,29 +259,31 @@ machine transfer_value(
                     }
             }
     };
+    let already_moved: bool8 = !skip_transfer && (|cverdict|::moved_into_argument_at(verdict, slot) != 0 || |cverdict|::moved_into_local_at(verdict, slot) != 0);
+    let selected: bool8 = !field || source.imm_u64 == 0 || (|cverdict|::payload_case_at(verdict, slot) as u64) == source.imm_u64;
     match transfer_kind {
         AffineTransferKind::Skip -> {},
         AffineTransferKind::FieldNoRoot -> {
-            transition {
-                position == 0 || (source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 ->
-                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
-                _ -> {
-                    |cverdict|::set_moved_into_argument(verdict, slot, position);
-                    |check_workspace|::mark_val_dirty(workspace, slot);
-                    |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
-                }
+            // A case split can project directly from a produced SSA value.
+            // No local owns the receiver. Prove the selected field and the
+            // destination independently, then consume the projection once.
+            let valid_destination: bool8 = position != 0 || (owns_temporary_field(program, facts, workspace, machine_idx, block_local, source, slot)
+                && local_store(program, facts, slot, inst_id, source, block_idx, states));
+            match already_moved || !selected || !valid_destination {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
+                false -> record_move(slot, position, inst_id, block_local, workspace, verdict)
             }
         },
         AffineTransferKind::LoadedOrField -> {
             let restored_mut_field: bool8 = field && source.imm_u64 == 0u64 && restored_mut_ref_field_move(program, facts, source, root, block_idx, inst_id);
             transition {
-                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
+                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || already_moved ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                position == 0 && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, field, states) ->
+                position == 0 && (resident >= program.locals.length || !local_store(program, facts, slot, inst_id, source, block_idx, states)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && !restored_mut_field && ((source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || !owned_field(program, facts, source, root, slot, block_idx)) ->
+                field && !restored_mut_field && (!selected || !owned_field(program, facts, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     |borrow_checks|::check_write_against_active_loans(
@@ -297,16 +303,7 @@ machine transfer_value(
                                 true -> {},
                                 false -> |check_workspace|::set_state_init(states, resident, false)
                             };
-                            match position == 0 {
-                                true -> {
-                                    |cverdict|::set_moved_into_local(verdict, slot, inst_id);
-                                },
-                                false -> {
-                                    |cverdict|::set_moved_into_argument(verdict, slot, position);
-                                }
-                            };
-                            |check_workspace|::mark_val_dirty(workspace, slot);
-                            |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
+                            record_move(slot, position, inst_id, block_local, workspace, verdict);
                             match !restored_mut_field && (field || position == 0) {
                                 true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
                                 false -> {}
@@ -318,12 +315,119 @@ machine transfer_value(
             }
         },
         AffineTransferKind::ProducedValue -> {
-            transition |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 {
+            transition already_moved {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, (slot + 1u64) as u32),
-                false -> {
-                    |cverdict|::set_moved_into_argument(verdict, slot, position);
-                    |check_workspace|::mark_val_dirty(workspace, slot);
-                    |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
+                false -> record_move(slot, position, inst_id, block_local, workspace, verdict)
+            }
+        }
+    }
+
+    machine record_move(
+        slot: u64,
+        position: u32,
+        instruction: u32,
+        block: u64,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
+        match position == 0 {
+            true -> |cverdict|::set_moved_into_local(verdict, slot, instruction),
+            false -> |cverdict|::set_moved_into_argument(verdict, slot, position)
+        };
+        |check_workspace|::mark_val_dirty(workspace, slot);
+        |check_workspace|::set_val_moved_block(workspace, slot, (block + 1u64) as u32);
+    }
+
+    // A fresh field read gets a new SSA number even if it projects the same
+    // storage. A local can take the field only if no other use on this path
+    // needs that field or the whole temporary. A sibling arm can still take
+    // it, e.g. release the first allocation when the second one fails.
+    machine owns_temporary_field(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        current: u64,
+        field: |lpir|::LoweredInst,
+        slot: u64
+    ) -> bool8
+        requires current < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
+        let receiver: u64 = field.arg_a as u64;
+        let owner: u64 = machine_id as u64;
+        transition receiver > 0 && receiver <= program.insts.length && receiver <= (program.inst_count as u64) && owner > 0 && owner <= program.machines.length
+                && owner <= (program.machine_count as u64) {
+            false -> false,
+            true -> {
+                let produced: |lpir|::LoweredInst = |lpir|::insts_at(program, receiver - 1);
+                let kind: u8 = |lowered_types|::type_kind(@facts.pool, produced.type_id);
+                let owned: bool8 = produced.op == |lpir|::OP_CALL || produced.op == |lpir|::OP_BOUNDARY_CALL || produced.op == |lpir|::OP_INDIRECT_CALL
+                    || produced.op == |lpir|::OP_CASE_INIT || produced.op == |lpir|::OP_STRUCT_INIT || produced.op == |lpir|::OP_BLOCK_PARAM || produced.op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+                let body: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner - 1);
+                let count: u64 = body.block_count as u64;
+                let first: u64 = body.block_start as u64;
+                owned && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && (field.imm_u64 != 0 || |lpir|::record_for(
+                    program,
+                    |lowered_types|::type_data_a(@facts.pool, produced.type_id)
+                ) in |lpir|::SourceRecord::Fields) && current < count && count <= |check_workspace|::MAX_MACHINE_BLOCKS && first +| count <= program.blocks.length
+                    && disjoint_uses(program, workspace, field, slot, current, first, 0, count)
+            }
+        }
+    }
+
+    machine disjoint_uses(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        field: |lpir|::LoweredInst,
+        slot: u64,
+        current: u64,
+        first: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count && count <= |check_workspace|::MAX_MACHINE_BLOCKS && current < |check_workspace|::MAX_MACHINE_BLOCKS
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, first +| offset);
+                let start: u64 = block.inst_start as u64;
+                let end: u64 = start +| (block.inst_count as u64);
+                let used: bool8 = start > end || end > program.insts.length || (block.terminator_kind != |lpir|::TERM_CRASH && (block.term_val_a == field.arg_a
+                    || block.term_val_b == field.arg_a)) || overlaps(program, field, slot, start, end);
+                transition used && (offset == current || |ssa|::block_reaches(workspace, current, offset) || |ssa|::block_reaches(workspace, offset, current)) {
+                    true -> false,
+                    false -> disjoint_uses(program, workspace, field, slot, current, first, offset + 1, count)
+                }
+            }
+        }
+    }
+
+    machine overlaps(
+        program: @|lpir|::LoweredProgram,
+        field: |lpir|::LoweredInst,
+        slot: u64,
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end
+        terminates by end - index
+    {
+        transition index == end {
+            true -> false,
+            false -> {
+                let use_site: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
+                let sibling: bool8 = use_site.op == |lpir|::OP_FIELD_READ && use_site.imm_u64 == field.imm_u64 && use_site.arg_b != field.arg_b;
+                transition index != slot && use_site.op != |lpir|::OP_CASE_TEST && !sibling && |borrow_checks|::inst_uses_ssa_target(
+                        program,
+                        use_site,
+                        field.arg_a
+                    ) {
+                    true -> true,
+                    false -> overlaps(program, field, slot, index + 1, end)
                 }
             }
         }
@@ -334,26 +438,26 @@ machine transfer_value(
         facts: @|lowered_types|::LoweredTypes,
         source: u64,
         inst_id: u32,
-        ty: u32,
-        resident: u64,
+        value: |lpir|::LoweredInst,
         block_id: u32,
-        field: bool8,
         states: @|check_workspace|::LocalStateTable
     ) -> bool8 {
         let at: u64 = (inst_id as u64) -| 1;
         let block: u64 = block_id as u64;
         transition block != 0 && block <= program.blocks.length && source >= (|lpir|::blocks_at(program, block - 1).inst_start as u64) && at < program.insts.length
-                && resident < program.locals.length && at > 0 && source == at - 1 {
+                && at > 0 && source == at - 1 {
             false -> false,
             true -> {
                 let store: |lpir|::LoweredInst = |lpir|::insts_at(program, at);
                 let target: u64 = store.arg_a as u64;
                 // A projection has the field type. The separate ownership
                 // check proves that the parent can be consumed or restored.
-                let source_matches: bool8 = match field {
-                    true -> |lpir|::insts_at(program, source).op == |lpir|::OP_FIELD_READ && |lpir|::insts_at(program, source).type_id == ty,
-                    false -> |lpir|::locals_at(program, resident).type_id == ty
-                };
+                let ty: u32 = value.type_id;
+                let local: u64 = value.arg_a as u64;
+                let source_matches: bool8 = value.op == |lpir|::OP_FIELD_READ || (local > 0 && local <= program.locals.length && |lpir|::locals_at(
+                    program,
+                    local - 1
+                ).type_id == ty);
                 transition store.op == |lpir|::OP_STORE_LOCAL && store.arg_b as u64 == source +| 1u64 && target > 0 && target <= program.locals.length
                         && store.type_id == ty && source_matches {
                     false -> false,
@@ -390,7 +494,8 @@ machine transfer_value(
             moved_field: u64
         ) -> bool8
             requires offset <= count
-            terminates by count - offset {
+            terminates by count - offset
+        {
             transition offset == count {
                 true -> true,
                 false -> {
@@ -496,7 +601,8 @@ machine transfer_value(
             b_end: u64
         ) -> bool8
             requires cursor <= b_end && b_end <= program.insts.length
-            terminates by b_end - cursor {
+            terminates by b_end - cursor
+        {
             transition cursor == b_end {
                 true -> false,
                 false -> {
@@ -541,7 +647,8 @@ machine transfer_value(
         remaining: u64,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && remaining <= program.insts.length {
             false -> {},
             true -> {
