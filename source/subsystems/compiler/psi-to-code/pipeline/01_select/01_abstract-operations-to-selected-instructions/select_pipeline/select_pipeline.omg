@@ -3197,8 +3197,9 @@ machine select_call_op(
             ),
         _ -> {
             // Register-only calls have no stack geometry. A direct call
-            // that exceeds the ordinary AAPCS bank needs the parameter widths.
-            let needs_layout: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 && arg_count > 8;
+            // that exceeds the 8-register AAPCS / Alpha bank needs the parameter widths.
+            let needs_layout: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA)
+                && arg_count > 8;
             let layout_ok: bool8 = !needs_layout || call_parameters(
                 functions,
                 function_count,

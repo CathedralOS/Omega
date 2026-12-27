@@ -261,3 +261,50 @@ public machine test_tail_call_read_first()
     );
     expect_exit(move buffers, 33u32);
 }
+
+// Recursion keeps this call out of the inliner. After 7,001 rotations the
+// last argument has crossed from the stack to the first value register.
+public machine test_stack_argument_rotation()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine spin(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,eight:u64) -> u64 terminates by depth {transition depth>0{true -> spin(depth - 1,eight,one,two,three,four,five,six,seven),false -> one +% (two *% 2) +% (three *% 3) +% (four *% 4) +% (five *% 5) +% (six *% 6) +% (seven *% 7) +% (eight *% 8)}} machine main() -> u8 {transition spin(7001,1,2,3,4,5,6,7,8)==176{true -> 42,false -> 7}}"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+// Distinguish the two stacked values from zero, each other and their low bytes.
+public machine test_mixed_width_stack_arguments()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "machine count(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,byte:u8,word:u32) -> u64 terminates by depth {transition depth>0{true -> count(depth - 1,two,three,four,five,six,seven,one,byte,word),false -> one +% (byte as u64) +% (word as u64)}} machine main() -> u8 {transition count(17,1,2,3,4,5,6,7,251,65537)==65792{true -> 42,false -> 7}}"
+    );
+    expect_exit(move buffers, 42u32);
+}
+
+// The ninth field travels on the stack. Read both sides of the register
+// boundary after the callee rotates the record into its return storage.
+public machine test_record_across_argument_bank()
+    satisfies AlphaExecutionTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
+    |fixture|::assert_alpha_tape_compiles(
+        @mutable buffers,
+        "data Record [copy]{slot0:u64;slot1:u64;slot2:u64;slot3:u64;slot4:u64;slot5:u64;slot6:u64;slot7:u64;slot8:u64;} machine rotate(row:Record) -> Record{Record{slot0:row.slot1,slot1:row.slot2,slot2:row.slot3,slot3:row.slot4,slot4:row.slot5,slot5:row.slot6,slot6:row.slot7,slot7:row.slot8,slot8:row.slot0}} machine main() -> u8{let row:Record=rotate(Record{slot0:1,slot1:2,slot2:3,slot3:4,slot4:5,slot5:6,slot6:7,slot7:8,slot8:9});transition row.slot7==9 && row.slot8==1 && row.slot0==2{true -> 42,false -> 7}}"
+    );
+    expect_exit(move buffers, 42u32);
+}
