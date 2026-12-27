@@ -184,20 +184,15 @@ machine enter_dynamic(
                         !|dyn|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) -> |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
                             let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames_buf);
-                            match depth < frames.length {
-                                false -> |prep|::PREP_REFUSAL_CAPACITY,
-                                true -> {
-                                    frames[depth] = Frame {
-                                        site: current,
-                                        operator: expression.operator,
-                                        right: expression.right,
-                                        ..
-                                    };
-                                    $depth_ref = depth + 1;
-                                    $current_ref = expression.left;
-                                    |prep|::PREP_REFUSAL_NONE
-                                }
-                            }
+                            frames[depth] = Frame {
+                                site: current,
+                                operator: expression.operator,
+                                right: expression.right,
+                                ..
+                            };
+                            $depth_ref = depth + 1;
+                            $current_ref = expression.left;
+                            |prep|::PREP_REFUSAL_NONE
                         }
                     },
                 _ -> |prep|::PREP_REFUSAL_NON_CONST_EXPR

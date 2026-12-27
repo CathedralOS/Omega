@@ -1223,47 +1223,45 @@ machine store_value<T [copy]>(
     index: u64,
     item: T
 ) -> bool8 {
-    let inline: bool8 = $storage in LifetimeStorage::Local;
-    let outcome: bool8 = match {
-        inline && index < local.length -> {
-            local[index] = item;
-            true
+    let outcome: bool8 = match $storage in LifetimeStorage::Wide {
+        true -> {
+            let grown: bool8 = |dyn|::ensure_len_zeroed_in_place::<T>(@mutable storage.buffer, index +| 1u64);
+            let items: @mutable [T] = |dyn|::as_mut_slice::<T>(@mutable storage.buffer);
+            match grown && index < items.length {
+                true -> {
+                    items[index] = item;
+                    true
+                },
+                false -> false
+            }
         },
-        inline ->
-            match |dyn|::allocate::<T>(index +| 1u64) {
-                |dyn|::CreateOutcome::Failed -> false,
-                |dyn|::CreateOutcome::Ok { buffer } -> {
-                    mutable wide: |dyn|::DynamicBuffer<T> = move buffer;
-                    let copied: bool8 = |dyn|::extend_from_slice_in_place::<T>(@mutable wide, @local[..]);
-                    let appended: bool8 = |dyn|::push_in_place::<T>(@mutable wide, item);
-                    match local.length == index && copied && appended {
-                        false -> {
-                            |dyn|::release::<T>(move wide);
-                            false
-                        },
-                        true -> {
-                            let old: LifetimeStorage<T> = move $storage;
-                            $storage = LifetimeStorage::<T>::Wide { buffer: move wide };
-                            release_lifetime_storage::<T>(move old);
-                            true
+        false ->
+            match index < local.length {
+                true -> {
+                    local[index] = item;
+                    true
+                },
+                false ->
+                    match |dyn|::allocate::<T>(index +| 1u64) {
+                        |dyn|::CreateOutcome::Failed -> false,
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable wide: |dyn|::DynamicBuffer<T> = move buffer;
+                            let copied: bool8 = |dyn|::extend_from_slice_in_place::<T>(@mutable wide, @local[..]);
+                            let appended: bool8 = |dyn|::push_in_place::<T>(@mutable wide, item);
+                            match local.length == index && copied && appended {
+                                false -> {
+                                    |dyn|::release::<T>(move wide);
+                                    false
+                                },
+                                true -> {
+                                    let old: LifetimeStorage<T> = move $storage;
+                                    $storage = LifetimeStorage::<T>::Wide { buffer: move wide };
+                                    release_lifetime_storage::<T>(move old);
+                                    true
+                                }
+                            }
                         }
                     }
-                }
-            },
-        _ ->
-            match $storage in LifetimeStorage::Wide {
-                false -> false,
-                true -> {
-                    let grown: bool8 = |dyn|::ensure_len_zeroed_in_place::<T>(@mutable storage.buffer, index +| 1u64);
-                    let items: @mutable [T] = |dyn|::as_mut_slice::<T>(@mutable storage.buffer);
-                    match grown && index < items.length {
-                        true -> {
-                            items[index] = item;
-                            true
-                        },
-                        false -> false
-                    }
-                }
             }
     };
     outcome

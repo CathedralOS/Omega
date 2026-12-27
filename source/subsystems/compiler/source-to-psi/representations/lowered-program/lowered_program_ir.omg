@@ -1101,25 +1101,20 @@ machine chain_link_fifo(
                 true -> {
                     let heads: @mutable [ChainHeads] = |dyn|::as_mut_slice::<ChainHeads>(@mutable index.heads);
                     let next: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.next);
-                    match bucket < heads.length && slot < next.length {
-                        false -> false,
+                    let one_based: u32 = (slot + 1u64) as u32;
+                    next[slot] = 0u32;
+                    let tail: u64 = heads[bucket].last as u64;
+                    match tail > 0u64 && tail <= next.length {
                         true -> {
-                            let one_based: u32 = (slot + 1u64) as u32;
-                            next[slot] = 0u32;
-                            let tail: u64 = heads[bucket].last as u64;
-                            match tail > 0u64 && tail <= next.length {
-                                true -> {
-                                    next[tail - 1u64] = one_based;
-                                    heads[bucket].last = one_based;
-                                },
-                                false -> {
-                                    heads[bucket].first = one_based;
-                                    heads[bucket].last = one_based;
-                                }
-                            };
-                            true
+                            next[tail - 1u64] = one_based;
+                            heads[bucket].last = one_based;
+                        },
+                        false -> {
+                            heads[bucket].first = one_based;
+                            heads[bucket].last = one_based;
                         }
-                    }
+                    };
+                    true
                 }
             }
         }
@@ -1145,16 +1140,11 @@ machine chain_link_lifo(
                 true -> {
                     let heads: @mutable [ChainHeads] = |dyn|::as_mut_slice::<ChainHeads>(@mutable index.heads);
                     let next: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.next);
-                    match bucket < heads.length && slot < next.length {
-                        false -> false,
-                        true -> {
-                            let one_based: u32 = (slot + 1u64) as u32;
-                            let prev: u32 = heads[bucket].first;
-                            next[slot] = prev;
-                            heads[bucket].first = one_based;
-                            true
-                        }
-                    }
+                    let one_based: u32 = (slot + 1u64) as u32;
+                    let prev: u32 = heads[bucket].first;
+                    next[slot] = prev;
+                    heads[bucket].first = one_based;
+                    true
                 }
             }
         }
@@ -9940,23 +9930,15 @@ public machine record_const_string_bytes(
                     let dest: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable program.literal_bytes);
                     _ = |dyn|::copy_bytes_range(bytes, dest, 0u64, start, bytes.length);
                     let rows: @mutable [ConstStringLiteral] = |dyn|::as_mut_slice::<ConstStringLiteral>(@mutable program.const_string_literals);
-                    match slot < rows.length {
-                        false -> {
-                            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
-                            false
-                        },
-                        true -> {
-                            program.literal_count = end;
-                            rows[slot] = ConstStringLiteral {
-                                source_module: source_module,
-                                source_expression: source_expression,
-                                byte_start: start as u32,
-                                byte_len: bytes.length as u32
-                            };
-                            program.const_string_literal_count = slot + 1u64;
-                            true
-                        }
-                    }
+                    program.literal_count = end;
+                    rows[slot] = ConstStringLiteral {
+                        source_module: source_module,
+                        source_expression: source_expression,
+                        byte_start: start as u32,
+                        byte_len: bytes.length as u32
+                    };
+                    program.const_string_literal_count = slot + 1u64;
+                    true
                 }
             }
         }
@@ -10802,62 +10784,54 @@ public machine reserve_service_row(
         },
         false -> {
             let before: @[ServiceRowHeader] = |dyn|::as_slice::<ServiceRowHeader>(@rows.rows);
-            match slot >= before.length {
-                true -> {
-                    rows.overflowed = true;
-                    failure
-                },
+            let previous: ServiceRowHeader = before[slot];
+            let start: u64 = rows.symbols.length;
+            let doubled: u64 = previous.capacity *| 2u64;
+            let minimum: u64 = match needed < MAX_SERVICE_REACH {
+                true -> MAX_SERVICE_REACH,
+                false -> needed
+            };
+            let growth: u64 = match doubled > MAX_ROW_COUNT {
+                true -> MAX_ROW_COUNT,
+                false -> doubled
+            };
+            let capacity: u64 = match growth > minimum {
+                true -> growth,
+                false -> minimum
+            };
+            match previous.capacity >= needed {
+                true -> previous.base,
                 false -> {
-                    let previous: ServiceRowHeader = before[slot];
-                    let start: u64 = rows.symbols.length;
-                    let doubled: u64 = previous.capacity *| 2u64;
-                    let minimum: u64 = match needed < MAX_SERVICE_REACH {
-                        true -> MAX_SERVICE_REACH,
-                        false -> needed
-                    };
-                    let growth: u64 = match doubled > MAX_ROW_COUNT {
-                        true -> MAX_ROW_COUNT,
-                        false -> doubled
-                    };
-                    let capacity: u64 = match growth > minimum {
-                        true -> growth,
-                        false -> minimum
-                    };
-                    match previous.capacity >= needed {
-                        true -> previous.base,
+                    match (previous.row_slot == 0 && rows.row_count >= MAX_ROW_COUNT) || previous.base > start || previous.capacity > start - previous.base
+                            || capacity > failure - start || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable rows.symbols, start + capacity) {
+                        true -> {
+                            rows.overflowed = true;
+                            failure
+                        },
                         false -> {
-                            match (previous.row_slot == 0 && rows.row_count >= MAX_ROW_COUNT) || previous.base > start || previous.capacity > start - previous.base
-                                    || capacity > failure - start || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable rows.symbols, start + capacity) {
-                                true -> {
+                            let cells: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable rows.symbols);
+                            match slot < rows.rows.length && previous.base <= start && previous.capacity <= start - previous.base && copy_cells(
+                                    cells,
+                                    previous.base,
+                                    start,
+                                    previous.capacity
+                                ) {
+                                false -> {
                                     rows.overflowed = true;
                                     failure
                                 },
-                                false -> {
-                                    let cells: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable rows.symbols);
-                                    match slot < rows.rows.length && previous.base <= start && previous.capacity <= start - previous.base && copy_cells(
-                                            cells,
-                                            previous.base,
-                                            start,
-                                            previous.capacity
-                                        ) {
-                                        false -> {
-                                            rows.overflowed = true;
-                                            failure
-                                        },
+                                true -> {
+                                    let headers: @mutable [ServiceRowHeader] = |dyn|::as_mut_slice::<ServiceRowHeader>(@mutable rows.rows);
+                                    match previous.row_slot == 0 && rows.row_count < MAX_ROW_COUNT {
                                         true -> {
-                                            let headers: @mutable [ServiceRowHeader] = |dyn|::as_mut_slice::<ServiceRowHeader>(@mutable rows.rows);
-                                            match previous.row_slot == 0 && rows.row_count < MAX_ROW_COUNT {
-                                                true -> {
-                                                    rows.row_count = rows.row_count + 1u64;
-                                                    headers[slot].row_slot = rows.row_count as u32;
-                                                },
-                                                false -> {}
-                                            };
-                                            headers[slot].base = start;
-                                            headers[slot].capacity = capacity;
-                                            start
-                                        }
-                                    }
+                                            rows.row_count = rows.row_count + 1u64;
+                                            headers[slot].row_slot = rows.row_count as u32;
+                                        },
+                                        false -> {}
+                                    };
+                                    headers[slot].base = start;
+                                    headers[slot].capacity = capacity;
+                                    start
                                 }
                             }
                         }

@@ -798,14 +798,9 @@ public machine push_predicate_binding(
         true -> false,
         false -> {
             let rows: @mutable [PredicateBinding] = |dyn|::as_mut_slice::<PredicateBinding>(@mutable values.bindings);
-            match slot < rows.length {
-                false -> false,
-                true -> {
-                    rows[slot] = PredicateBinding { symbol: symbol, value: value };
-                    values.binding_count = slot + 1u64;
-                    true
-                }
-            }
+            rows[slot] = PredicateBinding { symbol: symbol, value: value };
+            values.binding_count = slot + 1u64;
+            true
         }
     };
     outcome
