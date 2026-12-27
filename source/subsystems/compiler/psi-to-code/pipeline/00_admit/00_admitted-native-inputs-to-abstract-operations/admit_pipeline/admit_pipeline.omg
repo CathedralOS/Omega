@@ -619,6 +619,16 @@ machine lower_operation_entry(
         false -> 99u32,
         true ->
             match {
+                op_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE ->
+                    match source_op.psi_operation != 0 && source_op.obligation == 0 && source_op.overflow_policy == 0 && source_op.result_value_id == 0
+                            && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_op.left_value_id == 0 && source_op.right_value_id == 0
+                            && !source_op.has_immediate && source_op.call_target_id == 0 && source_op.literal.length == 0 {
+                        true -> {
+                            write_plain_operation(source_op, op_kind, false, @mutable out_operations[dest_op_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
+                    },
                 op_kind == |abstract_ir|::ADMIT_OP_CONST_INT ->
                     match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && valid_constant(source_op) {
                         true -> {

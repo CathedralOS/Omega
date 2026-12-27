@@ -513,6 +513,19 @@ machine lower_one_scalar_op(
     let op_kind: u8 = operation.kind;
     let mapped_result_type: u8 = map_scalar_type(operation.result.scalar_type);
     match {
+        |scalar_body|::cpu_pause(@operation) ->
+            match dest_cursor < ad_ops.length && (out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64) {
+                true -> {
+                    ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+                        psi_operation: operation.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                        ..
+                    };
+                    ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1 }
+                },
+                false -> failed_scalar_op(dest_cursor)
+            },
         op_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(
                 literals,

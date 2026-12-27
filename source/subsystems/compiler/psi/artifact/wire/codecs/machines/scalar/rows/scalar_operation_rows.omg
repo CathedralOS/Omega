@@ -35,7 +35,7 @@ machine unit_operation(
     kind: u8
 ) -> bool8 {
     kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
-        || kind == |scalar|::UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
+        || kind == |scalar|::UNIT_CALL || kind == |blocks|::OP_REGISTER_ACCESS_PLAIN || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
         || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_BYTE_SEQUENCE_WRITE
         || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED
 }
@@ -439,6 +439,11 @@ machine read_non_leaf_operands(
     transition {
         locals.vacant != 0 && operation.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
+        operation.kind == |blocks|::OP_REGISTER_ACCESS_PLAIN -> {
+            let event: |cursor|::ReadU16Result = |cursor|::cursor_u16(bytes, cursor_position);
+            operation.constant = event.value as u64;
+            event.ok && |scalar|::cpu_pause(operation)
+        },
         // The vacant store transfers the open root to a local of the
         // same storage type. No other local may be introduced mid-loan.
         operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {

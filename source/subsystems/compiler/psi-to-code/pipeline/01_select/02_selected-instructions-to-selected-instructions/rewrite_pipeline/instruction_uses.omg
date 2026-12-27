@@ -32,7 +32,7 @@ public data Uses {
 public machine writes_destination(
     opcode: u8
 ) -> bool8 {
-    !(opcode < 64u8 && ((WITHOUT_DESTINATION >>(opcode as u64)) & 1u64) != 0u64)
+    opcode != |selected_ir|::SEL_OP_CPU_PAUSE && !(opcode < 64u8 && ((WITHOUT_DESTINATION >>(opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine reusable_expression(
@@ -50,7 +50,7 @@ machine opcode_is_pure_dce_candidate(
 public machine opcode_reads_left_operand(
     opcode: u8
 ) -> bool8 {
-    !(opcode < 64u8 && ((WITHOUT_LEFT_OPERAND >>(opcode as u64)) & 1u64) != 0u64)
+    opcode != |selected_ir|::SEL_OP_CPU_PAUSE && !(opcode < 64u8 && ((WITHOUT_LEFT_OPERAND >>(opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine opcode_reads_right_operand(

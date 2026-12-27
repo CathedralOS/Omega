@@ -134,6 +134,8 @@ public const ADMIT_OP_COUNT_ONES: u8 = 34;
 public const ADMIT_OP_SCAN_BYTE_SEQUENCE: u8 = 35;
 public const ADMIT_OP_BYTE_SEQUENCE_EQUAL: u8 = 36;
 public const ADMIT_OP_SCALAR_FLOAT: u8 = 37;
+// Ordered, operand-free hint. Has no SSA destination or memory effect.
+public const ADMIT_OP_CPU_PAUSE: u8 = 38;
 
 // Scalar IEEE-754 floating-point sub-opcodes carried in `immediate_magnitude`
 // (Stage 00) and `auxiliary_kind` (Stages 01..04). Even codes 0..26 operate on

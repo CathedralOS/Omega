@@ -1,3 +1,4 @@
+use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use codecs/machines/scalar/calls/array_guarantees.omg;
 use codecs/machines/records/integer_predicates.omg as predicates;
 // Public scalar machine rows, operation tags and entry points.
@@ -126,6 +127,17 @@ public machine local_record_operation(
         || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind)
         || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
+}
+
+// Preserve the register catalog tag alongside the operation kind. A
+// different unprivileged event must never be mistaken for a pause.
+public machine cpu_pause(
+    operation: @ScalarOperation
+) -> bool8 {
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && operation.constant == |register_ops|::TAG_CPU_PAUSE as u64
+        && operation.id != 0 && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag
+        && !operation.has_binding && operation.argument_count == 0 && operation.left == 0 && operation.right == 0 && operation.callee == 0
+        && operation.obligation == 0 && operation.constant_high == 0
 }
 
 public machine direct_call(

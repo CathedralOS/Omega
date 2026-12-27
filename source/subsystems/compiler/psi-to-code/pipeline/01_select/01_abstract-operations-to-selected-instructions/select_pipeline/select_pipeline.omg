@@ -3437,6 +3437,22 @@ machine select_single_operation_no_inline(
                 projection,
                 operation_index
             ),
+        op_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE -> {
+            let hint: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CPU_PAUSE, ..
+            };
+            let valid: bool8 = (target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64)
+                && operation.psi_operation != 0 && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT && operation.result_value_id == 0
+                && operation.left_value_id == 0 && operation.right_value_id == 0 && !operation.has_immediate;
+            match valid && |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @hint) {
+                true -> |selected_ir|::SELECT_OK,
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+                    match valid {
+                        true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                        false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
+                    }, operation_index)
+            }
+        },
         op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS ->
             select_literal_address_op(
                 target_arch,
@@ -4540,12 +4556,12 @@ machine remap_frame_op(
     ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |abstract_ir|::AbstractOperationEntry {
     let op_kind: u8 = raw_op.operation_kind;
-    let ignores_left: bool8 = |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+    let ignores_left: bool8 = |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
     let ignores_right: bool8 = ignores_left || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT
         || op_kind == |abstract_ir|::ADMIT_OP_NOT || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
         || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
         || |abstract_ir|::integer_conversion(op_kind) || (raw_op.has_immediate && op_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
-    let mapped_res: u64 = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
+    let mapped_res: u64 = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE {
         true -> 0u64,
         false -> resolve_frame_vreg(raw_op.result_value_id, vreg_base, args, ret)
     };

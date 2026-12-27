@@ -72,6 +72,7 @@ public const OP_ZERO_BYTES: u8 = 60u8;
 public const OP_SCAN_BYTE_SEQUENCE: u8 = 61u8;
 public const OP_BYTE_SEQUENCE_EQUAL: u8 = 62u8;
 public const OP_SCALAR_FLOAT: u8 = 63u8;
+public const OP_CPU_PAUSE: u8 = 64u8;
 public const OP_BIT_OP: u8 = 55u8;
 public const OP_SATURATING_INTEGER: u8 = 53u8;
 public const OP_TRAPPING_INTEGER: u8 = 48u8;

@@ -169,6 +169,10 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_TRAPPING_INTEGER || operation == |machine_forms|::OP_SATURATING_INTEGER || |machine_forms|::word_division(operation) ->
             |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, bf_trapping, inst, site, cursor, workspace),
+        operation == |machine_forms|::OP_CPU_PAUSE -> {
+            let pause: [u8; 2] = [0xf3u8, 0x90u8];
+            |text|::finish_instruction(|text|::append_text_slice(@pause[..], 2, cursor.text_len, text_store), cursor, site)
+        },
         operation == |machine_forms|::OP_NOP -> {
             let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
                 true -> {
