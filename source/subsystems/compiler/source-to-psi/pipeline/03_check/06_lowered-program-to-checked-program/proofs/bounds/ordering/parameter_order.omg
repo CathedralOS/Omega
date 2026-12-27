@@ -377,25 +377,52 @@ machine active_order(
     }
 }
 
-machine conditional_bounds(
+// Close unconditional comparisons before each pass over the guards that
+// hold at this use. A conditional edge can enable an earlier guard or an
+// unconditional comparison. Each changing pass adds at least one bit to
+// at_most or below, so two bits per parameter bound the number of passes.
+machine close_on_path(
     program: @|ir|::LoweredProgram,
     query: Query,
     known: Bounds,
     edges: @[|branches|::Branch],
     positive: @|branches|::BlockSet,
     negative: @|branches|::BlockSet,
-    slot: u64
+    remaining: u64
 ) -> Bounds
-    terminates by program.result_bool_guard_count -| slot {
-    transition known.at_most == 0u64 || slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
-        true -> known,
+    terminates by remaining {
+    let closed: Bounds = close(program, query, known);
+    transition remaining == 0 || closed.at_most == 0 || program.result_bool_guard_count == 0 || (positive.limit == 0 && negative.limit == 0) {
+        true -> closed,
         false -> {
-            let next: Bounds = match active_order(program, query.owner, slot, false, edges, positive, negative) {
-                ConditionalOrder::Inactive -> known,
-                ConditionalOrder::Holds { lower, upper, strict,.. } ->
-                    follow(known, bit(program, query, lower.local, lower.is_length), bit(program, query, upper.local, upper.is_length), strict)
-            };
-            conditional_bounds(program, query, next, edges, positive, negative, slot + 1u64)
+            let next: Bounds = conditional_bounds(program, query, closed, edges, positive, negative, 0u64);
+            transition next.at_most == closed.at_most && next.below == closed.below {
+                true -> closed,
+                false -> close_on_path(program, query, next, edges, positive, negative, remaining - 1)
+            }
+        }
+    }
+
+    machine conditional_bounds(
+        program: @|ir|::LoweredProgram,
+        query: Query,
+        known: Bounds,
+        edges: @[|branches|::Branch],
+        positive: @|branches|::BlockSet,
+        negative: @|branches|::BlockSet,
+        slot: u64
+    ) -> Bounds
+        terminates by program.result_bool_guard_count -| slot {
+        transition slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
+            true -> known,
+            false -> {
+                let next: Bounds = match active_order(program, query.owner, slot, false, edges, positive, negative) {
+                    ConditionalOrder::Inactive -> known,
+                    ConditionalOrder::Holds { lower, upper, strict,.. } ->
+                        follow(known, bit(program, query, lower.local, lower.is_length), bit(program, query, upper.local, upper.is_length), strict)
+                };
+                conditional_bounds(program, query, next, edges, positive, negative, slot + 1u64)
+            }
         }
     }
 }
@@ -469,7 +496,7 @@ machine ordered(
                     };
                     // A machine can establish the order entirely in its body,
                     // even when the program has no entry comparisons.
-                    let direct: Bounds = close(program, query, seed(program, query, value, edges, positive, negative, Bounds { .. }, 0));
+                    let direct: Bounds = bounds_from_branches(program, query, value, edges, positive, negative, Bounds { .. }, 0);
                     transition {
                         matches(direct, mask, inclusive_mask, strict) -> true,
                         mask == 0 -> false,
@@ -481,13 +508,13 @@ machine ordered(
                             // i < n proves i + 1 <= n. Only a guard on the
                             // successor itself can exclude that last position.
                             let base: |branches|::Operand = |branches|::Operand { local: value.local, .. };
-                            let prior: Bounds = close(program, query, seed(program, query, base, edges, positive, negative, Bounds { .. }, 0));
+                            let prior: Bounds = bounds_from_branches(program, query, base, edges, positive, negative, Bounds { .. }, 0);
                             let advanced: Bounds = Bounds {
                                 at_most: direct.at_most | prior.below,
                                 below: direct.below | (prior.below & direct.different),
                                 different: direct.different
                             };
-                            let final_bounds: Bounds = close(program, query, advanced);
+                            let final_bounds: Bounds = close_on_path(program, query, advanced, edges, positive, negative, query.count * 2u64);
                             matches(final_bounds, mask, inclusive_mask, strict) || (!strict && via_parameter(
                                 program,
                                 query,
@@ -548,7 +575,7 @@ machine ordered(
                     false -> false,
                     true -> {
                         let upper: |branches|::Operand = |branches|::Operand { local: local, .. };
-                        let bounds: Bounds = close(program, query, seed(program, query, upper, edges, positive, negative, Bounds { .. }, 0));
+                        let bounds: Bounds = bounds_from_branches(program, query, upper, edges, positive, negative, Bounds { .. }, 0);
                         let reached: u64 = match !strict || (known.below & position) != 0 {
                             true -> bounds.at_most,
                             false -> bounds.below | (bounds.at_most & known.different)
@@ -576,7 +603,7 @@ machine ordered(
         }
     }
 
-    machine seed(
+    machine bounds_from_branches(
         program: @|ir|::LoweredProgram,
         query: Query,
         value: |branches|::Operand,
@@ -589,7 +616,7 @@ machine ordered(
         requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
         terminates by query.count - index {
         transition index == query.count {
-            true -> conditional_bounds(program, query, known, edges, positive, negative, 0u64),
+            true -> close_on_path(program, query, known, edges, positive, negative, query.count * 2u64),
             false -> {
                 let slot: u64 = query.first + index;
                 let local: u32 = match slot < 4294967294u64 {
@@ -612,7 +639,7 @@ machine ordered(
                         false -> 0
                     }
                 };
-                seed(program, query, value, edges, positive, negative, next, index + 1)
+                bounds_from_branches(program, query, value, edges, positive, negative, next, index + 1)
             }
         }
     }
