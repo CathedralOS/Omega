@@ -2,7 +2,7 @@ use semantic_vocabulary::{ObligationId, PlaceId, Proposition, StructuralTypeId};
 use terminal_psi::ExecutionSite;
 
 use super::type_lookup::{
-    DenseCarrierSlot, DenseTypeSlot, IndexedStructuralTypes, MachineCarrierLookup,
+    EpochCarrierSlot, EpochValueSlot, IndexedStructuralTypes, MachineCarrierLookup,
     MachineValueTypes, populate_machine_places, populate_machine_value_types,
     structural_types_by_id, unique_by_id,
 };
@@ -419,6 +419,189 @@ impl WantedObligations<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct GoalTarget<'a, 'module> {
+    pub(super) machine: &'module terminal_psi::TerminalMachine,
+    pub(super) module: &'module terminal_psi::TerminalModule,
+    pub(super) declarations: IndexedStructuralTypes<'a>,
+    pub(super) wanted: WantedObligations<'a>,
+    pub(super) lookup_epoch: u32,
+}
+
+#[derive(Clone, Copy)]
+struct ProjectionSite<'a> {
+    site: ExecutionSite,
+    preceding: &'a [terminal_psi::Operation],
+    projection: terminal_psi::OperationProjection<'a>,
+}
+
+#[derive(Default)]
+struct LazyGoalLookups {
+    value_types_built: bool,
+    value_types_valid: bool,
+    value_types_overflow: Option<terminal_semantics::SortedValueTypes>,
+    places_built: bool,
+    places_use_dense: bool,
+}
+
+impl LazyGoalLookups {
+    fn ensure_value_types(
+        &mut self,
+        machine: &terminal_psi::TerminalMachine,
+        epoch: u32,
+        dense_value_buf: &mut Vec<EpochValueSlot>,
+    ) -> bool {
+        if !self.value_types_built {
+            self.value_types_built = true;
+            match populate_machine_value_types(machine, epoch, dense_value_buf) {
+                Some(MachineValueTypes::Dense { .. }) => self.value_types_valid = true,
+                Some(MachineValueTypes::Sorted(sorted)) => {
+                    self.value_types_valid = true;
+                    self.value_types_overflow = Some(sorted);
+                }
+                None => {}
+            }
+        }
+        self.value_types_valid
+    }
+
+    fn ensure_places<'a>(
+        &mut self,
+        machine: &terminal_psi::TerminalMachine,
+        epoch: u32,
+        dense_place_buf: &'a mut Vec<EpochCarrierSlot>,
+        sorted_place_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+    ) -> MachineCarrierLookup<'a> {
+        if !self.places_built {
+            self.places_built = true;
+            self.places_use_dense = matches!(
+                populate_machine_places(machine, epoch, dense_place_buf, sorted_place_buf),
+                MachineCarrierLookup::Dense { .. }
+            );
+        }
+        if self.places_use_dense {
+            MachineCarrierLookup::Dense {
+                epoch,
+                slots: dense_place_buf.as_slice(),
+            }
+        } else {
+            MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
+        }
+    }
+
+    fn value_type(
+        &self,
+        epoch: u32,
+        dense_value_buf: &[EpochValueSlot],
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<semantic_vocabulary::ScalarType> {
+        use terminal_semantics::ValueTypes;
+        if let Some(sorted) = self.value_types_overflow.as_ref() {
+            sorted.value_type(value)
+        } else {
+            MachineValueTypes::Dense {
+                epoch,
+                slots: dense_value_buf,
+            }
+            .value_type(value)
+        }
+    }
+
+    fn collect_projection_goals(
+        &mut self,
+        target: GoalTarget<'_, '_>,
+        dense_value_buf: &mut Vec<EpochValueSlot>,
+        dense_place_buf: &mut Vec<EpochCarrierSlot>,
+        sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+        goals: &mut Vec<ExecutionEvidenceGoal>,
+        projection_site: ProjectionSite<'_>,
+    ) {
+        let indices = projection_site
+            .projection
+            .path
+            .iter()
+            .filter_map(terminal_psi::StructuralPathSegment::runtime_index);
+        let first = goals.len();
+        let place_lookup = self.ensure_places(
+            target.machine,
+            target.lookup_epoch,
+            dense_place_buf,
+            sorted_place_buf,
+        );
+        let root = place_lookup.lookup(projection_site.projection.root);
+        let value_types_valid =
+            self.ensure_value_types(target.machine, target.lookup_epoch, dense_value_buf);
+        let valid = if let Some(root) = root
+            && value_types_valid
+        {
+            fn visit_with_types<'m, V: terminal_semantics::ValueTypes>(
+                target: GoalTarget<'m, '_>,
+                root: StructuralTypeId,
+                projection_site: ProjectionSite<'_>,
+                types: &V,
+                goals: &mut Vec<ExecutionEvidenceGoal>,
+            ) -> bool {
+                let declarations = target.declarations;
+                let scalar_applications = &target.module.scalars.scalar_applications;
+                terminal_semantics::visit_runtime_index_goals(
+                    declarations,
+                    |id| declarations.unique_row(id),
+                    root,
+                    projection_site.projection.path,
+                    types,
+                    |application| {
+                        scalar_applications
+                            .declaration(application)
+                            .and_then(|declaration| declaration.scalar_type())
+                    },
+                    |prefix| {
+                        terminal_semantics::preceding_collection_length(
+                            projection_site.preceding,
+                            projection_site.projection.root,
+                            prefix,
+                            terminal_semantics::runtime_structural_field(
+                                declarations,
+                                root,
+                                prefix,
+                            )
+                            .map(|field| field.id),
+                        )
+                    },
+                    |obligation, proposition| {
+                        goals.push(ExecutionEvidenceGoal {
+                            site: projection_site.site,
+                            obligation,
+                            proposition: Some(proposition),
+                        })
+                    },
+                )
+                .is_ok()
+            }
+            if let Some(sorted) = self.value_types_overflow.as_ref() {
+                visit_with_types(target, root, projection_site, sorted, goals)
+            } else {
+                let dense_lookup = MachineValueTypes::Dense {
+                    epoch: target.lookup_epoch,
+                    slots: dense_value_buf.as_slice(),
+                };
+                visit_with_types(target, root, projection_site, &dense_lookup, goals)
+            }
+        } else {
+            false
+        };
+        if !valid {
+            // A malformed path cannot corroborate a seal or disappear
+            // as a competing owner of the same obligation.
+            goals.truncate(first);
+            goals.extend(indices.map(|(_, obligation)| ExecutionEvidenceGoal {
+                site: projection_site.site,
+                obligation,
+                proposition: None,
+            }));
+        }
+    }
+}
+
 impl<'module> MachineEvidenceGoals<'module> {
     pub(super) fn new(
         machine: &'module terminal_psi::TerminalMachine,
@@ -427,22 +610,24 @@ impl<'module> MachineEvidenceGoals<'module> {
         wanted: WantedObligations<'_>,
     ) -> Self {
         let mut dense_value_buf = Vec::new();
-        let mut dense_value_dirty = Vec::new();
         let mut dense_place_buf = Vec::new();
-        let mut dense_place_dirty = Vec::new();
         let mut sorted_place_buf = Vec::new();
         let mut sites = Vec::new();
         let mut goals = Vec::new();
+        let declarations = IndexedStructuralTypes {
+            rows: structural_types_by_id(&module.types.structural_types, indexed_types),
+            dense: &[],
+        };
         let sites_strictly_unique = Self::populate_into(
-            machine,
-            module,
-            indexed_types,
-            &[],
-            wanted,
+            GoalTarget {
+                machine,
+                module,
+                declarations,
+                wanted,
+                lookup_epoch: 1,
+            },
             &mut dense_value_buf,
-            &mut dense_value_dirty,
             &mut dense_place_buf,
-            &mut dense_place_dirty,
             &mut sorted_place_buf,
             &mut sites,
             &mut goals,
@@ -455,30 +640,23 @@ impl<'module> MachineEvidenceGoals<'module> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn populate_into(
-        machine: &'module terminal_psi::TerminalMachine,
-        module: &'module terminal_psi::TerminalModule,
-        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
-        dense_types: &[DenseTypeSlot<'module>],
-        wanted: WantedObligations<'_>,
-        dense_value_buf: &mut Vec<Option<semantic_vocabulary::ScalarType>>,
-        dense_value_dirty: &mut Vec<usize>,
-        dense_place_buf: &mut Vec<DenseCarrierSlot>,
-        dense_place_dirty: &mut Vec<usize>,
+        target: GoalTarget<'_, 'module>,
+        dense_value_buf: &mut Vec<EpochValueSlot>,
+        dense_place_buf: &mut Vec<EpochCarrierSlot>,
         sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
         sites: &mut Vec<ExecutionSite>,
         goals: &mut Vec<ExecutionEvidenceGoal>,
     ) -> bool {
         sites.clear();
         goals.clear();
+        let machine = target.machine;
+        let module = target.module;
+        let wanted = target.wanted;
+        let epoch = target.lookup_epoch;
         let structural_types = &module.types.structural_types;
         let structural_domains = &module.types.structural_domains;
-        let mut value_types_built = false;
-        let mut value_types_valid = false;
-        let mut value_types_overflow: Option<terminal_semantics::SortedValueTypes> = None;
-        let mut places_built = false;
-        let mut places_use_dense = false;
+        let mut lookups = LazyGoalLookups::default();
         let mut prev_block_id: Option<semantic_vocabulary::BlockId> = None;
         let mut prev_op_id: Option<semantic_vocabulary::OperationId> = None;
         let mut sites_strictly_unique = true;
@@ -500,30 +678,17 @@ impl<'module> MachineEvidenceGoals<'module> {
                 if let Some(safety_obligation) = operation_safety_obligation(&operation.kind)
                     && wanted.contains(safety_obligation)
                 {
-                    if !value_types_built {
-                        value_types_built = true;
-                        match populate_machine_value_types(
-                            machine,
-                            dense_value_buf,
-                            dense_value_dirty,
-                        ) {
-                            Some(MachineValueTypes::Dense(_)) => {
-                                value_types_valid = true;
-                            }
-                            Some(MachineValueTypes::Sorted(sorted)) => {
-                                value_types_valid = true;
-                                value_types_overflow = Some(sorted);
-                            }
-                            None => {}
-                        }
-                    }
-                    if value_types_valid {
-                        let goal_result = if let Some(sorted) = value_types_overflow.as_ref() {
-                            terminal_semantics::operation_safety_goal(operation, sorted)
-                        } else {
-                            let dense_lookup = MachineValueTypes::Dense(dense_value_buf.as_slice());
-                            terminal_semantics::operation_safety_goal(operation, &dense_lookup)
-                        };
+                    if lookups.ensure_value_types(machine, epoch, dense_value_buf) {
+                        let goal_result =
+                            if let Some(sorted) = lookups.value_types_overflow.as_ref() {
+                                terminal_semantics::operation_safety_goal(operation, sorted)
+                            } else {
+                                let dense_lookup = MachineValueTypes::Dense {
+                                    epoch,
+                                    slots: dense_value_buf.as_slice(),
+                                };
+                                terminal_semantics::operation_safety_goal(operation, &dense_lookup)
+                            };
                         if let Ok(Some((obligation, proposition))) = goal_result {
                             goals.push(ExecutionEvidenceGoal {
                                 site,
@@ -542,61 +707,25 @@ impl<'module> MachineEvidenceGoals<'module> {
                 } = &operation.kind
                 {
                     if wanted.contains(*obligation) {
-                        use terminal_semantics::ValueTypes;
-                        if !value_types_built {
-                            value_types_built = true;
-                            match populate_machine_value_types(
-                                machine,
-                                dense_value_buf,
-                                dense_value_dirty,
-                            ) {
-                                Some(MachineValueTypes::Dense(_)) => value_types_valid = true,
-                                Some(MachineValueTypes::Sorted(sorted)) => {
-                                    value_types_valid = true;
-                                    value_types_overflow = Some(sorted);
-                                }
-                                None => {}
-                            }
-                        }
-                        if !places_built {
-                            places_built = true;
-                            places_use_dense = matches!(
-                                populate_machine_places(
-                                    machine,
-                                    dense_place_buf,
-                                    dense_place_dirty,
-                                    sorted_place_buf,
-                                ),
-                                MachineCarrierLookup::Dense(_)
-                            );
-                        }
+                        let value_types_valid =
+                            lookups.ensure_value_types(machine, epoch, dense_value_buf);
+                        let place_lookup = lookups.ensure_places(
+                            machine,
+                            epoch,
+                            dense_place_buf,
+                            sorted_place_buf,
+                        );
                         let proposition = (|| {
-                            let place_lookup = if places_use_dense {
-                                MachineCarrierLookup::Dense(dense_place_buf.as_slice())
-                            } else {
-                                MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
-                            };
                             let root = place_lookup.lookup(source.place)?;
                             if !value_types_valid {
                                 return None;
                             }
-                            let result = if let Some(sorted) = value_types_overflow.as_ref() {
-                                terminal_semantics::reference_byte_window_goal(
-                                    module,
-                                    root,
-                                    operation,
-                                    |id| sorted.value_type(id),
-                                )
-                            } else {
-                                let dense_lookup =
-                                    MachineValueTypes::Dense(dense_value_buf.as_slice());
-                                terminal_semantics::reference_byte_window_goal(
-                                    module,
-                                    root,
-                                    operation,
-                                    |id| dense_lookup.value_type(id),
-                                )
-                            };
+                            let result = terminal_semantics::reference_byte_window_goal(
+                                module,
+                                root,
+                                operation,
+                                |id| lookups.value_type(epoch, dense_value_buf.as_slice(), id),
+                            );
                             result.ok().map(|(_, goal)| goal)
                         })();
                         goals.push(ExecutionEvidenceGoal {
@@ -620,35 +749,15 @@ impl<'module> MachineEvidenceGoals<'module> {
                     // goal, which needs the source collection's element layout and an
                     // authenticated u64 count measurement.
                     if wanted.contains(*obligation) {
-                        if !value_types_built {
-                            value_types_built = true;
-                            match populate_machine_value_types(
-                                machine,
-                                dense_value_buf,
-                                dense_value_dirty,
-                            ) {
-                                Some(MachineValueTypes::Dense(_)) => value_types_valid = true,
-                                Some(MachineValueTypes::Sorted(sorted)) => {
-                                    value_types_valid = true;
-                                    value_types_overflow = Some(sorted);
-                                }
-                                None => {}
-                            }
-                        }
-                        if !places_built {
-                            places_built = true;
-                            places_use_dense = matches!(
-                                populate_machine_places(
-                                    machine,
-                                    dense_place_buf,
-                                    dense_place_dirty,
-                                    sorted_place_buf,
-                                ),
-                                MachineCarrierLookup::Dense(_)
-                            );
-                        }
+                        let value_types_valid =
+                            lookups.ensure_value_types(machine, epoch, dense_value_buf);
+                        let place_lookup = lookups.ensure_places(
+                            machine,
+                            epoch,
+                            dense_place_buf,
+                            sorted_place_buf,
+                        );
                         let proposition = (|| {
-                            use terminal_semantics::ValueTypes;
                             let count = semantic_vocabulary::ScalarType::Integer(
                                 semantic_vocabulary::IntegerType::new(
                                     semantic_vocabulary::IntegerSign::Unsigned,
@@ -659,20 +768,15 @@ impl<'module> MachineEvidenceGoals<'module> {
                             if !value_types_valid {
                                 return None;
                             }
-                            let actual_len_type =
-                                if let Some(sorted) = value_types_overflow.as_ref() {
-                                    sorted.value_type(*source_length)
-                                } else {
-                                    MachineValueTypes::Dense(dense_value_buf.as_slice())
-                                        .value_type(*source_length)
-                                };
+                            let actual_len_type = lookups.value_type(
+                                epoch,
+                                dense_value_buf.as_slice(),
+                                *source_length,
+                            );
                             if actual_len_type != Some(count) {
                                 return None;
                             }
-                            let declarations = IndexedStructuralTypes {
-                                rows: structural_types_by_id(structural_types, indexed_types),
-                                dense: dense_types,
-                            };
+                            let declarations = target.declarations;
                             let result = operation.result.as_structural()?;
                             let result_type = declarations.unique_row(result.structural_type)?;
                             let element_type = declarations.unique_row(*element)?;
@@ -681,11 +785,6 @@ impl<'module> MachineEvidenceGoals<'module> {
                                 result_type.id,
                                 element_type.id,
                             )?;
-                            let place_lookup = if places_use_dense {
-                                MachineCarrierLookup::Dense(dense_place_buf.as_slice())
-                            } else {
-                                MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
-                            };
                             let root = place_lookup.lookup(source.place)?;
                             let collection = terminal_semantics::runtime_structural_path_tip(
                                 declarations,
@@ -735,59 +834,27 @@ impl<'module> MachineEvidenceGoals<'module> {
                     operation.kind.visit_storage_uses_with_arguments(
                         |_| true,
                         |storage, _| match storage {
-                            terminal_psi::StructuralStorageUse::Projection(projection) => {
+                            terminal_psi::StructuralStorageUse::Projection(projection)
+                            | terminal_psi::StructuralStorageUse::Element {
+                                descriptor: projection,
+                                ..
+                            } => {
                                 if projection.path.iter().any(|segment| {
                                     segment
                                         .runtime_index()
                                         .is_some_and(|(_, obligation)| wanted.contains(obligation))
                                 }) {
-                                    Self::collect_projection_goals(
-                                        machine,
-                                        module,
-                                        indexed_types,
-                                        dense_types,
-                                        &mut value_types_built,
-                                        &mut value_types_valid,
-                                        &mut value_types_overflow,
+                                    lookups.collect_projection_goals(
+                                        target,
                                         dense_value_buf,
-                                        dense_value_dirty,
-                                        &mut places_built,
-                                        &mut places_use_dense,
                                         dense_place_buf,
-                                        dense_place_dirty,
                                         sorted_place_buf,
                                         goals,
-                                        site,
-                                        preceding,
-                                        projection,
-                                    );
-                                }
-                            }
-                            terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
-                                if descriptor.path.iter().any(|segment| {
-                                    segment
-                                        .runtime_index()
-                                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
-                                }) {
-                                    Self::collect_projection_goals(
-                                        machine,
-                                        module,
-                                        indexed_types,
-                                        dense_types,
-                                        &mut value_types_built,
-                                        &mut value_types_valid,
-                                        &mut value_types_overflow,
-                                        dense_value_buf,
-                                        dense_value_dirty,
-                                        &mut places_built,
-                                        &mut places_use_dense,
-                                        dense_place_buf,
-                                        dense_place_dirty,
-                                        sorted_place_buf,
-                                        goals,
-                                        site,
-                                        preceding,
-                                        descriptor,
+                                        ProjectionSite {
+                                            site,
+                                            preceding,
+                                            projection,
+                                        },
                                     );
                                 }
                             }
@@ -807,25 +874,17 @@ impl<'module> MachineEvidenceGoals<'module> {
                         .runtime_index()
                         .is_some_and(|(_, obligation)| wanted.contains(obligation))
                 }) {
-                    Self::collect_projection_goals(
-                        machine,
-                        module,
-                        indexed_types,
-                        dense_types,
-                        &mut value_types_built,
-                        &mut value_types_valid,
-                        &mut value_types_overflow,
+                    lookups.collect_projection_goals(
+                        target,
                         dense_value_buf,
-                        dense_value_dirty,
-                        &mut places_built,
-                        &mut places_use_dense,
                         dense_place_buf,
-                        dense_place_dirty,
                         sorted_place_buf,
                         goals,
-                        site,
-                        preceding,
-                        projection,
+                        ProjectionSite {
+                            site,
+                            preceding,
+                            projection,
+                        },
                     );
                 }
             }
@@ -855,153 +914,6 @@ impl<'module> MachineEvidenceGoals<'module> {
             goals.sort_unstable_by_key(|row| row.obligation);
         }
         sites_strictly_unique
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn collect_projection_goals(
-        machine: &'module terminal_psi::TerminalMachine,
-        module: &'module terminal_psi::TerminalModule,
-        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
-        dense_types: &[DenseTypeSlot<'module>],
-        value_types_built: &mut bool,
-        value_types_valid: &mut bool,
-        value_types_overflow: &mut Option<terminal_semantics::SortedValueTypes>,
-        dense_value_buf: &mut Vec<Option<semantic_vocabulary::ScalarType>>,
-        dense_value_dirty: &mut Vec<usize>,
-        places_built: &mut bool,
-        places_use_dense: &mut bool,
-        dense_place_buf: &mut Vec<DenseCarrierSlot>,
-        dense_place_dirty: &mut Vec<usize>,
-        sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
-        goals: &mut Vec<ExecutionEvidenceGoal>,
-        site: ExecutionSite,
-        preceding: &[terminal_psi::Operation],
-        projection: terminal_psi::OperationProjection<'_>,
-    ) {
-        let structural_types = &module.types.structural_types;
-        let indices = projection
-            .path
-            .iter()
-            .filter_map(terminal_psi::StructuralPathSegment::runtime_index);
-        let first = goals.len();
-        if !*places_built {
-            *places_built = true;
-            *places_use_dense = matches!(
-                populate_machine_places(
-                    machine,
-                    dense_place_buf,
-                    dense_place_dirty,
-                    sorted_place_buf,
-                ),
-                MachineCarrierLookup::Dense(_)
-            );
-        }
-        let place_lookup = if *places_use_dense {
-            MachineCarrierLookup::Dense(dense_place_buf.as_slice())
-        } else {
-            MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
-        };
-        let root = place_lookup.lookup(projection.root);
-        if !*value_types_built {
-            *value_types_built = true;
-            match populate_machine_value_types(machine, dense_value_buf, dense_value_dirty) {
-                Some(MachineValueTypes::Dense(_)) => *value_types_valid = true,
-                Some(MachineValueTypes::Sorted(sorted)) => {
-                    *value_types_valid = true;
-                    *value_types_overflow = Some(sorted);
-                }
-                None => {}
-            }
-        }
-        let valid = if let Some(root) = root
-            && *value_types_valid
-        {
-            let declarations = IndexedStructuralTypes {
-                rows: structural_types_by_id(structural_types, indexed_types),
-                dense: dense_types,
-            };
-            fn visit_with_types<'m, V: terminal_semantics::ValueTypes>(
-                declarations: IndexedStructuralTypes<'m>,
-                module: &terminal_psi::TerminalModule,
-                root: StructuralTypeId,
-                projection: terminal_psi::OperationProjection<'_>,
-                types: &V,
-                preceding: &[terminal_psi::Operation],
-                site: ExecutionSite,
-                goals: &mut Vec<ExecutionEvidenceGoal>,
-            ) -> bool {
-                let scalar_applications = &module.scalars.scalar_applications;
-                terminal_semantics::visit_runtime_index_goals(
-                    declarations,
-                    |id| declarations.unique_row(id),
-                    root,
-                    projection.path,
-                    types,
-                    |application| {
-                        scalar_applications
-                            .declaration(application)
-                            .and_then(|declaration| declaration.scalar_type())
-                    },
-                    |prefix| {
-                        terminal_semantics::preceding_collection_length(
-                            preceding,
-                            projection.root,
-                            prefix,
-                            terminal_semantics::runtime_structural_field(
-                                declarations,
-                                root,
-                                prefix,
-                            )
-                            .map(|field| field.id),
-                        )
-                    },
-                    |obligation, proposition| {
-                        goals.push(ExecutionEvidenceGoal {
-                            site,
-                            obligation,
-                            proposition: Some(proposition),
-                        })
-                    },
-                )
-                .is_ok()
-            }
-            if let Some(sorted) = value_types_overflow.as_ref() {
-                visit_with_types(
-                    declarations,
-                    module,
-                    root,
-                    projection,
-                    sorted,
-                    preceding,
-                    site,
-                    goals,
-                )
-            } else {
-                let dense_lookup = MachineValueTypes::Dense(dense_value_buf.as_slice());
-                visit_with_types(
-                    declarations,
-                    module,
-                    root,
-                    projection,
-                    &dense_lookup,
-                    preceding,
-                    site,
-                    goals,
-                )
-            }
-        } else {
-            false
-        };
-        if !valid {
-            // A malformed path cannot corroborate a seal or disappear
-            // as a competing owner of the same obligation.
-            goals.truncate(first);
-            goals.extend(indices.map(|(_, obligation)| ExecutionEvidenceGoal {
-                site,
-                obligation,
-                proposition: None,
-            }));
-        }
     }
 
     pub(super) fn names_one_site(&self, site: ExecutionSite) -> bool {

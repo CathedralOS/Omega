@@ -2,9 +2,10 @@ use semantic_vocabulary::{MachineId, ObligationId, PlaceId, StructuralTypeId};
 use terminal_psi::ExecutionSite;
 
 use super::codec::contains_machine_id;
-use super::goals::WantedObligations;
+use super::goals::{GoalTarget, WantedObligations};
 use super::type_lookup::{
-    DenseCarrierSlot, build_dense_structural_types, structural_types_by_id, unique_by_id,
+    EpochCarrierSlot, EpochValueSlot, IndexedStructuralTypes, advance_lookup_epoch,
+    build_dense_structural_types, structural_types_by_id, unique_by_id,
 };
 use super::{
     EvidenceSealValidationError, EvidenceSealValidator, ExecutionEvidenceGoal,
@@ -134,10 +135,12 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             machines
         };
         let indexed_types = std::sync::OnceLock::new();
-        let dense_types = build_dense_structural_types(structural_types_by_id(
-            &module.types.structural_types,
-            &indexed_types,
-        ));
+        let sorted_types = structural_types_by_id(&module.types.structural_types, &indexed_types);
+        let dense_types = build_dense_structural_types(sorted_types);
+        let declarations = IndexedStructuralTypes {
+            rows: sorted_types,
+            dense: &dense_types,
+        };
         let mut groups = Vec::new();
         if order.is_empty() {
             let mut start = 0;
@@ -162,10 +165,9 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 start = end;
             }
         }
-        let mut dense_value_buf: Vec<Option<semantic_vocabulary::ScalarType>> = Vec::new();
-        let mut dense_value_dirty: Vec<usize> = Vec::new();
-        let mut dense_place_buf: Vec<DenseCarrierSlot> = Vec::new();
-        let mut dense_place_dirty: Vec<usize> = Vec::new();
+        let mut lookup_epoch: u32 = 0;
+        let mut dense_value_buf: Vec<EpochValueSlot> = Vec::new();
+        let mut dense_place_buf: Vec<EpochCarrierSlot> = Vec::new();
         let mut sorted_place_buf: Vec<(PlaceId, Option<StructuralTypeId>)> = Vec::new();
         let mut wanted_obligations: Vec<ObligationId> = Vec::new();
         let mut goals_buf: Vec<ExecutionEvidenceGoal> = Vec::new();
@@ -208,16 +210,21 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                     wanted_obligations.extend(positions.iter().map(|&p| seals[p].obligation));
                 }
             }
-            let sites_strictly_unique = MachineEvidenceGoals::populate_into(
-                lowered,
-                module,
-                &indexed_types,
-                &dense_types,
-                WantedObligations::Only(&wanted_obligations),
+            let epoch = advance_lookup_epoch(
+                &mut lookup_epoch,
                 &mut dense_value_buf,
-                &mut dense_value_dirty,
                 &mut dense_place_buf,
-                &mut dense_place_dirty,
+            );
+            let sites_strictly_unique = MachineEvidenceGoals::populate_into(
+                GoalTarget {
+                    machine: lowered,
+                    module,
+                    declarations,
+                    wanted: WantedObligations::Only(&wanted_obligations),
+                    lookup_epoch: epoch,
+                },
+                &mut dense_value_buf,
+                &mut dense_place_buf,
                 &mut sorted_place_buf,
                 &mut sites_buf,
                 &mut goals_buf,

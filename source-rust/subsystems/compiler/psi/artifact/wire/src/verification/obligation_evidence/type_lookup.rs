@@ -40,8 +40,56 @@ pub(super) enum DenseCarrierSlot {
     Duplicate,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct EpochValueSlot {
+    epoch: u32,
+    scalar_type: Option<semantic_vocabulary::ScalarType>,
+}
+
+impl EpochValueSlot {
+    const EMPTY: Self = Self {
+        epoch: 0,
+        scalar_type: None,
+    };
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EpochCarrierSlot {
+    epoch: u32,
+    slot: DenseCarrierSlot,
+}
+
+impl EpochCarrierSlot {
+    const EMPTY: Self = Self {
+        epoch: 0,
+        slot: DenseCarrierSlot::Empty,
+    };
+}
+
+/// Advances the per-machine lookup epoch, clearing both reusable dense buffers
+/// only on the rare `u32` wraparound so `0` always stays the unoccupied sentinel.
+pub(super) fn advance_lookup_epoch(
+    epoch: &mut u32,
+    dense_value_buf: &mut Vec<EpochValueSlot>,
+    dense_place_buf: &mut Vec<EpochCarrierSlot>,
+) -> u32 {
+    let next = epoch.wrapping_add(1);
+    if next == 0 {
+        dense_value_buf.clear();
+        dense_place_buf.clear();
+        *epoch = 1;
+        1
+    } else {
+        *epoch = next;
+        next
+    }
+}
+
 pub(super) enum MachineValueTypes<'a> {
-    Dense(&'a [Option<semantic_vocabulary::ScalarType>]),
+    Dense {
+        epoch: u32,
+        slots: &'a [EpochValueSlot],
+    },
     Sorted(terminal_semantics::SortedValueTypes),
 }
 
@@ -52,14 +100,20 @@ impl terminal_semantics::ValueTypes for MachineValueTypes<'_> {
         value: semantic_vocabulary::ValueId,
     ) -> Option<semantic_vocabulary::ScalarType> {
         match self {
-            Self::Dense(slots) => slots.get(value.get() as usize).copied().flatten(),
+            Self::Dense { epoch, slots } => slots
+                .get(value.get() as usize)
+                .filter(|slot| slot.epoch == *epoch)
+                .and_then(|slot| slot.scalar_type),
             Self::Sorted(sorted) => sorted.value_type(value),
         }
     }
 }
 
 pub(super) enum MachineCarrierLookup<'a> {
-    Dense(&'a [DenseCarrierSlot]),
+    Dense {
+        epoch: u32,
+        slots: &'a [EpochCarrierSlot],
+    },
     Sorted(&'a [(PlaceId, Option<StructuralTypeId>)]),
 }
 
@@ -67,7 +121,11 @@ impl MachineCarrierLookup<'_> {
     #[inline]
     pub(super) fn lookup(&self, place: PlaceId) -> Option<StructuralTypeId> {
         match self {
-            Self::Dense(slots) => match slots.get(place.get() as usize).copied() {
+            Self::Dense { epoch, slots } => match slots
+                .get(place.get() as usize)
+                .filter(|slot| slot.epoch == *epoch)
+                .map(|slot| slot.slot)
+            {
                 Some(DenseCarrierSlot::Unique(ty)) => ty,
                 Some(DenseCarrierSlot::Empty | DenseCarrierSlot::Duplicate) | None => None,
             },
@@ -107,12 +165,9 @@ pub(super) fn build_dense_structural_types<'a>(
 
 pub(super) fn populate_machine_value_types<'a>(
     machine: &terminal_psi::TerminalMachine,
-    dense_buf: &'a mut Vec<Option<semantic_vocabulary::ScalarType>>,
-    dirty_buf: &mut Vec<usize>,
+    epoch: u32,
+    dense_buf: &'a mut Vec<EpochValueSlot>,
 ) -> Option<MachineValueTypes<'a>> {
-    for idx in dirty_buf.drain(..) {
-        dense_buf[idx] = None;
-    }
     let mut overflow = false;
     for value in crate::foundation_validation::values(machine) {
         let raw = value.id.get();
@@ -122,21 +177,17 @@ pub(super) fn populate_machine_value_types<'a>(
         }
         let slot = raw as usize;
         if slot >= dense_buf.len() {
-            dense_buf.resize(slot + 1, None);
+            dense_buf.resize(slot + 1, EpochValueSlot::EMPTY);
         }
-        if dense_buf[slot].is_some() {
-            for idx in dirty_buf.drain(..) {
-                dense_buf[idx] = None;
-            }
+        if dense_buf[slot].epoch == epoch {
             return None;
         }
-        dense_buf[slot] = Some(value.scalar_type);
-        dirty_buf.push(slot);
+        dense_buf[slot] = EpochValueSlot {
+            epoch,
+            scalar_type: Some(value.scalar_type),
+        };
     }
     if overflow {
-        for idx in dirty_buf.drain(..) {
-            dense_buf[idx] = None;
-        }
         return terminal_semantics::SortedValueTypes::new(
             crate::foundation_validation::values(machine)
                 .map(|value| (value.id, value.scalar_type))
@@ -144,18 +195,18 @@ pub(super) fn populate_machine_value_types<'a>(
         )
         .map(MachineValueTypes::Sorted);
     }
-    Some(MachineValueTypes::Dense(dense_buf.as_slice()))
+    Some(MachineValueTypes::Dense {
+        epoch,
+        slots: dense_buf.as_slice(),
+    })
 }
 
 pub(super) fn populate_machine_places<'a>(
     machine: &terminal_psi::TerminalMachine,
-    dense_buf: &'a mut Vec<DenseCarrierSlot>,
-    dirty_buf: &mut Vec<usize>,
+    epoch: u32,
+    dense_buf: &'a mut Vec<EpochCarrierSlot>,
     sorted_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
 ) -> MachineCarrierLookup<'a> {
-    for idx in dirty_buf.drain(..) {
-        dense_buf[idx] = DenseCarrierSlot::Empty;
-    }
     let max_place = machine
         .structural_places
         .iter()
@@ -203,7 +254,7 @@ pub(super) fn populate_machine_places<'a>(
     }
     let needed_len = max_place as usize + 1;
     if dense_buf.len() < needed_len {
-        dense_buf.resize(needed_len, DenseCarrierSlot::Empty);
+        dense_buf.resize(needed_len, EpochCarrierSlot::EMPTY);
     }
     for place in &machine.structural_places {
         let declaration = match place.kind {
@@ -225,17 +276,19 @@ pub(super) fn populate_machine_places<'a>(
             }
         };
         let slot = place.id.get() as usize;
-        match dense_buf[slot] {
-            DenseCarrierSlot::Empty => {
-                dense_buf[slot] = DenseCarrierSlot::Unique(declaration);
-                dirty_buf.push(slot);
-            }
-            DenseCarrierSlot::Unique(_) | DenseCarrierSlot::Duplicate => {
-                dense_buf[slot] = DenseCarrierSlot::Duplicate;
-            }
+        if dense_buf[slot].epoch != epoch {
+            dense_buf[slot] = EpochCarrierSlot {
+                epoch,
+                slot: DenseCarrierSlot::Unique(declaration),
+            };
+        } else {
+            dense_buf[slot].slot = DenseCarrierSlot::Duplicate;
         }
     }
-    MachineCarrierLookup::Dense(dense_buf.as_slice())
+    MachineCarrierLookup::Dense {
+        epoch,
+        slots: dense_buf.as_slice(),
+    }
 }
 
 // Evidence queries share one sorted declaration roster across machines. Each
