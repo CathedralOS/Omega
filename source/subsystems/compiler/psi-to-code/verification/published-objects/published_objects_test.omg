@@ -159,19 +159,19 @@ public machine test_allocation_and_source_sites()
         caller_machine: 1u32,
         site_kind: |ss|::SITE_KIND_INVOKE_NO_NORMAL,
         edge_id: 100,
-        action_ordinal: 0u32
+        ..
     };
     let s2: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
         caller_machine: 1u32,
         site_kind: |ss|::SITE_KIND_CLEANUP,
         edge_id: 100,
-        action_ordinal: 0u32
+        ..
     };
     let s_missing: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
         caller_machine: 2u32,
         site_kind: |ss|::SITE_KIND_INVOKE_NO_NORMAL,
         edge_id: 100,
-        action_ordinal: 0u32
+        ..
     };
     let sites_ok: [|ss|::SourceSiteKey; 2] = [s1, s2];
     let sites_dup: [|ss|::SourceSiteKey; 2] = [s1, s1];
@@ -198,15 +198,15 @@ public machine test_backing_geometry_and_cleanup_sites()
     let ops_ok: [|bg|::SourceOpRow; 3] = [
         |bg|::SourceOpRow {
             block_id: 10u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 1u64
+            psi_operation: 1u64,
+            ..
         },
         |bg|::SourceOpRow {
             block_id: 20u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 2u64
+            psi_operation: 2u64,
+            ..
         },
         |bg|::SourceOpRow {
             block_id: 20u32,
@@ -232,32 +232,22 @@ public machine test_backing_geometry_and_cleanup_sites()
     let ops_interleaved_dup: [|bg|::SourceOpRow; 3] = [
         |bg|::SourceOpRow {
             block_id: 1u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 10u64
+            psi_operation: 10u64,
+            ..
         },
-        |bg|::SourceOpRow {
-            block_id: 1u32,
-            ordinal: 1u32,
-            has_psi_operation: false,
-            psi_operation: 10u64
-        },
+        |bg|::SourceOpRow { block_id: 1u32, ordinal: 1u32, psi_operation: 10u64, .. },
         |bg|::SourceOpRow {
             block_id: 2u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 10u64
+            psi_operation: 10u64,
+            ..
         }
     ];
     require_true(|bg|::source_operation_position_sorted(@ops_interleaved_dup[..], 10u64).status == |bg|::POS_DUPLICATE);
 
     let ops_false_before_true: [|bg|::SourceOpRow; 2] = [
-        |bg|::SourceOpRow {
-            block_id: 1u32,
-            ordinal: 0u32,
-            has_psi_operation: false,
-            psi_operation: 10u64
-        },
+        |bg|::SourceOpRow { block_id: 1u32, psi_operation: 10u64, .. },
         |bg|::SourceOpRow {
             block_id: 3u32,
             ordinal: 7u32,
@@ -271,9 +261,9 @@ public machine test_backing_geometry_and_cleanup_sites()
     let ops_unsorted_dup: [|bg|::SourceOpRow; 3] = [
         |bg|::SourceOpRow {
             block_id: 1u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 10u64
+            psi_operation: 10u64,
+            ..
         },
         |bg|::SourceOpRow {
             block_id: 1u32,
@@ -283,9 +273,9 @@ public machine test_backing_geometry_and_cleanup_sites()
         },
         |bg|::SourceOpRow {
             block_id: 2u32,
-            ordinal: 0u32,
             has_psi_operation: true,
-            psi_operation: 10u64
+            psi_operation: 10u64,
+            ..
         }
     ];
     require_true(|bg|::source_operation_position_sorted(@ops_unsorted_dup[..], 10u64).status == |bg|::POS_DUPLICATE);
@@ -297,24 +287,24 @@ public machine test_backing_geometry_and_cleanup_sites()
         cleanup_machine: 2u32,
         subject_place: 5u32,
         subject_access: |bg|::ACCESS_OWNED,
-        subject_path_hash: 0u64,
         structural_type: 1u32,
         claim_count: 1u64,
         claims_hash: 50u64,
         obligation_count: 1u64,
-        obligations_hash: 70u64
+        obligations_hash: 70u64,
+        ..
     };
     let good_call: |bg|::TargetCleanupCall = |bg|::TargetCleanupCall {
         callee: 2u32,
         arg_count: 1u64,
         arg_place: 5u32,
         arg_access: |bg|::ACCESS_OWNED,
-        arg_path_hash: 0u64,
         arg_structural_type: 1u32,
         claim_count: 1u64,
         claims_hash: 50u64,
         obligation_count: 1u64,
-        obligations_hash: 70u64
+        obligations_hash: 70u64,
+        ..
     };
     require_true(|bg|::cleanup_source_matches(site, good_call));
     mutable bad_call: |bg|::TargetCleanupCall = good_call;
@@ -364,9 +354,6 @@ public machine test_backing_geometry_and_cleanup_sites()
     let slots: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 16u32, byte_size: 64u32 }];
     let geom_ok: |bg|::RamGeometryCheck = |bg|::RamGeometryCheck {
         projection_exact: true,
-        projection_indirect: false,
-        has_window: false,
-        has_captured_at: false,
         tip_schema_id: 12u32,
         required_schema_id: 12u32,
         region_byte_offset: 12u64,
@@ -374,7 +361,8 @@ public machine test_backing_geometry_and_cleanup_sites()
         required_source_byte_length: 16u64,
         required_base_modulus: 8u64,
         required_base_residue: 4u64,
-        source_place: 5u32
+        source_place: 5u32,
+        ..
     };
     require_true(|bg|::verify_ram_backing_geometry(geom_ok, @slots[..]) == |bg|::BG_OK);
     mutable geom_bad: |bg|::RamGeometryCheck = geom_ok;
@@ -390,7 +378,7 @@ public machine test_backing_geometry_and_cleanup_sites()
             callee_origin_id: 1u32,
             caller: 2u32,
             caller_origin_id: 1u32,
-            caller_is_backing_local: false
+            ..
         },
         |bg|::IncomingOriginEdge {
             callee: 2u32,
@@ -408,14 +396,14 @@ public machine test_backing_geometry_and_cleanup_sites()
             callee_origin_id: 1u32,
             caller: 2u32,
             caller_origin_id: 1u32,
-            caller_is_backing_local: false
+            ..
         },
         |bg|::IncomingOriginEdge {
             callee: 2u32,
             callee_origin_id: 1u32,
             caller: 3u32,
             caller_origin_id: 1u32,
-            caller_is_backing_local: false
+            ..
         }
     ];
     require_true(|bg|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @edges_cyc[..]) == |bg|::BG_ERR_CYCLIC_ORIGIN);
@@ -446,46 +434,40 @@ public machine test_verify_published_objects_abis_and_gates()
     // 2. Function ABI correspondence across direct-slot, sparse sorted, unsorted, missing, and duplicate inputs.
     let emitted_dense: [|vpo|::EmittedFunctionAbi; 2] = [
         |vpo|::EmittedFunctionAbi {
-            machine: 0u32,
             has_scalar_abi: true,
             scalar_abi_hash: 11u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
             has_parameter_abi: true,
             call_plan_hash: 21u64,
-            scalar_params_hash: 31u64
+            scalar_params_hash: 31u64,
+            ..
         },
         |vpo|::EmittedFunctionAbi {
             machine: 1u32,
             has_scalar_abi: true,
             scalar_abi_hash: 12u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
             has_parameter_abi: true,
             call_plan_hash: 22u64,
-            scalar_params_hash: 32u64
+            scalar_params_hash: 32u64,
+            ..
         }
     ];
     let lowered_dense: [|vpo|::LoweredFunctionAbi; 2] = [
         |vpo|::LoweredFunctionAbi {
-            machine: 0u32,
             has_scalar_abi: true,
             scalar_abi_hash: 11u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
             publishes_parameter_abi: true,
             call_plan_hash: 21u64,
-            scalar_params_hash: 31u64
+            scalar_params_hash: 31u64,
+            ..
         },
         |vpo|::LoweredFunctionAbi {
             machine: 1u32,
             has_scalar_abi: true,
             scalar_abi_hash: 12u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
             publishes_parameter_abi: true,
             call_plan_hash: 22u64,
-            scalar_params_hash: 32u64
+            scalar_params_hash: 32u64,
+            ..
         }
     ];
     require_true(|vpo|::verify_function_abis(@emitted_dense[..], @lowered_dense[..]) == |vpo|::AUDIT_OK);
@@ -496,27 +478,9 @@ public machine test_verify_published_objects_abis_and_gates()
     let emitted: [|vpo|::EmittedFunctionAbi; 1] = [|vpo|::EmittedFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
     let lowered_ok: [|vpo|::LoweredFunctionAbi; 1] = [|vpo|::LoweredFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, publishes_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
     let lowered_sparse: [|vpo|::LoweredFunctionAbi; 3] = [
-        |vpo|::LoweredFunctionAbi {
-            machine: 2u32,
-            has_scalar_abi: false,
-            scalar_abi_hash: 0u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
-            publishes_parameter_abi: false,
-            call_plan_hash: 0u64,
-            scalar_params_hash: 0u64
-        },
+        |vpo|::LoweredFunctionAbi { machine: 2u32, .. },
         lowered_ok[0u64],
-        |vpo|::LoweredFunctionAbi {
-            machine: 19u32,
-            has_scalar_abi: false,
-            scalar_abi_hash: 0u64,
-            has_mixed_abi: false,
-            mixed_abi_hash: 0u64,
-            publishes_parameter_abi: false,
-            call_plan_hash: 0u64,
-            scalar_params_hash: 0u64
-        }
+        |vpo|::LoweredFunctionAbi { machine: 19u32, .. }
     ];
     require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_sparse[..]) == |vpo|::AUDIT_OK);
     let emitted_missing: [|vpo|::EmittedFunctionAbi; 1] = [|vpo|::EmittedFunctionAbi { machine: 9u32, has_scalar_abi: false, scalar_abi_hash: 0u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: false, call_plan_hash: 0u64, scalar_params_hash: 0u64 }];
@@ -534,12 +498,11 @@ public machine test_verify_published_objects_abis_and_gates()
         resolved_layout_ok: true,
         layout_opt_ok: true,
         has_threading: true,
-        has_elision: false,
-        resolved_layout_bytes_ok: false,
         callee_saved_ok: true,
         fragment_origins_match: true,
         exits_match: true,
-        frame_demands_match: true
+        frame_demands_match: true,
+        ..
     };
     require_true(|vpo|::verify_physical_originals_gates(gates) == |vpo|::AUDIT_OK);
     mutable gates_no_thread: |vpo|::PhysicalReplayGates = gates;
@@ -909,7 +872,6 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
     // 1. Repeated direct field reads (`#18192`: `repeated_field_reads_stop_at_writes_and_do_not_cross_fields`).
     let field_0: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
         is_primitive_scalar_read: true,
-        has_ownership_events: false,
         source_place_id: 1u64,
         path_len: 1u8,
         path_all_fields: true,
@@ -918,11 +880,11 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         has_result: true,
         result_value_id: 1u64,
         result_scalar_type: 64u32,
-        storage_scalar_type: 64u32
+        storage_scalar_type: 64u32,
+        ..
     };
     let field_1: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
         is_primitive_scalar_read: true,
-        has_ownership_events: false,
         source_place_id: 1u64,
         path_len: 1u8,
         path_all_fields: true,
@@ -931,11 +893,11 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         has_result: true,
         result_value_id: 2u64,
         result_scalar_type: 64u32,
-        storage_scalar_type: 64u32
+        storage_scalar_type: 64u32,
+        ..
     };
     let field_0_repeat: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
         is_primitive_scalar_read: true,
-        has_ownership_events: false,
         source_place_id: 1u64,
         path_len: 1u8,
         path_all_fields: true,
@@ -944,7 +906,8 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         has_result: true,
         result_value_id: 3u64,
         result_scalar_type: 64u32,
-        storage_scalar_type: 64u32
+        storage_scalar_type: 64u32,
+        ..
     };
     mutable out: [|ft|::ForwardedValuePair; 4];
 
@@ -985,7 +948,6 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         indices_empty: true,
         source_is_shared_borrow: true,
         length_byte_offset: 8u64,
-        has_ownership_events: false,
         has_result: true,
         result_value_id: 2u64,
         result_is_u64: true,
@@ -993,7 +955,8 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         original_source_place_id: 1u64,
         original_source_path_empty: true,
         original_source_is_shared_borrow: true,
-        original_result_matches: true
+        original_result_matches: true,
+        ..
     };
     require_true(|ft|::is_qualified_whole_byte_length(len_ok) && |ft|::is_verified_original_byte_length(len_ok));
 
@@ -1019,11 +982,8 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         block_id: 1u64,
         lowered_params_empty: true,
         lowered_params_equal_original: true,
-        ops_output_tracks_descriptor: false,
-        ops_have_unsupported_descriptor_use: false,
         orig_incoming_to_header: true,
         lowered_incoming_to_header: true,
-        non_incoming_term_uses_descriptor: false,
         orig_is_jump: true,
         lowered_is_jump: true,
         orig_cleanup_empty: true,
@@ -1033,17 +993,14 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         orig_structural_arg_count: 1u8,
         orig_arg_place_id: 1u64,
         orig_arg_path_empty: true,
-        orig_arg_access: 2u8
+        orig_arg_access: 2u8,
+        ..
     };
     let blk_header: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
         block_id: 2u64,
         lowered_params_empty: true,
-        lowered_params_equal_original: false,
-        ops_output_tracks_descriptor: false,
-        ops_have_unsupported_descriptor_use: false,
         orig_incoming_to_header: true,
         lowered_incoming_to_header: true,
-        non_incoming_term_uses_descriptor: false,
         orig_is_jump: true,
         lowered_is_jump: true,
         orig_cleanup_empty: true,
@@ -1053,7 +1010,8 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         orig_structural_arg_count: 1u8,
         orig_arg_place_id: 2u64,
         orig_arg_path_empty: true,
-        orig_arg_access: 2u8
+        orig_arg_access: 2u8,
+        ..
     };
     let elim_blocks_ok: [|ft|::EliminatedDescriptorBlock; 2] = [blk_entry, blk_header];
     let elim_valid: bool8 = |ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @elim_blocks_ok[..], 2u64);
@@ -1093,15 +1051,12 @@ public machine test_fact_transport_entry_lengths_and_widening()
         kind: |ftew|::LENGTH_KIND_BYTE_SEQUENCE,
         length_byte_offset: 8u64,
         source_place: 1u64,
-        source_path_len: 0u64,
-        indices_len: 0u64,
         source_access: |ftew|::ACCESS_SHARED_BORROW,
-        ownership_len: 0u64,
         has_result: true,
         result_value: 3u64,
         result_is_integer: true,
-        result_signed: false,
-        result_bits: 64u16
+        result_bits: 64u16,
+        ..
     };
     let r_ok: |ftew|::OptObservedLength = |ftew|::observed_entry_length(obs_ok, false);
     require_true(r_ok.has && r_ok.place == 1u64 && r_ok.value == 3u64);
@@ -1132,31 +1087,19 @@ public machine test_fact_transport_entry_lengths_and_widening()
             vreg_id: 100u64,
             origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
             origin_place: 1u64,
-            origin_param_index: 0u64,
-            origin_inst: 0u64,
-            origin_operand: 0u64,
-            origin_source_value: 0u64,
-            has_def_site: false,
-            def_site_id: 0u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 64u16,
-            scalar_is_address: true
+            scalar_is_address: true,
+            ..
         },
         |ftew|::SelectedVregInfo {
             vreg_id: 101u64,
             origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
-            origin_place: 0u64,
-            origin_param_index: 0u64,
             origin_inst: 50u64,
             origin_operand: 1u64,
-            origin_source_value: 0u64,
-            has_def_site: false,
-            def_site_id: 0u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 64u16,
-            scalar_is_address: false
+            ..
         }
     ];
     let mems: [|ftew|::MemoryAccessRow; 1] = [|ftew|::MemoryAccessRow { inst_id: 50u64, place: 1u64, byte_offset: 8u64, byte_count: 8u64, role: |ftew|::MEM_ROLE_READ_PLACE, origin_kind: |ftew|::MEM_ORIGIN_BLOCK, origin_block: 1u64 }];
@@ -1187,17 +1130,7 @@ public machine test_fact_transport_entry_lengths_and_widening()
     // still forward to canonical `val 3` (`029fcb37`).
     let redef_all: [|ftew|::SelectedEntryInst; 2] = [
         entry_insts[0u64],
-        |ftew|::SelectedEntryInst {
-            inst_id: 51u64,
-            is_load64: false,
-            byte_offset: 0u64,
-            use_count: 0u8,
-            use0: 0u64,
-            use1: 0u64,
-            def_count: 1u8,
-            def0: 101u64,
-            def1: 0u64
-        }
+        |ftew|::SelectedEntryInst { inst_id: 51u64, def_count: 1u8, def0: 101u64, .. }
     ];
     let hres_redef: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths(
         7u64,
@@ -1216,42 +1149,12 @@ public machine test_fact_transport_entry_lengths_and_widening()
     require_true(forwarded_out[0u64].value_id == 9u64 && forwarded_out[0u64].first_value_id == 3u64);
 
     // 3. `widening_requires_a_value_preserving_single_register_conversion`
-    let u32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 32u16,
-        is_address: false
-    };
-    let u64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 64u16,
-        is_address: false
-    };
-    let u128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 128u16,
-        is_address: false
-    };
-    let i32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: true,
-        bits: 32u16,
-        is_address: false
-    };
-    let i64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: true,
-        bits: 64u16,
-        is_address: false
-    };
-    let i128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: true,
-        bits: 128u16,
-        is_address: false
-    };
+    let u32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 32u16, .. };
+    let u64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 64u16, .. };
+    let u128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 128u16, .. };
+    let i32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, signed: true, bits: 32u16, .. };
+    let i64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, signed: true, bits: 64u16, .. };
+    let i128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, signed: true, bits: 128u16, .. };
     mutable zero_digest: [u8; 32];
     mutable good_digest: [u8; 32];
     good_digest[0u64] = 0xabu8;
@@ -1261,12 +1164,11 @@ public machine test_fact_transport_entry_lengths_and_widening()
         operation_id: 1u64,
         operand: 1u64,
         source_type: u32_t,
-        obligation_id: 0u64,
         accepted_fact: zero_digest,
-        ownership_len: 0u64,
         has_result: true,
         result_value: 2u64,
-        result_type: u64_t
+        result_type: u64_t,
+        ..
     };
     let wm1: |ftew|::OptWideningMatch = |ftew|::check_integer_widening(w_u32_u64);
     require_true(wm1.has && wm1.result_value == 2u64 && wm1.operand == 1u64);
@@ -1313,10 +1215,10 @@ public machine test_fact_transport_entry_lengths_and_widening()
         source_type: u64_t,
         obligation_id: 99u64,
         accepted_fact: good_digest,
-        ownership_len: 0u64,
         has_result: true,
         result_value: 21u64,
-        result_type: u32_t
+        result_type: u32_t,
+        ..
     };
     mutable exact_cast_unverified: |ftew|::WideningInstRow = exact_cast_ok;
     exact_cast_unverified.operation_id = 3u64;
@@ -1396,12 +1298,7 @@ public machine test_exact_word_operations_preserve_signedness()
     crashes? Trap {
     let fact: [u8; 32] = key32(17u8);
     let other_fact: [u8; 32] = key32(19u8);
-    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
-        violation_kind: 0u8,
-        stage_boundary: 0u8,
-        machine_id: 0u64,
-        subject_id: 0u64
-    };
+    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord { .. };
 
     check_pair(|ft|::EXACT_DIVIDE, |ft|::SELECTED_EXACT_DIVIDE_I64, |ft|::SELECTED_EXACT_DIVIDE_U64, @fact, zero_viol);
     check_pair(|ft|::EXACT_REMAINDER, |ft|::SELECTED_EXACT_REMAINDER_I64, |ft|::SELECTED_EXACT_REMAINDER_U64, @fact, zero_viol);
@@ -1626,12 +1523,7 @@ public machine test_exact_word_operations_preserve_signedness()
 public machine test_inlined_callee_inventory_requires_verified_stage04_evidence()
     satisfies PublishedObjectsTests::run
     crashes? Trap {
-    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
-        violation_kind: 0u8,
-        stage_boundary: 0u8,
-        machine_id: 0u64,
-        subject_id: 0u64
-    };
+    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord { .. };
     let zero_edge: |ft|::VerifiedInliningEdge = |ft|::VerifiedInliningEdge { callee_machine_id: 0u64, caller_machine_id: 0u64 };
     let legalized_calls: [|ft|::LegalizedAuthoredCallRecord; 2] = [
         |ft|::LegalizedAuthoredCallRecord {
@@ -1646,24 +1538,9 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
         }
     ];
     let inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
-        |ft|::SelectedMachineInventoryRecord {
-            machine_id: 1u64,
-            is_present_in_selected: true,
-            is_closed_world_internal: false,
-            has_surviving_direct_call: false
-        },
-        |ft|::SelectedMachineInventoryRecord {
-            machine_id: 2u64,
-            is_present_in_selected: false,
-            is_closed_world_internal: true,
-            has_surviving_direct_call: false
-        },
-        |ft|::SelectedMachineInventoryRecord {
-            machine_id: 3u64,
-            is_present_in_selected: false,
-            is_closed_world_internal: true,
-            has_surviving_direct_call: false
-        }
+        |ft|::SelectedMachineInventoryRecord { machine_id: 1u64, is_present_in_selected: true, .. },
+        |ft|::SelectedMachineInventoryRecord { machine_id: 2u64, is_closed_world_internal: true, .. },
+        |ft|::SelectedMachineInventoryRecord { machine_id: 3u64, is_closed_world_internal: true, .. }
     ];
 
     // 1. Positive: transitive inlining (1 -> 2 -> 3) excuses both pruned internal callees.
@@ -1764,9 +1641,9 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
         inventory[0u64],
         |ft|::SelectedMachineInventoryRecord {
             machine_id: 2u64,
-            is_present_in_selected: false,
             is_closed_world_internal: true,
-            has_surviving_direct_call: true
+            has_surviving_direct_call: true,
+            ..
         },
         inventory[2u64]
     ];
@@ -1791,12 +1668,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
     let external_inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
         inventory[0u64],
         inventory[1u64],
-        |ft|::SelectedMachineInventoryRecord {
-            machine_id: 3u64,
-            is_present_in_selected: false,
-            is_closed_world_internal: false,
-            has_surviving_direct_call: false
-        }
+        |ft|::SelectedMachineInventoryRecord { machine_id: 3u64, .. }
     ];
     mutable external_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
     mutable external_vcount: u64 = 0u64;
@@ -1929,14 +1801,7 @@ machine run_single_reconcile(
         true -> 1u64,
         false -> 0u64
     };
-    let zero_backed: |ft|::BackedNonExactFact = |ft|::BackedNonExactFact {
-        machine_id: 0u64,
-        obligation_id: 0u64,
-        accepted_fact: fill32(0u8),
-        kind: 0u8,
-        left_value_id: 0u64,
-        right_value_id: 0u64
-    };
+    let zero_backed: |ft|::BackedNonExactFact = |ft|::BackedNonExactFact { accepted_fact: fill32(0u8), .. };
     mutable backed_buf: [|ft|::BackedNonExactFact; 4] = [zero_backed, zero_backed, zero_backed, zero_backed];
     copy_backed(backed_facts, backed_count, 0u64, @mutable backed_buf[..]);
     let zero_const: |ft|::IntegerConstantRecord = make_constant_record(0u64, 0u64, 0i64, 0u64);
@@ -2044,15 +1909,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
     mutable bitend_digest: [u8; 32] = base_digest;
     bitend_digest[31u64] = 37u8;
 
-    let clean_div_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
-        record: div_orig,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
-        has_right_literal: false,
-        right_literal_hi: 0i64,
-        right_literal_lo: 0u64
-    };
+    let clean_div_sel: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord { record: div_orig, .. };
     let clean_div_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
         div_orig,
         true,
@@ -2161,8 +2018,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             accepted_fact: add_digest,
             has_left_value: true,
             left_value_id: 10u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -2182,8 +2038,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             accepted_fact: sub_digest,
             has_left_value: true,
             left_value_id: 10u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -2198,12 +2053,10 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
     // Negative: unnegated ExactSubtract(x, -5) must be rejected.
     let unnegated_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
         record: flip_to_sub.record,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
         has_right_literal: true,
         right_literal_hi: -1i64,
-        right_literal_lo: 18446744073709551611u64
+        right_literal_lo: 18446744073709551611u64,
+        ..
     };
     let unnegated_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
         up_add,
@@ -2220,12 +2073,9 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
     // Negative: wrong immediate ExactSubtract(x, +999) must be rejected.
     let wrong_imm_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
         record: flip_to_sub.record,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
         has_right_literal: true,
-        right_literal_hi: 0i64,
-        right_literal_lo: 999u64
+        right_literal_lo: 999u64,
+        ..
     };
     let wrong_imm_rep: |ft|::FactTransportAuditReport = run_single_reconcile(
         up_add,
@@ -2240,15 +2090,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
     require_true(!|ft|::report_is_clean(@wrong_imm_rep, false) && |ft|::report_denominators_conserved(@wrong_imm_rep) && wrong_imm_rep.silent_substitution_violations == 1u64);
 
     // Negative: binary scratch with missing right value and no literal must be rejected.
-    let scratch_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
-        record: flip_to_sub.record,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
-        has_right_literal: false,
-        right_literal_hi: 0i64,
-        right_literal_lo: 0u64
-    };
+    let scratch_sub: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord { record: flip_to_sub.record, .. };
     let scratch_rep: |ft|::FactTransportAuditReport = run_single_reconcile(up_add, true, @empty_backed[..], 0u64, @neg5_consts[..], 1u64, scratch_sub, false);
     require_true(!|ft|::report_is_clean(@scratch_rep, false) && |ft|::report_denominators_conserved(@scratch_rep) && scratch_rep.silent_substitution_violations == 1u64);
 
@@ -2272,8 +2114,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             accepted_fact: fill32(53u8),
             has_left_value: true,
             left_value_id: 10u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -2308,16 +2149,14 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             obligation_id: 102u64,
             accepted_fact: fill32(73u8),
             kind: |ft|::BACKED_NON_EXACT_STRUCTURAL_ADD_ONLY,
-            left_value_id: 0u64,
-            right_value_id: 0u64
+            ..
         },
         |ft|::BackedNonExactFact {
             machine_id: 3u64,
             obligation_id: 103u64,
             accepted_fact: fill32(74u8),
             kind: |ft|::BACKED_NON_EXACT_STRUCTURAL_SUBTRACT_OR_DIVIDE,
-            left_value_id: 0u64,
-            right_value_id: 0u64
+            ..
         }
     ];
     let valid_backed_div: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
@@ -2377,10 +2216,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             operator_kind: |ft|::EXACT_SUBTRACT,
             obligation_id: 102u64,
             accepted_fact: fill32(73u8),
-            has_left_value: false,
-            left_value_id: 0u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -2407,10 +2243,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             operator_kind: |ft|::EXACT_DIVIDE,
             obligation_id: 103u64,
             accepted_fact: fill32(74u8),
-            has_left_value: false,
-            left_value_id: 0u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -2592,8 +2425,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
                         accepted_fact: fill32(37u8),
                         has_left_value: true,
                         left_value_id: 1u64,
-                        has_right_value: false,
-                        right_value_id: 0u64
+                        ..
                     },
                     has_left_literal: false,
                     left_literal_hi: 0i64,
@@ -2602,15 +2434,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
                     right_literal_hi: 0i64,
                     right_literal_lo: 1u64
                 };
-                let sel_zero: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
-                    record: sel_one.record,
-                    has_left_literal: false,
-                    left_literal_hi: 0i64,
-                    left_literal_lo: 0u64,
-                    has_right_literal: true,
-                    right_literal_hi: 0i64,
-                    right_literal_lo: 0u64
-                };
+                let sel_zero: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord { record: sel_one.record, has_right_literal: true, .. };
 
                 let rep_ok: |ft|::FactTransportAuditReport = run_single_reconcile(original, true, empty_backed, 0u64, valid_consts, 3u64, sel_one, true);
                 require_true(|ft|::report_is_clean(@rep_ok, true) && |ft|::report_denominators_conserved(@rep_ok) && rep_ok.exact_tokens_retained == 1u64);
@@ -2699,13 +2523,13 @@ public machine test_wired_all_published_objects_entrypoints()
         caller_machine: 1u32,
         site_kind: |ss|::SITE_KIND_CLEANUP,
         edge_id: 2u64,
-        action_ordinal: 0u32
+        ..
     };
     let s2: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
         caller_machine: 2u32,
         site_kind: |ss|::SITE_KIND_CLEANUP,
         edge_id: 2u64,
-        action_ordinal: 0u32
+        ..
     };
     require_true(|poe|::po_cmp_source_site_key(s1, s2) == -1i8);
     require_true(|poe|::po_cmp_source_site_key(s2, s1) == 1i8);
@@ -2750,22 +2574,22 @@ machine bg_init_diamond_edges_step(
             edges[e_off] = |bg|::IncomingOriginEdgeU32 {
                 callee_node: base_node as u32,
                 caller_node: next_node as u32,
-                caller_is_backing_local: 0u32
+                ..
             };
             edges[e_off + 1u64] = |bg|::IncomingOriginEdgeU32 {
                 callee_node: base_node as u32,
                 caller_node: (next_node + 1u64) as u32,
-                caller_is_backing_local: 0u32
+                ..
             };
             edges[e_off + 2u64] = |bg|::IncomingOriginEdgeU32 {
                 callee_node: (base_node + 1u64) as u32,
                 caller_node: next_node as u32,
-                caller_is_backing_local: 0u32
+                ..
             };
             edges[e_off + 3u64] = |bg|::IncomingOriginEdgeU32 {
                 callee_node: (base_node + 1u64) as u32,
                 caller_node: (next_node + 1u64) as u32,
-                caller_is_backing_local: 0u32
+                ..
             };
             bg_init_diamond_edges_step(layer + 1u64, edges)
         }
@@ -2782,16 +2606,8 @@ public machine test_backing_geometry_origin_closure_csr_u32_diamond_dag_and_fail
     mutable edges: [|bg|::IncomingOriginEdgeU32; 160];
     bg_init_diamond_edges_step(0u64, @mutable edges[..]);
     // Top layer nodes 78 and 79 are backed by local allocations.
-    edges[156u64] = |bg|::IncomingOriginEdgeU32 {
-        callee_node: 78u32,
-        caller_node: 0u32,
-        caller_is_backing_local: 1u32
-    };
-    edges[157u64] = |bg|::IncomingOriginEdgeU32 {
-        callee_node: 79u32,
-        caller_node: 0u32,
-        caller_is_backing_local: 1u32
-    };
+    edges[156u64] = |bg|::IncomingOriginEdgeU32 { callee_node: 78u32, caller_is_backing_local: 1u32, .. };
+    edges[157u64] = |bg|::IncomingOriginEdgeU32 { callee_node: 79u32, caller_is_backing_local: 1u32, .. };
 
     mutable offsets: [u32; 81];
     mutable cursors: [u32; 80];
@@ -2815,11 +2631,7 @@ public machine test_backing_geometry_origin_closure_csr_u32_diamond_dag_and_fail
     require_true(ok_st == |bg|::BG_OK);
 
     // 2. Negative twin 1: back-edge 79 -> 0 introduces cycle => BG_ERR_CYCLIC_ORIGIN.
-    edges[158u64] = |bg|::IncomingOriginEdgeU32 {
-        callee_node: 79u32,
-        caller_node: 0u32,
-        caller_is_backing_local: 0u32
-    };
+    edges[158u64] = |bg|::IncomingOriginEdgeU32 { callee_node: 79u32, .. };
     let cyc_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
         999u32,
         80u64,
@@ -2930,13 +2742,9 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
     // 2. verify_eliminated_slice_parameter requires header_block_id to appear exactly once in blocks.
     let entry_blk: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
         block_id: 1u64,
-        lowered_params_empty: false,
         lowered_params_equal_original: true,
-        ops_output_tracks_descriptor: false,
-        ops_have_unsupported_descriptor_use: false,
         orig_incoming_to_header: true,
         lowered_incoming_to_header: true,
-        non_incoming_term_uses_descriptor: false,
         orig_is_jump: true,
         lowered_is_jump: true,
         orig_cleanup_empty: true,
@@ -2946,27 +2754,18 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
         orig_structural_arg_count: 1u8,
         orig_arg_place_id: 10u64,
         orig_arg_path_empty: true,
-        orig_arg_access: 1u8
+        orig_arg_access: 1u8,
+        ..
     };
     let header_blk: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
         block_id: 2u64,
         lowered_params_empty: true,
-        lowered_params_equal_original: false,
-        ops_output_tracks_descriptor: false,
-        ops_have_unsupported_descriptor_use: false,
-        orig_incoming_to_header: false,
-        lowered_incoming_to_header: false,
-        non_incoming_term_uses_descriptor: false,
-        orig_is_jump: false,
-        lowered_is_jump: false,
         orig_cleanup_empty: true,
         lowered_cleanup_empty: true,
         edges_match: true,
         lowered_structural_bindings_empty: true,
-        orig_structural_arg_count: 0u8,
-        orig_arg_place_id: 0u64,
         orig_arg_path_empty: true,
-        orig_arg_access: 0u8
+        ..
     };
     let missing_header: [|ft|::EliminatedDescriptorBlock; 1] = [entry_blk];
     let dup_header: [|ft|::EliminatedDescriptorBlock; 3] = [entry_blk, header_blk, header_blk];
@@ -3000,7 +2799,6 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
     let dup_val_reads: [|ft|::FieldReadInstruction; 2] = [
         |ft|::FieldReadInstruction {
             is_primitive_scalar_read: true,
-            has_ownership_events: false,
             source_place_id: 1u64,
             path_len: 1u8,
             path_all_fields: true,
@@ -3009,11 +2807,11 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
             has_result: true,
             result_value_id: 99u64,
             result_scalar_type: 7u32,
-            storage_scalar_type: 7u32
+            storage_scalar_type: 7u32,
+            ..
         },
         |ft|::FieldReadInstruction {
             is_primitive_scalar_read: true,
-            has_ownership_events: false,
             source_place_id: 1u64,
             path_len: 1u8,
             path_all_fields: true,
@@ -3022,7 +2820,8 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
             has_result: true,
             result_value_id: 99u64,
             result_scalar_type: 7u32,
-            storage_scalar_type: 7u32
+            storage_scalar_type: 7u32,
+            ..
         }
     ];
     mutable fwd_out: [|ft|::ForwardedValuePair; 2];
@@ -3035,10 +2834,9 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
         byte_offset: 8u64,
         use_count: 1u8,
         use0: 1u64,
-        use1: 0u64,
         def_count: 1u8,
         def0: 2u64,
-        def1: 0u64
+        ..
     };
     let entry_insts: [|ftew|::SelectedEntryInst; 1] = [load_inst];
     let dup_load_all: [|ftew|::SelectedEntryInst; 2] = [load_inst, load_inst];
@@ -3046,31 +2844,18 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
         vreg_id: 1u64,
         origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
         origin_place: 5u64,
-        origin_param_index: 0u64,
-        origin_inst: 0u64,
-        origin_operand: 0u64,
-        origin_source_value: 0u64,
-        has_def_site: false,
-        def_site_id: 0u64,
         scalar_kind: |ftew|::SCALAR_KIND_OTHER,
-        scalar_signed: false,
-        scalar_bits: 0u16,
-        scalar_is_address: true
+        scalar_is_address: true,
+        ..
     };
     let res_vreg: |ftew|::SelectedVregInfo = |ftew|::SelectedVregInfo {
         vreg_id: 2u64,
         origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
-        origin_place: 0u64,
-        origin_param_index: 0u64,
         origin_inst: 10u64,
         origin_operand: 1u64,
-        origin_source_value: 0u64,
-        has_def_site: false,
-        def_site_id: 0u64,
         scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-        scalar_signed: false,
         scalar_bits: 64u16,
-        scalar_is_address: false
+        ..
     };
     let ok_vregs: [|ftew|::SelectedVregInfo; 2] = [base_vreg, res_vreg];
     let dup_vregs: [|ftew|::SelectedVregInfo; 3] = [base_vreg, res_vreg, res_vreg];
@@ -3081,30 +2866,10 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
     require_true(!|ftew|::check_hoisted_length(1u64, @entry_insts[..], 0u64, @dup_load_all[..], @ok_vregs[..], @mems[..], @contracts[..]).has);
 
     // 6. collect_widening_and_exact_cast_aliases rejects 0-bit/address exact casts and ambiguous single_edges.
-    let u32_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 32u16,
-        is_address: false
-    };
-    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 64u16,
-        is_address: false
-    };
-    let addr_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 64u16,
-        is_address: true
-    };
-    let zero_bit_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 0u16,
-        is_address: false
-    };
+    let u32_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 32u16, .. };
+    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 64u16, .. };
+    let addr_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 64u16, is_address: true, .. };
+    let zero_bit_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, .. };
     let cast_fact: [u8; 32] = key32(42u8);
 
     let bad_casts: [|ftew|::WideningInstRow; 3] = [
@@ -3116,10 +2881,10 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
             source_type: addr_ty,
             obligation_id: 1u64,
             accepted_fact: cast_fact,
-            ownership_len: 0u64,
             has_result: true,
             result_value: 11u64,
-            result_type: u64_ty
+            result_type: u64_ty,
+            ..
         },
         // 0-bit exact cast must be refused.
         |ftew|::WideningInstRow {
@@ -3129,10 +2894,10 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
             source_type: zero_bit_ty,
             obligation_id: 2u64,
             accepted_fact: cast_fact,
-            ownership_len: 0u64,
             has_result: true,
             result_value: 13u64,
-            result_type: u64_ty
+            result_type: u64_ty,
+            ..
         },
         // Widening whose operand has TWO conflicting single_edges entries must NOT forward through single_edges.
         |ftew|::WideningInstRow {
@@ -3140,12 +2905,11 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
             operation_id: 3u64,
             operand: 20u64,
             source_type: u32_ty,
-            obligation_id: 0u64,
             accepted_fact: zero_fact,
-            ownership_len: 0u64,
             has_result: true,
             result_value: 21u64,
-            result_type: u64_ty
+            result_type: u64_ty,
+            ..
         }
     ];
     let defs: [|ftew|::LegalizedDefRow; 7] = [
@@ -3260,8 +3024,7 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
             accepted_fact: fact42,
             has_left_value: true,
             left_value_id: 26u64,
-            has_right_value: false,
-            right_value_id: 0u64
+            ..
         },
         has_left_literal: false,
         left_literal_hi: 0i64,
@@ -3270,23 +3033,12 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
         right_literal_hi: 0i64,
         right_literal_lo: 5u64
     };
-    let sel_b: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
-        record: site_b,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
-        has_right_literal: false,
-        right_literal_hi: 0i64,
-        right_literal_lo: 0u64
-    };
+    let sel_b: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord { record: site_b, .. };
     let forged_a: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
         record: sel_a.record,
-        has_left_literal: false,
-        left_literal_hi: 0i64,
-        left_literal_lo: 0u64,
         has_right_literal: true,
-        right_literal_hi: 0i64,
-        right_literal_lo: 6u64
+        right_literal_lo: 6u64,
+        ..
     };
     mutable upstream_two: [|ft|::ExactOperationTokenRecord; 2] = [site_b, site_a];
     mutable empty_backed: [|ft|::BackedNonExactFact; 1];
@@ -3359,8 +3111,8 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
         value_id: 5u64,
         scalar_type_id: 22u32,
         is_fixed_integer: true,
-        is_signed: false,
-        bit_width: 64u16
+        bit_width: 64u16,
+        ..
     };
     let agreeing_defs: [|ft|::ExactDefinitionRecord; 2] = [copy_a, copy_b];
     let conflicting_defs: [|ft|::ExactDefinitionRecord; 2] = [copy_a, conflict];
@@ -3398,112 +3150,79 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
     require_true(err_report.silent_substitution_violations == 1u64 && |ft|::report_denominators_conserved(@err_report));
 
     // 3. Per-register unnormalized external-entry taint (`881cfc61` Fix #3).
-    let u8_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 8u16,
-        is_address: false
-    };
-    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
-        is_integer: true,
-        signed: false,
-        bits: 64u16,
-        is_address: false
-    };
+    let u8_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 8u16, .. };
+    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag { is_integer: true, bits: 64u16, .. };
     let taint_vregs: [|ftew|::SelectedVregInfo; 4] = [
         // vreg 0: raw narrow u8 entry param (tainted)
         |ftew|::SelectedVregInfo {
-            vreg_id: 0u64,
             origin_kind: |ftew|::VREG_ORIGIN_ENTRY_PARAM,
-            origin_place: 0u64,
-            origin_param_index: 0u64,
-            origin_inst: 0u64,
-            origin_operand: 0u64,
             origin_source_value: 10u64,
             has_def_site: true,
             def_site_id: 1u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 8u16,
-            scalar_is_address: false
+            ..
         },
         // vreg 1: untrusted copy of vreg 0 (propagates taint)
         |ftew|::SelectedVregInfo {
             vreg_id: 1u64,
             origin_kind: |ftew|::VREG_ORIGIN_INST_RESULT,
-            origin_place: 0u64,
-            origin_param_index: 0u64,
             origin_inst: 1u64,
             origin_operand: 1u64,
             origin_source_value: 10u64,
             has_def_site: true,
             def_site_id: 1u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 8u16,
-            scalar_is_address: false
+            ..
         },
         // vreg 2: ZeroExtendU8(vreg 0) (strictly normalized, untainted!)
         |ftew|::SelectedVregInfo {
             vreg_id: 2u64,
             origin_kind: |ftew|::VREG_ORIGIN_INST_RESULT,
-            origin_place: 0u64,
-            origin_param_index: 0u64,
             origin_inst: 2u64,
             origin_operand: 1u64,
             origin_source_value: 10u64,
             has_def_site: true,
             def_site_id: 1u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 8u16,
-            scalar_is_address: false
+            ..
         },
         // vreg 3: 64-bit entry param (untainted)
         |ftew|::SelectedVregInfo {
             vreg_id: 3u64,
             origin_kind: |ftew|::VREG_ORIGIN_ENTRY_PARAM,
-            origin_place: 0u64,
             origin_param_index: 1u64,
-            origin_inst: 0u64,
-            origin_operand: 0u64,
             origin_source_value: 20u64,
             has_def_site: true,
             def_site_id: 2u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 64u16,
-            scalar_is_address: false
+            ..
         }
     ];
     let taint_insts: [|ftew|::SelectedTaintInst; 2] = [
         |ftew|::SelectedTaintInst {
             norm_kind: |ftew|::NORM_KIND_OTHER,
-            ext_signed: false,
-            ext_bits: 0u16,
             operand_count: 2u8,
-            op0_vreg: 0u64,
             op0_reads: true,
-            op0_writes: false,
             op0_class: 1u16,
             op1_vreg: 1u64,
-            op1_reads: false,
             op1_writes: true,
-            op1_class: 1u16
+            op1_class: 1u16,
+            ..
         },
         |ftew|::SelectedTaintInst {
             norm_kind: |ftew|::NORM_KIND_ZERO_EXTEND_U8,
-            ext_signed: false,
             ext_bits: 8u16,
             operand_count: 2u8,
-            op0_vreg: 0u64,
             op0_reads: true,
-            op0_writes: false,
             op0_class: 1u16,
             op1_vreg: 2u64,
-            op1_reads: false,
             op1_writes: true,
-            op1_class: 1u16
+            op1_class: 1u16,
+            ..
         }
     ];
     let empty_edges: [|ftew|::SelectedTaintEdge; 0] = [];
@@ -3591,122 +3310,69 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
         |fc|::ContractParameterDecl {
             value_id: 1u64,
             scalar_class: |fc|::SCALAR_CLASS_INTEGER,
-            is_signed: false,
-            bit_width: 64u16
+            bit_width: 64u16,
+            ..
         },
         |fc|::ContractParameterDecl {
             value_id: 2u64,
             scalar_class: |fc|::SCALAR_CLASS_INTEGER,
-            is_signed: false,
-            bit_width: 64u16
+            bit_width: 64u16,
+            ..
         },
         |fc|::ContractParameterDecl {
             value_id: 3u64,
             scalar_class: |fc|::SCALAR_CLASS_INTEGER,
-            is_signed: false,
-            bit_width: 64u16
+            bit_width: 64u16,
+            ..
         }
     ];
     let terms: [|fc|::ContractTermNode; 6] = [
         // 0: Value(1) ("one")
-        |fc|::ContractTermNode {
-            kind: |fc|::TERM_SCALAR_VALUE,
-            value_id: 1u64,
-            int_hi: 0i64,
-            int_lo: 0u64,
-            int_fits_i128: false,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
-        },
+        |fc|::ContractTermNode { kind: |fc|::TERM_SCALAR_VALUE, value_id: 1u64, .. },
         // 1: Int(1)
         |fc|::ContractTermNode {
             kind: |fc|::TERM_SCALAR_INTEGER,
-            value_id: 0u64,
-            int_hi: 0i64,
             int_lo: 1u64,
             int_fits_i128: true,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
+            ..
         },
         // 2: Value(2)
-        |fc|::ContractTermNode {
-            kind: |fc|::TERM_SCALAR_VALUE,
-            value_id: 2u64,
-            int_hi: 0i64,
-            int_lo: 0u64,
-            int_fits_i128: false,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
-        },
+        |fc|::ContractTermNode { kind: |fc|::TERM_SCALAR_VALUE, value_id: 2u64, .. },
         // 3: Value(3)
-        |fc|::ContractTermNode {
-            kind: |fc|::TERM_SCALAR_VALUE,
-            value_id: 3u64,
-            int_hi: 0i64,
-            int_lo: 0u64,
-            int_fits_i128: false,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
-        },
+        |fc|::ContractTermNode { kind: |fc|::TERM_SCALAR_VALUE, value_id: 3u64, .. },
         // 4: Int(10)
         |fc|::ContractTermNode {
             kind: |fc|::TERM_SCALAR_INTEGER,
-            value_id: 0u64,
-            int_hi: 0i64,
             int_lo: 10u64,
             int_fits_i128: true,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
+            ..
         },
         // 5: Bool(false)
-        |fc|::ContractTermNode {
-            kind: |fc|::TERM_SCALAR_BOOLEAN,
-            value_id: 0u64,
-            int_hi: 0i64,
-            int_lo: 0u64,
-            int_fits_i128: false,
-            bool_flag: false,
-            left_index: 0u64,
-            right_index: 0u64
-        }
+        |fc|::ContractTermNode { kind: |fc|::TERM_SCALAR_BOOLEAN, .. }
     ];
     let props: [|fc|::ContractPropositionNode; 4] = [
         // 0: p1 == 1
-        |fc|::ContractPropositionNode {
-            kind: |fc|::PROP_EQUAL,
-            left_index: 0u64,
-            right_index: 1u64,
-            children_start: 0u64,
-            children_len: 0u64
-        },
+        |fc|::ContractPropositionNode { kind: |fc|::PROP_EQUAL, right_index: 1u64, .. },
         // 1: p2 <= 10
         |fc|::ContractPropositionNode {
             kind: |fc|::PROP_LESS_OR_EQUAL,
             left_index: 2u64,
             right_index: 4u64,
-            children_start: 0u64,
-            children_len: 0u64
+            ..
         },
         // 2: p3 <= p2 (reverses to (p2, p3, GREATER_OR_EQUAL))
         |fc|::ContractPropositionNode {
             kind: |fc|::PROP_LESS_OR_EQUAL,
             left_index: 3u64,
             right_index: 2u64,
-            children_start: 0u64,
-            children_len: 0u64
+            ..
         },
         // 3: p2 < p3 (conflicts -> EMPTY when intersected with GREATER_OR_EQUAL; test p2 == p3? No, use p2 >= p3 via p3 < p2 -> GREATER)
         |fc|::ContractPropositionNode {
             kind: |fc|::PROP_LESS_THAN,
             left_index: 3u64,
             right_index: 2u64,
-            children_start: 0u64,
-            children_len: 0u64
+            ..
         }
     ];
     let empty_children: [u64; 0] = [];
@@ -3762,23 +3428,19 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
             vreg_id: 1u64,
             origin_kind: |frf|::VREG_ORIGIN_STRUCTURAL_PARAMETER,
             origin_place: 5u64,
-            origin_param_index: 0u64,
-            origin_inst: 0u64,
-            origin_byte_offset: 0u32,
             is_integer: true,
             bit_width: 64u16,
-            is_address: false
+            ..
         },
         |frf|::RegisterFieldVreg {
             vreg_id: 2u64,
             origin_kind: |frf|::VREG_ORIGIN_ABI_TRANSPORT,
             origin_place: 5u64,
-            origin_param_index: 0u64,
             origin_inst: 10u64,
             origin_byte_offset: 8u32,
             is_integer: true,
             bit_width: 64u16,
-            is_address: false
+            ..
         }
     ];
     let rf_params: [|frf|::StructuralParameterInfo; 1] = [|frf|::StructuralParameterInfo { place: 5u64, decl_is_parameter: true, decl_position: 0u64, semantic_position: 0u64, semantic_structural_type: 9u64, semantic_access: |frf|::ACCESS_OWNED, target_place: 5u64, target_structural_type: 9u64, module_type_matches_contract: true }];
@@ -3788,74 +3450,36 @@ public machine test_fact_transport_881cfc61_contracts_and_register_fields()
         |frf|::LegalPlaceUsageInst {
             kind: |frf|::LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ,
             source_place: 5u64,
-            dest_place: 0u64,
-            path_len: 0u64,
-            indices_len: 0u64,
-            ownership_len: 0u64,
-            value_place: 0u64,
-            args_start: 0u64,
-            args_len: 0u64,
-            call_result_place: 0u64,
-            has_call_result: false,
             has_result_value: true,
             result_value_id: 100u64,
             result_is_integer: true,
             result_bits: 64u16,
-            result_is_address: false,
-            has_case: false,
             storage_matches_scalar: true,
             geometry_ok: true,
             geometry_byte_offset: 8u32,
-            geometry_byte_size: 8u32
+            geometry_byte_size: 8u32,
+            ..
         },
         |frf|::LegalPlaceUsageInst {
             kind: |frf|::LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ,
             source_place: 5u64,
-            dest_place: 0u64,
-            path_len: 0u64,
-            indices_len: 0u64,
-            ownership_len: 0u64,
-            value_place: 0u64,
-            args_start: 0u64,
-            args_len: 0u64,
-            call_result_place: 0u64,
-            has_call_result: false,
             has_result_value: true,
             result_value_id: 101u64,
             result_is_integer: true,
             result_bits: 64u16,
-            result_is_address: false,
-            has_case: false,
             storage_matches_scalar: true,
             geometry_ok: true,
             geometry_byte_offset: 8u32,
-            geometry_byte_size: 8u32
+            geometry_byte_size: 8u32,
+            ..
         }
     ];
     let mutated_insts: [|frf|::LegalPlaceUsageInst; 2] = [
         rf_reads[0u64],
         |frf|::LegalPlaceUsageInst {
             kind: |frf|::LEGAL_INST_FIELD_OR_LOCAL_STORE,
-            source_place: 0u64,
             dest_place: 5u64,
-            path_len: 0u64,
-            indices_len: 0u64,
-            ownership_len: 0u64,
-            value_place: 0u64,
-            args_start: 0u64,
-            args_len: 0u64,
-            call_result_place: 0u64,
-            has_call_result: false,
-            has_result_value: false,
-            result_value_id: 0u64,
-            result_is_integer: false,
-            result_bits: 0u16,
-            result_is_address: false,
-            has_case: false,
-            storage_matches_scalar: false,
-            geometry_ok: false,
-            geometry_byte_offset: 0u32,
-            geometry_byte_size: 0u32
+            ..
         }
     ];
     let empty_terms: [|frf|::LegalPlaceTerminator; 0] = [];
@@ -3920,15 +3544,12 @@ public machine test_immutable_view_parameter_lengths_forward_and_map_entry_scrat
         kind: |ftew|::LENGTH_KIND_ELEMENT_VIEW,
         length_byte_offset: 8u64,
         source_place: 1u64,
-        source_path_len: 0u64,
-        indices_len: 0u64,
         source_access: |ftew|::ACCESS_SHARED_BORROW,
-        ownership_len: 0u64,
         has_result: true,
         result_value: 5u64,
         result_is_integer: true,
-        result_signed: false,
-        result_bits: 64u16
+        result_bits: 64u16,
+        ..
     };
     mutable elem_obs_entry: |ftew|::ObservedLengthInst = elem_obs_pre;
     elem_obs_entry.result_value = 8u64;
@@ -3943,31 +3564,19 @@ public machine test_immutable_view_parameter_lengths_forward_and_map_entry_scrat
             vreg_id: 200u64,
             origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
             origin_place: 1u64,
-            origin_param_index: 0u64,
-            origin_inst: 0u64,
-            origin_operand: 0u64,
-            origin_source_value: 0u64,
-            has_def_site: false,
-            def_site_id: 0u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 64u16,
-            scalar_is_address: true
+            scalar_is_address: true,
+            ..
         },
         |ftew|::SelectedVregInfo {
             vreg_id: 201u64,
             origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
-            origin_place: 0u64,
-            origin_param_index: 0u64,
             origin_inst: 70u64,
             origin_operand: 1u64,
-            origin_source_value: 0u64,
-            has_def_site: false,
-            def_site_id: 0u64,
             scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
-            scalar_signed: false,
             scalar_bits: 64u16,
-            scalar_is_address: false
+            ..
         }
     ];
     let mems: [|ftew|::MemoryAccessRow; 1] = [|ftew|::MemoryAccessRow { inst_id: 70u64, place: 1u64, byte_offset: 8u64, byte_count: 8u64, role: |ftew|::MEM_ROLE_READ_PLACE, origin_kind: |ftew|::MEM_ORIGIN_BLOCK, origin_block: 0u64 }];
