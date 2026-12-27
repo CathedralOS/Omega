@@ -70,7 +70,7 @@ fn fixture() -> (
             structural_type,
             multiplicity: StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            projected_qualifications: Vec::new(),
+            projected_qualifications: std::sync::Arc::from([]),
             shape,
             placement: call_plan.parameters[1].clone(),
         }],
