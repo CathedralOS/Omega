@@ -1,0 +1,252 @@
+// A final guard must hold whenever all earlier guards missed. For two
+// immutable integer inputs there are only three possible orderings. Keep
+// the dispatch until this instance's entry comparisons have been lowered.
+use read/coverage/match_rows.omg as rows;
+use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
+use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const LESS: u8 = 1;
+const EQUAL: u8 = 2;
+const GREATER: u8 = 4;
+const ALL: u8 = 7;
+
+public data Obligation [copy] {
+    span: |rel|::SyntaxSpan;
+    left: u32;
+    right: u32;
+    carrier: u32;
+    covered: u8;
+}
+
+// Keep all existing finite proofs and their diagnostics. Only terminal
+// guard rows with no pattern subjects can use parameter order.
+public machine check_final_row(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    finite: bool8,
+    span: |rel|::SyntaxSpan,
+    pending: @mutable |dyn|::DynamicBuffer<Obligation>
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let status: u8 = match finite {
+        true -> |rows|::check_coverage(tables, resolved, typed, dispatch),
+        false -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
+    };
+    let start: u64 = dispatch.arms.start.arena_index as u64;
+    let count: u64 = dispatch.arms.count as u64;
+    let generation: u32 = dispatch.arms.start.generation;
+    transition {
+        status != |ir|::LOWER_REFUSAL_INVALID_TRANSITION || !dispatch.terminal || dispatch.subjects.count != 0 -> status,
+        start == 0 || count == 0 || generation != tables.text.sources[0].generation || start - 1 + count > tables.statements.dispatches.arms.length || start - 1 + count > tables.statements.dispatches.used.arms as u64 ->
+            |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        _ -> {
+            let last: u64 = start - 1 + count - 1;
+            let final_test: OrderTest = read_test(tables, resolved, typed, last, generation);
+            transition final_test.outcomes == 0 {
+                true -> status,
+                false -> {
+                    let covered: u8 = collect(tables, resolved, typed, generation, start - 1, last, final_test, final_test.outcomes);
+                    let obligation: Obligation = Obligation {
+                        span: span,
+                        left: final_test.left,
+                        right: final_test.right,
+                        carrier: final_test.carrier,
+                        covered: covered
+                    };
+                    match |dyn|::push_in_place::<Obligation>(pending, obligation) {
+                        true -> |ir|::LOWER_REFUSAL_NONE,
+                        false -> |ir|::LOWER_REFUSAL_CAPACITY
+                    }
+                }
+            }
+        }
+    }
+}
+
+data OrderTest [copy] {
+    left: u32;
+    right: u32;
+    carrier: u32;
+    outcomes: u8;
+}
+
+machine parameter(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32 {
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length || |symbols|::result_owner_get(resolved, slot) != 0 ->
+            0,
+        _ -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
+            transition |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } if members.count == 1 && |names|::plain_name_extra(@tables.expressions, extra) && symbol > 0 && symbol <= resolved.symbol_count && (symbol as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_PARAMETER ->
+                    symbol,
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine read_test(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    index: u64,
+    generation: u32
+) -> OrderTest {
+    let invalid: OrderTest = OrderTest { .. };
+    let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, index);
+    transition arm.guard {
+        |flow|::TransitionGuardNode::Always -> invalid,
+        |flow|::TransitionGuardNode::When { condition } -> {
+            let slot: u64 = |exprs|::expression_slot(@tables.expressions, condition, generation);
+            let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+            transition {
+                arm.patterns.count != 0 || !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot)) ->
+                    invalid,
+                pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length -> invalid,
+                _ -> {
+                    let carrier: u32 = |types|::expr_types_get(typed, pair.left);
+                    let left: u32 = parameter(tables, resolved, pair.left);
+                    let right: u32 = parameter(tables, resolved, pair.right);
+                    transition {
+                        left == 0 || right == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || carrier != |types|::expr_types_get(typed, pair.right) ->
+                            invalid,
+                        _ ->
+                            OrderTest {
+                                left: left,
+                                right: right,
+                                carrier: carrier,
+                                outcomes: match pair.operator {
+                                    |exprs|::BinaryOperator::Less -> LESS,
+                                    |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
+                                    |exprs|::BinaryOperator::Equal -> EQUAL,
+                                    |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
+                                    |exprs|::BinaryOperator::Greater -> GREATER,
+                                    |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
+                                    _ -> 0
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse(
+    outcomes: u8
+) -> u8 {
+    ((outcomes & LESS) << 2u8) | (outcomes & EQUAL) | ((outcomes & GREATER) >> 2u8)
+}
+
+// Compound or unrelated guards can take an earlier exit, but contribute
+// no coverage. A false edge from a plain comparison eliminates its outcomes.
+machine collect(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    generation: u32,
+    start: u64,
+    end: u64,
+    subject: OrderTest,
+    covered: u8
+) -> u8
+    terminates by end {
+    transition end <= start || covered == ALL {
+        true -> covered,
+        false -> {
+            let test: OrderTest = read_test(tables, resolved, typed, end - 1, generation);
+            let outcomes: u8 = match {
+                test.carrier != subject.carrier -> 0,
+                test.left == subject.left && test.right == subject.right -> test.outcomes,
+                test.left == subject.right && test.right == subject.left -> reverse(test.outcomes),
+                _ -> 0
+            };
+            collect(tables, resolved, typed, generation, start, end - 1, subject, covered | outcomes)
+        }
+    }
+}
+
+public machine discharge(
+    pending: @[Obligation],
+    index: u64,
+    owner: u64,
+    first_comparison: u64,
+    program: @mutable |ir|::LoweredProgram
+)
+    requires index <= pending.length
+    terminates by pending.length - index {
+    transition {
+        index == pending.length || !|ir|::is_ok(program) -> {},
+        owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let obligation: Obligation = pending[index];
+            let target: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
+            let left: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
+            let right: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
+            let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
+            transition immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted {
+                true -> discharge(pending, index + 1, owner, first_comparison, program),
+                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_TRANSITION, obligation.span.start as u64, obligation.span.end as u64, 0)
+            }
+        }
+    }
+
+    machine immutable(
+        program: @|ir|::LoweredProgram,
+        local: u32,
+        carrier: u32
+    ) -> bool8 {
+        let id: u64 = local as u64;
+        id > 0 && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param && !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(
+            program,
+            id - 1
+        ).type_id == carrier
+    }
+
+    machine entry_orders(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        first: u64,
+        end: u64,
+        left: u32,
+        right: u32,
+        carrier: u32,
+        admitted: u8
+    ) -> u8
+        terminates by end {
+        transition end <= first {
+            true -> admitted,
+            false -> {
+                let fact: |ir|::ParameterComparison = |ir|::comparisons_at(program, end - 1);
+                let outcomes: u8 = match fact.relation {
+                    |ir|::ParameterRelation::Equal -> EQUAL,
+                    |ir|::ParameterRelation::Less -> LESS,
+                    |ir|::ParameterRelation::LessOrEqual -> LESS | EQUAL
+                };
+                let allowed: u8 = match {
+                    fact.owner != owner || fact.carrier != carrier || fact.left_length || fact.right_length -> ALL,
+                    fact.left == left && fact.right == right -> outcomes,
+                    fact.left == right && fact.right == left -> reverse(outcomes),
+                    _ -> ALL
+                };
+                entry_orders(program, owner, first, end - 1, left, right, carrier, admitted & allowed)
+            }
+        }
+    }
+}
