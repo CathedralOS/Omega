@@ -1,0 +1,983 @@
+// Shared native-vs-reference storage-mode Epsilon test harness for
+// feature CLI suites (`indexed_receivers_test`, `payload_sums_test`).
+
+use bytes.omg as bytes_mod;
+use composition.omg as composition_mod;
+use process.omg as process_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data StorageEvalEnv [linear] {
+    exit_code: i32;
+    host_kind: u8;
+    closure_digest: [u8; 32];
+    work_directory: |bytes_mod|::ByteBuffer;
+    epsilon_compiler: |bytes_mod|::ByteBuffer;
+    evaluator: |bytes_mod|::ByteBuffer;
+    program_path: |bytes_mod|::ByteBuffer;
+    console_bytes: |bytes_mod|::ByteBuffer;
+    source_bytes: |bytes_mod|::ByteBuffer;
+}
+
+data CheckedBuffer [linear] {
+    ok: bool8;
+    buffer: |bytes_mod|::ByteBuffer;
+}
+
+public machine encode_eval_refusal(
+    code: u8,
+    offset: u32
+) -> [u8; 6]
+    reaches none
+{
+    [
+        2u8,
+        code,
+        (offset & 255u32) as u8,
+        ((offset >> 8u32) & 255u32) as u8,
+        ((offset >> 16u32) & 255u32) as u8,
+        ((offset >> 24u32) & 255u32) as u8
+    ]
+}
+
+machine zero_digest_32(
+) -> [u8; 32]
+    reaches none
+{
+    [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ]
+}
+
+machine open_empty_buffer(
+) -> |bytes_mod|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |bytes_mod|::ByteBuffer = match |bytes_mod|::buffer_open(16u64) {
+        |bytes_mod|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |bytes_mod|::BufferOpenOutcome::Ok { buffer } -> move buffer
+    };
+    outcome
+}
+
+machine buffer_view(
+    buffer: @|bytes_mod|::ByteBuffer
+) -> @[u8]
+    reaches none
+{
+    let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+    let safe_length: u64 = |bytes_mod|::min_u64(buffer.length, raw_bytes.length);
+    @raw_bytes[0..safe_length]
+}
+
+machine to_checked_buffer(
+    outcome: |bytes_mod|::BufferGrowOutcome
+) -> CheckedBuffer
+    reaches none
+{
+    let checked: CheckedBuffer = match outcome {
+        |bytes_mod|::BufferGrowOutcome::Ok { buffer } -> CheckedBuffer { ok: true, buffer: move buffer },
+        |bytes_mod|::BufferGrowOutcome::Failed { buffer } -> CheckedBuffer { ok: false, buffer: move buffer }
+    };
+    checked
+}
+
+machine append_slice_checked(
+    state: CheckedBuffer,
+    bytes: @[u8]
+) -> CheckedBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let CheckedBuffer { ok, buffer } = move state;
+    let outcome: CheckedBuffer = match ok {
+        false -> CheckedBuffer { ok: false, buffer: move buffer },
+        true -> to_checked_buffer(|bytes_mod|::buffer_push_slice(move buffer, bytes))
+    };
+    outcome
+}
+
+machine append_byte_checked(
+    state: CheckedBuffer,
+    byte_value: u8
+) -> CheckedBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let CheckedBuffer { ok, buffer } = move state;
+    let outcome: CheckedBuffer = match ok {
+        false -> CheckedBuffer { ok: false, buffer: move buffer },
+        true -> to_checked_buffer(|bytes_mod|::buffer_push_byte(move buffer, byte_value))
+    };
+    outcome
+}
+
+machine failed_storage_env(
+    exit_code: i32
+) -> StorageEvalEnv
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    StorageEvalEnv {
+        exit_code: exit_code,
+        host_kind: 0u8,
+        closure_digest: zero_digest_32(),
+        work_directory: open_empty_buffer(),
+        epsilon_compiler: open_empty_buffer(),
+        evaluator: open_empty_buffer(),
+        program_path: open_empty_buffer(),
+        console_bytes: open_empty_buffer(),
+        source_bytes: open_empty_buffer()
+    }
+}
+
+public machine close_storage_eval_env(
+    environment: StorageEvalEnv
+)
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+{
+    let StorageEvalEnv {
+        exit_code as _,
+        host_kind as _,
+        closure_digest as _,
+        work_directory,
+        epsilon_compiler,
+        evaluator,
+        program_path,
+        console_bytes,
+        source_bytes
+    } = move environment;
+    blocks? remove_buffer_file(@program_path);
+    blocks? remove_buffer_file(@evaluator);
+    blocks? remove_buffer_file(@epsilon_compiler);
+    blocks? remove_buffer_directory(@work_directory);
+    |bytes_mod|::buffer_close(move source_bytes);
+    |bytes_mod|::buffer_close(move console_bytes);
+    |bytes_mod|::buffer_close(move program_path);
+    |bytes_mod|::buffer_close(move evaluator);
+    |bytes_mod|::buffer_close(move epsilon_compiler);
+    |bytes_mod|::buffer_close(move work_directory);
+
+    machine remove_buffer_file(
+        path_buffer: @|bytes_mod|::ByteBuffer
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemNamespaceMutation
+    {
+        let path_slice: @[u8] = buffer_view(path_buffer);
+        match path_slice.length > 0u64 {
+            true -> {
+                _ = blocks? |process_mod|::remove_file_path(path_slice);
+            },
+            false -> {}
+        };
+    }
+
+    machine remove_buffer_directory(
+        path_buffer: @|bytes_mod|::ByteBuffer
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort
+    {
+        let path_slice: @[u8] = buffer_view(path_buffer);
+        match path_slice.length > 0u64 {
+            true -> {
+                _ = blocks? |process_mod|::remove_dir_recursive(path_slice);
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine read_repo_relative(
+    repo_root: @[u8],
+    relative_path: @[u8],
+    output: |bytes_mod|::ByteBuffer
+) -> |bytes_mod|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+{
+    let joined: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(repo_root, relative_path, open_empty_buffer()));
+    let CheckedBuffer { ok as joined_ok, buffer as ready_path } = move joined;
+    transition joined_ok {
+        false -> finish_read_failed(move ready_path, move output),
+        true -> blocks? finish_read_joined(move ready_path, move output)
+    }
+
+    machine finish_read_failed(
+        path_buffer: |bytes_mod|::ByteBuffer,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |bytes_mod|::buffer_close(move path_buffer);
+        |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
+    }
+
+    machine finish_read_joined(
+        path_buffer: |bytes_mod|::ByteBuffer,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let loaded: |bytes_mod|::BufferGrowOutcome = blocks? |bytes_mod|::read_file_exact(buffer_view(@path_buffer), move output);
+        |bytes_mod|::buffer_close(move path_buffer);
+        move loaded
+    }
+}
+
+public machine observe_binary(
+    executable_path: @[u8],
+    stdin_bytes: @[u8],
+    output: |bytes_mod|::ByteBuffer
+) -> |bytes_mod|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let empty_arguments: [@[u8]; 0] = [];
+    let process_result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(executable_path, @empty_arguments[..], stdin_bytes, 0u64);
+    let succeeded: bool8 = process_result.ok && process_result.exit_code == 0u32 && process_result.stderr.length == 0u64;
+    transition succeeded {
+        false -> finish_observe_failed(move process_result, move output),
+        true -> finish_observe_ok(move process_result, move output)
+    }
+
+    machine finish_observe_failed(
+        process_result: |process_mod|::ProcessResult,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |process_mod|::release_process_result(move process_result);
+        |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
+    }
+
+    machine finish_observe_ok(
+        process_result: |process_mod|::ProcessResult,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let |process_mod|::ProcessResult {
+            ok as _,
+            timed_out as _,
+            exit_code as _,
+            stdout as stdout_buffer,
+            stderr as stderr_buffer
+        } = move process_result;
+        |bytes_mod|::buffer_close(move stderr_buffer);
+        mutable destination: |bytes_mod|::ByteBuffer = move output;
+        |bytes_mod|::buffer_clear(@mutable destination);
+        let copied: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move destination, buffer_view(@stdout_buffer));
+        |bytes_mod|::buffer_close(move stdout_buffer);
+        move copied
+    }
+}
+
+public machine eval_with_reference(
+    evaluator_path: @[u8],
+    closure_digest_raw: @[u8; 32],
+    source: @[u8],
+    stdin_bytes: @[u8],
+    output: |bytes_mod|::ByteBuffer
+) -> |bytes_mod|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let packet_checked: CheckedBuffer = to_checked_buffer(|process_mod|::eereq_packet(closure_digest_raw, source, stdin_bytes, open_empty_buffer()));
+    let CheckedBuffer { ok as packet_ok, buffer as ready_packet } = move packet_checked;
+    transition packet_ok {
+        false -> finish_eval_failed(move ready_packet, move output),
+        true -> blocks? finish_eval_ok(evaluator_path, move ready_packet, move output)
+    }
+
+    machine finish_eval_failed(
+        packet_buffer: |bytes_mod|::ByteBuffer,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |bytes_mod|::buffer_close(move packet_buffer);
+        |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
+    }
+
+    machine finish_eval_ok(
+        evaluator_path: @[u8],
+        packet_buffer: |bytes_mod|::ByteBuffer,
+        output: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let observed: |bytes_mod|::BufferGrowOutcome = blocks? observe_binary(evaluator_path, buffer_view(@packet_buffer), move output);
+        |bytes_mod|::buffer_close(move packet_buffer);
+        move observed
+    }
+}
+
+machine flush_checked_stdout_line(
+    line_state: CheckedBuffer
+)
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort
+{
+    let finished: CheckedBuffer = append_byte_checked(move line_state, 10u8);
+    let CheckedBuffer { ok, buffer } = move finished;
+    match ok {
+        true -> {
+            _ = blocks? |bytes_mod|::write_stdout_exact(buffer_view(@buffer));
+        },
+        false -> {}
+    };
+    |bytes_mod|::buffer_close(move buffer);
+}
+
+public machine write_pass_hex_line(
+    label: @[u8],
+    payload: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort
+{
+    let header_state: CheckedBuffer = append_slice_checked(
+        append_slice_checked(append_slice_checked(CheckedBuffer { ok: true, buffer: open_empty_buffer() }, "PASS "), label),
+        ": "
+    );
+    let hex_state: CheckedBuffer = append_hex(move header_state, payload, 0u64);
+    blocks? flush_checked_stdout_line(move hex_state);
+
+    machine append_hex(
+        state: CheckedBuffer,
+        bytes: @[u8],
+        byte_index: u64
+    ) -> CheckedBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        transition !state.ok || byte_index >= bytes.length {
+            true -> move state,
+            false -> append_hex_byte(move state, bytes, byte_index)
+        }
+
+        machine append_hex_byte(
+            state: CheckedBuffer,
+            bytes: @[u8],
+            byte_index: u64
+        ) -> CheckedBuffer
+            requires byte_index < bytes.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let current_byte: u8 = bytes[byte_index];
+            let hex_pair: [u8; 2] = [
+                |bytes_mod|::lower_hex_digit((current_byte >> 4u8) & 15u8),
+                |bytes_mod|::lower_hex_digit(current_byte & 15u8)
+            ];
+            let next_state: CheckedBuffer = append_slice_checked(move state, @hex_pair[..]);
+            append_hex(move next_state, bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine write_pass_text_line(
+    label: @[u8],
+    message: @[u8]
+)
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort
+{
+    let line_state: CheckedBuffer = append_slice_checked(
+        append_slice_checked(append_slice_checked(append_slice_checked(CheckedBuffer { ok: true, buffer: open_empty_buffer() }, "PASS "), label), ": "),
+        message
+    );
+    blocks? flush_checked_stdout_line(move line_state);
+}
+
+public machine verify_negative_twin(
+    epsilon_compiler: @[u8],
+    evaluator: @[u8],
+    closure_digest_raw: @[u8; 32],
+    source: @[u8],
+    label: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort
+{
+    let compiler_checked: CheckedBuffer = to_checked_buffer(blocks? observe_binary(epsilon_compiler, source, open_empty_buffer()));
+    let CheckedBuffer { ok as compiler_ok, buffer as compiler_buffer } = move compiler_checked;
+    let matched: bool8 = match compiler_ok {
+        false -> false,
+        true -> {
+            let compiler_slice: @[u8] = buffer_view(@compiler_buffer);
+            let parsed: |composition_mod|::RejectedObservation = |composition_mod|::parse_rejected_observation(compiler_slice);
+            match parsed.valid {
+                false -> false,
+                true -> {
+                    let eval_checked: CheckedBuffer = to_checked_buffer(blocks? eval_with_reference(
+                        evaluator,
+                        closure_digest_raw,
+                        source,
+                        "",
+                        open_empty_buffer()
+                    ));
+                    let CheckedBuffer { ok as eval_ran, buffer as eval_buffer } = move eval_checked;
+                    let expected_refusal: [u8; 6] = encode_eval_refusal(parsed.code, parsed.offset);
+                    let eval_matched: bool8 = eval_ran && |bytes_mod|::bytes_equal(buffer_view(@eval_buffer), @expected_refusal[..]);
+                    |bytes_mod|::buffer_close(move eval_buffer);
+                    match eval_matched {
+                        true -> {
+                            blocks? write_pass_text_line(label, compiler_slice);
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    |bytes_mod|::buffer_close(move compiler_buffer);
+    matched
+}
+
+public machine run_eval_case(
+    environment: @StorageEvalEnv,
+    label: @[u8],
+    stdin_bytes: @[u8],
+    expected_bytes: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort
+{
+    let program_checked: CheckedBuffer = to_checked_buffer(blocks? observe_binary(buffer_view(@environment.program_path), stdin_bytes, open_empty_buffer()));
+    let CheckedBuffer { ok as program_ok, buffer as program_output } = move program_checked;
+    let output_slice: @[u8] = buffer_view(@program_output);
+    let compiled_matched: bool8 = program_ok && |bytes_mod|::bytes_equal(output_slice, expected_bytes);
+    let both_matched: bool8 = match compiled_matched {
+        false -> false,
+        true -> {
+            let eval_checked: CheckedBuffer = to_checked_buffer(blocks? eval_with_reference(
+                buffer_view(@environment.evaluator),
+                @environment.closure_digest,
+                buffer_view(@environment.source_bytes),
+                stdin_bytes,
+                open_empty_buffer()
+            ));
+            let CheckedBuffer { ok as eval_ok, buffer as eval_output } = move eval_checked;
+            let eval_matched: bool8 = eval_ok && |bytes_mod|::bytes_equal(buffer_view(@eval_output), expected_bytes);
+            |bytes_mod|::buffer_close(move eval_output);
+            match eval_matched {
+                false -> false,
+                true -> {
+                    blocks? write_pass_hex_line(label, output_slice);
+                    true
+                }
+            }
+        }
+    };
+    |bytes_mod|::buffer_close(move program_output);
+    both_matched
+}
+
+public machine open_storage_eval_env(
+    cli_name: @[u8],
+    temp_prefix: @[u8],
+    program_name: @[u8],
+    main_source_relative: @[u8]
+) -> StorageEvalEnv
+    blocks?
+    terminates?
+    reaches |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: StorageEvalEnv = match |bytes_mod|::arg_list_collect() {
+        |bytes_mod|::ArgListOutcome::Failed -> {
+            blocks? write_stderr_three_parts(cli_name, ": failed to read arguments", "");
+            failed_storage_env(1i32)
+        },
+        |bytes_mod|::ArgListOutcome::Ok { list as arguments } -> {
+            mutable has_host: bool8 = false;
+            mutable host_arg_index: u64 = 0u64;
+            let parse_ok: bool8 = parse_host_args(@arguments, 0u64, @mutable has_host, @mutable host_arg_index);
+            let result: StorageEvalEnv = match parse_ok {
+                false -> {
+                    blocks? write_stderr_three_parts("usage: ", cli_name, " [--host <dir>]");
+                    failed_storage_env(2i32)
+                },
+                true -> {
+                    let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arguments.arena.run);
+                    match has_host {
+                        false -> blocks? prepare_environment(false, "", temp_prefix, program_name, main_source_relative),
+                        true -> {
+                            let host_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@arguments, host_arg_index);
+                            match host_span.valid && host_span.start <= arena_raw.length && host_span.length <= arena_raw.length - host_span.start {
+                                false -> failed_storage_env(1i32),
+                                true ->
+                                    blocks? prepare_environment(
+                                        true,
+                                        @arena_raw[host_span.start..host_span.start + host_span.length],
+                                        temp_prefix,
+                                        program_name,
+                                        main_source_relative
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            |bytes_mod|::arg_list_close(move arguments);
+            move result
+        }
+    };
+    outcome
+
+    machine write_stderr_three_parts(
+        first_part: @[u8],
+        second_part: @[u8],
+        third_part: @[u8]
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+    {
+        let line_state: CheckedBuffer = append_slice_checked(
+            append_slice_checked(append_slice_checked(CheckedBuffer { ok: true, buffer: open_empty_buffer() }, first_part), second_part),
+            third_part
+        );
+        let CheckedBuffer { ok, buffer } = move line_state;
+        match ok {
+            true -> blocks? |bytes_mod|::write_stderr_line(buffer_view(@buffer)),
+            false -> {}
+        };
+        |bytes_mod|::buffer_close(move buffer);
+    }
+
+    machine parse_host_args(
+        arguments: @|bytes_mod|::ArgList,
+        argument_index: u64,
+        has_host: @mutable bool8,
+        host_arg_index: @mutable u64
+    ) -> bool8
+        terminates?
+        reaches none
+    {
+        transition argument_index >= arguments.count {
+            true -> true,
+            false -> parse_host_step(arguments, argument_index, has_host, host_arg_index)
+        }
+
+        machine parse_host_step(
+            arguments: @|bytes_mod|::ArgList,
+            argument_index: u64,
+            has_host: @mutable bool8,
+            host_arg_index: @mutable u64
+        ) -> bool8
+            requires argument_index < arguments.count
+            terminates?
+            reaches none
+        {
+            let value_index: u64 = argument_index + 1u64;
+            let span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(arguments, argument_index);
+            let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arguments.arena.run);
+            let is_host_flag: bool8 = match span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
+                false -> false,
+                true -> |bytes_mod|::bytes_equal(@arena_raw[span.start..span.start + span.length], "--host")
+            };
+            transition value_index < arguments.count && is_host_flag {
+                false -> false,
+                true -> advance_host_arg(arguments, value_index, has_host, host_arg_index)
+            }
+
+            machine advance_host_arg(
+                arguments: @|bytes_mod|::ArgList,
+                value_index: u64,
+                has_host: @mutable bool8,
+                host_arg_index: @mutable u64
+            ) -> bool8
+                requires value_index < arguments.count
+                terminates?
+                reaches none
+            {
+                $has_host = true;
+                $host_arg_index = value_index;
+                parse_host_args(arguments, value_index + 1u64, has_host, host_arg_index)
+            }
+        }
+    }
+
+    machine prepare_environment(
+        has_host: bool8,
+        host_override: @[u8],
+        temp_prefix: @[u8],
+        program_name: @[u8],
+        main_source_relative: @[u8]
+    ) -> StorageEvalEnv
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort
+    {
+        let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
+        let root_checked: CheckedBuffer = to_checked_buffer(blocks? |bytes_mod|::find_repo_root(open_empty_buffer()));
+        let work_checked: CheckedBuffer = to_checked_buffer(blocks? |process_mod|::make_temp_dir(temp_prefix, host_kind, open_empty_buffer()));
+        let CheckedBuffer { ok as root_ok, buffer as root_buffer } = move root_checked;
+        let CheckedBuffer { ok as work_ok, buffer as work_directory } = move work_checked;
+        let prepared: StorageEvalEnv = match root_ok && work_ok {
+            false -> {
+                |bytes_mod|::buffer_close(move work_directory);
+                failed_storage_env(1i32)
+            },
+            true ->
+                blocks? build_in_work_dir(
+                    buffer_view(@root_buffer),
+                    has_host,
+                    host_override,
+                    program_name,
+                    main_source_relative,
+                    host_kind,
+                    move work_directory
+                )
+        };
+        |bytes_mod|::buffer_close(move root_buffer);
+        move prepared
+    }
+
+    machine build_in_work_dir(
+        repo_root: @[u8],
+        has_host: bool8,
+        host_override: @[u8],
+        program_name: @[u8],
+        main_source_relative: @[u8],
+        host_kind: u8,
+        work_directory: |bytes_mod|::ByteBuffer
+    ) -> StorageEvalEnv
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort
+    {
+        let host_checked: CheckedBuffer = match has_host {
+            true -> to_checked_buffer(|bytes_mod|::buffer_push_slice(open_empty_buffer(), host_override)),
+            false -> blocks? bootstrap_host_directory(repo_root, buffer_view(@work_directory))
+        };
+        let CheckedBuffer { ok as host_ok, buffer as host_buffer } = move host_checked;
+        let outcome: StorageEvalEnv = match host_ok {
+            false -> {
+                _ = blocks? |process_mod|::remove_dir_recursive(buffer_view(@work_directory));
+                |bytes_mod|::buffer_close(move work_directory);
+                failed_storage_env(1i32)
+            },
+            true ->
+                blocks? build_toolchain_and_program(repo_root, buffer_view(@host_buffer), program_name, main_source_relative, host_kind, move work_directory)
+        };
+        |bytes_mod|::buffer_close(move host_buffer);
+        move outcome
+    }
+
+    machine bootstrap_host_directory(
+        repo_root: @[u8],
+        work_directory: @[u8]
+    ) -> CheckedBuffer
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let boot_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_empty_buffer()));
+        let host_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(work_directory, "host", open_empty_buffer()));
+        let CheckedBuffer { ok as boot_path_ok, buffer as boot_path } = move boot_checked;
+        let CheckedBuffer { ok as host_path_ok, buffer as host_path } = move host_checked;
+        let boot_ok: bool8 = match boot_path_ok && host_path_ok {
+            false -> false,
+            true -> {
+                let boot_arguments: [@[u8]; 3] = ["--delta", repo_root, buffer_view(@host_path)];
+                let boot_result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(buffer_view(@boot_path), @boot_arguments[..], "", 0u64);
+                let ok: bool8 = boot_result.ok && boot_result.exit_code == 0u32;
+                |process_mod|::release_process_result(move boot_result);
+                ok
+            }
+        };
+        |bytes_mod|::buffer_close(move boot_path);
+        CheckedBuffer { ok: boot_ok, buffer: move host_path }
+    }
+
+    machine build_toolchain_and_program(
+        repo_root: @[u8],
+        host_directory: @[u8],
+        program_name: @[u8],
+        main_source_relative: @[u8],
+        host_kind: u8,
+        work_directory: |bytes_mod|::ByteBuffer
+    ) -> StorageEvalEnv
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort
+    {
+        let work_slice: @[u8] = buffer_view(@work_directory);
+        let delta_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(host_directory, "program", open_empty_buffer()));
+        let gamma_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(host_directory, "gamma-compiler", open_empty_buffer()));
+        let comp_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(work_slice, "epsilon-compiler", open_empty_buffer()));
+        let eval_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(work_slice, "epsilon-evaluator", open_empty_buffer()));
+        let prog_checked: CheckedBuffer = to_checked_buffer(|bytes_mod|::join_path(work_slice, program_name, open_empty_buffer()));
+        let support_checked: CheckedBuffer = to_checked_buffer(blocks? |composition_mod|::load_support(repo_root, open_empty_buffer()));
+        let closure_checked: CheckedBuffer = to_checked_buffer(blocks? |composition_mod|::load_evaluator_closure(repo_root, open_empty_buffer()));
+        let console_checked: CheckedBuffer = to_checked_buffer(blocks? read_repo_relative(
+            repo_root,
+            "tests/bootstrap/independent/epsilon/console.epsilon",
+            open_empty_buffer()
+        ));
+        let main_checked: CheckedBuffer = to_checked_buffer(blocks? read_repo_relative(repo_root, main_source_relative, open_empty_buffer()));
+
+        let CheckedBuffer { ok as delta_ok, buffer as delta_path } = move delta_checked;
+        let CheckedBuffer { ok as gamma_ok, buffer as gamma_path } = move gamma_checked;
+        let CheckedBuffer { ok as comp_ok, buffer as compiler_path } = move comp_checked;
+        let CheckedBuffer { ok as eval_ok, buffer as evaluator_path } = move eval_checked;
+        let CheckedBuffer { ok as prog_ok, buffer as program_path } = move prog_checked;
+        let CheckedBuffer { ok as support_ok, buffer as support_buffer } = move support_checked;
+        let CheckedBuffer { ok as closure_ok, buffer as closure_buffer } = move closure_checked;
+        let CheckedBuffer { ok as console_ok, buffer as console_buffer } = move console_checked;
+        let CheckedBuffer { ok as main_ok, buffer as main_buffer } = move main_checked;
+
+        let all_inputs_ok: bool8 = delta_ok && gamma_ok && comp_ok && eval_ok && prog_ok && support_ok && closure_ok && console_ok && main_ok;
+        mutable closure_digest: [u8; 32] = zero_digest_32();
+        let combined_checked: CheckedBuffer = append_slice_checked(
+            append_slice_checked(CheckedBuffer { ok: all_inputs_ok, buffer: open_empty_buffer() }, buffer_view(@console_buffer)),
+            buffer_view(@main_buffer)
+        );
+        let CheckedBuffer { ok as source_ok, buffer as source_bytes } = move combined_checked;
+        let built_ok: bool8 = match source_ok {
+            false -> false,
+            true -> {
+                let delta_slice: @[u8] = buffer_view(@delta_path);
+                let gamma_slice: @[u8] = buffer_view(@gamma_path);
+                let compiler_slice: @[u8] = buffer_view(@compiler_path);
+                let evaluator_slice: @[u8] = buffer_view(@evaluator_path);
+                let program_slice: @[u8] = buffer_view(@program_path);
+                let support_slice: @[u8] = buffer_view(@support_buffer);
+                let closure_slice: @[u8] = buffer_view(@closure_buffer);
+                _ = |bytes_mod|::compute_sha256_raw(closure_slice, @mutable closure_digest);
+                let tools_ok: bool8 = blocks? build_compiler_and_evaluator(
+                    repo_root,
+                    delta_slice,
+                    gamma_slice,
+                    support_slice,
+                    closure_slice,
+                    compiler_slice,
+                    evaluator_slice,
+                    host_kind
+                );
+                match tools_ok {
+                    false -> false,
+                    true ->
+                        blocks? compile_storage_program(
+                            repo_root,
+                            delta_slice,
+                            gamma_slice,
+                            support_slice,
+                            compiler_slice,
+                            program_slice,
+                            buffer_view(@source_bytes),
+                            host_kind
+                        )
+                }
+            }
+        };
+        |bytes_mod|::buffer_close(move main_buffer);
+        |bytes_mod|::buffer_close(move closure_buffer);
+        |bytes_mod|::buffer_close(move support_buffer);
+        |bytes_mod|::buffer_close(move gamma_path);
+        |bytes_mod|::buffer_close(move delta_path);
+        let exit_code: i32 = match built_ok {
+            true -> 0i32,
+            false -> 1i32
+        };
+        StorageEvalEnv {
+            exit_code: exit_code,
+            host_kind: host_kind,
+            closure_digest: closure_digest,
+            work_directory: move work_directory,
+            epsilon_compiler: move compiler_path,
+            evaluator: move evaluator_path,
+            program_path: move program_path,
+            console_bytes: move console_buffer,
+            source_bytes: move source_bytes
+        }
+    }
+
+    machine build_compiler_and_evaluator(
+        repo_root: @[u8],
+        delta_compiler: @[u8],
+        gamma_compiler: @[u8],
+        support: @[u8],
+        closure: @[u8],
+        compiler_output_path: @[u8],
+        evaluator_output_path: @[u8],
+        host_kind: u8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let compiler_checked: CheckedBuffer = to_checked_buffer(blocks? |composition_mod|::compiler_source(repo_root, true, closure, open_empty_buffer()));
+        let interpreter_checked: CheckedBuffer = to_checked_buffer(blocks? read_repo_relative(
+            repo_root,
+            "bootstrap/epsilon/interpreter.delta",
+            open_empty_buffer()
+        ));
+        let CheckedBuffer { ok as compiler_src_ok, buffer as compiler_source_buffer } = move compiler_checked;
+        let CheckedBuffer { ok as interpreter_ok, buffer as interpreter_buffer } = move interpreter_checked;
+        let evaluator_checked: CheckedBuffer = append_slice_checked(
+            append_slice_checked(CheckedBuffer { ok: compiler_src_ok && interpreter_ok, buffer: open_empty_buffer() }, closure),
+            buffer_view(@interpreter_buffer)
+        );
+        let CheckedBuffer { ok as eval_src_ok, buffer as evaluator_source_buffer } = move evaluator_checked;
+        let built: bool8 = match eval_src_ok {
+            false -> false,
+            true -> {
+                let compiler_built: bool8 = blocks? |process_mod|::build_delta_native(
+                    delta_compiler,
+                    gamma_compiler,
+                    support,
+                    buffer_view(@compiler_source_buffer),
+                    1u32,
+                    compiler_output_path,
+                    host_kind
+                );
+                match compiler_built {
+                    false -> false,
+                    true ->
+                        blocks? |process_mod|::build_delta_native(
+                            delta_compiler,
+                            gamma_compiler,
+                            support,
+                            buffer_view(@evaluator_source_buffer),
+                            1u32,
+                            evaluator_output_path,
+                            host_kind
+                        )
+                }
+            }
+        };
+        |bytes_mod|::buffer_close(move evaluator_source_buffer);
+        |bytes_mod|::buffer_close(move interpreter_buffer);
+        |bytes_mod|::buffer_close(move compiler_source_buffer);
+        built
+    }
+
+    machine compile_storage_program(
+        repo_root: @[u8],
+        delta_compiler: @[u8],
+        gamma_compiler: @[u8],
+        support: @[u8],
+        epsilon_compiler: @[u8],
+        program_path: @[u8],
+        source: @[u8],
+        host_kind: u8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let observed_checked: CheckedBuffer = to_checked_buffer(blocks? observe_binary(epsilon_compiler, source, open_empty_buffer()));
+        let CheckedBuffer { ok as observed_ok, buffer as observed_buffer } = move observed_checked;
+        let observed_slice: @[u8] = buffer_view(@observed_buffer);
+        let built: bool8 = match observed_ok && |bytes_mod|::bytes_starts_with(observed_slice, "compiled-storage\n") {
+            false -> false,
+            true -> {
+                let linked_checked: CheckedBuffer = to_checked_buffer(blocks? |composition_mod|::linked_program(repo_root, observed_slice, open_empty_buffer()));
+                let CheckedBuffer { ok as linked_ok, buffer as linked_buffer } = move linked_checked;
+                let native_built: bool8 = match linked_ok {
+                    false -> false,
+                    true ->
+                        blocks? |process_mod|::build_delta_native(
+                            delta_compiler,
+                            gamma_compiler,
+                            support,
+                            buffer_view(@linked_buffer),
+                            1u32,
+                            program_path,
+                            host_kind
+                        )
+                };
+                |bytes_mod|::buffer_close(move linked_buffer);
+                native_built
+            }
+        };
+        |bytes_mod|::buffer_close(move observed_buffer);
+        built
+    }
+}

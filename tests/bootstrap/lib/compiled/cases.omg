@@ -47,7 +47,8 @@ data GammaCaseArena {
 machine print_bytes(
     text: @[u8]
 )
-    reaches |process_auth|::StandardOutput {
+    reaches |process_auth|::StandardOutput
+{
     |console|::Console::write(text);
 }
 
@@ -56,7 +57,8 @@ machine print_u64(
 )
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {},
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as number_empty } -> {
@@ -87,7 +89,8 @@ public machine build_work_file_path(
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active: |buffer_lib|::ByteBuffer = move output;
     |buffer_lib|::buffer_clear(@mutable active);
     let joined_path: |buffer_lib|::BufferGrowOutcome = |source_lib|::join_path(work_directory, leaf_name, move active);
@@ -96,10 +99,14 @@ public machine build_work_file_path(
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as joined } -> append_suffix(move joined, suffix)
     }
 
-    machine append_suffix(joined: |buffer_lib|::ByteBuffer, suffix: @[u8]) -> |buffer_lib|::BufferGrowOutcome
+    machine append_suffix(
+        joined: |buffer_lib|::ByteBuffer,
+        suffix: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition suffix.length == 0u64 {
             true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move joined },
             false -> |buffer_lib|::buffer_push_slice(move joined, suffix)
@@ -111,7 +118,8 @@ machine remove_host_file_if_exists(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_auth|::FilesystemNamespaceMutation {
+    reaches |filesystem_auth|::FilesystemNamespaceMutation
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? do_remove(path)
@@ -123,7 +131,8 @@ machine remove_host_file_if_exists(
     ) -> bool8
         requires |byte_observation|::no_nul(path)
         blocks?
-        reaches |filesystem_auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_auth|::FilesystemNamespaceMutation
+    {
         let outcome: bool8 = match blocks? |fs|::Filesystem::remove(path as + |paths|::Path) {
             |fs|::UnitResult::Ok -> true,
             |fs|::UnitResult::Error { .. } -> false
@@ -149,7 +158,8 @@ machine compile_gamma_source_to_buffer(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: CompileSourceOutcome = match compiler_mode == GAMMA_MODE_FILE_ARGS {
         false -> {
             let compiled: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
@@ -179,7 +189,8 @@ machine compile_gamma_source_to_buffer(
     ) -> CompileSourceOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: CompileSourceOutcome = match |buffer_lib|::buffer_open(64u64) {
             |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> CompileSourceOutcome { ok: false, tape_buffer: move buffer },
             |buffer_lib|::BufferOpenOutcome::Failed -> {
@@ -199,7 +210,8 @@ machine compile_gamma_source_to_buffer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: CompileSourceOutcome = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> empty_failed_source_outcome(),
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as input_init } ->
@@ -251,7 +263,8 @@ machine compile_gamma_source_to_buffer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
         let output_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
         let outcome: CompileSourceOutcome = match input_buffer.length <= input_storage.length && output_buffer.length <= output_storage.length {
@@ -314,7 +327,8 @@ public machine compile_program_with_compiler(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? compile_program_with_compiler_mode(
         repo_root,
         work_directory,
@@ -345,7 +359,8 @@ machine compile_program_with_compiler_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let compiled: CompileSourceOutcome = blocks? compile_gamma_source_to_buffer(
         repo_root,
         work_directory,
@@ -391,7 +406,8 @@ public machine realize_compiled_artifact(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let suffix: @[u8] = match realize_mode == REALIZE_ALPHA {
         true -> ".tape",
         false -> |request_lib|::native_extension(target_kind)
@@ -465,7 +481,8 @@ public machine realize_compiled_artifact(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         realize_mode == REALIZE_ALPHA || blocks? |request_lib|::realize_native_executable(target_kind, artifact_bytes, executable_slice)
     }
 }
@@ -473,7 +490,8 @@ public machine realize_compiled_artifact(
 machine program_suffix(
     mode: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition mode == REALIZE_ALPHA {
         true -> ".tape",
         false -> ""
@@ -499,7 +517,8 @@ public machine check_program_outcome(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? check_program_outcome_with_mode(
         repo_root,
         work_directory,
@@ -538,7 +557,8 @@ machine check_program_outcome_with_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let compiled: CompileSourceOutcome = blocks? compile_gamma_source_to_buffer(
         repo_root,
         work_directory,
@@ -593,7 +613,8 @@ machine check_program_outcome_with_mode(
     ) -> |request_lib|::AlphaVmOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |request_lib|::AlphaVmOutcome = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
                 |request_lib|::AlphaVmOutcome {
@@ -624,7 +645,8 @@ machine check_program_outcome_with_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |request_lib|::AlphaVmOutcome = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> empty_vm_fail_outcome(),
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as name_buf_empty } -> {
@@ -684,7 +706,8 @@ machine check_program_outcome_with_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |request_lib|::AlphaVmOutcome = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> empty_vm_fail_outcome(),
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as exec_path_empty } -> {
@@ -765,7 +788,8 @@ machine check_program_outcome_with_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buffer_lib|::buffer_open(65536u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as request_empty } -> {
@@ -819,7 +843,8 @@ machine check_rejected_source_with_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let refused_ok: bool8 = match compiler_mode == GAMMA_MODE_FILE_ARGS {
         false -> {
             let compiled: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
@@ -886,7 +911,8 @@ machine check_rejected_source_with_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as input_init } ->
@@ -938,7 +964,8 @@ machine check_rejected_source_with_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
         let output_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
         let outcome: bool8 = match input_buffer.length <= input_storage.length && output_buffer.length <= output_storage.length {
@@ -985,7 +1012,8 @@ public machine run_controls(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? run_controls_with_compiler_mode(
         repo_root,
         work_directory,
@@ -1014,7 +1042,8 @@ public machine run_controls_with_compiler_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let prefix_names_source: @[u8] = "(def main () Int (prefix_z 40))\n(def prefix_zz ((n Int)) Int (prefix_y n))\n(def prefix_y ((n Int)) Int (+ n 2))\n(def prefix_z ((n Int)) Int (prefix_zz n))";
     let lookalike_source: @[u8] = "(def firsT ((p Int)) Int (second p))\n(def $applicatiox ((n Int)) Int (+ n 1))\n(def main () Int (firsT (pair 0 ($applicatiox 41))))";
     let distant_pair_source: @[u8] = "(def main () Int\n      (let ((low Int (pair 40 3)) (padding0 Int 0) (padding1 Int 0) (padding2 Int 0) (padding3 Int 0) (padding4 Int 0) (padding5 Int 0) (padding6 Int 0) (padding7 Int 0) (padding8 Int 0) (padding9 Int 0) (padding10 Int 0) (padding11 Int 0) (padding12 Int 0) (padding13 Int 0) (padding14 Int 0) (high Int (pair 1 2)))\n        (+ (first low) (second high))))";
@@ -1187,7 +1216,8 @@ public machine run_controls_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: CountOutcome = match |pages|::allocate_zeroed::<GammaCaseArena>(1u64) {
             |pages|::ZeroedAllocation::Failed -> CountOutcome { ok: false, count: 0u64 },
             |pages|::ZeroedAllocation::Ready { storage } -> {
@@ -1227,7 +1257,8 @@ public machine run_controls_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let arena_slice: @mutable [GammaCaseArena] = |pages|::as_mut_slice::<GammaCaseArena>(arena_run);
         let outcome: CountOutcome = match arena_slice.length >= 1u64 {
             false -> CountOutcome { ok: false, count: 0u64 },
@@ -1273,97 +1304,203 @@ public machine run_controls_with_compiler_mode(
         blocks?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index == |vector_lib|::GAMMA_CASE_COUNT {
             true -> CountOutcome { ok: true, count: accepted_so_far },
-            false -> blocks? run_gamma_vector_cases_advance(case_index, repo_root, work_directory, target_kind, compiler_executable, compiler_mode, has_evaluator, evaluator_executable, realize_mode, timeout_seconds, arena, name_length_out, accepted_so_far)
+            false ->
+                blocks? run_gamma_vector_cases_advance(
+                    case_index,
+                    repo_root,
+                    work_directory,
+                    target_kind,
+                    compiler_executable,
+                    compiler_mode,
+                    has_evaluator,
+                    evaluator_executable,
+                    realize_mode,
+                    timeout_seconds,
+                    arena,
+                    name_length_out,
+                    accepted_so_far
+                )
         }
 
-        machine run_gamma_vector_cases_advance(case_index: u64, repo_root: @[u8], work_directory: @[u8], target_kind: u8, compiler_executable: @[u8], compiler_mode: u8, has_evaluator: bool8, evaluator_executable: @[u8], realize_mode: u8, timeout_seconds: u64, arena: @mutable GammaCaseArena, name_length_out: @mutable [u64; 1], accepted_so_far: u64) -> CountOutcome
-        requires case_index <= |vector_lib|::GAMMA_CASE_COUNT
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-                let meta: |vector_lib|::CaseMeta = |vector_lib|::gamma_case(
-                    case_index,
-                    @mutable arena.payload[..],
-                    @mutable arena.expected[..],
-                    @mutable arena.name[..],
-                    name_length_out
-                );
-                let payload_len: u64 = meta.payload_len;
-                let expected_exit: u32 = meta.expected_exit;
-                let expected_out_len: u64 = meta.expected_out_len;
-                let valid_lengths: bool8 = payload_len >= 4u64 && payload_len <= 4096u64 && expected_out_len <= 1024u64;
-                transition valid_lengths {
+        machine run_gamma_vector_cases_advance(
+            case_index: u64,
+            repo_root: @[u8],
+            work_directory: @[u8],
+            target_kind: u8,
+            compiler_executable: @[u8],
+            compiler_mode: u8,
+            has_evaluator: bool8,
+            evaluator_executable: @[u8],
+            realize_mode: u8,
+            timeout_seconds: u64,
+            arena: @mutable GammaCaseArena,
+            name_length_out: @mutable [u64; 1],
+            accepted_so_far: u64
+        ) -> CountOutcome
+            requires case_index < |vector_lib|::GAMMA_CASE_COUNT
+            terminates?
+            blocks?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let meta: |vector_lib|::CaseMeta = |vector_lib|::gamma_case(
+                case_index,
+                @mutable arena.payload[..],
+                @mutable arena.expected[..],
+                @mutable arena.name[..],
+                name_length_out
+            );
+            let payload_len: u64 = meta.payload_len;
+            let expected_exit: u32 = meta.expected_exit;
+            let expected_out_len: u64 = meta.expected_out_len;
+            transition payload_len >= 4u64 && payload_len <= 4096u64 && expected_out_len <= 1024u64 {
+                false -> CountOutcome { ok: false, count: accepted_so_far },
+                true ->
+                    blocks? run_gamma_vector_cases_step_2(
+                        case_index,
+                        repo_root,
+                        work_directory,
+                        target_kind,
+                        compiler_executable,
+                        compiler_mode,
+                        has_evaluator,
+                        evaluator_executable,
+                        realize_mode,
+                        timeout_seconds,
+                        arena,
+                        name_length_out,
+                        accepted_so_far,
+                        expected_out_len,
+                        expected_exit,
+                        payload_len
+                    )
+            }
+
+            machine run_gamma_vector_cases_step_2(
+                case_index: u64,
+                repo_root: @[u8],
+                work_directory: @[u8],
+                target_kind: u8,
+                compiler_executable: @[u8],
+                compiler_mode: u8,
+                has_evaluator: bool8,
+                evaluator_executable: @[u8],
+                realize_mode: u8,
+                timeout_seconds: u64,
+                arena: @mutable GammaCaseArena,
+                name_length_out: @mutable [u64; 1],
+                accepted_so_far: u64,
+                expected_out_len: u64,
+                expected_exit: u32,
+                payload_len: u64
+            ) -> CountOutcome
+                requires case_index < |vector_lib|::GAMMA_CASE_COUNT && payload_len >= 4u64 && payload_len <= 4096u64 && expected_out_len <= 1024u64
+                terminates?
+                blocks?
+                reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+            {
+                let source_len: u64 = ((arena.payload[0] as u64) | ((arena.payload[1] as u64) << 8u64) | ((arena.payload[2] as u64) << 16u64) | ((arena.payload[3] as u64) << 24u64));
+                transition source_len <= 4092u64 && source_len <= payload_len - 4u64 {
                     false -> CountOutcome { ok: false, count: accepted_so_far },
-                    true -> blocks? run_gamma_vector_cases_step_2(case_index, repo_root, work_directory, target_kind, compiler_executable, compiler_mode, has_evaluator, evaluator_executable, realize_mode, timeout_seconds, arena, name_length_out, accepted_so_far, valid_lengths, expected_out_len, expected_exit, payload_len)
+                    true ->
+                        blocks? run_gamma_vector_cases_step_3(
+                            case_index,
+                            repo_root,
+                            work_directory,
+                            target_kind,
+                            compiler_executable,
+                            compiler_mode,
+                            has_evaluator,
+                            evaluator_executable,
+                            realize_mode,
+                            timeout_seconds,
+                            arena,
+                            name_length_out,
+                            accepted_so_far,
+                            expected_out_len,
+                            expected_exit,
+                            payload_len,
+                            source_len
+                        )
                 }
 
-                machine run_gamma_vector_cases_step_2(case_index: u64, repo_root: @[u8], work_directory: @[u8], target_kind: u8, compiler_executable: @[u8], compiler_mode: u8, has_evaluator: bool8, evaluator_executable: @[u8], realize_mode: u8, timeout_seconds: u64, arena: @mutable GammaCaseArena, name_length_out: @mutable [u64; 1], accepted_so_far: u64, valid_lengths: bool8, expected_out_len: u64, expected_exit: u32, payload_len: u64) -> CountOutcome
-        requires case_index <= |vector_lib|::GAMMA_CASE_COUNT
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires valid_lengths {
-                        let source_len: u64 = ((arena.payload[0] as u64) | ((arena.payload[1] as u64) << 8u64) | ((arena.payload[2] as u64) << 16u64) | ((arena.payload[3] as u64) << 24u64));
-                        transition source_len <= 4092u64 && source_len <= payload_len - 4u64 {
-                            false -> CountOutcome { ok: false, count: accepted_so_far },
-                            true -> blocks? run_gamma_vector_cases_step_3(case_index, repo_root, work_directory, target_kind, compiler_executable, compiler_mode, has_evaluator, evaluator_executable, realize_mode, timeout_seconds, arena, name_length_out, accepted_so_far, valid_lengths, expected_out_len, expected_exit, payload_len, source_len)
-                        }
-
-                        machine run_gamma_vector_cases_step_3(case_index: u64, repo_root: @[u8], work_directory: @[u8], target_kind: u8, compiler_executable: @[u8], compiler_mode: u8, has_evaluator: bool8, evaluator_executable: @[u8], realize_mode: u8, timeout_seconds: u64, arena: @mutable GammaCaseArena, name_length_out: @mutable [u64; 1], accepted_so_far: u64, valid_lengths: bool8, expected_out_len: u64, expected_exit: u32, payload_len: u64, source_len: u64) -> CountOutcome
-        requires case_index <= |vector_lib|::GAMMA_CASE_COUNT
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-                    requires valid_lengths
-                            requires source_len <= 4092u64 && source_len <= payload_len - 4u64 {
-                                let source_end: u64 = 4u64 + source_len;
-                                let passed: bool8 = blocks? check_program_outcome_with_mode(
-                                    repo_root,
-                                    work_directory,
-                                    target_kind,
-                                    compiler_executable,
-                                    compiler_mode,
-                                    has_evaluator,
-                                    evaluator_executable,
-                                    realize_mode,
-                                    @arena.payload[4u64..source_end],
-                                    @arena.payload[source_end..payload_len],
-                                    expected_exit,
-                                    @arena.expected[0u64..expected_out_len],
-                                    case_index,
-                                    timeout_seconds
-                                );
-                                transition passed {
-                                    false -> CountOutcome { ok: false, count: accepted_so_far },
-                                    true ->
-                                        blocks? run_gamma_vector_cases(
-                                            case_index + 1u64,
-                                            repo_root,
-                                            work_directory,
-                                            target_kind,
-                                            compiler_executable,
-                                            compiler_mode,
-                                            has_evaluator,
-                                            evaluator_executable,
-                                            realize_mode,
-                                            timeout_seconds,
-                                            arena,
-                                            name_length_out,
-                                            accepted_so_far +% 1u64
-                                        )
-                                }
-                            }
+                machine run_gamma_vector_cases_step_3(
+                    case_index: u64,
+                    repo_root: @[u8],
+                    work_directory: @[u8],
+                    target_kind: u8,
+                    compiler_executable: @[u8],
+                    compiler_mode: u8,
+                    has_evaluator: bool8,
+                    evaluator_executable: @[u8],
+                    realize_mode: u8,
+                    timeout_seconds: u64,
+                    arena: @mutable GammaCaseArena,
+                    name_length_out: @mutable [u64; 1],
+                    accepted_so_far: u64,
+                    expected_out_len: u64,
+                    expected_exit: u32,
+                    payload_len: u64,
+                    source_len: u64
+                ) -> CountOutcome
+                    requires case_index < |vector_lib|::GAMMA_CASE_COUNT
+                        && payload_len >= 4u64
+                        && payload_len <= 4096u64
+                        && expected_out_len <= 1024u64
+                        && source_len <= 4092u64
+                        && source_len <= payload_len - 4u64
+                    terminates?
+                    blocks?
+                    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                    crashes? Trap
+                    crashes? Abort
+                {
+                    let source_end: u64 = 4u64 + source_len;
+                    let passed: bool8 = blocks? check_program_outcome_with_mode(
+                        repo_root,
+                        work_directory,
+                        target_kind,
+                        compiler_executable,
+                        compiler_mode,
+                        has_evaluator,
+                        evaluator_executable,
+                        realize_mode,
+                        @arena.payload[4u64..source_end],
+                        @arena.payload[source_end..payload_len],
+                        expected_exit,
+                        @arena.expected[0u64..expected_out_len],
+                        case_index,
+                        timeout_seconds
+                    );
+                    transition passed {
+                        false -> CountOutcome { ok: false, count: accepted_so_far },
+                        true ->
+                            blocks? run_gamma_vector_cases(
+                                case_index + 1u64,
+                                repo_root,
+                                work_directory,
+                                target_kind,
+                                compiler_executable,
+                                compiler_mode,
+                                has_evaluator,
+                                evaluator_executable,
+                                realize_mode,
+                                timeout_seconds,
+                                arena,
+                                name_length_out,
+                                accepted_so_far +% 1u64
+                            )
                     }
+                }
             }
+        }
     }
 
     machine run_invalid_cases(
@@ -1382,46 +1519,69 @@ public machine run_controls_with_compiler_mode(
         blocks?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index == |vector_lib|::INVALID_GAMMA_COUNT {
             true -> CountOutcome { ok: true, count: rejected_so_far },
-            false -> blocks? run_invalid_cases_advance(repo_root, case_index, work_directory, compiler_executable, compiler_mode, has_evaluator, evaluator_executable, timeout_seconds, rejected_so_far)
-        }
-
-        machine run_invalid_cases_advance(repo_root: @[u8], case_index: u64, work_directory: @[u8], compiler_executable: @[u8], compiler_mode: u8, has_evaluator: bool8, evaluator_executable: @[u8], timeout_seconds: u64, rejected_so_far: u64) -> CountOutcome
-        requires case_index <= |vector_lib|::INVALID_GAMMA_COUNT
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort {
-                let bad_source: @[u8] = |vector_lib|::invalid_gamma_source(case_index);
-                let refused: bool8 = blocks? check_rejected_source_with_mode(
+            false ->
+                blocks? run_invalid_cases_advance(
                     repo_root,
+                    case_index,
                     work_directory,
                     compiler_executable,
                     compiler_mode,
                     has_evaluator,
                     evaluator_executable,
-                    bad_source,
-                    timeout_seconds
-                );
-                transition refused {
-                    false -> CountOutcome { ok: false, count: rejected_so_far },
-                    true ->
-                        blocks? run_invalid_cases(
-                            repo_root,
-                            case_index + 1u64,
-                            work_directory,
-                            compiler_executable,
-                            compiler_mode,
-                            has_evaluator,
-                            evaluator_executable,
-                            timeout_seconds,
-                            rejected_so_far +% 1u64
-                        )
-                }
+                    timeout_seconds,
+                    rejected_so_far
+                )
+        }
+
+        machine run_invalid_cases_advance(
+            repo_root: @[u8],
+            case_index: u64,
+            work_directory: @[u8],
+            compiler_executable: @[u8],
+            compiler_mode: u8,
+            has_evaluator: bool8,
+            evaluator_executable: @[u8],
+            timeout_seconds: u64,
+            rejected_so_far: u64
+        ) -> CountOutcome
+            requires case_index < |vector_lib|::INVALID_GAMMA_COUNT
+            terminates?
+            blocks?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
+            crashes? Trap
+            crashes? Abort
+        {
+            let bad_source: @[u8] = |vector_lib|::invalid_gamma_source(case_index);
+            let refused: bool8 = blocks? check_rejected_source_with_mode(
+                repo_root,
+                work_directory,
+                compiler_executable,
+                compiler_mode,
+                has_evaluator,
+                evaluator_executable,
+                bad_source,
+                timeout_seconds
+            );
+            transition refused {
+                false -> CountOutcome { ok: false, count: rejected_so_far },
+                true ->
+                    blocks? run_invalid_cases(
+                        repo_root,
+                        case_index + 1u64,
+                        work_directory,
+                        compiler_executable,
+                        compiler_mode,
+                        has_evaluator,
+                        evaluator_executable,
+                        timeout_seconds,
+                        rejected_so_far +% 1u64
+                    )
             }
+        }
     }
 }
 
@@ -1437,7 +1597,8 @@ public machine run_call_depth_controls(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let depth_source: @[u8] = "\n(def $application () Int 1)\n(def dive ((n Int)) Int\n  (if n (+ 0 (dive (- n 1))) (second (pair 7 (first (pair (* 6 7) 7))))))\n(def main () Int\n  (let ((prefix Int (write 88)) (result Int (dive (+ 131070 (read 0))))\n        (sent Int (write result))) (pair 0 1)))\n";
     let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> false,
@@ -1529,7 +1690,8 @@ public machine run_delta_customer(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? run_delta_customer_with_compiler_mode(
         repo_root,
         work_directory,
@@ -1558,7 +1720,8 @@ public machine run_delta_customer_with_compiler_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let delta_out_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(4096u64);
     let support_out_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(4096u64);
     let source_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(262144u64);
@@ -1706,7 +1869,8 @@ public machine run_delta_customer_with_compiler_mode(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match outcome {
             |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> {
                 |buffer_lib|::buffer_close(move buffer);
@@ -1732,7 +1896,8 @@ public machine run_delta_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let support_storage: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
         let outcome: bool8 = match source_buffer.length <= source_storage.length && support_buffer.length <= support_storage.length {
@@ -1802,7 +1967,8 @@ public machine run_delta_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let delta_sample: @[u8] = "(def main ((source Bytes)) Bytes (bytes_concat source source))\n";
         mutable passed: bool8 = false;
         match |buffer_lib|::buffer_open(65536u64) {
@@ -1949,7 +2115,8 @@ public machine run_delta_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable verified: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -2055,20 +2222,25 @@ public machine run_delta_customer_with_compiler_mode(
     )
         requires index <= 256u64
         terminates by 256u64 - index
-        reaches none {
+        reaches none
+    {
         transition index < 256u64 {
             true -> fill_all_bytes_advance(destination, index),
             false -> {}
         }
 
-        machine fill_all_bytes_advance(destination: @mutable [u8; 256], index: u64)
-        requires index <= 256u64
-        terminates by 256u64 - index
-        reaches none
-            requires index < 256u64 {
-                destination[index] = index as u8;
-                fill_all_bytes(destination, index + 1u64)
-            }
+        machine fill_all_bytes_advance(
+            destination: @mutable [u8; 256],
+            index: u64
+        )
+            requires index <= 256u64
+            terminates by 256u64 - index
+            reaches none
+            requires index < 256u64
+        {
+            destination[index] = index as u8;
+            fill_all_bytes(destination, index + 1u64)
+        }
     }
 
     machine check_double_payload(
@@ -2081,7 +2253,8 @@ public machine run_delta_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let process_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, receipt_executable, payload, timeout_seconds);
         let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
         let matched: bool8 = process_run.ok && process_run.exited && process_run.exit_code == 0u32 && process_run.stderr_buffer.length == 0u64
@@ -2107,7 +2280,8 @@ public machine run_delta_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let process_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, delta_executable, bad_request, timeout_seconds);
         let ok: bool8 = blocks? verify_bad_delta_result(
             repo_root,
@@ -2134,7 +2308,8 @@ public machine run_delta_customer_with_compiler_mode(
             terminates?
             reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
             let header_ok: bool8 = process_run.ok && process_run.exited && process_run.exit_code == 1u32 && process_run.stderr_buffer.length == 0u64
                 && process_run.stdout_buffer.length == 40u64 && process_run.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_starts_with(
@@ -2191,7 +2366,8 @@ public machine run_delta_customer_with_compiler_mode(
             expected_bytes: @[u8]
         ) -> bool8
             requires expected_bytes.length == 40u64
-            reaches none {
+            reaches none
+        {
             let evaluator_storage: @[u8] = |pages|::as_slice::<u8>(@evaluator_run.stdout_buffer.run);
             evaluator_run.ok && evaluator_run.exited && evaluator_run.exit_code == 1u32 && evaluator_run.stderr_buffer.length == 0u64 && evaluator_run.stdout_buffer.length == 40u64
                 && evaluator_run.stdout_buffer.length <= evaluator_storage.length && |buffer_lib|::bytes_equal(@evaluator_storage[0..40u64], expected_bytes)
@@ -2212,7 +2388,8 @@ public machine run_epsilon_customer(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? run_epsilon_customer_with_compiler_mode(
         repo_root,
         work_directory,
@@ -2239,7 +2416,8 @@ public machine run_epsilon_customer_with_compiler_mode(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let profile_one_ok: bool8 = blocks? compile_epsilon_profile(
         repo_root,
         work_directory,
@@ -2282,7 +2460,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable ok: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -2364,7 +2543,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let closure_storage: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
         let outcome: bool8 = match closure_buffer.length <= closure_storage.length {
             false -> false,
@@ -2431,7 +2611,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let subject_storage: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
         let outcome: bool8 = match subject_buffer.length <= subject_storage.length {
             false -> false,
@@ -2539,7 +2720,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable ok: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -2646,7 +2828,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable ok: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -2692,7 +2875,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as prefix_init } -> {
@@ -2709,7 +2893,8 @@ public machine run_epsilon_customer_with_compiler_mode(
     machine write_console_prefix(
         prefix_buffer: @mutable |buffer_lib|::ByteBuffer
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable prefix_buffer.run);
         |vector_lib|::epsilon_console_prefix("@[u8]", "@mutable self", slice)
     }
@@ -2726,7 +2911,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let prefix_storage: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         transition prefix_length > 0u64 && prefix_length <= prefix_storage.length {
             false -> false,
@@ -2745,7 +2931,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let case_zero_ok: bool8 = blocks? check_single_epsilon_case(repo_root, exec_slice, closure_slice, "", "", "\x02\x08\x00\x00\x00\x00", timeout_seconds);
         let case_one_ok: bool8 = match case_zero_ok {
             true ->
@@ -2824,7 +3011,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buffer_lib|::buffer_open(prefix.length +% body.length +% 64u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as full_init } -> {
@@ -2870,7 +3058,8 @@ public machine run_epsilon_customer_with_compiler_mode(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable ok: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -2916,7 +3105,8 @@ public machine omega_evaluator_path(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let target_kind: u8 = blocks? |request_lib|::detect_native_target();
     let extension: @[u8] = |request_lib|::native_extension(target_kind);
     let p2_tape: bool8 = blocks? check_work_file_exists(work_directory, "epsilon-p2", ".tape");
@@ -2959,7 +3149,8 @@ public machine omega_evaluator_path(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as probe_init } -> {
@@ -3000,7 +3191,8 @@ public machine run_omega_customer(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable ok: bool8 = false;
     match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -3063,7 +3255,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let entry_rel: @[u8] = match controls_only {
             true -> "tests/bootstrap/conformance/omega/matrix/controls_b.epsilon",
             false -> "tests/bootstrap/conformance/omega/main_ocreq.epsilon"
@@ -3126,7 +3319,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let opened: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(4096u64);
         transition opened {
             |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move stdin_init },
@@ -3143,8 +3337,13 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let loaded: |source_lib|::ReadFileOutcome = blocks? |request_lib|::read_repo_relative_file(repo_root, "tests/bootstrap/conformance/omega/program.omg", move prog_init);
+        crashes? Abort
+    {
+        let loaded: |source_lib|::ReadFileOutcome = blocks? |request_lib|::read_repo_relative_file(
+            repo_root,
+            "tests/bootstrap/conformance/omega/program.omg",
+            move prog_init
+        );
         transition loaded {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> finish_ocreq_read(false, move stdin_init, move kept),
             |source_lib|::ReadFileOutcome::Ok { buffer as program_buffer } -> finish_ocreq_read(true, move stdin_init, move program_buffer)
@@ -3159,7 +3358,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let framed: |buffer_lib|::BufferGrowOutcome = frame_ocreq_read(loaded, move stdin_init, @program_buffer);
         |buffer_lib|::buffer_close(move program_buffer);
         framed
@@ -3173,7 +3373,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let program_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
         transition loaded && program_buffer.length <= program_storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move stdin_init },
@@ -3194,7 +3395,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let stdin_storage: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
         let outcome: bool8 = match source_buffer.length <= source_storage.length && stdin_buffer.length <= stdin_storage.length {
@@ -3283,7 +3485,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         let outcome: bool8 = match request_buffer.length <= request_storage.length {
             false -> false,
@@ -3333,7 +3536,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let obs_storage: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
         let zero_prefix: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
         let outcome: bool8 = match obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64 && obs_run.stdout_buffer.length >= 6u64
@@ -3368,7 +3572,8 @@ public machine run_omega_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? check_alpha_status(repo_root, target_kind, tape_slice, 42i32, timeout_seconds)
     }
 }
@@ -3384,7 +3589,8 @@ public machine run_omega_multi_executable_gate(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let values_expected: [i32; 13] = [
         42i32, 42i32, 53i32, 44i32, 52i32, 42i32, 56i32, 37i32, 0i32, 2i32, 47i32, 42i32, 43i32
     ];
@@ -3464,7 +3670,8 @@ public machine run_omega_multi_executable_gate(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let entry_rel: @[u8] = match gate_kind == 0u8 {
             true -> "tests/bootstrap/conformance/omega/values/controls_values.epsilon",
             false ->
@@ -3554,7 +3761,8 @@ public machine run_omega_multi_executable_gate(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let numeric_step: |buffer_lib|::BufferGrowOutcome = blocks? append_declaration_range(
             repo_root,
             "tests/bootstrap/independent/fixtures/prototype/numeric.omg",
@@ -3631,7 +3839,8 @@ public machine run_omega_multi_executable_gate(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let paths: [@[u8]; 6] = [
             "tests/bootstrap/independent/fixtures/prototype/source.omg",
             "tests/bootstrap/independent/fixtures/prototype/source_access.omg",
@@ -3654,72 +3863,98 @@ public machine run_omega_multi_executable_gate(
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index == paths.length {
             true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
             false -> blocks? join_repo_files_advance(repo_root, paths, index, move output)
         }
 
-        machine join_repo_files_advance(repo_root: @[u8], paths: @[@[u8]], index: u64, output: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= paths.length
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires index != paths.length {
-                transition index > 0u64 {
-                    false ->
-                        blocks? join_repo_files_step_2(repo_root, paths, index, move output),
-                    true -> blocks? join_repo_files_step_3(repo_root, paths, index, move output)
+        machine join_repo_files_advance(
+            repo_root: @[u8],
+            paths: @[@[u8]],
+            index: u64,
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires index <= paths.length
+            terminates?
+            blocks?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            requires index != paths.length
+        {
+            transition index > 0u64 {
+                false -> blocks? join_repo_files_step_2(repo_root, paths, index, move output),
+                true -> blocks? join_repo_files_step_3(repo_root, paths, index, move output)
+            }
+
+            machine join_repo_files_step_2(
+                repo_root: @[u8],
+                paths: @[@[u8]],
+                index: u64,
+                output: |buffer_lib|::ByteBuffer
+            ) -> |buffer_lib|::BufferGrowOutcome
+                requires index <= paths.length
+                terminates?
+                blocks?
+                reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+                requires index != paths.length
+                requires index <= 0u64
+            {
+                let selected_branch: |source_lib|::ReadFileOutcome = blocks? |request_lib|::append_repo_relative_file(repo_root, paths[index], move output);
+                transition selected_branch {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as appended } -> blocks? join_repo_files(repo_root, paths, index + 1u64, move appended)
+                }
+            }
+
+            machine join_repo_files_step_3(
+                repo_root: @[u8],
+                paths: @[@[u8]],
+                index: u64,
+                output: |buffer_lib|::ByteBuffer
+            ) -> |buffer_lib|::BufferGrowOutcome
+                requires index <= paths.length
+                terminates?
+                blocks?
+                reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+                requires index != paths.length
+                requires index > 0u64
+            {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, "\n\n");
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } -> blocks? join_repo_files_step_4(repo_root, paths, index, move ready)
                 }
 
-                machine join_repo_files_step_2(repo_root: @[u8], paths: @[@[u8]], index: u64, output: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= paths.length
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires index != paths.length
-                    requires index <= 0u64 { let selected_branch: |source_lib|::ReadFileOutcome = blocks? |request_lib|::append_repo_relative_file(repo_root, paths[index], move output);
+                machine join_repo_files_step_4(
+                    repo_root: @[u8],
+                    paths: @[@[u8]],
+                    index: u64,
+                    ready: |buffer_lib|::ByteBuffer
+                ) -> |buffer_lib|::BufferGrowOutcome
+                    requires index <= paths.length
+                    terminates?
+                    blocks?
+                    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                    crashes? Trap
+                    crashes? Abort
+                    requires index != paths.length
+                    requires index > 0u64
+                {
+                    let selected_branch: |source_lib|::ReadFileOutcome = blocks? |request_lib|::append_repo_relative_file(repo_root, paths[index], move ready);
                     transition selected_branch {
-                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |source_lib|::ReadFileOutcome::Ok { buffer as appended } -> blocks? join_repo_files(repo_root, paths, index + 1u64, move appended)
-                        } }
-
-                machine join_repo_files_step_3(repo_root: @[u8], paths: @[@[u8]], index: u64, output: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= paths.length
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires index != paths.length
-                    requires index > 0u64 {
-                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, "\n\n");
-                        transition selected_branch {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } ->
-                                blocks? join_repo_files_step_4(repo_root, paths, index, move ready)
-                        }
-
-                        machine join_repo_files_step_4(repo_root: @[u8], paths: @[@[u8]], index: u64, ready: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires index <= paths.length
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires index != paths.length
-                    requires index > 0u64 { let selected_branch: |source_lib|::ReadFileOutcome = blocks? |request_lib|::append_repo_relative_file(repo_root, paths[index], move ready);
-                    transition selected_branch {
-                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |source_lib|::ReadFileOutcome::Ok { buffer as appended } ->
-                                        blocks? join_repo_files(repo_root, paths, index + 1u64, move appended)
-                                } }
+                        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |source_lib|::ReadFileOutcome::Ok { buffer as appended } -> blocks? join_repo_files(repo_root, paths, index + 1u64, move appended)
                     }
+                }
             }
+        }
     }
 
     machine append_declaration_range(
@@ -3732,7 +3967,8 @@ public machine run_omega_multi_executable_gate(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_open(32768u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move target_buffer },
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as loaded_init } -> {
@@ -3788,7 +4024,8 @@ machine run_framed_multi(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
     let stdin_storage: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
     let outcome: bool8 = match source_buffer.length <= source_storage.length && stdin_buffer.length <= stdin_storage.length {
@@ -3877,7 +4114,8 @@ machine execute_and_check_multi(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
     let outcome: bool8 = match request_buffer.length <= request_storage.length {
         false -> false,
@@ -3927,7 +4165,8 @@ machine verify_multi_observation(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let obs_storage: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
     let zero_prefix: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
     let outcome: bool8 = match obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64 && obs_run.stdout_buffer.length >= 5u64
@@ -3952,67 +4191,109 @@ machine check_framed_tapes(
     blocks?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition case_index == expected.length {
         true -> offset == observation.length,
         false -> blocks? check_framed_tapes_advance(repo_root, target_kind, timeout_seconds, observation, offset, expected, case_index)
     }
 
-    machine check_framed_tapes_advance(repo_root: @[u8], target_kind: u8, timeout_seconds: u64, observation: @[u8], offset: u64, expected: @[i32], case_index: u64) -> bool8
-    requires offset <= observation.length && case_index <= expected.length
-    terminates?
-    blocks?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort
-        requires case_index != expected.length {
-            transition observation.length >= 5u64 && offset <= observation.length - 5u64 {
+    machine check_framed_tapes_advance(
+        repo_root: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        observation: @[u8],
+        offset: u64,
+        expected: @[i32],
+        case_index: u64
+    ) -> bool8
+        requires offset <= observation.length && case_index <= expected.length
+        terminates?
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+        requires case_index != expected.length
+    {
+        transition observation.length >= 5u64 && offset <= observation.length - 5u64 {
+            false -> false,
+            true -> blocks? check_framed_tapes_step_2(repo_root, target_kind, timeout_seconds, observation, offset, expected, case_index)
+        }
+
+        machine check_framed_tapes_step_2(
+            repo_root: @[u8],
+            target_kind: u8,
+            timeout_seconds: u64,
+            observation: @[u8],
+            offset: u64,
+            expected: @[i32],
+            case_index: u64
+        ) -> bool8
+            requires offset <= observation.length && case_index <= expected.length
+            terminates?
+            blocks?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            requires case_index != expected.length
+            requires observation.length >= 5u64 && offset <= observation.length - 5u64
+        {
+            let wire_code: u32 = observation[offset] as u32;
+            let length: u64 = ((observation[offset + 1u64] as u64) | ((observation[offset + 2u64] as u64) << 8u64) | ((observation[offset + 3u64] as u64) << 16u64) | ((observation[offset + 4u64] as u64) << 24u64));
+            let next_start: u64 = offset + 5u64;
+            let expected_status: i32 = expected[case_index];
+            let expected_wire: u32 = match expected_status > 0i32 {
+                true -> expected_status as u32,
+                false -> 0u32
+            };
+            transition wire_code == expected_wire && length > 0u64 && next_start <= next_start +| length && next_start +| length <= observation.length
+                    && next_start <= observation.length && length <= observation.length - next_start {
                 false -> false,
-                true -> blocks? check_framed_tapes_step_2(repo_root, target_kind, timeout_seconds, observation, offset, expected, case_index)
+                true ->
+                    blocks? check_framed_tapes_step_3(
+                        repo_root,
+                        target_kind,
+                        timeout_seconds,
+                        observation,
+                        offset,
+                        expected,
+                        case_index,
+                        expected_status,
+                        next_start,
+                        length
+                    )
             }
 
-            machine check_framed_tapes_step_2(repo_root: @[u8], target_kind: u8, timeout_seconds: u64, observation: @[u8], offset: u64, expected: @[i32], case_index: u64) -> bool8
-    requires offset <= observation.length && case_index <= expected.length
-    terminates?
-    blocks?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort
-        requires case_index != expected.length
-                requires observation.length >= 5u64 && offset <= observation.length - 5u64 {
-                    let wire_code: u32 = observation[offset] as u32;
-                    let length: u64 = ((observation[offset + 1u64] as u64) | ((observation[offset + 2u64] as u64) << 8u64) | ((observation[offset + 3u64] as u64) << 16u64) | ((observation[offset + 4u64] as u64) << 24u64));
-                    let next_start: u64 = offset + 5u64;
-                    let expected_status: i32 = expected[case_index];
-                    let expected_wire: u32 = match expected_status > 0i32 {
-                        true -> expected_status as u32,
-                        false -> 0u32
-                    };
-                    transition wire_code == expected_wire && length > 0u64 && next_start <= next_start +| length && next_start +| length <= observation.length
-                            && next_start <= observation.length && length <= observation.length - next_start {
-                        false -> false,
-                        true -> blocks? check_framed_tapes_step_3(repo_root, target_kind, timeout_seconds, observation, offset, expected, case_index, expected_status, next_start, length)
-                    }
-
-                    machine check_framed_tapes_step_3(repo_root: @[u8], target_kind: u8, timeout_seconds: u64, observation: @[u8], offset: u64, expected: @[i32], case_index: u64, expected_status: i32, next_start: u64, length: u64) -> bool8
-    requires offset <= observation.length && case_index <= expected.length
-    terminates?
-    blocks?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort
-        requires case_index != expected.length
-                requires observation.length >= 5u64 && offset <= observation.length - 5u64 {
-                            let tape_end: u64 = next_start +| length;
-                            let tape_slice: @[u8] = @observation[next_start..tape_end];
-                            let tape_ok: bool8 = blocks? check_alpha_status(repo_root, target_kind, tape_slice, expected_status, timeout_seconds);
-                            transition tape_ok {
-                                false -> false,
-                                true -> blocks? check_framed_tapes(repo_root, target_kind, timeout_seconds, observation, tape_end, expected, case_index +% 1u64)
-                            }
-                        }
+            machine check_framed_tapes_step_3(
+                repo_root: @[u8],
+                target_kind: u8,
+                timeout_seconds: u64,
+                observation: @[u8],
+                offset: u64,
+                expected: @[i32],
+                case_index: u64,
+                expected_status: i32,
+                next_start: u64,
+                length: u64
+            ) -> bool8
+                requires offset <= observation.length && case_index < expected.length
+                requires next_start <= observation.length && length <= observation.length - next_start
+                terminates?
+                blocks?
+                reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort
+            {
+                let tape_end: u64 = next_start + length;
+                let tape_slice: @[u8] = @observation[next_start..tape_end];
+                let tape_ok: bool8 = blocks? check_alpha_status(repo_root, target_kind, tape_slice, expected_status, timeout_seconds);
+                transition tape_ok {
+                    false -> false,
+                    true -> blocks? check_framed_tapes(repo_root, target_kind, timeout_seconds, observation, tape_end, expected, case_index + 1u64)
                 }
+            }
         }
+    }
 }
 
 public machine check_alpha_status(
@@ -4026,7 +4307,8 @@ public machine check_alpha_status(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(repo_root, target_kind, tape, "", timeout_seconds);
     let matched: bool8 = matches_expected_tape_outcome(target_kind, expected_status, @outcome);
     |request_lib|::alpha_vm_outcome_close(move outcome);
@@ -4038,7 +4320,8 @@ machine matches_expected_tape_outcome(
     expected_status: i32,
     outcome: @|request_lib|::AlphaVmOutcome
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let selected_outcome: bool8 = match expected_status == -4i32 {
         false -> {
             match expected_status >= 0i32 {
@@ -4071,7 +4354,8 @@ public machine run_omega_utf8_customer(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable ok: bool8 = false;
     match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {},
@@ -4146,7 +4430,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let all_expected: [i32; 79] = [
             42i32, 42i32, -4i32, -4i32, -4i32, 42i32, 42i32, 42i32, 42i32, -4i32, 42i32, -4i32, -4i32, 42i32, -4i32, 59i32, 42i32, 43i32, 44i32, 59i32, 42i32,
             42i32, 43i32, 44i32, 43i32, 45i32, 59i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32, 43i32, 43i32, 44i32, 42i32, 44i32, 42i32, 42i32, 43i32, 44i32,
@@ -4209,21 +4494,12 @@ public machine run_omega_utf8_customer(
         blocks?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition batch_index == 17u64 {
             true -> true,
-            false -> blocks? loop_utf8_batches_advance(repo_root, work_directory, target_kind, timeout_seconds, source_buffer, all_expected, batch_starts, batch_counts, batch_index)
-        }
-
-        machine loop_utf8_batches_advance(repo_root: @[u8], work_directory: @[u8], target_kind: u8, timeout_seconds: u64, source_buffer: @|buffer_lib|::ByteBuffer, all_expected: @[i32], batch_starts: @[u64], batch_counts: @[u64], batch_index: u64) -> bool8
-        requires batch_starts.length == 17u64 && batch_counts.length == 17u64 && batch_index <= 17u64
-        terminates?
-        blocks?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires batch_index != 17u64 {
-                let batch_ok: bool8 = blocks? execute_single_utf8_batch(
+            false ->
+                blocks? loop_utf8_batches_advance(
                     repo_root,
                     work_directory,
                     target_kind,
@@ -4233,23 +4509,55 @@ public machine run_omega_utf8_customer(
                     batch_starts,
                     batch_counts,
                     batch_index
-                );
-                transition batch_ok {
-                    false -> false,
-                    true ->
-                        blocks? loop_utf8_batches(
-                            repo_root,
-                            work_directory,
-                            target_kind,
-                            timeout_seconds,
-                            source_buffer,
-                            all_expected,
-                            batch_starts,
-                            batch_counts,
-                            batch_index + 1u64
-                        )
-                }
+                )
+        }
+
+        machine loop_utf8_batches_advance(
+            repo_root: @[u8],
+            work_directory: @[u8],
+            target_kind: u8,
+            timeout_seconds: u64,
+            source_buffer: @|buffer_lib|::ByteBuffer,
+            all_expected: @[i32],
+            batch_starts: @[u64],
+            batch_counts: @[u64],
+            batch_index: u64
+        ) -> bool8
+            requires batch_starts.length == 17u64 && batch_counts.length == 17u64 && batch_index <= 17u64
+            terminates?
+            blocks?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+            requires batch_index != 17u64
+        {
+            let batch_ok: bool8 = blocks? execute_single_utf8_batch(
+                repo_root,
+                work_directory,
+                target_kind,
+                timeout_seconds,
+                source_buffer,
+                all_expected,
+                batch_starts,
+                batch_counts,
+                batch_index
+            );
+            transition batch_ok {
+                false -> false,
+                true ->
+                    blocks? loop_utf8_batches(
+                        repo_root,
+                        work_directory,
+                        target_kind,
+                        timeout_seconds,
+                        source_buffer,
+                        all_expected,
+                        batch_starts,
+                        batch_counts,
+                        batch_index + 1u64
+                    )
             }
+        }
     }
 
     machine execute_single_utf8_batch(
@@ -4268,7 +4576,8 @@ public machine run_omega_utf8_customer(
         blocks?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let start_offset: u64 = batch_starts[batch_index];
         let entry_count: u64 = batch_counts[batch_index];
         let outcome: bool8 = match start_offset <= 1024u64 && entry_count <= 1024u64 {
@@ -4326,7 +4635,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buffer_lib|::BufferGrowOutcome = match batch_index == 0u64 {
             true -> blocks? build_utf8_program_payload(repo_root, move payload_init),
             false -> {
@@ -4368,7 +4678,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_open(32768u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move target_buffer },
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as loaded_init } -> {
@@ -4418,7 +4729,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let with_first: |buffer_lib|::BufferGrowOutcome = blocks? append_marker_block(
             repo_root,
             "tests/bootstrap/independent/fixtures/prototype/source.omg",
@@ -4514,7 +4826,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let with_hex: |buffer_lib|::BufferGrowOutcome = blocks? append_marker_block(
             repo_root,
             "tests/bootstrap/independent/fixtures/prototype/digits.omg",
@@ -4546,7 +4859,8 @@ public machine run_omega_utf8_customer(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move payload_init, "main.omg") {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_name } -> {

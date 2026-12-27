@@ -26,6 +26,10 @@ machine build(
         Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder),
         Build::service::<|fs_auth|::DirectoryEnumeration>(builder)
     ];
+    let common_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../lib/common" });
+    _ = |dependency|::add(builder, common_dependency, @allowed[..]);
+    let host_process_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../lib/host_process" });
+    _ = |dependency|::add(builder, host_process_dependency, @allowed[..]);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
     _ = builder.tests.group::<|unit_tests|::CompilerCasesTests::run>();

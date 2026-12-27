@@ -1,0 +1,237 @@
+// Shared OsPageMemory-pooled runner for the reference Alpha VM.
+// Uses a compact initial page pool so small tapes and Psi unit tests stay fast,
+// and retries with the full 64 MiB / 4 MiB pool on MemoryExhausted.
+
+use byte_buffer.omg as buffer_ops;
+use {alpha_ref_vm}/vm.omg as alpha_vm;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const SMALL_TABLE_ENTRIES: u64 = 512u64;
+const SMALL_MAX_PAGES: u64 = 256u64;
+const SMALL_OUTPUT_CAPACITY: u64 = 65536u64;
+
+const LARGE_TABLE_ENTRIES: u64 = 32768u64;
+const LARGE_MAX_PAGES: u64 = 16384u64;
+const LARGE_OUTPUT_CAPACITY: u64 = 4194304u64;
+
+public data AlphaExecutionOutcome [linear] {
+    ok: bool8;
+    trapped: bool8;
+    exit_code: u32;
+    stdout_buffer: |buffer_ops|::ByteBuffer;
+}
+
+data PooledAttempt [linear] {
+    exhausted: bool8;
+    outcome: AlphaExecutionOutcome;
+}
+
+public machine release_alpha_execution_outcome(
+    outcome: AlphaExecutionOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let AlphaExecutionOutcome { ok as _, trapped as _, exit_code as _, stdout_buffer } = move outcome;
+    |buffer_ops|::buffer_close(move stdout_buffer);
+}
+
+public machine observe_alpha_tape_pooled(
+    tape_bytes: @[u8],
+    stdin_bytes: @[u8]
+) -> AlphaExecutionOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let first_attempt: PooledAttempt = run_with_limits(tape_bytes, stdin_bytes, SMALL_TABLE_ENTRIES, SMALL_MAX_PAGES, SMALL_OUTPUT_CAPACITY);
+    let PooledAttempt { exhausted, outcome as first_outcome } = move first_attempt;
+    transition exhausted {
+        false -> move first_outcome,
+        true -> retry_large(tape_bytes, stdin_bytes, move first_outcome)
+    }
+
+    machine retry_large(
+        tape_bytes: @[u8],
+        stdin_bytes: @[u8],
+        previous_outcome: AlphaExecutionOutcome
+    ) -> AlphaExecutionOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        release_alpha_execution_outcome(move previous_outcome);
+        let second_attempt: PooledAttempt = run_with_limits(tape_bytes, stdin_bytes, LARGE_TABLE_ENTRIES, LARGE_MAX_PAGES, LARGE_OUTPUT_CAPACITY);
+        let PooledAttempt { exhausted as _, outcome as second_outcome } = move second_attempt;
+        move second_outcome
+    }
+
+    machine open_empty_output(
+    ) -> |buffer_ops|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: |buffer_ops|::ByteBuffer = match |buffer_ops|::buffer_open(4096u64) {
+            |buffer_ops|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+            |buffer_ops|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            }
+        };
+        outcome
+    }
+
+    machine failed_attempt(
+        exhausted: bool8,
+        stdout_buffer: |buffer_ops|::ByteBuffer
+    ) -> PooledAttempt
+        reaches none
+    {
+        PooledAttempt {
+            exhausted: exhausted,
+            outcome: AlphaExecutionOutcome {
+                ok: false,
+                trapped: false,
+                exit_code: 1u32,
+                stdout_buffer: move stdout_buffer
+            }
+        }
+    }
+
+    machine run_with_limits(
+        tape_bytes: @[u8],
+        stdin_bytes: @[u8],
+        table_entries: u64,
+        max_pages: u64,
+        output_capacity: u64
+    ) -> PooledAttempt
+        requires table_entries > 0u64, max_pages > 0u64, output_capacity > 0u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let page_bytes: u64 = max_pages *| |alpha_vm|::PAGE_SIZE;
+        let outcome: PooledAttempt = match |pages|::allocate_zeroed::<u64>(table_entries) {
+            |pages|::ZeroedAllocation::Failed -> failed_attempt(false, open_empty_output()),
+            |pages|::ZeroedAllocation::Ready { storage as tags_storage } ->
+                match |pages|::allocate_zeroed::<u64>(table_entries) {
+                    |pages|::ZeroedAllocation::Failed -> {
+                        |pages|::release_plain::<u64>(move tags_storage);
+                        failed_attempt(false, open_empty_output())
+                    },
+                    |pages|::ZeroedAllocation::Ready { storage as slots_storage } ->
+                        match |pages|::allocate_zeroed::<u8>(page_bytes) {
+                            |pages|::ZeroedAllocation::Failed -> {
+                                |pages|::release_plain::<u64>(move slots_storage);
+                                |pages|::release_plain::<u64>(move tags_storage);
+                                failed_attempt(false, open_empty_output())
+                            },
+                            |pages|::ZeroedAllocation::Ready { storage as data_storage } ->
+                                match |pages|::allocate_zeroed::<u8>(output_capacity) {
+                                    |pages|::ZeroedAllocation::Failed -> {
+                                        |pages|::release_plain::<u8>(move data_storage);
+                                        |pages|::release_plain::<u64>(move slots_storage);
+                                        |pages|::release_plain::<u64>(move tags_storage);
+                                        failed_attempt(false, open_empty_output())
+                                    },
+                                    |pages|::ZeroedAllocation::Ready { storage as output_storage } ->
+                                        execute_on_buffers(
+                                            tape_bytes,
+                                            stdin_bytes,
+                                            max_pages,
+                                            move tags_storage,
+                                            move slots_storage,
+                                            move data_storage,
+                                            move output_storage
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine execute_on_buffers(
+        tape_bytes: @[u8],
+        stdin_bytes: @[u8],
+        max_pages: u64,
+        tags_storage: |pages|::PageBuffer<u64>,
+        slots_storage: |pages|::PageBuffer<u64>,
+        data_storage: |pages|::PageBuffer<u8>,
+        output_storage: |pages|::PageBuffer<u8>
+    ) -> PooledAttempt
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable active_tags: |pages|::PageBuffer<u64> = move tags_storage;
+        mutable active_slots: |pages|::PageBuffer<u64> = move slots_storage;
+        mutable active_data: |pages|::PageBuffer<u8> = move data_storage;
+        mutable active_output: |pages|::PageBuffer<u8> = move output_storage;
+        let tags_slice: @mutable [u64] = |pages|::as_mut_slice::<u64>(@mutable active_tags);
+        let slots_slice: @mutable [u64] = |pages|::as_mut_slice::<u64>(@mutable active_slots);
+        let data_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active_data);
+        let output_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active_output);
+        let vm_outcome: |alpha_vm|::VmOutcome = |alpha_vm|::observe(tape_bytes, stdin_bytes, tags_slice, slots_slice, data_slice, max_pages, output_slice);
+        let initial_buffer: |buffer_ops|::ByteBuffer = open_empty_output();
+        let attempt: PooledAttempt = collect_vm_outcome(vm_outcome, |pages|::as_slice::<u8>(@active_output), move initial_buffer);
+        |pages|::release_plain::<u8>(move active_output);
+        |pages|::release_plain::<u8>(move active_data);
+        |pages|::release_plain::<u64>(move active_slots);
+        |pages|::release_plain::<u64>(move active_tags);
+        attempt
+    }
+
+    machine collect_vm_outcome(
+        vm_outcome: |alpha_vm|::VmOutcome,
+        vm_output: @[u8],
+        initial_buffer: |buffer_ops|::ByteBuffer
+    ) -> PooledAttempt
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        transition vm_outcome {
+            |alpha_vm|::VmOutcome::MemoryExhausted { output_len as _ } -> failed_attempt(true, move initial_buffer),
+            |alpha_vm|::VmOutcome::Halted { status, output_len } -> copy_vm_stdout(vm_output, output_len, status, false, move initial_buffer),
+            |alpha_vm|::VmOutcome::Trapped { output_len } -> copy_vm_stdout(vm_output, output_len, |alpha_vm|::TRAP_EXIT_CODE, true, move initial_buffer)
+        }
+    }
+
+    machine copy_vm_stdout(
+        vm_output: @[u8],
+        output_length: u64,
+        exit_code: u32,
+        trapped: bool8,
+        initial_buffer: |buffer_ops|::ByteBuffer
+    ) -> PooledAttempt
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: PooledAttempt = match output_length <= vm_output.length {
+            false -> failed_attempt(false, move initial_buffer),
+            true ->
+                match |buffer_ops|::buffer_push_slice(move initial_buffer, @vm_output[0..output_length]) {
+                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> failed_attempt(false, move kept_buffer),
+                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as copied_buffer } ->
+                        PooledAttempt {
+                            exhausted: false,
+                            outcome: AlphaExecutionOutcome {
+                                ok: true,
+                                trapped: trapped,
+                                exit_code: exit_code,
+                                stdout_buffer: move copied_buffer
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}

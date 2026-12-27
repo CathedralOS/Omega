@@ -2,19 +2,20 @@ use alpha_seed.omg as seed_mod;
 use buffer.omg as buf;
 use sources.omg as src;
 use wire.omg;
+use {bootstrap_common}/byte_buffer.omg as shared_buffer;
+use {bootstrap_host_process}/host_process.omg as shared_process;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
-use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // OS-page-backed case store, CLI parser, `--emit-manifest` parity exporter,
@@ -23,7 +24,6 @@ public const OUTCOME_EXIT: u8 = 0u8;
 public const OUTCOME_REFUSE: u8 = 1u8;
 
 const CASE_STRIDE: u64 = 48u64;
-const POLL_MILLIS: u32 = 1u32;
 
 public data CaseStore [linear] {
     names: |buf|::ByteBuffer;
@@ -70,11 +70,6 @@ data RunProcessResult {
     stderr_buf: |buf|::ByteBuffer;
 }
 
-data DrainStep {
-    ok: bool8;
-    buffer: |buf|::ByteBuffer;
-}
-
 data RunnerCliArgs [copy] {
     constructor_buf: [u8; 1024];
     constructor_len: u64;
@@ -91,7 +86,8 @@ public machine case_store_open(
 ) -> CaseStoreOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: CaseStoreOutcome = match |buf|::buffer_open(65536u64) {
         |buf|::BufferOpenOutcome::Failed -> CaseStoreOutcome::Failed,
         |buf|::BufferOpenOutcome::Ok { buffer as names } -> {
@@ -129,7 +125,8 @@ public machine case_store_close(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let { names, packets, records, count as _ } = move store;
     |buf|::buffer_close(move records);
     |buf|::buffer_close(move packets);
@@ -142,7 +139,8 @@ machine push_u64_le(
 ) -> |buf|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let bytes: [u8; 8] = [
         (value & 255u64) as u8,
         ((value >> 8u64) & 255u64) as u8,
@@ -161,7 +159,8 @@ machine read_u64_le(
     offset: u64
 ) -> u64
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-    reaches none {
+    reaches none
+{
     |buf|::read_u64_le(bytes, offset)
 }
 
@@ -177,7 +176,8 @@ public machine case_store_add_full(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let { names, packets, records, count } = move store;
     let name_start: u64 = names.length;
     let selected_outcome: StoreAddOutcome = match |buf|::buffer_push_slice(move names, name) {
@@ -262,7 +262,8 @@ public machine case_store_add_full(
     ) -> |buf|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_ensure_capacity(move records, CASE_STRIDE) {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as step_capacity } ->
@@ -304,7 +305,8 @@ public machine case_store_add(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     case_store_add_full(move store, name, packet, outcome, status, has_coord, false, coord_or_exit)
 }
 
@@ -316,7 +318,8 @@ public machine case_store_add_exit(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let exit_bits: u64 = (|convert|::narrow_i32_to_u32_wrapping(expected_exit)) as u64;
     case_store_add_full(move store, name, packet, OUTCOME_EXIT, 0i32, false, false, exit_bits)
 }
@@ -329,7 +332,8 @@ public machine case_store_add_refuse_status(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, false, false, 0u64)
 }
 
@@ -341,7 +345,8 @@ public machine case_store_add_refuse_frame(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, false, true, 0u64)
 }
 
@@ -354,7 +359,8 @@ public machine case_store_add_refuse_coord(
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, true, false, expected_coord as u64)
 }
 
@@ -367,7 +373,8 @@ public machine case_store_add_single_exit(
 ) -> StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: StoreAndEncoderOutcome = match |wire|::encode_single_application(move encoder, source, 0u32) {
         |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
         |wire|::EncodeOutcome::Ok { encoder as ready } -> {
@@ -396,7 +403,8 @@ public machine case_store_add_single_refuse(
 ) -> StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: StoreAndEncoderOutcome = match |wire|::encode_single_application(move encoder, source, 0u32) {
         |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
         |wire|::EncodeOutcome::Ok { encoder as ready } -> {
@@ -420,7 +428,8 @@ public machine case_store_view(
     store: @CaseStore,
     case_index: u64
 ) -> CaseView
-    reaches none {
+    reaches none
+{
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@store.records.run);
     let selected_outcome: CaseView = match store.records.length <= rec_raw.length && case_index <= 384307168202282325u64 && case_index < store.count {
         false ->
@@ -483,6 +492,15 @@ public machine case_store_view(
     selected_outcome
 }
 
+machine from_shared_buffer(
+    buffer: |shared_buffer|::ByteBuffer
+) -> |buf|::ByteBuffer
+    reaches none
+{
+    let { run, length } = move buffer;
+    |buf|::ByteBuffer { run: move run, length: length }
+}
+
 machine run_child_process(
     executable: @[u8],
     stdin_bytes: @[u8],
@@ -492,452 +510,36 @@ machine run_child_process(
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
-    let outcome: RunProcessResult = match |buf|::buffer_open(4096u64) {
-        |buf|::BufferOpenOutcome::Failed ->
-            RunProcessResult {
-                ok: false,
-                exited: false,
-                exit_code: 0u32,
-                signaled: false,
-                signal_num: 0u32,
-                stdout_buf: empty_dummy_buf(),
-                stderr_buf: empty_dummy_buf()
-            },
-        |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> {
-            match |buf|::buffer_open(4096u64) {
-                |buf|::BufferOpenOutcome::Failed -> {
-                    |buf|::buffer_close(move out_buf);
-                    RunProcessResult {
-                        ok: false,
-                        exited: false,
-                        exit_code: 0u32,
-                        signaled: false,
-                        signal_num: 0u32,
-                        stdout_buf: empty_dummy_buf(),
-                        stderr_buf: empty_dummy_buf()
-                    }
-                },
-                |buf|::BufferOpenOutcome::Ok { buffer as err_buf } -> {
-                    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-                        stdin: |cp|::StreamMode::Pipe,
-                        stdout: |cp|::StreamMode::Pipe,
-                        stderr: |cp|::StreamMode::Pipe
-                    };
-                    let no_args: [@[u8]; 0] = [];
-                    let no_env: [@[u8]; 0] = [];
-                    match blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
-                        |cp|::SpawnOutcome::Error { .. } ->
-                            RunProcessResult {
-                                ok: false,
-                                exited: false,
-                                exit_code: 0u32,
-                                signaled: false,
-                                signal_num: 0u32,
-                                stdout_buf: move out_buf,
-                                stderr_buf: move err_buf
-                            },
-                        |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, stdin_bytes, timeout_seconds, move out_buf, move err_buf)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-
-    machine empty_dummy_buf(
-    ) -> |buf|::ByteBuffer
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: |buf|::ByteBuffer = match |buf|::buffer_open(4096u64) {
-            |buf|::BufferOpenOutcome::Ok { buffer } -> move buffer,
-            |buf|::BufferOpenOutcome::Failed -> {
-                crash Trap;
-            }
-        };
-        outcome
-    }
-
-    machine drive_child(
-        child: |cp|::SpawnedChild,
-        stdin_bytes: @[u8],
-        timeout_seconds: u64,
-        stdout_buf: |buf|::ByteBuffer,
-        stderr_buf: |buf|::ByteBuffer
-    ) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let |cp|::SpawnedChild {
-            process as proc_handle,
-            stdin as in_pipe,
-            stdout as out_pipe,
-            stderr as err_pipe
-        } = move child;
-        let write_ok: bool8 = blocks? write_all_pipe(@in_pipe, stdin_bytes, 0u64);
-        _ = |cp|::ConsoleProcessService::close_writer(move in_pipe);
-        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-        let max_ticks: u64 = match timeout_seconds == 0u64 {
-            true -> 0u64,
-            false -> freq *| timeout_seconds
-        };
-        let outcome: RunProcessResult = match write_ok {
-            false -> {
-                _ = blocks? |cp|::ConsoleProcessService::terminate(move proc_handle);
-                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
-                RunProcessResult {
-                    ok: false,
-                    exited: false,
-                    exit_code: 0u32,
-                    signaled: false,
-                    signal_num: 0u32,
-                    stdout_buf: move stdout_buf,
-                    stderr_buf: move stderr_buf
-                }
-            },
-            true -> {
-                let result: RunProcessResult = blocks? poll_loop(
-                    move proc_handle,
-                    @out_pipe,
-                    @err_pipe,
-                    move stdout_buf,
-                    move stderr_buf,
-                    start_ticks,
-                    max_ticks
-                );
-                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
-                result
-            }
-        };
-        outcome
-    }
-
-    machine write_all_pipe(
-        pipe: @|cp|::PipeWriter,
-        bytes: @[u8],
-        offset: u64
-    ) -> bool8
-        requires offset <= bytes.length
-        terminates by bytes.length - offset
-        blocks? {
-        transition offset < bytes.length {
-            false -> true,
-            true -> blocks? write_all_pipe_advance(pipe, bytes, offset)
-        }
-
-        machine write_all_pipe_advance(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64) -> bool8
-        requires offset <= bytes.length
-        terminates by bytes.length - offset
-        blocks?
-            requires offset < bytes.length {
-                let remaining: u64 = bytes.length - offset;
-                let chunk: u64 = match remaining <= 16384u64 {
-                    true -> remaining,
-                    false -> 16384u64
-                };
-                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..offset + chunk]);
-                transition selected_branch {
-                    |cp|::PipeTransferOutcome::Error { .. } -> false,
-                    |cp|::PipeTransferOutcome::Ok { count } ->
-                        blocks? write_all_pipe_step_2(pipe, bytes, offset, count, remaining)
-                }
-
-                machine write_all_pipe_step_2(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, count: u64, remaining: u64) -> bool8
-        requires offset <= bytes.length
-        terminates by bytes.length - offset
-        blocks?
-            requires offset < bytes.length && remaining == bytes.length - offset {
-                    transition count > 0u64 && count <= remaining {
-                            false -> false,
-                            true -> blocks? write_all_pipe(pipe, bytes, offset + count)
-                        } }
-            }
-    }
-
-    machine poll_loop(
-        child: |cp|::ChildProcess,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
-        stdout_buf: |buf|::ByteBuffer,
-        stderr_buf: |buf|::ByteBuffer,
-        start_ticks: u64,
-        max_ticks: u64
-    ) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
-        let d_out: DrainStep = blocks? drain_available(out_pipe, move stdout_buf);
-        let { ok as out_ok, buffer as next_out } = move d_out;
-        let d_err: DrainStep = blocks? drain_available(err_pipe, move stderr_buf);
-        let { ok as err_ok, buffer as next_err } = move d_err;
-        transition state {
-            |cp|::WaitPollOutcome::Error { .. } ->
-                RunProcessResult {
-                    ok: false,
-                    exited: false,
-                    exit_code: 0u32,
-                    signaled: false,
-                    signal_num: 0u32,
-                    stdout_buf: move next_out,
-                    stderr_buf: move next_err
-                },
-            |cp|::WaitPollOutcome::Exited { status } -> blocks? poll_loop_finish(out_pipe, err_pipe, status, out_ok, move next_out, err_ok, move next_err),
-            |cp|::WaitPollOutcome::Running { child as live } -> blocks? poll_loop_advance(out_pipe, err_pipe, start_ticks, max_ticks, move live, out_ok, move next_out, err_ok, move next_err)
-        }
-
-        machine poll_loop_finish(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, status: |cp|::ExitStatus, out_ok: bool8, next_out: |buf|::ByteBuffer, err_ok: bool8, next_err: |buf|::ByteBuffer) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-                let f_out: DrainStep = blocks? drain_until_eof(out_pipe, move next_out);
-                let { ok as f_out_ok, buffer as final_out } = move f_out;
-                let f_err: DrainStep = blocks? drain_until_eof(err_pipe, move next_err);
-                let { ok as f_err_ok, buffer as final_err } = move f_err;
-                let outcome: RunProcessResult = match out_ok && err_ok && f_out_ok && f_err_ok {
-                    false ->
-                        RunProcessResult {
-                            ok: false,
-                            exited: false,
-                            exit_code: 0u32,
-                            signaled: false,
-                            signal_num: 0u32,
-                            stdout_buf: move final_out,
-                            stderr_buf: move final_err
-                        },
-                    true ->
-                        match status {
-                            |cp|::ExitStatus::Exited { code } ->
-                                RunProcessResult {
-                                    ok: true,
-                                    exited: true,
-                                    exit_code: code,
-                                    signaled: false,
-                                    signal_num: 0u32,
-                                    stdout_buf: move final_out,
-                                    stderr_buf: move final_err
-                                },
-                            |cp|::ExitStatus::Signaled { signal } ->
-                                RunProcessResult {
-                                    ok: true,
-                                    exited: false,
-                                    exit_code: 0u32,
-                                    signaled: true,
-                                    signal_num: signal,
-                                    stdout_buf: move final_out,
-                                    stderr_buf: move final_err
-                                },
-                            |cp|::ExitStatus::Unknown ->
-                                RunProcessResult {
-                                    ok: false,
-                                    exited: false,
-                                    exit_code: 0u32,
-                                    signaled: false,
-                                    signal_num: 0u32,
-                                    stdout_buf: move final_out,
-                                    stderr_buf: move final_err
-                                }
-                        }
-                };
-                outcome
-            }
-
-        machine poll_loop_advance(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, out_ok: bool8, next_out: |buf|::ByteBuffer, err_ok: bool8, next_err: |buf|::ByteBuffer) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let timed_out: bool8 = max_ticks > 0u64 && (now < start_ticks || now - start_ticks >= max_ticks);
-                transition !out_ok || !err_ok || timed_out {
-                    true -> blocks? poll_loop_step_2(move live, move next_out, move next_err),
-                    false -> blocks? poll_loop_step_3(out_pipe, err_pipe, start_ticks, max_ticks, move live, move next_out, move next_err)
-                }
-
-                machine poll_loop_step_2(live: |cp|::ChildProcess, next_out: |buf|::ByteBuffer, next_err: |buf|::ByteBuffer) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
-                        RunProcessResult {
-                            ok: false,
-                            exited: false,
-                            exit_code: 0u32,
-                            signaled: false,
-                            signal_num: 0u32,
-                            stdout_buf: move next_out,
-                            stderr_buf: move next_err
-                        }
-                    }
-
-                machine poll_loop_step_3(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, next_out: |buf|::ByteBuffer, next_err: |buf|::ByteBuffer) -> RunProcessResult
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-                        blocks? |time_host|::TimeHost::sleep(POLL_MILLIS);
-                        blocks? poll_loop(move live, out_pipe, err_pipe, move next_out, move next_err, start_ticks, max_ticks)
-                    }
-            }
-    }
-
-    machine drain_available(
-        pipe: @|cp|::PipeReader,
-        buffer: |buf|::ByteBuffer
-    ) -> DrainStep
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: DrainStep = match blocks? |cp|::PipeProbe::available(pipe) {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: false, buffer: move buffer },
-            |cp|::PipeTransferOutcome::Ok { count } ->
-                match count == 0u64 {
-                    true -> DrainStep { ok: true, buffer: move buffer },
-                    false -> blocks? read_into_buf(pipe, move buffer, count)
-                }
-        };
-        outcome
-    }
-
-    machine drain_until_eof(
-        pipe: @|cp|::PipeReader,
-        buffer: |buf|::ByteBuffer
-    ) -> DrainStep
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        mutable chunk: [u8; 16384];
-        let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable chunk[..], 16384u64);
-        transition selected_branch {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: true, buffer: move buffer },
-            |cp|::PipeTransferOutcome::Ok { count } ->
-                blocks? drain_until_eof_advance(pipe, move buffer, count, chunk)
-        }
-
-        machine drain_until_eof_advance(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, count: u64, initial_chunk: [u8; 16384]) -> DrainStep
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-            mutable chunk: [u8; 16384] = initial_chunk;
-         transition count == 0u64 {
-                    true -> DrainStep { ok: true, buffer: move buffer },
-                    false ->
-                        blocks? drain_until_eof_step_2(pipe, move buffer, count, chunk)
-                }
-
-         machine drain_until_eof_step_2(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, count: u64, initial_chunk: [u8; 16384]) -> DrainStep
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-             requires count > 0u64 {
-             mutable chunk: [u8; 16384] = initial_chunk;
-          transition count <= 16384u64 {
-                            false -> DrainStep { ok: false, buffer: move buffer },
-                            true ->
-                                blocks? drain_until_eof_step_3(pipe, move buffer, count, chunk)
-                        }
-
-          machine drain_until_eof_step_3(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, count: u64, initial_chunk: [u8; 16384]) -> DrainStep
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-             requires count > 0u64
-              requires count <= 16384u64 {
-              mutable chunk: [u8; 16384] = initial_chunk;
-           let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move buffer, @chunk[0..count]);
-           transition selected_branch {
-                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> DrainStep { ok: false, buffer: move kept_buffer },
-                                    |buf|::BufferGrowOutcome::Ok { buffer as next_buf } -> blocks? drain_until_eof(pipe, move next_buf)
-                                } } } }
-    }
-
-    machine read_into_buf(
-        pipe: @|cp|::PipeReader,
-        buffer: |buf|::ByteBuffer,
-        remaining: u64
-    ) -> DrainStep
-        terminates by remaining
-        blocks?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition remaining == 0u64 {
-            true -> DrainStep { ok: true, buffer: move buffer },
-            false -> blocks? read_into_buf_advance(pipe, move buffer, remaining)
-        }
-
-        machine read_into_buf_advance(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, remaining: u64) -> DrainStep
-        terminates by remaining
-        blocks?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires remaining > 0u64 {
-                let want: u64 = match remaining <= 16384u64 {
-                    true -> remaining,
-                    false -> 16384u64
-                };
-                mutable chunk: [u8; 16384];
-                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable chunk[..], want);
-                transition selected_branch {
-                    |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: false, buffer: move buffer },
-                    |cp|::PipeTransferOutcome::Ok { count } ->
-                        blocks? read_into_buf_step_2(pipe, move buffer, remaining, count, chunk)
-                }
-
-                machine read_into_buf_step_2(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, remaining: u64, count: u64, initial_chunk: [u8; 16384]) -> DrainStep
-        terminates by remaining
-        blocks?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires remaining > 0u64 {
-                    mutable chunk: [u8; 16384] = initial_chunk;
-                 transition count > 0u64 && count <= remaining && count <= 16384u64 {
-                            false -> DrainStep { ok: false, buffer: move buffer },
-                            true ->
-                                blocks? read_into_buf_step_3(pipe, move buffer, remaining, count, chunk)
-                        }
-
-                 machine read_into_buf_step_3(pipe: @|cp|::PipeReader, buffer: |buf|::ByteBuffer, remaining: u64, count: u64, initial_chunk: [u8; 16384]) -> DrainStep
-        terminates by remaining
-        blocks?
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires remaining > 0u64
-                     requires count > 0u64 && count <= remaining && count <= 16384u64 {
-                     mutable chunk: [u8; 16384] = initial_chunk;
-                  let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move buffer, @chunk[0..count]);
-                  transition selected_branch {
-                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> DrainStep { ok: false, buffer: move kept_buffer },
-                                    |buf|::BufferGrowOutcome::Ok { buffer as next_buf } -> blocks? read_into_buf(pipe, move next_buf, remaining - count)
-                                } } }
-            }
+    crashes? Abort
+{
+    let empty_arguments: [@[u8]; 0] = [];
+    let empty_environment: [@[u8]; 0] = [];
+    let host_outcome: |shared_process|::HostProcessOutcome = blocks? |shared_process|::execute_process_seconds(
+        executable,
+        @empty_arguments[..],
+        "",
+        @empty_environment[..],
+        stdin_bytes,
+        timeout_seconds
+    );
+    let {
+        ok,
+        timed_out as _,
+        exited,
+        exit_code,
+        signaled,
+        signal_number,
+        stdout_buffer,
+        stderr_buffer
+    } = move host_outcome;
+    RunProcessResult {
+        ok: ok,
+        exited: exited,
+        exit_code: exit_code,
+        signaled: signaled,
+        signal_num: signal_number,
+        stdout_buf: from_shared_buffer(move stdout_buffer),
+        stderr_buf: from_shared_buffer(move stderr_buffer)
     }
 }
 
@@ -947,7 +549,8 @@ public machine filter_push_case(
 ) -> |buf|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |buf|::BufferGrowOutcome = match case_name.length == 0u64 {
         true -> |buf|::BufferGrowOutcome::Failed { buffer: move filter_buf },
         false ->
@@ -963,7 +566,8 @@ public machine filter_matches_case(
     filter_bytes: @[u8],
     case_name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition filter_bytes.length == 0u64 {
         true -> true,
         false -> scan_filter(filter_bytes, case_name, 0u64)
@@ -976,52 +580,70 @@ public machine filter_matches_case(
     ) -> bool8
         requires offset <= filter_bytes.length
         terminates by filter_bytes.length - offset
-        reaches none {
+        reaches none
+    {
         transition offset == filter_bytes.length {
             true -> false,
             false -> scan_filter_advance(filter_bytes, case_name, offset)
         }
 
-        machine scan_filter_advance(filter_bytes: @[u8], case_name: @[u8], offset: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length {
-                transition filter_bytes.length - offset >= 8u64 {
+        machine scan_filter_advance(
+            filter_bytes: @[u8],
+            case_name: @[u8],
+            offset: u64
+        ) -> bool8
+            requires offset <= filter_bytes.length
+            terminates by filter_bytes.length - offset
+            reaches none
+            requires offset != filter_bytes.length
+        {
+            transition filter_bytes.length - offset >= 8u64 {
+                false -> false,
+                true -> scan_filter_step_2(filter_bytes, case_name, offset)
+            }
+
+            machine scan_filter_step_2(
+                filter_bytes: @[u8],
+                case_name: @[u8],
+                offset: u64
+            ) -> bool8
+                requires offset <= filter_bytes.length
+                terminates by filter_bytes.length - offset
+                reaches none
+                requires offset != filter_bytes.length
+                requires filter_bytes.length - offset >= 8u64
+            {
+                let entry_len: u64 = read_u64_le(filter_bytes, offset);
+                let payload_start: u64 = offset + 8u64;
+                transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
                     false -> false,
-                    true -> scan_filter_step_2(filter_bytes, case_name, offset)
+                    true -> scan_filter_step_3(filter_bytes, case_name, offset, payload_start, entry_len)
                 }
 
-                machine scan_filter_step_2(filter_bytes: @[u8], case_name: @[u8], offset: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length
-                    requires filter_bytes.length - offset >= 8u64 {
-                        let entry_len: u64 = read_u64_le(filter_bytes, offset);
-                        let payload_start: u64 = offset + 8u64;
-                        transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
-                            false -> false,
-                            true -> scan_filter_step_3(filter_bytes, case_name, offset, payload_start, entry_len)
-                        }
-
-                        machine scan_filter_step_3(filter_bytes: @[u8], case_name: @[u8], offset: u64, payload_start: u64, entry_len: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length
+                machine scan_filter_step_3(
+                    filter_bytes: @[u8],
+                    case_name: @[u8],
+                    offset: u64,
+                    payload_start: u64,
+                    entry_len: u64
+                ) -> bool8
+                    requires offset <= filter_bytes.length
+                    terminates by filter_bytes.length - offset
+                    reaches none
+                    requires offset != filter_bytes.length
                     requires filter_bytes.length - offset >= 8u64
-                            requires payload_start == offset + 8u64 && payload_start <= filter_bytes.length
-                            requires entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start {
-                                let next_offset: u64 = payload_start + entry_len;
-                                let selected_branch: bool8 = |buf|::bytes_equal(@filter_bytes[payload_start..next_offset], case_name);
-                                transition selected_branch {
-                                    true -> true,
-                                    false -> scan_filter(filter_bytes, case_name, next_offset)
-                                }
-                            }
+                    requires payload_start == offset + 8u64 && payload_start <= filter_bytes.length
+                    requires entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start
+                {
+                    let next_offset: u64 = payload_start + entry_len;
+                    let selected_branch: bool8 = |buf|::bytes_equal(@filter_bytes[payload_start..next_offset], case_name);
+                    transition selected_branch {
+                        true -> true,
+                        false -> scan_filter(filter_bytes, case_name, next_offset)
                     }
+                }
             }
+        }
     }
 }
 
@@ -1029,7 +651,8 @@ public machine filter_all_exist_in_store(
     store: @CaseStore,
     filter_bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match filter_bytes.length == 0u64 {
         true -> true,
         false -> {
@@ -1050,7 +673,8 @@ public machine filter_all_exist_in_store(
     ) -> bool8
         requires case_index <= store.count
         terminates by store.count - case_index
-        reaches none {
+        reaches none
+    {
         let view: CaseView = match case_index < store.count {
             true -> case_store_view(store, case_index),
             false -> CaseView { .. }
@@ -1075,59 +699,81 @@ public machine filter_all_exist_in_store(
     ) -> bool8
         requires offset <= filter_bytes.length
         terminates by filter_bytes.length - offset
-        reaches none {
+        reaches none
+    {
         transition offset == filter_bytes.length {
             true -> true,
             false -> check_filter_entry_advance(store, names_slice, filter_bytes, offset)
         }
 
-        machine check_filter_entry_advance(store: @CaseStore, names_slice: @[u8], filter_bytes: @[u8], offset: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length {
-                transition filter_bytes.length - offset >= 8u64 {
+        machine check_filter_entry_advance(
+            store: @CaseStore,
+            names_slice: @[u8],
+            filter_bytes: @[u8],
+            offset: u64
+        ) -> bool8
+            requires offset <= filter_bytes.length
+            terminates by filter_bytes.length - offset
+            reaches none
+            requires offset != filter_bytes.length
+        {
+            transition filter_bytes.length - offset >= 8u64 {
+                false -> false,
+                true -> check_filter_entry_step_2(store, names_slice, filter_bytes, offset)
+            }
+
+            machine check_filter_entry_step_2(
+                store: @CaseStore,
+                names_slice: @[u8],
+                filter_bytes: @[u8],
+                offset: u64
+            ) -> bool8
+                requires offset <= filter_bytes.length
+                terminates by filter_bytes.length - offset
+                reaches none
+                requires offset != filter_bytes.length
+                requires filter_bytes.length - offset >= 8u64
+            {
+                let entry_len: u64 = read_u64_le(filter_bytes, offset);
+                let payload_start: u64 = offset + 8u64;
+                transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
                     false -> false,
-                    true -> check_filter_entry_step_2(store, names_slice, filter_bytes, offset)
+                    true -> check_filter_entry_step_3(store, names_slice, filter_bytes, offset, payload_start, entry_len)
                 }
 
-                machine check_filter_entry_step_2(store: @CaseStore, names_slice: @[u8], filter_bytes: @[u8], offset: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length
-                    requires filter_bytes.length - offset >= 8u64 {
-                        let entry_len: u64 = read_u64_le(filter_bytes, offset);
-                        let payload_start: u64 = offset + 8u64;
-                        transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
-                            false -> false,
-                            true -> check_filter_entry_step_3(store, names_slice, filter_bytes, offset, payload_start, entry_len)
-                        }
-
-                        machine check_filter_entry_step_3(store: @CaseStore, names_slice: @[u8], filter_bytes: @[u8], offset: u64, payload_start: u64, entry_len: u64) -> bool8
-        requires offset <= filter_bytes.length
-        terminates by filter_bytes.length - offset
-        reaches none
-            requires offset != filter_bytes.length
+                machine check_filter_entry_step_3(
+                    store: @CaseStore,
+                    names_slice: @[u8],
+                    filter_bytes: @[u8],
+                    offset: u64,
+                    payload_start: u64,
+                    entry_len: u64
+                ) -> bool8
+                    requires offset <= filter_bytes.length
+                    terminates by filter_bytes.length - offset
+                    reaches none
+                    requires offset != filter_bytes.length
                     requires filter_bytes.length - offset >= 8u64
-                            requires payload_start == offset + 8u64 && payload_start <= filter_bytes.length
-                            requires entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start {
-                                let next_offset: u64 = payload_start + entry_len;
-                                let selected_branch: bool8 = store_contains_name(store, names_slice, @filter_bytes[payload_start..next_offset], 0u64);
-                                transition selected_branch {
-                                    false -> false,
-                                    true -> check_filter_entry(store, names_slice, filter_bytes, next_offset)
-                                }
-                            }
+                    requires payload_start == offset + 8u64 && payload_start <= filter_bytes.length
+                    requires entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start
+                {
+                    let next_offset: u64 = payload_start + entry_len;
+                    let selected_branch: bool8 = store_contains_name(store, names_slice, @filter_bytes[payload_start..next_offset], 0u64);
+                    transition selected_branch {
+                        false -> false,
+                        true -> check_filter_entry(store, names_slice, filter_bytes, next_offset)
                     }
+                }
             }
+        }
     }
 }
 
 public machine is_valid_positional_arg(
     arg: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     arg.length > 0u64
 }
 
@@ -1140,7 +786,8 @@ public machine expected_process_status_matches(
     signal_num: u32,
     empty_streams: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let exit_matches: bool8 = match expected_exit < 0i32 {
         true -> {
             let sig_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
@@ -1158,22 +805,28 @@ public machine find_line_end(
     requires start <= bytes.length
     ensures result >= start && result <= bytes.length
     terminates by bytes.length - start
-    reaches none {
+    reaches none
+{
     transition start < bytes.length {
         false -> start,
-        true ->
-            find_line_end_advance(bytes, start)
+        true -> find_line_end_advance(bytes, start)
     }
 
-    machine find_line_end_advance(bytes: @[u8], start: u64) -> u64
-    requires start <= bytes.length
-    ensures result >= start && result <= bytes.length
-    terminates by bytes.length - start
-    reaches none
-        requires start < bytes.length { transition bytes[start] == 10u8 {
-                true -> start,
-                false -> find_line_end(bytes, start + 1u64)
-            } }
+    machine find_line_end_advance(
+        bytes: @[u8],
+        start: u64
+    ) -> u64
+        requires start <= bytes.length
+        ensures result >= start && result <= bytes.length
+        terminates by bytes.length - start
+        reaches none
+        requires start < bytes.length
+    {
+        transition bytes[start] == 10u8 {
+            true -> start,
+            false -> find_line_end(bytes, start + 1u64)
+        }
+    }
 }
 
 public machine find_tab(
@@ -1183,28 +836,35 @@ public machine find_tab(
     requires start <= bytes.length
     ensures result >= start && result <= bytes.length
     terminates by bytes.length - start
-    reaches none {
+    reaches none
+{
     transition start < bytes.length {
         false -> start,
-        true ->
-            find_tab_advance(bytes, start)
+        true -> find_tab_advance(bytes, start)
     }
 
-    machine find_tab_advance(bytes: @[u8], start: u64) -> u64
-    requires start <= bytes.length
-    ensures result >= start && result <= bytes.length
-    terminates by bytes.length - start
-    reaches none
-        requires start < bytes.length { transition bytes[start] == 9u8 {
-                true -> start,
-                false -> find_tab(bytes, start + 1u64)
-            } }
+    machine find_tab_advance(
+        bytes: @[u8],
+        start: u64
+    ) -> u64
+        requires start <= bytes.length
+        ensures result >= start && result <= bytes.length
+        terminates by bytes.length - start
+        reaches none
+        requires start < bytes.length
+    {
+        transition bytes[start] == 9u8 {
+            true -> start,
+            false -> find_tab(bytes, start + 1u64)
+        }
+    }
 }
 
 public machine is_valid_case_name(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
         true -> false,
         false -> no_slashes(name, 0u64)
@@ -1217,30 +877,36 @@ public machine is_valid_case_name(
     ) -> bool8
         requires index <= name.length
         terminates by name.length - index
-        reaches none {
+        reaches none
+    {
         transition index < name.length {
             false -> true,
             true -> no_slashes_advance(name, index)
         }
 
-        machine no_slashes_advance(name: @[u8], index: u64) -> bool8
-        requires index <= name.length
-        terminates by name.length - index
-        reaches none
-            requires index < name.length {
-                let current_byte: u8 = name[index];
-                transition current_byte == 47u8 || current_byte == 92u8 || current_byte == 0u8 {
-                    true -> false,
-                    false -> no_slashes(name, index + 1u64)
-                }
+        machine no_slashes_advance(
+            name: @[u8],
+            index: u64
+        ) -> bool8
+            requires index <= name.length
+            terminates by name.length - index
+            reaches none
+            requires index < name.length
+        {
+            let current_byte: u8 = name[index];
+            transition current_byte == 47u8 || current_byte == 92u8 || current_byte == 0u8 {
+                true -> false,
+                false -> no_slashes(name, index + 1u64)
             }
+        }
     }
 }
 
 public machine is_valid_cases_tsv_syntax(
     manifest: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check_rows(manifest, 0u64, 0u64)
 
     machine check_rows(
@@ -1250,39 +916,46 @@ public machine is_valid_cases_tsv_syntax(
     ) -> bool8
         requires cursor <= manifest.length
         terminates by manifest.length - cursor
-        reaches none {
+        reaches none
+    {
         transition cursor < manifest.length {
             false -> row_count > 0u64,
             true -> check_rows_advance(manifest, cursor, row_count)
         }
 
-        machine check_rows_advance(manifest: @[u8], cursor: u64, row_count: u64) -> bool8
-        requires cursor <= manifest.length
-        terminates by manifest.length - cursor
-        reaches none
-            requires cursor < manifest.length {
-                let line_end: u64 = find_line_end(manifest, cursor);
-                let trimmed_end: u64 = match line_end > cursor && manifest[line_end - 1u64] == 13u8 {
-                    true -> line_end - 1u64,
-                    false -> line_end
-                };
-                let next_cursor: u64 = match line_end < manifest.length {
-                    true -> line_end + 1u64,
-                    false -> line_end
-                };
-                let row: @[u8] = @manifest[cursor..trimmed_end];
-                let selected_branch: bool8 = row.length > 0u64 && is_valid_row_syntax(row) && row_count < 1000000000u64 && next_cursor > cursor && next_cursor <= manifest.length;
-                transition selected_branch {
-                    false -> false,
-                    true -> check_rows(manifest, next_cursor, row_count + 1u64)
-                }
+        machine check_rows_advance(
+            manifest: @[u8],
+            cursor: u64,
+            row_count: u64
+        ) -> bool8
+            requires cursor <= manifest.length
+            terminates by manifest.length - cursor
+            reaches none
+            requires cursor < manifest.length
+        {
+            let line_end: u64 = find_line_end(manifest, cursor);
+            let trimmed_end: u64 = match line_end > cursor && manifest[line_end - 1u64] == 13u8 {
+                true -> line_end - 1u64,
+                false -> line_end
+            };
+            let next_cursor: u64 = match line_end < manifest.length {
+                true -> line_end + 1u64,
+                false -> line_end
+            };
+            let row: @[u8] = @manifest[cursor..trimmed_end];
+            let selected_branch: bool8 = row.length > 0u64 && is_valid_row_syntax(row) && row_count < 1000000000u64 && next_cursor > cursor && next_cursor <= manifest.length;
+            transition selected_branch {
+                false -> false,
+                true -> check_rows(manifest, next_cursor, row_count + 1u64)
             }
+        }
     }
 
     machine is_valid_row_syntax(
         row: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let tab1: u64 = find_tab(row, 0u64);
         let outcome: bool8 = match tab1 < row.length {
             false -> false,
@@ -1347,7 +1020,8 @@ public machine emit_manifest(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match filter_all_exist_in_store(store, filter_bytes) {
         false -> false,
         true -> {
@@ -1415,7 +1089,8 @@ public machine emit_manifest(
         blocks?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index < store.count {
             false -> |buf|::BufferGrowOutcome::Ok { buffer: move manifest },
             true -> blocks? append_case(store, output_dir, write_packets, filter_bytes, case_index, move manifest)
@@ -1435,7 +1110,8 @@ public machine emit_manifest(
         blocks?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let updated: |buf|::BufferGrowOutcome = blocks? append_manifest_case(store, output_dir, write_packets, filter_bytes, case_index, move manifest);
         transition updated {
             |buf|::BufferGrowOutcome::Failed { buffer as kept } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -1456,7 +1132,8 @@ public machine emit_manifest(
         blocks?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let view: CaseView = case_store_view(store, case_index);
         let updated: |buf|::BufferGrowOutcome = match view.ok {
             false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
@@ -1505,7 +1182,8 @@ public machine emit_manifest(
     machine outcome_label(
         is_exit: bool8
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition is_exit {
             true -> "exit",
             false -> "refuse"
@@ -1515,7 +1193,8 @@ public machine emit_manifest(
     machine coord_flag_label(
         has_coord: bool8
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         transition has_coord {
             true -> "1",
             false -> "0"
@@ -1531,7 +1210,8 @@ public machine emit_manifest(
     ) -> |buf|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome_str: @[u8] = outcome_label(view.outcome == OUTCOME_EXIT);
         let code_value: i32 = match view.outcome == OUTCOME_EXIT {
             true -> |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit)),
@@ -1623,7 +1303,8 @@ machine build_case_path(
 ) -> |buf|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |buf|::BufferGrowOutcome = match |src|::join_path(output_dir, name, move path_buf) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as with_name } -> |buf|::buffer_push_slice(move with_name, suffix)
@@ -1641,7 +1322,8 @@ machine write_case_file(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> false,
         |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
@@ -1677,7 +1359,8 @@ public machine execute_case_store(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match filter_all_exist_in_store(store, filter_bytes) {
         false -> {
             |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
@@ -1714,7 +1397,8 @@ public machine execute_case_store(
         blocks?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index < store.count {
             false -> blocks? finish_cases(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, case_index, executed_count, refusal_count),
             true -> blocks? run_case(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, case_index, executed_count, refusal_count)
@@ -1737,17 +1421,18 @@ public machine execute_case_store(
         blocks?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-                let finished: bool8 = match filter_bytes.length > 0u64 && executed_count == 0u64 && refusal_count == 0u64 {
-                    true -> {
-                        |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
-                        false
-                    },
-                    false -> {
-                        print_summary(executed_count, refusal_count);
-                        true
-                    }
-                };
+        crashes? Abort
+    {
+        let finished: bool8 = match filter_bytes.length > 0u64 && executed_count == 0u64 && refusal_count == 0u64 {
+            true -> {
+                |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
+                false
+            },
+            false -> {
+                print_summary(executed_count, refusal_count);
+                true
+            }
+        };
         finished
     }
 
@@ -1767,56 +1452,56 @@ public machine execute_case_store(
         blocks?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable next_exec: u64 = executed_count;
         mutable next_ref: u64 = refusal_count;
-                let view: CaseView = case_store_view(store, case_index);
-                let passed: bool8 = match view.ok {
+        let view: CaseView = case_store_view(store, case_index);
+        let passed: bool8 = match view.ok {
+            false -> {
+                false
+            },
+            true -> {
+                let names_raw: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
+                let pkts_raw: @[u8] = |pages|::as_slice::<u8>(@store.packets.run);
+                let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
+                    && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
+                match valid_slices {
                     false -> {
                         false
                     },
                     true -> {
-                        let names_raw: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
-                        let pkts_raw: @[u8] = |pages|::as_slice::<u8>(@store.packets.run);
-                        let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
-                            && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
-                        match valid_slices {
-                            false -> {
-                                false
-                            },
+                        let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
+                        let selected: bool8 = filter_matches_case(filter_bytes, name);
+                        match selected {
+                            false -> true,
                             true -> {
-                                let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
-                                let selected: bool8 = filter_matches_case(filter_bytes, name);
-                                match selected {
-                                    false ->
-                                        true,
+                                let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
+                                let step_res: bool8 = blocks? run_one_case(root, constructor_path, output_dir, timeout_seconds, name, packet, @view);
+                                match step_res {
+                                    false -> {
+                                        false
+                                    },
                                     true -> {
-                                        let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
-                                        let step_res: bool8 = blocks? run_one_case(root, constructor_path, output_dir, timeout_seconds, name, packet, @view);
-                                        match step_res {
-                                            false -> {
-                                                false
-                                            },
-                                            true -> {
-                                                |console|::Console::write(name);
-                                                |console|::Console::write_line(": passed");
-                                                next_exec = match view.outcome == OUTCOME_EXIT && executed_count < 18446744073709551615u64 {
-                                                    true -> executed_count + 1u64,
-                                                    false -> executed_count
-                                                };
-                                                next_ref = match view.outcome == OUTCOME_REFUSE && refusal_count < 18446744073709551615u64 {
-                                                    true -> refusal_count + 1u64,
-                                                    false -> refusal_count
-                                                };
-                                                true
-                                            }
-                                        }
+                                        |console|::Console::write(name);
+                                        |console|::Console::write_line(": passed");
+                                        next_exec = match view.outcome == OUTCOME_EXIT && executed_count < 18446744073709551615u64 {
+                                            true -> executed_count + 1u64,
+                                            false -> executed_count
+                                        };
+                                        next_ref = match view.outcome == OUTCOME_REFUSE && refusal_count < 18446744073709551615u64 {
+                                            true -> refusal_count + 1u64,
+                                            false -> refusal_count
+                                        };
+                                        true
                                     }
                                 }
                             }
                         }
                     }
-                };
+                }
+            }
+        };
         transition passed {
             false -> false,
             true -> blocks? run_cases_loop(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, case_index + 1u64, next_exec, next_ref)
@@ -1829,7 +1514,8 @@ public machine execute_case_store(
     )
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match |buf|::buffer_open(4096u64) {
             |buf|::BufferOpenOutcome::Failed -> {},
             |buf|::BufferOpenOutcome::Ok { buffer as line } -> {
@@ -1873,7 +1559,8 @@ public machine execute_case_store(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let wrote_bin: bool8 = blocks? write_case_file(output_dir, name, ".bin", packet);
         let outcome: bool8 = match wrote_bin {
             false -> false,
@@ -1934,7 +1621,8 @@ public machine execute_case_store(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let status: i32 = |buf|::read_i32_le(obs_slice, 1u64);
         let selected_outcome: bool8 = match view.outcome == OUTCOME_REFUSE {
             true -> {
@@ -2004,7 +1692,8 @@ public machine execute_case_store(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |buf|::buffer_open(4096u64) {
             |buf|::BufferOpenOutcome::Failed -> false,
             |buf|::BufferOpenOutcome::Ok { buffer } ->
@@ -2071,7 +1760,8 @@ public machine dispatch_runner_cli(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: i32 = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> 1i32,
         |buf|::BufferOpenOutcome::Ok { buffer as initial_filters } -> {
@@ -2115,7 +1805,8 @@ public machine dispatch_runner_cli(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let filters_raw: @[u8] = |pages|::as_slice::<u8>(@ready_filters.run);
         let outcome: i32 = match ready_filters.length <= filters_raw.length {
             false -> 1i32,
@@ -2179,7 +1870,8 @@ public machine dispatch_runner_cli(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
         let outcome: bool8 = match |buf|::buffer_open(4096u64) {
             |buf|::BufferOpenOutcome::Failed -> false,
@@ -2249,7 +1941,8 @@ public machine dispatch_runner_cli(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match |byte_obs|::no_nul(dir_path) {
             false -> false,
             true -> blocks? remove_checked(dir_path)
@@ -2263,7 +1956,8 @@ public machine dispatch_runner_cli(
         requires |byte_obs|::no_nul(dir_path)
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |fs|::Filesystem::remove_dir_all(dir_path as + |paths|::Path) {
             |fs|::UnitResult::Ok -> true,
             |fs|::UnitResult::Error { .. } -> false
@@ -2276,7 +1970,8 @@ public machine dispatch_runner_cli(
         destination: @mutable [u8; 1024]
     ) -> u64
         ensures result <= 1024u64
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match source.length <= 1024u64 {
             false -> 0u64,
             true -> {
@@ -2298,420 +1993,686 @@ public machine dispatch_runner_cli(
         terminates by 256u64 - arg_index
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition arg_index >= 256u64 {
             true -> parse_args_finish(arg_index, cli, scratch_arg, move filter_buf),
             false -> parse_args_advance(arg_index, cli, scratch_arg, scratch_value, move filter_buf)
         }
 
-        machine parse_args_finish(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index >= 256u64 {
-                match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
-                    |args_svc|::ArgumentRead::End -> {},
-                    _ -> {
-                        cli.parse_ok = false;
-                    }
-                };
-                filter_buf
+        machine parse_args_finish(
+            arg_index: u64,
+            cli: @mutable RunnerCliArgs,
+            scratch_arg: @mutable [u8; 1024],
+            filter_buf: |buf|::ByteBuffer
+        ) -> |buf|::ByteBuffer
+            requires arg_index <= 256u64
+            terminates by 256u64 - arg_index
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+            crashes? Trap
+            crashes? Abort
+            requires arg_index >= 256u64
+        {
+            match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
+                |args_svc|::ArgumentRead::End -> {},
+                _ -> {
+                    cli.parse_ok = false;
+                }
+            };
+            filter_buf
+        }
+
+        machine parse_args_advance(
+            arg_index: u64,
+            cli: @mutable RunnerCliArgs,
+            scratch_arg: @mutable [u8; 1024],
+            scratch_value: @mutable [u8; 1024],
+            filter_buf: |buf|::ByteBuffer
+        ) -> |buf|::ByteBuffer
+            requires arg_index <= 256u64
+            terminates by 256u64 - arg_index
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+            crashes? Trap
+            crashes? Abort
+            requires arg_index < 256u64
+        {
+            let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]);
+            transition selected_branch {
+                |args_svc|::ArgumentRead::End -> filter_buf,
+                |args_svc|::ArgumentRead::Ok { length } -> parse_args_step_2(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length),
+                _ -> parse_args_step_3(arg_index, cli, move filter_buf)
             }
 
-        machine parse_args_advance(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64 {
-                let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]);
-                transition selected_branch {
-                    |args_svc|::ArgumentRead::End -> filter_buf,
-                    |args_svc|::ArgumentRead::Ok { length } -> parse_args_step_2(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length),
-                    _ -> parse_args_step_3(arg_index, cli, move filter_buf)
+            machine parse_args_step_2(
+                arg_index: u64,
+                cli: @mutable RunnerCliArgs,
+                scratch_arg: @mutable [u8; 1024],
+                scratch_value: @mutable [u8; 1024],
+                filter_buf: |buf|::ByteBuffer,
+                length: u64
+            ) -> |buf|::ByteBuffer
+                requires arg_index <= 256u64
+                terminates by 256u64 - arg_index
+                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                crashes? Trap
+                crashes? Abort
+                requires arg_index < 256u64
+            {
+                transition length <= 1024u64 {
+                    false -> parse_args_step_4(arg_index, cli, move filter_buf, length),
+                    true -> parse_args_step_5(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length)
                 }
 
-                machine parse_args_step_2(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64 {
-                        transition length <= 1024u64 {
-                            false -> parse_args_step_4(arg_index, cli, move filter_buf, length),
-                            true -> parse_args_step_5(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length)
+                machine parse_args_step_4(
+                    arg_index: u64,
+                    cli: @mutable RunnerCliArgs,
+                    filter_buf: |buf|::ByteBuffer,
+                    length: u64
+                ) -> |buf|::ByteBuffer
+                    requires arg_index <= 256u64
+                    terminates by 256u64 - arg_index
+                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                    crashes? Trap
+                    crashes? Abort
+                    requires arg_index < 256u64
+                    requires length > 1024u64
+                {
+                    cli.parse_ok = false;
+                    filter_buf
+                }
+
+                machine parse_args_step_5(
+                    arg_index: u64,
+                    cli: @mutable RunnerCliArgs,
+                    scratch_arg: @mutable [u8; 1024],
+                    scratch_value: @mutable [u8; 1024],
+                    filter_buf: |buf|::ByteBuffer,
+                    length: u64
+                ) -> |buf|::ByteBuffer
+                    requires arg_index <= 256u64
+                    terminates by 256u64 - arg_index
+                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                    crashes? Trap
+                    crashes? Abort
+                    requires arg_index < 256u64
+                    requires length <= 1024u64
+                {
+                    let slice: @[u8] = @scratch_arg[0..length];
+                    let selected_branch: bool8 = |buf|::bytes_equal(slice, "--emit-packets");
+                    transition selected_branch {
+                        true -> parse_args_step_6(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch),
+                        false -> parse_args_step_7(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch)
+                    }
+
+                    machine parse_args_step_6(
+                        arg_index: u64,
+                        cli: @mutable RunnerCliArgs,
+                        scratch_arg: @mutable [u8; 1024],
+                        scratch_value: @mutable [u8; 1024],
+                        filter_buf: |buf|::ByteBuffer,
+                        length: u64,
+                        selected_branch: bool8
+                    ) -> |buf|::ByteBuffer
+                        requires arg_index <= 256u64
+                        terminates by 256u64 - arg_index
+                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                        crashes? Trap
+                        crashes? Abort
+                        requires arg_index < 256u64
+                        requires length <= 1024u64
+                        requires selected_branch
+                    {
+                        cli.emit_packets = true;
+                        parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                    }
+
+                    machine parse_args_step_7(
+                        arg_index: u64,
+                        cli: @mutable RunnerCliArgs,
+                        scratch_arg: @mutable [u8; 1024],
+                        scratch_value: @mutable [u8; 1024],
+                        filter_buf: |buf|::ByteBuffer,
+                        length: u64,
+                        selected_branch: bool8
+                    ) -> |buf|::ByteBuffer
+                        requires arg_index <= 256u64
+                        terminates by 256u64 - arg_index
+                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                        crashes? Trap
+                        crashes? Abort
+                        requires arg_index < 256u64
+                        requires length <= 1024u64
+                        requires !(selected_branch)
+                    {
+                        let slice: @[u8] = @scratch_arg[0..length];
+                        let selected_branch_next: bool8 = |buf|::bytes_equal(slice, "--case") || |buf|::bytes_equal(slice, "--seconds") || |buf|::bytes_equal(
+                            slice,
+                            "--emit-manifest"
+                        ) || |buf|::bytes_equal(slice, "--output");
+                        transition selected_branch_next {
+                            true ->
+                                parse_args_step_8(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next),
+                            false ->
+                                parse_args_step_9(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next)
                         }
 
-                        machine parse_args_step_4(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer, length: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length > 1024u64 {
+                        machine parse_args_step_8(
+                            arg_index: u64,
+                            cli: @mutable RunnerCliArgs,
+                            scratch_arg: @mutable [u8; 1024],
+                            scratch_value: @mutable [u8; 1024],
+                            filter_buf: |buf|::ByteBuffer,
+                            length: u64,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8
+                        ) -> |buf|::ByteBuffer
+                            requires arg_index <= 256u64
+                            terminates by 256u64 - arg_index
+                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                            crashes? Trap
+                            crashes? Abort
+                            requires arg_index < 256u64
+                            requires length <= 1024u64
+                            requires !(selected_branch)
+                            requires selected_branch_next
+                        {
+                            transition arg_index + 1u64 < 256u64 {
+                                false -> parse_args_step_10(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next),
+                                true ->
+                                    parse_args_step_11(
+                                        arg_index,
+                                        cli,
+                                        scratch_arg,
+                                        scratch_value,
+                                        move filter_buf,
+                                        length,
+                                        selected_branch,
+                                        selected_branch_next
+                                    )
+                            }
+
+                            machine parse_args_step_10(
+                                arg_index: u64,
+                                cli: @mutable RunnerCliArgs,
+                                filter_buf: |buf|::ByteBuffer,
+                                length: u64,
+                                selected_branch: bool8,
+                                selected_branch_next: bool8
+                            ) -> |buf|::ByteBuffer
+                                requires arg_index <= 256u64
+                                terminates by 256u64 - arg_index
+                                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                crashes? Trap
+                                crashes? Abort
+                                requires arg_index < 256u64
+                                requires length <= 1024u64
+                                requires !(selected_branch)
+                                requires selected_branch_next
+                                requires arg_index + 1u64 >= 256u64
+                            {
                                 cli.parse_ok = false;
                                 filter_buf
                             }
 
-                        machine parse_args_step_5(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64 {
-                                let slice: @[u8] = @scratch_arg[0..length];
-                                let selected_branch: bool8 = |buf|::bytes_equal(slice, "--emit-packets");
-                                transition selected_branch {
-                                    true -> parse_args_step_6(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch),
-                                    false ->
-                                        parse_args_step_7(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch)
+                            machine parse_args_step_11(
+                                arg_index: u64,
+                                cli: @mutable RunnerCliArgs,
+                                scratch_arg: @mutable [u8; 1024],
+                                scratch_value: @mutable [u8; 1024],
+                                filter_buf: |buf|::ByteBuffer,
+                                length: u64,
+                                selected_branch: bool8,
+                                selected_branch_next: bool8
+                            ) -> |buf|::ByteBuffer
+                                requires arg_index <= 256u64
+                                terminates by 256u64 - arg_index
+                                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                crashes? Trap
+                                crashes? Abort
+                                requires arg_index < 256u64
+                                requires length <= 1024u64
+                                requires !(selected_branch)
+                                requires selected_branch_next
+                                requires arg_index + 1u64 < 256u64
+                            {
+                                let selected_branch_next_next: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
+                                    arg_index + 1u64,
+                                    @mutable scratch_value[..]
+                                );
+                                transition selected_branch_next_next {
+                                    |args_svc|::ArgumentRead::Ok { length as value_len } ->
+                                        parse_args_step_12(
+                                            arg_index,
+                                            cli,
+                                            scratch_arg,
+                                            scratch_value,
+                                            move filter_buf,
+                                            length,
+                                            selected_branch,
+                                            selected_branch_next,
+                                            value_len
+                                        ),
+                                    _ -> parse_args_step_13(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next)
                                 }
 
-                                machine parse_args_step_6(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires selected_branch {
-                                        cli.emit_packets = true;
-                                        parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                                machine parse_args_step_12(
+                                    arg_index: u64,
+                                    cli: @mutable RunnerCliArgs,
+                                    scratch_arg: @mutable [u8; 1024],
+                                    scratch_value: @mutable [u8; 1024],
+                                    filter_buf: |buf|::ByteBuffer,
+                                    length: u64,
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8,
+                                    value_len: u64
+                                ) -> |buf|::ByteBuffer
+                                    requires arg_index <= 256u64
+                                    terminates by 256u64 - arg_index
+                                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                    crashes? Trap
+                                    crashes? Abort
+                                    requires arg_index < 256u64
+                                    requires length <= 1024u64
+                                    requires !(selected_branch)
+                                    requires selected_branch_next
+                                    requires arg_index + 1u64 < 256u64
+                                {
+                                    transition value_len <= 1024u64 {
+                                        false -> parse_args_step_14(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next, value_len),
+                                        true ->
+                                            parse_args_step_15(
+                                                arg_index,
+                                                cli,
+                                                scratch_arg,
+                                                scratch_value,
+                                                move filter_buf,
+                                                length,
+                                                selected_branch,
+                                                selected_branch_next,
+                                                value_len
+                                            )
                                     }
 
-                                machine parse_args_step_7(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch) {
-                                        let slice: @[u8] = @scratch_arg[0..length];
-                                        let selected_branch_next: bool8 = |buf|::bytes_equal(slice, "--case") || |buf|::bytes_equal(slice, "--seconds") || |buf|::bytes_equal(
-                                                slice,
-                                                "--emit-manifest"
-                                            ) || |buf|::bytes_equal(slice, "--output");
-                                    transition selected_branch_next {
-                                            true -> parse_args_step_8(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next),
-                                            false -> parse_args_step_9(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next)
-                                        }
-
-                                    machine parse_args_step_8(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next {
-                                                transition arg_index + 1u64 < 256u64 {
-                                                    false -> parse_args_step_10(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next),
-                                                    true -> parse_args_step_11(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next)
-                                                }
-
-                                                machine parse_args_step_10(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
+                                    machine parse_args_step_14(
+                                        arg_index: u64,
+                                        cli: @mutable RunnerCliArgs,
+                                        filter_buf: |buf|::ByteBuffer,
+                                        length: u64,
+                                        selected_branch: bool8,
+                                        selected_branch_next: bool8,
+                                        value_len: u64
+                                    ) -> |buf|::ByteBuffer
+                                        requires arg_index <= 256u64
+                                        terminates by 256u64 - arg_index
+                                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                        crashes? Trap
+                                        crashes? Abort
+                                        requires arg_index < 256u64
+                                        requires length <= 1024u64
+                                        requires !(selected_branch)
                                         requires selected_branch_next
-                                                    requires arg_index + 1u64 >= 256u64 {
-                                                        cli.parse_ok = false;
-                                                        filter_buf
-                                                    }
+                                        requires arg_index + 1u64 < 256u64
+                                        requires value_len > 1024u64
+                                    {
+                                        cli.parse_ok = false;
+                                        filter_buf
+                                    }
 
-                                                machine parse_args_step_11(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
+                                    machine parse_args_step_15(
+                                        arg_index: u64,
+                                        cli: @mutable RunnerCliArgs,
+                                        scratch_arg: @mutable [u8; 1024],
+                                        scratch_value: @mutable [u8; 1024],
+                                        filter_buf: |buf|::ByteBuffer,
+                                        length: u64,
+                                        selected_branch: bool8,
+                                        selected_branch_next: bool8,
+                                        value_len: u64
+                                    ) -> |buf|::ByteBuffer
+                                        requires arg_index <= 256u64
+                                        terminates by 256u64 - arg_index
+                                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                        crashes? Trap
+                                        crashes? Abort
+                                        requires arg_index < 256u64
+                                        requires length <= 1024u64
+                                        requires !(selected_branch)
                                         requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64 {
-                                                        let selected_branch_next_next: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
-                                                                arg_index + 1u64,
-                                                                @mutable scratch_value[..]
-                                                            );
-                                                        transition selected_branch_next_next {
-                                                            |args_svc|::ArgumentRead::Ok { length as value_len } -> parse_args_step_12(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next, value_len),
-                                                            _ -> parse_args_step_13(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next)
-                                                        }
-
-                                                        machine parse_args_step_12(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64 {
-                                                                transition value_len <= 1024u64 {
-                                                                    false -> parse_args_step_14(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next, value_len),
-                                                                    true -> parse_args_step_15(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next, value_len)
-                                                                }
-
-                                                                machine parse_args_step_14(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len > 1024u64 {
-                                                                        cli.parse_ok = false;
-                                                                        filter_buf
-                                                                    }
-
-                                                                machine parse_args_step_15(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64 {
+                                        requires arg_index + 1u64 < 256u64
+                                        requires value_len <= 1024u64
+                                    {
                                         let slice: @[u8] = @scratch_arg[0..length];
                                         let selected_branch_next_next: bool8 = |buf|::bytes_equal(slice, "--case");
-                                                                        transition selected_branch_next_next {
-                                                                            true -> parse_args_step_16(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next, value_len, selected_branch_next_next),
-                                                                            false -> parse_args_step_17(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next, value_len, selected_branch_next_next)
-                                                                        }
+                                        transition selected_branch_next_next {
+                                            true ->
+                                                parse_args_step_16(
+                                                    arg_index,
+                                                    cli,
+                                                    scratch_arg,
+                                                    scratch_value,
+                                                    move filter_buf,
+                                                    length,
+                                                    selected_branch,
+                                                    selected_branch_next,
+                                                    value_len,
+                                                    selected_branch_next_next
+                                                ),
+                                            false ->
+                                                parse_args_step_17(
+                                                    arg_index,
+                                                    cli,
+                                                    scratch_arg,
+                                                    scratch_value,
+                                                    move filter_buf,
+                                                    length,
+                                                    selected_branch,
+                                                    selected_branch_next,
+                                                    value_len,
+                                                    selected_branch_next_next
+                                                )
+                                        }
 
-                                                                        machine parse_args_step_16(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64, selected_branch_next_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64
-                                                                            requires selected_branch_next_next {
-                                                                                transition value_len > 0u64 {
-                                                                                    false -> parse_args_step_18(arg_index, cli, move filter_buf, length, selected_branch, selected_branch_next, value_len, selected_branch_next_next),
-                                                                                    true ->
-                                                                                        parse_args_step_19(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length, selected_branch, selected_branch_next, value_len, selected_branch_next_next)
-                                                                                }
-
-                                                                                machine parse_args_step_18(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64, selected_branch_next_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64
-                                                                            requires selected_branch_next_next
-                                                                                    requires value_len <= 0u64 {
-                                                                                        cli.parse_ok = false;
-                                                                                        filter_buf
-                                                                                    }
-
-                                                                                machine parse_args_step_19(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64, selected_branch_next_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64
-                                                                            requires selected_branch_next_next
-                                                                                    requires value_len > 0u64 {
-                                        let value_slice: @[u8] = @scratch_value[0..value_len];
-                                        let selected_branch_next_next_next: |buf|::BufferGrowOutcome = filter_push_case(move filter_buf, value_slice);
-                                                                                    transition selected_branch_next_next_next {
-                                                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_filters } -> parse_args_step_20(arg_index, cli, length, selected_branch, selected_branch_next, value_len, selected_branch_next_next, move kept_filters),
-                                                                                            |buf|::BufferGrowOutcome::Ok { buffer as next_filters } ->
-                                                                                                parse_args(
-                                                                                                    arg_index + 2u64,
-                                                                                                    cli,
-                                                                                                    scratch_arg,
-                                                                                                    scratch_value,
-                                                                                                    move next_filters
-                                                                                                )
-                                                                                        }
-
-                                                                                    machine parse_args_step_20(arg_index: u64, cli: @mutable RunnerCliArgs, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64, selected_branch_next_next: bool8, kept_filters: |buf|::ByteBuffer) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64
-                                                                            requires selected_branch_next_next
-                                                                                    requires value_len > 0u64 {
-                                                                                                cli.parse_ok = false;
-                                                                                                kept_filters
-                                                                                            } }
-                                                                            }
-
-                                                                        machine parse_args_step_17(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8, value_len: u64, selected_branch_next_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64
-                                                                    requires value_len <= 1024u64
-                                                                            requires !(selected_branch_next_next) {
-                                        let slice: @[u8] = @scratch_arg[0..length];
-                                        let value_slice: @[u8] = @scratch_value[0..value_len];
-                                        match |buf|::bytes_equal(slice, "--emit-manifest") {
-                                                                                    true -> {
-                                                                                        cli.manifest_len = copy_arg_1024(value_slice, @mutable cli.manifest_buf);
-                                                                                        cli.parse_ok = cli.manifest_len == value_len && value_len > 0u64;
-                                                                                    },
-                                                                                    false ->
-                                                                                        match |buf|::bytes_equal(slice, "--output") {
-                                                                                            true -> {
-                                                                                                cli.output_len = copy_arg_1024(
-                                                                                                    value_slice,
-                                                                                                    @mutable cli.output_buf
-                                                                                                );
-                                                                                                cli.parse_ok = cli.output_len == value_len && value_len > 0u64;
-                                                                                            },
-                                                                                            false ->
-                                                                                                match |buf|::parse_u64(value_slice) {
-                                                                                                    |buf|::ParseU64Outcome::Ok { value } -> {
-                                                                                                        cli.timeout_seconds = value;
-                                                                                                    },
-                                                                                                    |buf|::ParseU64Outcome::Invalid -> {
-                                                                                                        cli.parse_ok = false;
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                };
-                                                                                transition cli.parse_ok {
-                                                                                    false -> filter_buf,
-                                                                                    true ->
-                                                                                        parse_args(
-                                                                                            arg_index + 2u64,
-                                                                                            cli,
-                                                                                            scratch_arg,
-                                                                                            scratch_value,
-                                                                                            move filter_buf
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-
-                                                        machine parse_args_step_13(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires selected_branch_next
-                                                    requires arg_index + 1u64 < 256u64 {
-                                                                cli.parse_ok = false;
-                                                                filter_buf
-                                                            }
-                                                    }
+                                        machine parse_args_step_16(
+                                            arg_index: u64,
+                                            cli: @mutable RunnerCliArgs,
+                                            scratch_arg: @mutable [u8; 1024],
+                                            scratch_value: @mutable [u8; 1024],
+                                            filter_buf: |buf|::ByteBuffer,
+                                            length: u64,
+                                            selected_branch: bool8,
+                                            selected_branch_next: bool8,
+                                            value_len: u64,
+                                            selected_branch_next_next: bool8
+                                        ) -> |buf|::ByteBuffer
+                                            requires arg_index <= 256u64
+                                            terminates by 256u64 - arg_index
+                                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                            crashes? Trap
+                                            crashes? Abort
+                                            requires arg_index < 256u64
+                                            requires length <= 1024u64
+                                            requires !(selected_branch)
+                                            requires selected_branch_next
+                                            requires arg_index + 1u64 < 256u64
+                                            requires value_len <= 1024u64
+                                            requires selected_branch_next_next
+                                        {
+                                            transition value_len > 0u64 {
+                                                false ->
+                                                    parse_args_step_18(
+                                                        arg_index,
+                                                        cli,
+                                                        move filter_buf,
+                                                        length,
+                                                        selected_branch,
+                                                        selected_branch_next,
+                                                        value_len,
+                                                        selected_branch_next_next
+                                                    ),
+                                                true ->
+                                                    parse_args_step_19(
+                                                        arg_index,
+                                                        cli,
+                                                        scratch_arg,
+                                                        scratch_value,
+                                                        move filter_buf,
+                                                        length,
+                                                        selected_branch,
+                                                        selected_branch_next,
+                                                        value_len,
+                                                        selected_branch_next_next
+                                                    )
                                             }
 
-                                    machine parse_args_step_9(arg_index: u64, cli: @mutable RunnerCliArgs, scratch_arg: @mutable [u8; 1024], scratch_value: @mutable [u8; 1024], filter_buf: |buf|::ByteBuffer, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64
-                            requires length <= 1024u64
-                                    requires !(selected_branch)
-                                        requires !(selected_branch_next) {
-                                        let slice: @[u8] = @scratch_arg[0..length];
-                                        match !is_valid_positional_arg(slice) || |buf|::bytes_starts_with(slice, "-") {
-                                                    true -> {
-                                                        cli.parse_ok = false;
-                                                    },
-                                                    false ->
-                                                        match cli.constructor_len == 0u64 {
-                                                            true -> {
-                                                                cli.constructor_len = copy_arg_1024(slice, @mutable cli.constructor_buf);
-                                                            },
-                                                            false ->
-                                                                match cli.output_len == 0u64 {
-                                                                    true -> {
-                                                                        cli.output_len = copy_arg_1024(slice, @mutable cli.output_buf);
-                                                                    },
-                                                                    false -> {
-                                                                        cli.parse_ok = false;
-                                                                    }
-                                                                }
-                                                        }
-                                                };
-                                                transition cli.parse_ok {
-                                                    false -> filter_buf,
-                                                    true -> parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
-                                                }
-                                            } }
-                            }
-                    }
+                                            machine parse_args_step_18(
+                                                arg_index: u64,
+                                                cli: @mutable RunnerCliArgs,
+                                                filter_buf: |buf|::ByteBuffer,
+                                                length: u64,
+                                                selected_branch: bool8,
+                                                selected_branch_next: bool8,
+                                                value_len: u64,
+                                                selected_branch_next_next: bool8
+                                            ) -> |buf|::ByteBuffer
+                                                requires arg_index <= 256u64
+                                                terminates by 256u64 - arg_index
+                                                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                                crashes? Trap
+                                                crashes? Abort
+                                                requires arg_index < 256u64
+                                                requires length <= 1024u64
+                                                requires !(selected_branch)
+                                                requires selected_branch_next
+                                                requires arg_index + 1u64 < 256u64
+                                                requires value_len <= 1024u64
+                                                requires selected_branch_next_next
+                                                requires value_len <= 0u64
+                                            {
+                                                cli.parse_ok = false;
+                                                filter_buf
+                                            }
 
-                machine parse_args_step_3(arg_index: u64, cli: @mutable RunnerCliArgs, filter_buf: |buf|::ByteBuffer) -> |buf|::ByteBuffer
-        requires arg_index <= 256u64
-        terminates by 256u64 - arg_index
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort
-            requires arg_index < 256u64 {
-                        cli.parse_ok = false;
-                        filter_buf
+                                            machine parse_args_step_19(
+                                                arg_index: u64,
+                                                cli: @mutable RunnerCliArgs,
+                                                scratch_arg: @mutable [u8; 1024],
+                                                scratch_value: @mutable [u8; 1024],
+                                                filter_buf: |buf|::ByteBuffer,
+                                                length: u64,
+                                                selected_branch: bool8,
+                                                selected_branch_next: bool8,
+                                                value_len: u64,
+                                                selected_branch_next_next: bool8
+                                            ) -> |buf|::ByteBuffer
+                                                requires arg_index <= 256u64
+                                                terminates by 256u64 - arg_index
+                                                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                                crashes? Trap
+                                                crashes? Abort
+                                                requires arg_index < 256u64
+                                                requires length <= 1024u64
+                                                requires !(selected_branch)
+                                                requires selected_branch_next
+                                                requires arg_index + 1u64 < 256u64
+                                                requires value_len <= 1024u64
+                                                requires selected_branch_next_next
+                                                requires value_len > 0u64
+                                            {
+                                                let value_slice: @[u8] = @scratch_value[0..value_len];
+                                                let selected_branch_next_next_next: |buf|::BufferGrowOutcome = filter_push_case(move filter_buf, value_slice);
+                                                transition selected_branch_next_next_next {
+                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_filters } ->
+                                                        parse_args_step_20(
+                                                            arg_index,
+                                                            cli,
+                                                            length,
+                                                            selected_branch,
+                                                            selected_branch_next,
+                                                            value_len,
+                                                            selected_branch_next_next,
+                                                            move kept_filters
+                                                        ),
+                                                    |buf|::BufferGrowOutcome::Ok { buffer as next_filters } ->
+                                                        parse_args(arg_index + 2u64, cli, scratch_arg, scratch_value, move next_filters)
+                                                }
+
+                                                machine parse_args_step_20(
+                                                    arg_index: u64,
+                                                    cli: @mutable RunnerCliArgs,
+                                                    length: u64,
+                                                    selected_branch: bool8,
+                                                    selected_branch_next: bool8,
+                                                    value_len: u64,
+                                                    selected_branch_next_next: bool8,
+                                                    kept_filters: |buf|::ByteBuffer
+                                                ) -> |buf|::ByteBuffer
+                                                    requires arg_index <= 256u64
+                                                    terminates by 256u64 - arg_index
+                                                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                                    crashes? Trap
+                                                    crashes? Abort
+                                                    requires arg_index < 256u64
+                                                    requires length <= 1024u64
+                                                    requires !(selected_branch)
+                                                    requires selected_branch_next
+                                                    requires arg_index + 1u64 < 256u64
+                                                    requires value_len <= 1024u64
+                                                    requires selected_branch_next_next
+                                                    requires value_len > 0u64
+                                                {
+                                                    cli.parse_ok = false;
+                                                    kept_filters
+                                                }
+                                            }
+                                        }
+
+                                        machine parse_args_step_17(
+                                            arg_index: u64,
+                                            cli: @mutable RunnerCliArgs,
+                                            scratch_arg: @mutable [u8; 1024],
+                                            scratch_value: @mutable [u8; 1024],
+                                            filter_buf: |buf|::ByteBuffer,
+                                            length: u64,
+                                            selected_branch: bool8,
+                                            selected_branch_next: bool8,
+                                            value_len: u64,
+                                            selected_branch_next_next: bool8
+                                        ) -> |buf|::ByteBuffer
+                                            requires arg_index <= 256u64
+                                            terminates by 256u64 - arg_index
+                                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                            crashes? Trap
+                                            crashes? Abort
+                                            requires arg_index < 256u64
+                                            requires length <= 1024u64
+                                            requires !(selected_branch)
+                                            requires selected_branch_next
+                                            requires arg_index + 1u64 < 256u64
+                                            requires value_len <= 1024u64
+                                            requires !(selected_branch_next_next)
+                                        {
+                                            let slice: @[u8] = @scratch_arg[0..length];
+                                            let value_slice: @[u8] = @scratch_value[0..value_len];
+                                            match |buf|::bytes_equal(slice, "--emit-manifest") {
+                                                true -> {
+                                                    cli.manifest_len = copy_arg_1024(value_slice, @mutable cli.manifest_buf);
+                                                    cli.parse_ok = cli.manifest_len == value_len && value_len > 0u64;
+                                                },
+                                                false ->
+                                                    match |buf|::bytes_equal(slice, "--output") {
+                                                        true -> {
+                                                            cli.output_len = copy_arg_1024(value_slice, @mutable cli.output_buf);
+                                                            cli.parse_ok = cli.output_len == value_len && value_len > 0u64;
+                                                        },
+                                                        false ->
+                                                            match |buf|::parse_u64(value_slice) {
+                                                                |buf|::ParseU64Outcome::Ok { value } -> {
+                                                                    cli.timeout_seconds = value;
+                                                                },
+                                                                |buf|::ParseU64Outcome::Invalid -> {
+                                                                    cli.parse_ok = false;
+                                                                }
+                                                            }
+                                                    }
+                                            };
+                                            transition cli.parse_ok {
+                                                false -> filter_buf,
+                                                true -> parse_args(arg_index + 2u64, cli, scratch_arg, scratch_value, move filter_buf)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                machine parse_args_step_13(
+                                    arg_index: u64,
+                                    cli: @mutable RunnerCliArgs,
+                                    filter_buf: |buf|::ByteBuffer,
+                                    length: u64,
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8
+                                ) -> |buf|::ByteBuffer
+                                    requires arg_index <= 256u64
+                                    terminates by 256u64 - arg_index
+                                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                                    crashes? Trap
+                                    crashes? Abort
+                                    requires arg_index < 256u64
+                                    requires length <= 1024u64
+                                    requires !(selected_branch)
+                                    requires selected_branch_next
+                                    requires arg_index + 1u64 < 256u64
+                                {
+                                    cli.parse_ok = false;
+                                    filter_buf
+                                }
+                            }
+                        }
+
+                        machine parse_args_step_9(
+                            arg_index: u64,
+                            cli: @mutable RunnerCliArgs,
+                            scratch_arg: @mutable [u8; 1024],
+                            scratch_value: @mutable [u8; 1024],
+                            filter_buf: |buf|::ByteBuffer,
+                            length: u64,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8
+                        ) -> |buf|::ByteBuffer
+                            requires arg_index <= 256u64
+                            terminates by 256u64 - arg_index
+                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                            crashes? Trap
+                            crashes? Abort
+                            requires arg_index < 256u64
+                            requires length <= 1024u64
+                            requires !(selected_branch)
+                            requires !(selected_branch_next)
+                        {
+                            let slice: @[u8] = @scratch_arg[0..length];
+                            match !is_valid_positional_arg(slice) || |buf|::bytes_starts_with(slice, "-") {
+                                true -> {
+                                    cli.parse_ok = false;
+                                },
+                                false ->
+                                    match cli.constructor_len == 0u64 {
+                                        true -> {
+                                            cli.constructor_len = copy_arg_1024(slice, @mutable cli.constructor_buf);
+                                        },
+                                        false ->
+                                            match cli.output_len == 0u64 {
+                                                true -> {
+                                                    cli.output_len = copy_arg_1024(slice, @mutable cli.output_buf);
+                                                },
+                                                false -> {
+                                                    cli.parse_ok = false;
+                                                }
+                                            }
+                                    }
+                            };
+                            transition cli.parse_ok {
+                                false -> filter_buf,
+                                true -> parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                            }
+                        }
                     }
+                }
             }
+
+            machine parse_args_step_3(
+                arg_index: u64,
+                cli: @mutable RunnerCliArgs,
+                filter_buf: |buf|::ByteBuffer
+            ) -> |buf|::ByteBuffer
+                requires arg_index <= 256u64
+                terminates by 256u64 - arg_index
+                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+                crashes? Trap
+                crashes? Abort
+                requires arg_index < 256u64
+            {
+                cli.parse_ok = false;
+                filter_buf
+            }
+        }
     }
 }

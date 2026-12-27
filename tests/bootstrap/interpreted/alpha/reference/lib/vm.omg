@@ -47,7 +47,8 @@ data WriteOutcome [copy] {
 machine opcode_width(
     opcode: u8
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition opcode {
         0x00u8 -> 2u64,
         0x01u8 -> 10u64,
@@ -80,7 +81,8 @@ machine hash_page_index(
 ) -> u64
     requires table_len > 0u64
     ensures result < table_len
-    reaches none {
+    reaches none
+{
     let mixed: u64 = (page_index *% 0x9E3779B97F4A7C15u64) ^ (page_index >> 17u64);
     mixed % table_len
 }
@@ -90,7 +92,8 @@ machine lookup_page_slot(
     page_slots: @[u64],
     page_index: u64
 ) -> PageLookup
-    reaches none {
+    reaches none
+{
     let outcome: PageLookup = match page_tags.length > 0u64 && page_tags.length == page_slots.length {
         false -> PageLookup::Miss,
         true -> {
@@ -109,48 +112,73 @@ machine lookup_page_slot(
     ) -> PageLookup
         requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> PageLookup::Miss,
             false -> probe_advance(page_tags, page_slots, page_index, cursor, remaining)
         }
 
-        machine probe_advance(page_tags: @[u64], page_slots: @[u64], page_index: u64, cursor: u64, remaining: u64) -> PageLookup
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64 {
-                let entry: u64 = page_slots[cursor];
-                transition entry == 0u64 {
-                    true -> PageLookup::Miss,
-                    false ->
-                        probe_step_2(page_tags, page_slots, page_index, cursor, remaining, entry)
+        machine probe_advance(
+            page_tags: @[u64],
+            page_slots: @[u64],
+            page_index: u64,
+            cursor: u64,
+            remaining: u64
+        ) -> PageLookup
+            requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+            reaches none
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            let entry: u64 = page_slots[cursor];
+            transition entry == 0u64 {
+                true -> PageLookup::Miss,
+                false -> probe_step_2(page_tags, page_slots, page_index, cursor, remaining, entry)
+            }
+
+            machine probe_step_2(
+                page_tags: @[u64],
+                page_slots: @[u64],
+                page_index: u64,
+                cursor: u64,
+                remaining: u64,
+                entry: u64
+            ) -> PageLookup
+                requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+                reaches none
+                terminates by remaining
+                requires remaining > 0u64
+                requires entry > 0u64
+            {
+                transition page_tags[cursor] == page_index {
+                    true -> PageLookup::Hit { slot: entry - 1u64 },
+                    false -> probe_step_3(page_tags, page_slots, page_index, cursor, remaining, entry)
                 }
 
-                machine probe_step_2(page_tags: @[u64], page_slots: @[u64], page_index: u64, cursor: u64, remaining: u64, entry: u64) -> PageLookup
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64
-                    requires entry > 0u64 { transition page_tags[cursor] == page_index {
-                            true -> PageLookup::Hit { slot: entry - 1u64 },
-                            false -> probe_step_3(page_tags, page_slots, page_index, cursor, remaining, entry)
-                        }
-
-                    machine probe_step_3(page_tags: @[u64], page_slots: @[u64], page_index: u64, cursor: u64, remaining: u64, entry: u64) -> PageLookup
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64
+                machine probe_step_3(
+                    page_tags: @[u64],
+                    page_slots: @[u64],
+                    page_index: u64,
+                    cursor: u64,
+                    remaining: u64,
+                    entry: u64
+                ) -> PageLookup
+                    requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+                    reaches none
+                    terminates by remaining
+                    requires remaining > 0u64
                     requires entry > 0u64
-                        requires page_tags[cursor] != page_index {
-                                let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
-                                    true -> cursor + 1u64,
-                                    false -> 0u64
-                                };
-                                probe(page_tags, page_slots, page_index, next_cursor, remaining - 1u64)
-                            } }
+                    requires page_tags[cursor] != page_index
+                {
+                    let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
+                        true -> cursor + 1u64,
+                        false -> 0u64
+                    };
+                    probe(page_tags, page_slots, page_index, next_cursor, remaining - 1u64)
+                }
             }
+        }
     }
 }
 
@@ -161,7 +189,8 @@ machine get_or_alloc_page_slot(
     max_pages: u64,
     page_index: u64
 ) -> PageAlloc
-    reaches none {
+    reaches none
+{
     let outcome: PageAlloc = match page_tags.length > 0u64 && page_tags.length == page_slots.length {
         false -> PageAlloc::Full,
         true -> {
@@ -182,67 +211,108 @@ machine get_or_alloc_page_slot(
     ) -> PageAlloc
         requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> PageAlloc::Full,
             false -> probe_alloc_advance(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining)
         }
 
-        machine probe_alloc_advance(page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], max_pages: u64, page_index: u64, cursor: u64, remaining: u64) -> PageAlloc
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64 {
-                let entry: u64 = page_slots[cursor];
-                transition entry == 0u64 {
-                    true -> probe_alloc_step_2(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry),
-                    false ->
-                        probe_alloc_step_3(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry)
+        machine probe_alloc_advance(
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            max_pages: u64,
+            page_index: u64,
+            cursor: u64,
+            remaining: u64
+        ) -> PageAlloc
+            requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+            reaches none
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            let entry: u64 = page_slots[cursor];
+            transition entry == 0u64 {
+                true -> probe_alloc_step_2(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry),
+                false -> probe_alloc_step_3(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry)
+            }
+
+            machine probe_alloc_step_2(
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                max_pages: u64,
+                page_index: u64,
+                cursor: u64,
+                remaining: u64,
+                entry: u64
+            ) -> PageAlloc
+                requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+                reaches none
+                terminates by remaining
+                requires remaining > 0u64
+                requires entry == 0u64
+            {
+                let used: u64 = used_pages[0];
+                let outcome: PageAlloc = match used < max_pages {
+                    false -> PageAlloc::Full,
+                    true -> {
+                        page_tags[cursor] = page_index;
+                        page_slots[cursor] = used + 1u64;
+                        used_pages[0] = used + 1u64;
+                        PageAlloc::Ok { slot: used }
+                    }
+                };
+                outcome
+            }
+
+            machine probe_alloc_step_3(
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                max_pages: u64,
+                page_index: u64,
+                cursor: u64,
+                remaining: u64,
+                entry: u64
+            ) -> PageAlloc
+                requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+                reaches none
+                terminates by remaining
+                requires remaining > 0u64
+                requires entry > 0u64
+            {
+                transition page_tags[cursor] == page_index {
+                    true -> PageAlloc::Ok { slot: entry - 1u64 },
+                    false -> probe_alloc_step_4(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry)
                 }
 
-                machine probe_alloc_step_2(page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], max_pages: u64, page_index: u64, cursor: u64, remaining: u64, entry: u64) -> PageAlloc
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64
-                    requires entry == 0u64 {
-                        let used: u64 = used_pages[0];
-                        let outcome: PageAlloc = match used < max_pages {
-                            false -> PageAlloc::Full,
-                            true -> {
-                                page_tags[cursor] = page_index;
-                                page_slots[cursor] = used + 1u64;
-                                used_pages[0] = used + 1u64;
-                                PageAlloc::Ok { slot: used }
-                            }
-                        };
-                        outcome
-                    }
-
-                machine probe_alloc_step_3(page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], max_pages: u64, page_index: u64, cursor: u64, remaining: u64, entry: u64) -> PageAlloc
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64
-                    requires entry > 0u64 { transition page_tags[cursor] == page_index {
-                            true -> PageAlloc::Ok { slot: entry - 1u64 },
-                            false -> probe_alloc_step_4(page_tags, page_slots, used_pages, max_pages, page_index, cursor, remaining, entry)
-                        }
-
-                    machine probe_alloc_step_4(page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], max_pages: u64, page_index: u64, cursor: u64, remaining: u64, entry: u64) -> PageAlloc
-        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
-        reaches none
-        terminates by remaining
-            requires remaining > 0u64
+                machine probe_alloc_step_4(
+                    page_tags: @mutable [u64],
+                    page_slots: @mutable [u64],
+                    used_pages: @mutable [u64; 1],
+                    max_pages: u64,
+                    page_index: u64,
+                    cursor: u64,
+                    remaining: u64,
+                    entry: u64
+                ) -> PageAlloc
+                    requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+                    reaches none
+                    terminates by remaining
+                    requires remaining > 0u64
                     requires entry > 0u64
-                        requires page_tags[cursor] != page_index {
-                                let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
-                                    true -> cursor + 1u64,
-                                    false -> 0u64
-                                };
-                                probe_alloc(page_tags, page_slots, used_pages, max_pages, page_index, next_cursor, remaining - 1u64)
-                            } }
+                    requires page_tags[cursor] != page_index
+                {
+                    let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
+                        true -> cursor + 1u64,
+                        false -> 0u64
+                    };
+                    probe_alloc(page_tags, page_slots, used_pages, max_pages, page_index, next_cursor, remaining - 1u64)
+                }
             }
+        }
     }
 }
 
@@ -253,7 +323,8 @@ machine read_mem_byte_raw(
     max_pages: u64,
     address: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let page_index: u64 = address >> PAGE_SHIFT;
     let offset: u64 = address & PAGE_MASK;
     let outcome: u8 = match lookup_page_slot(page_tags, page_slots, page_index) {
@@ -283,7 +354,8 @@ machine write_mem_byte_raw(
     address: u64,
     value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let page_index: u64 = address >> PAGE_SHIFT;
     let offset: u64 = address & PAGE_MASK;
     let outcome: bool8 = match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
@@ -314,7 +386,8 @@ machine read_mem_u8(
     max_pages: u64,
     address: u64
 ) -> ByteRead
-    reaches none {
+    reaches none
+{
     let outcome: ByteRead = match address <= MEMSIZE - 1u64 {
         false -> ByteRead::Trap,
         true -> ByteRead::Ok {
@@ -331,7 +404,8 @@ machine read_mem_u64(
     max_pages: u64,
     address: u64
 ) -> WordRead
-    reaches none {
+    reaches none
+{
     let outcome: WordRead = match address <= MEMSIZE - 8u64 {
         false -> WordRead::Trap,
         true -> {
@@ -382,7 +456,8 @@ machine write_mem_u8(
     address: u64,
     value: u8
 ) -> WriteOutcome
-    reaches none {
+    reaches none
+{
     let outcome: WriteOutcome = match address <= MEMSIZE - 1u64 {
         false -> WriteOutcome::Trap,
         true ->
@@ -403,7 +478,8 @@ machine write_mem_u64(
     address: u64,
     value: u64
 ) -> WriteOutcome
-    reaches none {
+    reaches none
+{
     let outcome: WriteOutcome = match address <= MEMSIZE - 8u64 {
         false -> WriteOutcome::Trap,
         true -> {
@@ -448,25 +524,36 @@ machine write_mem_u64(
     ) -> WriteOutcome
         requires byte_offset <= 8u64
         reaches none
-        terminates by 8u64 - byte_offset {
+        terminates by 8u64 - byte_offset
+    {
         transition byte_offset == 8u64 {
             true -> WriteOutcome::Ok,
             false -> write_cross_page_advance(page_tags, page_slots, used_pages, page_data, max_pages, address, value, byte_offset)
         }
 
-        machine write_cross_page_advance(page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, address: u64, value: u64, byte_offset: u64) -> WriteOutcome
-        requires byte_offset <= 8u64
-        reaches none
-        terminates by 8u64 - byte_offset
-            requires byte_offset != 8u64 {
-                let shift: u64 = byte_offset * 8u64;
-                let byte_val: u8 = ((value >> shift) & 0xFFu64) as u8;
-                let selected_branch: bool8 = write_mem_byte_raw(page_tags, page_slots, used_pages, page_data, max_pages, address +% byte_offset, byte_val);
-                transition selected_branch {
-                    false -> WriteOutcome::MemoryExhausted,
-                    true -> write_cross_page(page_tags, page_slots, used_pages, page_data, max_pages, address, value, byte_offset + 1u64)
-                }
+        machine write_cross_page_advance(
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            address: u64,
+            value: u64,
+            byte_offset: u64
+        ) -> WriteOutcome
+            requires byte_offset <= 8u64
+            reaches none
+            terminates by 8u64 - byte_offset
+            requires byte_offset != 8u64
+        {
+            let shift: u64 = byte_offset * 8u64;
+            let byte_val: u8 = ((value >> shift) & 0xFFu64) as u8;
+            let selected_branch: bool8 = write_mem_byte_raw(page_tags, page_slots, used_pages, page_data, max_pages, address +% byte_offset, byte_val);
+            transition selected_branch {
+                false -> WriteOutcome::MemoryExhausted,
+                true -> write_cross_page(page_tags, page_slots, used_pages, page_data, max_pages, address, value, byte_offset + 1u64)
             }
+        }
     }
 }
 
@@ -478,7 +565,8 @@ machine load_tape_into_memory(
     page_data: @mutable [u8],
     max_pages: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, 0u64)
 
     machine slice_has_nonzero(
@@ -488,21 +576,28 @@ machine load_tape_into_memory(
     ) -> bool8
         requires start <= end, end <= bytes.length
         reaches none
-        terminates by end - start {
+        terminates by end - start
+    {
         transition start == end {
             true -> false,
-            false ->
-                slice_has_nonzero_advance(bytes, start, end)
+            false -> slice_has_nonzero_advance(bytes, start, end)
         }
 
-        machine slice_has_nonzero_advance(bytes: @[u8], start: u64, end: u64) -> bool8
-        requires start <= end, end <= bytes.length
-        reaches none
-        terminates by end - start
-            requires start != end { transition bytes[start] != 0u8 {
-                    true -> true,
-                    false -> slice_has_nonzero(bytes, start + 1u64, end)
-                } }
+        machine slice_has_nonzero_advance(
+            bytes: @[u8],
+            start: u64,
+            end: u64
+        ) -> bool8
+            requires start <= end, end <= bytes.length
+            reaches none
+            terminates by end - start
+            requires start != end
+        {
+            transition bytes[start] != 0u8 {
+                true -> true,
+                false -> slice_has_nonzero(bytes, start + 1u64, end)
+            }
+        }
     }
 
     machine copy_page_bytes(
@@ -514,20 +609,28 @@ machine load_tape_into_memory(
     )
         requires count <= source.length, source_start <= source.length - count, count <= destination.length, destination_start <= destination.length - count
         reaches none
-        terminates by count {
+        terminates by count
+    {
         transition count == 0u64 {
             true -> {},
             false -> copy_page_bytes_advance(source, source_start, destination, destination_start, count)
         }
 
-        machine copy_page_bytes_advance(source: @[u8], source_start: u64, destination: @mutable [u8], destination_start: u64, count: u64)
-        requires count <= source.length, source_start <= source.length - count, count <= destination.length, destination_start <= destination.length - count
-        reaches none
-        terminates by count
-            requires count > 0u64 {
-                destination[destination_start] = source[source_start];
-                copy_page_bytes(source, source_start + 1u64, destination, destination_start + 1u64, count - 1u64)
-            }
+        machine copy_page_bytes_advance(
+            source: @[u8],
+            source_start: u64,
+            destination: @mutable [u8],
+            destination_start: u64,
+            count: u64
+        )
+            requires count <= source.length, source_start <= source.length - count, count <= destination.length, destination_start <= destination.length - count
+            reaches none
+            terminates by count
+            requires count > 0u64
+        {
+            destination[destination_start] = source[source_start];
+            copy_page_bytes(source, source_start + 1u64, destination, destination_start + 1u64, count - 1u64)
+        }
     }
 
     machine copy_pages(
@@ -541,48 +644,58 @@ machine load_tape_into_memory(
     ) -> bool8
         requires offset <= tape.length
         reaches none
-        terminates by tape.length - offset {
+        terminates by tape.length - offset
+    {
         transition offset == tape.length {
             true -> true,
             false -> copy_pages_advance(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset)
         }
 
-        machine copy_pages_advance(tape: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, offset: u64) -> bool8
-        requires offset <= tape.length
-        reaches none
-        terminates by tape.length - offset
-            requires offset != tape.length {
-                let remaining: u64 = tape.length - offset;
-                let count: u64 = match remaining <= PAGE_SIZE {
-                    true -> remaining,
-                    false -> PAGE_SIZE
-                };
-                let copied: bool8 = match slice_has_nonzero(tape, offset, offset + count) {
-                    false -> true,
-                    true -> {
-                        let page_index: u64 = offset >> PAGE_SHIFT;
-                        match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
-                            PageAlloc::Full -> false,
-                            PageAlloc::Ok { slot } -> {
-                                let dst_start: u64 = slot *% PAGE_SIZE;
-                                match slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length && dst_start <= page_data.length - count {
-                                    false -> false,
-                                    true -> {
-                                        copy_page_bytes(tape, offset, page_data, dst_start, count);
-                                        true
-                                    }
+        machine copy_pages_advance(
+            tape: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= tape.length
+            reaches none
+            terminates by tape.length - offset
+            requires offset != tape.length
+        {
+            let remaining: u64 = tape.length - offset;
+            let count: u64 = match remaining <= PAGE_SIZE {
+                true -> remaining,
+                false -> PAGE_SIZE
+            };
+            let copied: bool8 = match slice_has_nonzero(tape, offset, offset + count) {
+                false -> true,
+                true -> {
+                    let page_index: u64 = offset >> PAGE_SHIFT;
+                    match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
+                        PageAlloc::Full -> false,
+                        PageAlloc::Ok { slot } -> {
+                            let dst_start: u64 = slot *% PAGE_SIZE;
+                            match slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length && dst_start <= page_data.length - count {
+                                false -> false,
+                                true -> {
+                                    copy_page_bytes(tape, offset, page_data, dst_start, count);
+                                    true
                                 }
                             }
                         }
                     }
-                };
-                // Only full pages can have a successor.
-                transition {
-                    !copied -> false,
-                    remaining <= PAGE_SIZE -> true,
-                    _ -> copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + PAGE_SIZE)
                 }
+            };
+            // Only full pages can have a successor.
+            transition {
+                !copied -> false,
+                remaining <= PAGE_SIZE -> true,
+                _ -> copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + PAGE_SIZE)
             }
+        }
     }
 }
 
@@ -596,7 +709,8 @@ public machine observe(
     out_buf: @mutable [u8]
 ) -> VmOutcome
     terminates?
-    reaches none {
+    reaches none
+{
     clear_table(page_tags, page_slots, 0u64);
     clear_bytes(page_data, 0u64);
     mutable used_pages: [u64; 1] = [0u64];
@@ -640,21 +754,27 @@ public machine observe(
     )
         requires index <= page_tags.length
         reaches none
-        terminates by page_tags.length - index {
+        terminates by page_tags.length - index
+    {
         transition index < page_tags.length && index < page_slots.length {
             true -> clear_table_advance(page_tags, page_slots, index),
             false -> {}
         }
 
-        machine clear_table_advance(page_tags: @mutable [u64], page_slots: @mutable [u64], index: u64)
-        requires index <= page_tags.length
-        reaches none
-        terminates by page_tags.length - index
-            requires index < page_tags.length && index < page_slots.length {
-                page_tags[index] = 0u64;
-                page_slots[index] = 0u64;
-                clear_table(page_tags, page_slots, index + 1u64)
-            }
+        machine clear_table_advance(
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            index: u64
+        )
+            requires index <= page_tags.length
+            reaches none
+            terminates by page_tags.length - index
+            requires index < page_tags.length && index < page_slots.length
+        {
+            page_tags[index] = 0u64;
+            page_slots[index] = 0u64;
+            clear_table(page_tags, page_slots, index + 1u64)
+        }
     }
 
     machine clear_bytes(
@@ -663,20 +783,25 @@ public machine observe(
     )
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition index < bytes.length {
             true -> clear_bytes_advance(bytes, index),
             false -> {}
         }
 
-        machine clear_bytes_advance(bytes: @mutable [u8], index: u64)
-        requires index <= bytes.length
-        reaches none
-        terminates by bytes.length - index
-            requires index < bytes.length {
-                bytes[index] = 0u8;
-                clear_bytes(bytes, index + 1u64)
-            }
+        machine clear_bytes_advance(
+            bytes: @mutable [u8],
+            index: u64
+        )
+            requires index <= bytes.length
+            reaches none
+            terminates by bytes.length - index
+            requires index < bytes.length
+        {
+            bytes[index] = 0u8;
+            clear_bytes(bytes, index + 1u64)
+        }
     }
 
     machine run_loop(
@@ -695,38 +820,41 @@ public machine observe(
     ) -> VmOutcome
         requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
         terminates?
-        reaches none {
+        reaches none
+    {
         let selected_branch: ByteRead = read_mem_u8(page_tags, page_slots, page_data, max_pages, pc);
         transition selected_branch {
             ByteRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-            ByteRead::Ok { value as opcode } -> run_loop_finish(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, opcode)
+            ByteRead::Ok { value as opcode } ->
+                run_loop_finish(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, opcode)
         }
 
-        machine run_loop_finish(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, opcode: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let width: u64 = opcode_width(opcode);
-                transition width >= 1u64 && width <= MEMSIZE && pc <= MEMSIZE - width {
-                    false -> VmOutcome::Trapped { output_len: out_len },
-                    true ->
-                        step_opcode(
-                            stdin_bytes,
-                            page_tags,
-                            page_slots,
-                            used_pages,
-                            page_data,
-                            max_pages,
-                            out_buf,
-                            registers,
-                            pc,
-                            sp,
-                            stdin_pos,
-                            out_len,
-                            opcode
-                        )
-                }
+        machine run_loop_finish(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64,
+            opcode: u8
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let width: u64 = opcode_width(opcode);
+            transition width >= 1u64 && width <= MEMSIZE && pc <= MEMSIZE - width {
+                false -> VmOutcome::Trapped { output_len: out_len },
+                true ->
+                    step_opcode(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, opcode)
             }
+        }
     }
 
     machine step_opcode(
@@ -746,7 +874,8 @@ public machine observe(
     ) -> VmOutcome
         requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
         terminates?
-        reaches none {
+        reaches none
+    {
         transition opcode {
             0x00u8 -> step_opcode_finish(stdin_bytes, page_tags, page_slots, page_data, max_pages, out_buf, registers, pc, stdin_pos, out_len),
             0x01u8 -> step_opcode_finish_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
@@ -757,469 +886,939 @@ public machine observe(
             0x06u8 -> exec_div_mod(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, true),
             0x07u8 -> exec_div_mod(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, false),
             0x08u8 -> step_opcode_finish_9(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x09u8 -> step_opcode_finish_10(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Au8 -> step_opcode_finish_11(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Bu8 -> step_opcode_finish_12(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Cu8 -> step_opcode_finish_13(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Du8 -> step_opcode_finish_14(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Eu8 -> step_opcode_finish_15(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x0Fu8 -> step_opcode_finish_16(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x10u8 -> step_opcode_finish_17(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x11u8 -> step_opcode_finish_18(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x12u8 -> step_opcode_finish_19(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
-            0x13u8 -> step_opcode_finish_20(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x09u8 ->
+                step_opcode_finish_10(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Au8 ->
+                step_opcode_finish_11(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Bu8 ->
+                step_opcode_finish_12(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Cu8 ->
+                step_opcode_finish_13(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Du8 ->
+                step_opcode_finish_14(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Eu8 ->
+                step_opcode_finish_15(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x0Fu8 ->
+                step_opcode_finish_16(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x10u8 ->
+                step_opcode_finish_17(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x11u8 ->
+                step_opcode_finish_18(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x12u8 ->
+                step_opcode_finish_19(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
+            0x13u8 ->
+                step_opcode_finish_20(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len),
             0x14u8 -> step_opcode_finish_21(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, sp, stdin_pos, out_len),
             _ -> VmOutcome::Trapped { output_len: out_len }
         }
 
-        machine step_opcode_finish(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let status: u32 = (registers[reg_d as u64] & 0xFFFFFFFFu64) as u32;
-                VmOutcome::Halted { status: status, output_len: out_len }
+        machine step_opcode_finish(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let status: u32 = (registers[reg_d as u64] & 0xFFFFFFFFu64) as u32;
+            VmOutcome::Halted { status: status, output_len: out_len }
+        }
+
+        machine step_opcode_finish_2(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            transition selected_branch {
+                WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WordRead::Ok { value } ->
+                    step_opcode_step_4(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        value,
+                        reg_d
+                    )
             }
 
-        machine step_opcode_finish_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            machine step_opcode_step_4(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                value: u64,
+                reg_d: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                registers[reg_d as u64] = value;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_3(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            registers[reg_d as u64] = registers[reg_s as u64];
+            run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+        }
+
+        machine step_opcode_finish_4(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            registers[reg_d as u64] = registers[reg_d as u64] +% registers[reg_s as u64];
+            run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+        }
+
+        machine step_opcode_finish_5(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            registers[reg_d as u64] = registers[reg_d as u64] -% registers[reg_s as u64];
+            run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+        }
+
+        machine step_opcode_finish_6(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            registers[reg_d as u64] = registers[reg_d as u64] *% registers[reg_s as u64];
+            run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+        }
+
+        machine step_opcode_finish_9(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            let addr: u64 = registers[reg_s as u64];
+            let selected_branch: ByteRead = read_mem_u8(page_tags, page_slots, page_data, max_pages, addr);
+            transition selected_branch {
+                ByteRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                ByteRead::Ok { value } ->
+                    step_opcode_step_4(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        value,
+                        reg_d
+                    )
+            }
+
+            machine step_opcode_step_4(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                value: u8,
+                reg_d: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                registers[reg_d as u64] = value as u64;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_10(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            let addr: u64 = registers[reg_d as u64];
+            let byte_val: u8 = (registers[reg_s as u64] & 0xFFu64) as u8;
+            let selected_branch: WriteOutcome = write_mem_u8(page_tags, page_slots, used_pages, page_data, max_pages, addr, byte_val);
+            transition selected_branch {
+                WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                WriteOutcome::Ok ->
+                    run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_11(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            let addr: u64 = registers[reg_s as u64];
+            let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, addr);
+            transition selected_branch {
+                WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WordRead::Ok { value } ->
+                    step_opcode_step_4(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        value,
+                        reg_d
+                    )
+            }
+
+            machine step_opcode_step_4(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                value: u64,
+                reg_d: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                registers[reg_d as u64] = value;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_12(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            let addr: u64 = registers[reg_d as u64];
+            let word_val: u64 = registers[reg_s as u64];
+            let selected_branch: WriteOutcome = write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, addr, word_val);
+            transition selected_branch {
+                WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                WriteOutcome::Ok ->
+                    run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_13(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition selected_branch {
+                WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WordRead::Ok { value as target } ->
+                    run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_14(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition registers[reg_c as u64] == 0u64 {
+                false -> run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
+                true -> step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len)
+            }
+
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
                 let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                transition selected_branch {
-                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WordRead::Ok { value } -> step_opcode_step_4(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, value, reg_d)
-                }
-
-                machine step_opcode_step_4(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, value: u64, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                        registers[reg_d as u64] = value;
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len)
-                    }
-            }
-
-        machine step_opcode_finish_3(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                registers[reg_d as u64] = registers[reg_s as u64];
-                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-            }
-
-        machine step_opcode_finish_4(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                registers[reg_d as u64] = registers[reg_d as u64] +% registers[reg_s as u64];
-                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-            }
-
-        machine step_opcode_finish_5(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                registers[reg_d as u64] = registers[reg_d as u64] -% registers[reg_s as u64];
-                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-            }
-
-        machine step_opcode_finish_6(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                registers[reg_d as u64] = registers[reg_d as u64] *% registers[reg_s as u64];
-                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-            }
-
-        machine step_opcode_finish_9(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                let addr: u64 = registers[reg_s as u64];
-                let selected_branch: ByteRead = read_mem_u8(page_tags, page_slots, page_data, max_pages, addr);
-                transition selected_branch {
-                    ByteRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    ByteRead::Ok { value } -> step_opcode_step_4(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, value, reg_d)
-                }
-
-                machine step_opcode_step_4(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, value: u8, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                        registers[reg_d as u64] = value as u64;
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-                    }
-            }
-
-        machine step_opcode_finish_10(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                let addr: u64 = registers[reg_d as u64];
-                let byte_val: u8 = (registers[reg_s as u64] & 0xFFu64) as u8;
-                let selected_branch: WriteOutcome = write_mem_u8(page_tags, page_slots, used_pages, page_data, max_pages, addr, byte_val);
-                transition selected_branch {
-                    WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
-                    WriteOutcome::Ok ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-                }
-            }
-
-        machine step_opcode_finish_11(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                let addr: u64 = registers[reg_s as u64];
-                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, addr);
-                transition selected_branch {
-                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WordRead::Ok { value } -> step_opcode_step_4(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, value, reg_d)
-                }
-
-                machine step_opcode_step_4(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, value: u64, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                        registers[reg_d as u64] = value;
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-                    }
-            }
-
-        machine step_opcode_finish_12(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                let addr: u64 = registers[reg_d as u64];
-                let word_val: u64 = registers[reg_s as u64];
-                let selected_branch: WriteOutcome = write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, addr, word_val);
-                transition selected_branch {
-                    WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
-                    WriteOutcome::Ok ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-                }
-            }
-
-        machine step_opcode_finish_13(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
                 transition selected_branch {
                     WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
                     WordRead::Ok { value as target } ->
                         run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
                 }
             }
+        }
 
-        machine step_opcode_finish_14(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                transition registers[reg_c as u64] == 0u64 {
-                    false ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
-                    true ->
-                        step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_c)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_c: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires registers[reg_c as u64] == 0u64 { let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                    transition selected_branch {
-                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                            WordRead::Ok { value as target } ->
-                                run_loop(
-                                    stdin_bytes,
-                                    page_tags,
-                                    page_slots,
-                                    used_pages,
-                                    page_data,
-                                    max_pages,
-                                    out_buf,
-                                    registers,
-                                    target,
-                                    sp,
-                                    stdin_pos,
-                                    out_len
-                                )
-                        } }
+        machine step_opcode_finish_15(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition registers[reg_c as u64] != 0u64 {
+                false -> run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
+                true -> step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len)
             }
 
-        machine step_opcode_finish_15(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                transition registers[reg_c as u64] != 0u64 {
-                    false ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
-                    true ->
-                        step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_c)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_c: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires registers[reg_c as u64] != 0u64 { let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                    transition selected_branch {
-                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                            WordRead::Ok { value as target } ->
-                                run_loop(
-                                    stdin_bytes,
-                                    page_tags,
-                                    page_slots,
-                                    used_pages,
-                                    page_data,
-                                    max_pages,
-                                    out_buf,
-                                    registers,
-                                    target,
-                                    sp,
-                                    stdin_pos,
-                                    out_len
-                                )
-                        } }
-            }
-
-        machine step_opcode_finish_16(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                let signed_a: u64 = registers[reg_a as u64] ^ SIGN_BIT;
-                let signed_b: u64 = registers[reg_b as u64] ^ SIGN_BIT;
-                transition signed_a < signed_b {
-                    false ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
-                    true ->
-                        step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, signed_b, signed_a)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, signed_b: u64, signed_a: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires signed_a < signed_b { let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64);
-                    transition selected_branch {
-                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                            WordRead::Ok { value as target } ->
-                                run_loop(
-                                    stdin_bytes,
-                                    page_tags,
-                                    page_slots,
-                                    used_pages,
-                                    page_data,
-                                    max_pages,
-                                    out_buf,
-                                    registers,
-                                    target,
-                                    sp,
-                                    stdin_pos,
-                                    out_len
-                                )
-                        } }
-            }
-
-        machine step_opcode_finish_17(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
-                transition registers[reg_a as u64] == registers[reg_b as u64] {
-                    false ->
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
-                    true ->
-                        step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_b, reg_a)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_b: u8, reg_a: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires registers[reg_a as u64] == registers[reg_b as u64] { let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64);
-                    transition selected_branch {
-                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                            WordRead::Ok { value as target } ->
-                                run_loop(
-                                    stdin_bytes,
-                                    page_tags,
-                                    page_slots,
-                                    used_pages,
-                                    page_data,
-                                    max_pages,
-                                    out_buf,
-                                    registers,
-                                    target,
-                                    sp,
-                                    stdin_pos,
-                                    out_len
-                                )
-                        } }
-            }
-
-        machine step_opcode_finish_18(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                transition stdin_pos < stdin_bytes.length {
-                    true -> step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_d),
-                    false -> step_opcode_step_3(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_d)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires stdin_pos < stdin_bytes.length {
-                        registers[reg_d as u64] = stdin_bytes[stdin_pos] as u64;
-                        run_loop(
-                            stdin_bytes,
-                            page_tags,
-                            page_slots,
-                            used_pages,
-                            page_data,
-                            max_pages,
-                            out_buf,
-                            registers,
-                            pc +% 2u64,
-                            sp,
-                            stdin_pos + 1u64,
-                            out_len
-                        )
-                    }
-
-                machine step_opcode_step_3(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires stdin_pos >= stdin_bytes.length {
-                        registers[reg_d as u64] = ALL_ONES;
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 2u64, sp, stdin_pos, out_len)
-                    }
-            }
-
-        machine step_opcode_finish_19(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
-                transition out_len < out_buf.length {
-                    false -> VmOutcome::MemoryExhausted { output_len: out_len },
-                    true -> step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, reg_s)
-                }
-
-                machine step_opcode_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, reg_s: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires out_len < out_buf.length {
-                        out_buf[out_len] = (registers[reg_s as u64] & 0xFFu64) as u8;
-                        run_loop(
-                            stdin_bytes,
-                            page_tags,
-                            page_slots,
-                            used_pages,
-                            page_data,
-                            max_pages,
-                            out_buf,
-                            registers,
-                            pc +% 2u64,
-                            sp,
-                            stdin_pos,
-                            out_len + 1u64
-                        )
-                    }
-            }
-
-        machine step_opcode_finish_20(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
                 transition selected_branch {
                     WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WordRead::Ok { value as target } -> step_opcode_step_4(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, target)
+                    WordRead::Ok { value as target } ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
                 }
+            }
+        }
 
-                machine step_opcode_step_4(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, target: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                        let next_sp: u64 = sp -% 8u64;
-                        let selected_branch: WriteOutcome = write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, next_sp, pc +% 9u64);
-                        transition selected_branch {
-                            WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
-                            WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
-                            WriteOutcome::Ok ->
-                                run_loop(
-                                    stdin_bytes,
-                                    page_tags,
-                                    page_slots,
-                                    used_pages,
-                                    page_data,
-                                    max_pages,
-                                    out_buf,
-                                    registers,
-                                    target,
-                                    next_sp,
-                                    stdin_pos,
-                                    out_len
-                                )
-                        }
-                    }
+        machine step_opcode_finish_16(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            let signed_a: u64 = registers[reg_a as u64] ^ SIGN_BIT;
+            let signed_b: u64 = registers[reg_b as u64] ^ SIGN_BIT;
+            transition signed_a < signed_b {
+                false -> run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
+                true ->
+                    step_opcode_step_2(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        signed_b,
+                        signed_a
+                    )
             }
 
-        machine step_opcode_finish_21(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], sp: u64, stdin_pos: u64, out_len: u64) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, sp);
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                signed_b: u64,
+                signed_a: u64
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+                requires signed_a < signed_b
+            {
+                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64);
                 transition selected_branch {
                     WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
-                    WordRead::Ok { value as return_pc } ->
-                        run_loop(
-                            stdin_bytes,
-                            page_tags,
-                            page_slots,
-                            used_pages,
-                            page_data,
-                            max_pages,
-                            out_buf,
-                            registers,
-                            return_pc,
-                            sp +% 8u64,
-                            stdin_pos,
-                            out_len
-                        )
+                    WordRead::Ok { value as target } ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
                 }
             }
+        }
+
+        machine step_opcode_finish_17(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+            transition registers[reg_a as u64] == registers[reg_b as u64] {
+                false -> run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
+                true -> step_opcode_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len)
+            }
+
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64);
+                transition selected_branch {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value as target } ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
+                }
+            }
+        }
+
+        machine step_opcode_finish_18(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition stdin_pos < stdin_bytes.length {
+                true ->
+                    step_opcode_step_2(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        reg_d
+                    ),
+                false ->
+                    step_opcode_step_3(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        reg_d
+                    )
+            }
+
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                reg_d: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+                requires stdin_pos < stdin_bytes.length
+            {
+                registers[reg_d as u64] = stdin_bytes[stdin_pos] as u64;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 2u64, sp, stdin_pos + 1u64, out_len)
+            }
+
+            machine step_opcode_step_3(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                reg_d: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+                requires stdin_pos >= stdin_bytes.length
+            {
+                registers[reg_d as u64] = ALL_ONES;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 2u64, sp, stdin_pos, out_len)
+            }
+        }
+
+        machine step_opcode_finish_19(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition out_len < out_buf.length {
+                false -> VmOutcome::MemoryExhausted { output_len: out_len },
+                true ->
+                    step_opcode_step_2(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        reg_s
+                    )
+            }
+
+            machine step_opcode_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                reg_s: u8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+                requires out_len < out_buf.length
+            {
+                out_buf[out_len] = (registers[reg_s as u64] & 0xFFu64) as u8;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 2u64, sp, stdin_pos, out_len + 1u64)
+            }
+        }
+
+        machine step_opcode_finish_20(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+            transition selected_branch {
+                WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WordRead::Ok { value as target } ->
+                    step_opcode_step_4(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        target
+                    )
+            }
+
+            machine step_opcode_step_4(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                target: u64
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+            {
+                let next_sp: u64 = sp -% 8u64;
+                let selected_branch: WriteOutcome = write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, next_sp, pc +% 9u64);
+                transition selected_branch {
+                    WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                    WriteOutcome::Ok ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, next_sp, stdin_pos, out_len)
+                }
+            }
+        }
+
+        machine step_opcode_finish_21(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let selected_branch: WordRead = read_mem_u64(page_tags, page_slots, page_data, max_pages, sp);
+            transition selected_branch {
+                WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                WordRead::Ok { value as return_pc } ->
+                    run_loop(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        return_pc,
+                        sp +% 8u64,
+                        stdin_pos,
+                        out_len
+                    )
+            }
+        }
     }
 
     machine exec_div_mod(
@@ -1239,59 +1838,136 @@ public machine observe(
     ) -> VmOutcome
         requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
         terminates?
-        reaches none {
+        reaches none
+    {
         let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
         let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
         let dividend: u64 = registers[reg_d as u64];
         let divisor: u64 = registers[reg_s as u64];
         transition divisor == 0u64 || (dividend == SIGN_BIT && divisor == ALL_ONES) {
             true -> VmOutcome::Trapped { output_len: out_len },
-            false -> exec_div_mod_finish(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, is_div, divisor, dividend, reg_d)
+            false ->
+                exec_div_mod_finish(
+                    stdin_bytes,
+                    page_tags,
+                    page_slots,
+                    used_pages,
+                    page_data,
+                    max_pages,
+                    out_buf,
+                    registers,
+                    pc,
+                    sp,
+                    stdin_pos,
+                    out_len,
+                    is_div,
+                    divisor,
+                    dividend,
+                    reg_d
+                )
         }
 
-        machine exec_div_mod_finish(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, is_div: bool8, divisor: u64, dividend: u64, reg_d: u8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none {
-                let dividend_neg: bool8 = (dividend & SIGN_BIT) != 0u64;
-                let divisor_neg: bool8 = (divisor & SIGN_BIT) != 0u64;
-                let dividend_mag: u64 = match dividend_neg {
-                    true -> 0u64 -% dividend,
-                    false -> dividend
-                };
-                let divisor_mag: u64 = match divisor_neg {
-                    true -> 0u64 -% divisor,
-                    false -> divisor
-                };
-                transition divisor_mag == 0u64 {
-                    true -> VmOutcome::Trapped { output_len: out_len },
-                    false -> exec_div_mod_step_2(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, is_div, reg_d, divisor_mag, dividend_mag, divisor_neg, dividend_neg)
-                }
-
-                machine exec_div_mod_step_2(stdin_bytes: @[u8], page_tags: @mutable [u64], page_slots: @mutable [u64], used_pages: @mutable [u64; 1], page_data: @mutable [u8], max_pages: u64, out_buf: @mutable [u8], registers: @mutable [u64; 256], pc: u64, sp: u64, stdin_pos: u64, out_len: u64, is_div: bool8, reg_d: u8, divisor_mag: u64, dividend_mag: u64, divisor_neg: bool8, dividend_neg: bool8) -> VmOutcome
-        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
-        terminates?
-        reaches none
-                    requires divisor_mag > 0u64 {
-                        let result_word: u64 = match is_div {
-                            true -> {
-                                let quot_abs: u64 = dividend_mag / divisor_mag;
-                                match dividend_neg != divisor_neg {
-                                    true -> 0u64 -% quot_abs,
-                                    false -> quot_abs
-                                }
-                            },
-                            false -> {
-                                let rem_magnitude: u64 = dividend_mag % divisor_mag;
-                                match dividend_neg {
-                                    true -> 0u64 -% rem_magnitude,
-                                    false -> rem_magnitude
-                                }
-                            }
-                        };
-                        registers[reg_d as u64] = result_word;
-                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
-                    }
+        machine exec_div_mod_finish(
+            stdin_bytes: @[u8],
+            page_tags: @mutable [u64],
+            page_slots: @mutable [u64],
+            used_pages: @mutable [u64; 1],
+            page_data: @mutable [u8],
+            max_pages: u64,
+            out_buf: @mutable [u8],
+            registers: @mutable [u64; 256],
+            pc: u64,
+            sp: u64,
+            stdin_pos: u64,
+            out_len: u64,
+            is_div: bool8,
+            divisor: u64,
+            dividend: u64,
+            reg_d: u8
+        ) -> VmOutcome
+            requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+            terminates?
+            reaches none
+        {
+            let dividend_neg: bool8 = (dividend & SIGN_BIT) != 0u64;
+            let divisor_neg: bool8 = (divisor & SIGN_BIT) != 0u64;
+            let dividend_mag: u64 = match dividend_neg {
+                true -> 0u64 -% dividend,
+                false -> dividend
+            };
+            let divisor_mag: u64 = match divisor_neg {
+                true -> 0u64 -% divisor,
+                false -> divisor
+            };
+            transition divisor_mag == 0u64 {
+                true -> VmOutcome::Trapped { output_len: out_len },
+                false ->
+                    exec_div_mod_step_2(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        registers,
+                        pc,
+                        sp,
+                        stdin_pos,
+                        out_len,
+                        is_div,
+                        reg_d,
+                        divisor_mag,
+                        dividend_mag,
+                        divisor_neg,
+                        dividend_neg
+                    )
             }
+
+            machine exec_div_mod_step_2(
+                stdin_bytes: @[u8],
+                page_tags: @mutable [u64],
+                page_slots: @mutable [u64],
+                used_pages: @mutable [u64; 1],
+                page_data: @mutable [u8],
+                max_pages: u64,
+                out_buf: @mutable [u8],
+                registers: @mutable [u64; 256],
+                pc: u64,
+                sp: u64,
+                stdin_pos: u64,
+                out_len: u64,
+                is_div: bool8,
+                reg_d: u8,
+                divisor_mag: u64,
+                dividend_mag: u64,
+                divisor_neg: bool8,
+                dividend_neg: bool8
+            ) -> VmOutcome
+                requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+                terminates?
+                reaches none
+                requires divisor_mag > 0u64
+            {
+                let result_word: u64 = match is_div {
+                    true -> {
+                        let quot_abs: u64 = dividend_mag / divisor_mag;
+                        match dividend_neg != divisor_neg {
+                            true -> 0u64 -% quot_abs,
+                            false -> quot_abs
+                        }
+                    },
+                    false -> {
+                        let rem_magnitude: u64 = dividend_mag % divisor_mag;
+                        match dividend_neg {
+                            true -> 0u64 -% rem_magnitude,
+                            false -> rem_magnitude
+                        }
+                    }
+                };
+                registers[reg_d as u64] = result_word;
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            }
+        }
     }
 }

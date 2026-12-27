@@ -1,11 +1,12 @@
 use buffer.omg as buffer_lib;
+use {bootstrap_common}/byte_buffer.omg as shared_buffer;
+use {bootstrap_host_process}/host_process.omg as shared_process;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/virtual_memory/pages.omg;
-use {system}/arguments/arguments.omg as args_svc;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Host source reading, repo-root discovery, path construction, and declaration
@@ -26,6 +27,60 @@ public data RootOutcome {
     case Failed(buffer: |buffer_lib|::ByteBuffer);
 }
 
+machine to_shared_buffer(
+    buffer: |buffer_lib|::ByteBuffer
+) -> |shared_buffer|::ByteBuffer
+    reaches none
+{
+    let { run, length } = move buffer;
+    |shared_buffer|::ByteBuffer { run: move run, length: length }
+}
+
+machine from_shared_buffer(
+    buffer: |shared_buffer|::ByteBuffer
+) -> |buffer_lib|::ByteBuffer
+    reaches none
+{
+    let { run, length } = move buffer;
+    |buffer_lib|::ByteBuffer { run: move run, length: length }
+}
+
+machine from_shared_grow(
+    outcome: |shared_buffer|::BufferGrowOutcome
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches none
+{
+    let converted: |buffer_lib|::BufferGrowOutcome = match outcome {
+        |shared_buffer|::BufferGrowOutcome::Ok { buffer } -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: from_shared_buffer(move buffer) },
+        |shared_buffer|::BufferGrowOutcome::Failed { buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: from_shared_buffer(move buffer) }
+    };
+    converted
+}
+
+machine from_shared_read(
+    outcome: |shared_buffer|::ReadFileOutcome
+) -> ReadFileOutcome
+    reaches none
+{
+    let converted: ReadFileOutcome = match outcome {
+        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> ReadFileOutcome::Ok { buffer: from_shared_buffer(move buffer) },
+        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> ReadFileOutcome::Failed { buffer: from_shared_buffer(move buffer) }
+    };
+    converted
+}
+
+machine from_shared_root(
+    outcome: |shared_buffer|::ReadFileOutcome
+) -> RootOutcome
+    reaches none
+{
+    let converted: RootOutcome = match outcome {
+        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> RootOutcome::Ok { buffer: from_shared_buffer(move buffer) },
+        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> RootOutcome::Failed { buffer: from_shared_buffer(move buffer) }
+    };
+    converted
+}
+
 public machine read_host_file(
     path: @[u8],
     output: |buffer_lib|::ByteBuffer
@@ -34,96 +89,10 @@ public machine read_host_file(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    let outcome: ReadFileOutcome = match |byte_obs|::no_nul(path) {
-        false -> ReadFileOutcome::Failed { buffer: move output },
-        true -> blocks? open_and_read(path, move output)
-    };
-    outcome
-
-    machine open_and_read(
-        path: @[u8],
-        output: |buffer_lib|::ByteBuffer
-    ) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let outcome: ReadFileOutcome = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-            |fs|::OpenResult::Error { .. } -> ReadFileOutcome::Failed { buffer: move output },
-            |fs|::OpenResult::Ok { file } -> {
-                let result: ReadFileOutcome = blocks? read_chunks(file, move output);
-                _ = blocks? |fs|::Filesystem::close(file);
-                result
-            }
-        };
-        outcome
-    }
-
-    machine read_chunks(
-        file: |fs|::File,
-        output: |buffer_lib|::ByteBuffer
-    ) -> ReadFileOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
-        mutable scratch: [u8; 16384];
-        let selected_branch: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable scratch[..], 16384u64);
-        transition selected_branch {
-            |fs|::IoResult::Error { .. } -> ReadFileOutcome::Failed { buffer: move output },
-            |fs|::IoResult::Ok { count } -> blocks? read_chunks_advance(file, move output, count, scratch)
-        }
-
-        machine read_chunks_advance(file: |fs|::File, output: |buffer_lib|::ByteBuffer, count: u64, initial_scratch: [u8; 16384]) -> ReadFileOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
-            mutable scratch: [u8; 16384] = initial_scratch;
-
-                let selected_branch: bool8 = count == 0u64;
-                transition selected_branch {
-                    true -> ReadFileOutcome::Ok { buffer: move output },
-                    false ->
-                        blocks? read_chunks_step_2(file, move output, count, selected_branch, scratch)
-                }
-
-                machine read_chunks_step_2(file: |fs|::File, output: |buffer_lib|::ByteBuffer, count: u64, selected_branch: bool8, initial_scratch: [u8; 16384]) -> ReadFileOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort
-                    requires !(selected_branch) {
-                    mutable scratch: [u8; 16384] = initial_scratch;
-                 transition count <= 16384u64 {
-                            false -> ReadFileOutcome::Failed { buffer: move output },
-                            true -> blocks? read_chunks_step_3(file, move output, count, selected_branch, scratch)
-                        }
-
-                 machine read_chunks_step_3(file: |fs|::File, output: |buffer_lib|::ByteBuffer, count: u64, selected_branch: bool8, initial_scratch: [u8; 16384]) -> ReadFileOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort
-                    requires !(selected_branch)
-                     requires count <= 16384u64 {
-                     mutable scratch: [u8; 16384] = initial_scratch;
-
-                                let selected_branch_next: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, @scratch[0..count]);
-                                transition selected_branch_next {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> ReadFileOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? read_chunks(file, move grown)
-                                }
-                            } }
-            }
-    }
+    crashes? Abort
+{
+    let shared_outcome: |shared_buffer|::ReadFileOutcome = blocks? |shared_buffer|::append_host_file_exact(path, to_shared_buffer(move output));
+    from_shared_read(move shared_outcome)
 }
 
 public machine write_host_file(
@@ -132,98 +101,52 @@ public machine write_host_file(
 ) -> bool8
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: bool8 = match |byte_obs|::no_nul(path) {
-        false -> false,
-        true -> blocks? do_write(path, bytes)
-    };
-    outcome
-
-    machine do_write(
-        path: @[u8],
-        bytes: @[u8]
-    ) -> bool8
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: bool8 = match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, bytes) {
-            |fs|::UnitResult::Ok -> true,
-            |fs|::UnitResult::Error { .. } -> false
-        };
-        outcome
-    }
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+{
+    blocks? |shared_process|::write_host_file_exact(path, bytes)
 }
 
 public machine host_path_exists(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemMetadataQuery {
-    let outcome: bool8 = match |byte_obs|::no_nul(path) {
-        false -> false,
-        true -> blocks? check_exists(path)
-    };
-    outcome
-
-    machine check_exists(
-        path: @[u8]
-    ) -> bool8
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        reaches |fs_auth|::FilesystemMetadataQuery {
-        blocks? |fs|::Filesystem::exists(path as + |paths|::Path)
-    }
+    reaches |fs_auth|::FilesystemMetadataQuery
+{
+    blocks? |shared_process|::host_path_exists(path)
 }
 
 public machine host_ensure_dir(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
-        true -> blocks? do_mkdir(path)
+        true ->
+            match blocks? |fs|::Filesystem::create_dir(path as + |paths|::Path) {
+                |fs|::UnitResult::Ok -> true,
+                |fs|::UnitResult::Error { .. } -> false
+            }
     };
     outcome
-
-    machine do_mkdir(
-        path: @[u8]
-    ) -> bool8
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-        let outcome: bool8 = match blocks? |fs|::Filesystem::create_dir(path as + |paths|::Path) {
-            |fs|::UnitResult::Ok -> true,
-            |fs|::UnitResult::Error { .. } -> false
-        };
-        outcome
-    }
 }
 
 public machine host_ensure_dir_all(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
-        true -> blocks? do_mkdir_all(path)
+        true ->
+            match blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path) {
+                |fs|::UnitResult::Ok -> true,
+                |fs|::UnitResult::Error { .. } -> false
+            }
     };
     outcome
-
-    machine do_mkdir_all(
-        path: @[u8]
-    ) -> bool8
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-        let outcome: bool8 = match blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path) {
-            |fs|::UnitResult::Ok -> true,
-            |fs|::UnitResult::Error { .. } -> false
-        };
-        outcome
-    }
 }
 
 public machine join_path(
@@ -233,85 +156,9 @@ public machine join_path(
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let win32_verbatim: bool8 = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
-    let separator_byte: u8 = match win32_verbatim {
-        true -> 92u8,
-        false -> 47u8
-    };
-    mutable active: |buffer_lib|::ByteBuffer = move output;
-    |buffer_lib|::buffer_clear(@mutable active);
-    let outcome: |buffer_lib|::BufferGrowOutcome = match base.length == 0u64 {
-        true -> push_child(move active, child, win32_verbatim),
-        false -> {
-            match |buffer_lib|::buffer_push_slice(move active, base) {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_base } -> {
-                    let last: u8 = base[base.length - 1u64];
-                    let needs_sep: bool8 = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
-                    match needs_sep {
-                        true -> {
-                            match |buffer_lib|::buffer_push_byte(move with_base, separator_byte) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_sep } -> push_child(move with_sep, child, win32_verbatim)
-                            }
-                        },
-                        false -> push_child(move with_base, child, win32_verbatim)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-
-    machine push_child(
-        target: |buffer_lib|::ByteBuffer,
-        child: @[u8],
-        normalize: bool8
-    ) -> |buffer_lib|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition normalize {
-            false -> |buffer_lib|::buffer_push_slice(move target, child),
-            true -> push_normalized_child(move target, child, 0u64)
-        }
-    }
-
-    machine push_normalized_child(
-        target: |buffer_lib|::ByteBuffer,
-        child: @[u8],
-        byte_index: u64
-    ) -> |buffer_lib|::BufferGrowOutcome
-        requires byte_index <= child.length
-        terminates by child.length - byte_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition byte_index == child.length {
-            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move target },
-            false -> push_normalized_child_advance(move target, child, byte_index)
-        }
-
-        machine push_normalized_child_advance(target: |buffer_lib|::ByteBuffer, child: @[u8], byte_index: u64) -> |buffer_lib|::BufferGrowOutcome
-        requires byte_index <= child.length
-        terminates by child.length - byte_index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires byte_index != child.length {
-                let current_byte: u8 = child[byte_index];
-                let emitted_byte: u8 = match current_byte == 47u8 {
-                    true -> 92u8,
-                    false -> current_byte
-                };
-                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_byte(move target, emitted_byte);
-                transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> push_normalized_child(move grown, child, byte_index + 1u64)
-                }
-            }
-    }
+    crashes? Abort
+{
+    from_shared_grow(|shared_buffer|::join_path(base, child, to_shared_buffer(move output)))
 }
 
 public machine find_repo_root(
@@ -321,517 +168,18 @@ public machine find_repo_root(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
-    crashes? Abort {
-    mutable cleared: |buffer_lib|::ByteBuffer = move output;
-    |buffer_lib|::buffer_clear(@mutable cleared);
-    blocks? read_env_or_probe(move cleared)
-
-    machine query_repo_root_env(
-        target_buffer: @mutable |buffer_lib|::ByteBuffer
-    ) -> |args_svc|::EnvironmentRead
-        reaches |proc_auth|::ProcessArguments {
-        let active_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_buffer.run);
-        |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_REPO_ROOT", active_slice)
-    }
-
-    machine read_env_or_probe(
-        active_buffer: |buffer_lib|::ByteBuffer
-    ) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        mutable active: |buffer_lib|::ByteBuffer = move active_buffer;
-        let outcome: |args_svc|::EnvironmentRead = query_repo_root_env(@mutable active);
-        transition outcome {
-            |args_svc|::EnvironmentRead::Ok { length } -> blocks? read_env_or_probe_finish(length, move active),
-            |args_svc|::EnvironmentRead::InsufficientStorage { required } -> blocks? read_env_or_probe_advance(required, move active),
-            |args_svc|::EnvironmentRead::Missing -> blocks? probe_parents_from_root(move active),
-            |args_svc|::EnvironmentRead::InvalidEncoding -> blocks? probe_parents_from_root(move active),
-            |args_svc|::EnvironmentRead::Unsupported -> blocks? probe_parents_from_root(move active)
-        }
-
-        machine read_env_or_probe_finish(length: u64, initial_active: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
-
-                let outcome: RootOutcome = match length > 0u64 && length <= active.run.count {
-                    true -> {
-                        active.length = length;
-                        RootOutcome::Ok { buffer: move active }
-                    },
-                    false -> blocks? probe_parents_from_root(move active)
-                };
-                outcome
-            }
-
-        machine read_env_or_probe_advance(required: u64, initial_active: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
-
-                transition required > active.run.count {
-                    false -> blocks? probe_parents_from_root(move active),
-                    true -> blocks? read_env_or_probe_step_2(required, move active)
-                }
-
-                machine read_env_or_probe_step_2(required: u64, active: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                    requires required > active.run.count {
-                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_ensure_capacity(move active, required);
-                        transition selected_branch {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> RootOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? read_env_or_probe(move grown)
-                        }
-                    }
-            }
-    }
-
-    machine probe_parents_from_root(
-        output: |buffer_lib|::ByteBuffer
-    ) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RootOutcome = match |buffer_lib|::buffer_open(0u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> RootOutcome::Failed { buffer: move output },
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as prev_canon } -> blocks? probe_parents(move output, move prev_canon, 0u64)
-        };
-        outcome
-    }
-
-    machine probe_parents(
-        output: |buffer_lib|::ByteBuffer,
-        prev_canon: |buffer_lib|::ByteBuffer,
-        depth: u64
-    ) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        mutable active: |buffer_lib|::ByteBuffer = move output;
-        |buffer_lib|::buffer_clear(@mutable active);
-        let built: |buffer_lib|::BufferGrowOutcome = match depth == 0u64 {
-            true -> |buffer_lib|::buffer_push_slice(move active, "."),
-            false -> build_up(move active, 0u64, depth)
-        };
-        transition built {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? probe_parents_finish(move prev_canon, move kept),
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as candidate } -> blocks? probe_parents_finish_2(move prev_canon, depth, move candidate)
-        }
-
-        machine probe_parents_finish(prev_canon: |buffer_lib|::ByteBuffer, kept: |buffer_lib|::ByteBuffer) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                |buffer_lib|::buffer_close(move prev_canon);
-                RootOutcome::Failed { buffer: move kept }
-            }
-
-        machine probe_parents_finish_2(prev_canon: |buffer_lib|::ByteBuffer, depth: u64, candidate: |buffer_lib|::ByteBuffer) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                let candidate_len: u64 = candidate.length;
-                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move candidate, "/TASKS_BOOTSTRAP.md");
-                transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? probe_parents_step_2(move prev_canon, move kept),
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as marker_path } -> blocks? probe_parents_step_3(move prev_canon, depth, move marker_path, candidate_len)
-                }
-
-                machine probe_parents_step_2(prev_canon: |buffer_lib|::ByteBuffer, kept: |buffer_lib|::ByteBuffer) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                        |buffer_lib|::buffer_close(move prev_canon);
-                        RootOutcome::Failed { buffer: move kept }
-                    }
-
-                machine probe_parents_step_3(prev_canon: |buffer_lib|::ByteBuffer, depth: u64, marker_path: |buffer_lib|::ByteBuffer, candidate_len: u64) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                        let marker_storage: @[u8] = |pages|::as_slice::<u8>(@marker_path.run);
-                        let found: bool8 = match marker_path.length <= marker_storage.length {
-                            true -> blocks? host_path_exists(@marker_storage[0..marker_path.length]),
-                            false -> false
-                        };
-                        transition found {
-                            true -> blocks? probe_parents_step_4(move prev_canon, move marker_path, candidate_len, found),
-                            false -> blocks? probe_parents_step_5(move prev_canon, depth, move marker_path, candidate_len, found)
-                        }
-
-                        machine probe_parents_step_4(prev_canon: |buffer_lib|::ByteBuffer, marker_path: |buffer_lib|::ByteBuffer, candidate_len: u64, found: bool8) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                            requires found {
-                                |buffer_lib|::buffer_close(move prev_canon);
-                                mutable resolved_buffer: |buffer_lib|::ByteBuffer = move marker_path;
-                                let outcome: RootOutcome = match candidate_len <= resolved_buffer.run.count {
-                                    true -> {
-                                        resolved_buffer.length = candidate_len;
-                                        RootOutcome::Ok { buffer: move resolved_buffer }
-                                    },
-                                    false -> RootOutcome::Failed { buffer: move resolved_buffer }
-                                };
-                                outcome
-                            }
-
-                        machine probe_parents_step_5(prev_canon: |buffer_lib|::ByteBuffer, depth: u64, marker_path: |buffer_lib|::ByteBuffer, candidate_len: u64, found: bool8) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                            requires !(found) {
-                                mutable trimmed_candidate: |buffer_lib|::ByteBuffer = move marker_path;
-                                transition candidate_len <= trimmed_candidate.run.count {
-                                    false -> blocks? probe_parents_step_6(move prev_canon, candidate_len, found, move trimmed_candidate),
-                                    true -> blocks? probe_parents_step_7(move prev_canon, depth, candidate_len, found, move trimmed_candidate)
-                                }
-
-                                machine probe_parents_step_6(prev_canon: |buffer_lib|::ByteBuffer, candidate_len: u64, found: bool8, trimmed_candidate: |buffer_lib|::ByteBuffer) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                            requires !(found)
-                                    requires candidate_len > trimmed_candidate.run.count {
-                                        |buffer_lib|::buffer_close(move prev_canon);
-                                        RootOutcome::Failed { buffer: move trimmed_candidate }
-                                    }
-
-                                machine probe_parents_step_7(prev_canon: |buffer_lib|::ByteBuffer, depth: u64, candidate_len: u64, found: bool8, initial_trimmed_candidate: |buffer_lib|::ByteBuffer) -> RootOutcome
-        terminates?
-        blocks?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                            requires !(found)
-                                    requires candidate_len <= initial_trimmed_candidate.run.count {
-                                    mutable trimmed_candidate: |buffer_lib|::ByteBuffer = move initial_trimmed_candidate;
-
-                                        trimmed_candidate.length = candidate_len;
-                                        blocks? check_canon_and_recurse(move trimmed_candidate, move prev_canon, depth)
-                                    }
-                            }
-                    }
-            }
-    }
-
-    machine try_canon_buffer(
-        candidate: @|buffer_lib|::ByteBuffer
-    ) -> ReadFileOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        let cand_storage: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
-        let cand_len: u64 = candidate.length;
-        transition cand_len <= cand_storage.length {
-            false -> empty_read_failed(),
-            true -> blocks? try_canon_slice(@cand_storage[0..cand_len])
-        }
-
-        machine empty_read_failed(
-        ) -> ReadFileOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(0u64) {
-                |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> ReadFileOutcome::Failed { buffer: move buffer },
-                |buffer_lib|::BufferOpenOutcome::Failed -> {
-                    crash Trap;
-                }
-            };
-            outcome
-        }
-
-        machine try_canon_slice(
-            cand_slice: @[u8]
-        ) -> ReadFileOutcome
-            blocks?
-            terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-            crashes? Trap
-            crashes? Abort {
-            let outcome: ReadFileOutcome = match |byte_obs|::no_nul(cand_slice) {
-                false -> empty_read_failed(),
-                true -> blocks? canonicalize_candidate_dynamic(cand_slice, cand_slice.length +| 1u64)
-            };
-            outcome
-        }
-    }
-
-    machine buffers_contents_equal(
-        first_buffer: @|buffer_lib|::ByteBuffer,
-        second_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        reaches none {
-        let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_buffer.run);
-        let second_storage: @[u8] = |pages|::as_slice::<u8>(@second_buffer.run);
-        first_buffer.length <= first_storage.length && second_buffer.length <= second_storage.length && |buffer_lib|::bytes_equal(
-            @first_storage[0..first_buffer.length],
-            @second_storage[0..second_buffer.length]
-        )
-    }
-
-    machine check_canon_and_recurse(
-        candidate: |buffer_lib|::ByteBuffer,
-        prev_canon: |buffer_lib|::ByteBuffer,
-        depth: u64
-    ) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        let canon_attempt: ReadFileOutcome = blocks? try_canon_buffer(@candidate);
-        transition move canon_attempt {
-            ReadFileOutcome::Failed { buffer as kept } -> blocks? check_canon_and_recurse_finish(move candidate, move prev_canon, move kept),
-            ReadFileOutcome::Ok { buffer as cur_canon } -> blocks? check_canon_and_recurse_finish_2(move candidate, move prev_canon, depth, move cur_canon)
-        }
-
-        machine check_canon_and_recurse_finish(candidate: |buffer_lib|::ByteBuffer, prev_canon: |buffer_lib|::ByteBuffer, kept: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                |buffer_lib|::buffer_close(move kept);
-                |buffer_lib|::buffer_close(move prev_canon);
-                RootOutcome::Failed { buffer: move candidate }
-            }
-
-        machine check_canon_and_recurse_finish_2(candidate: |buffer_lib|::ByteBuffer, prev_canon: |buffer_lib|::ByteBuffer, depth: u64, cur_canon: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                let same_as_prev: bool8 = depth > 0u64 && buffers_contents_equal(@cur_canon, @prev_canon);
-                |buffer_lib|::buffer_close(move prev_canon);
-                transition same_as_prev || depth == 18446744073709551615u64 {
-                    true -> blocks? check_canon_and_recurse_step_2(move candidate, move cur_canon),
-                    false -> blocks? probe_parents(move candidate, move cur_canon, depth + 1u64)
-                }
-
-                machine check_canon_and_recurse_step_2(candidate: |buffer_lib|::ByteBuffer, cur_canon: |buffer_lib|::ByteBuffer) -> RootOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                        |buffer_lib|::buffer_close(move cur_canon);
-                        RootOutcome::Failed { buffer: move candidate }
-                    }
-            }
-    }
-
-    machine canonicalize_candidate_dynamic(
-        cand_path: @[u8],
-        capacity_hint: u64
-    ) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-        let selected_branch: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(capacity_hint);
-        transition selected_branch {
-            |buffer_lib|::BufferOpenOutcome::Failed -> blocks? canonicalize_candidate_dynamic_finish(cand_path),
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch } -> blocks? canonicalize_candidate_dynamic_advance(cand_path, move scratch)
-        }
-
-        machine canonicalize_candidate_dynamic_finish(cand_path: @[u8]) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(0u64) {
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> ReadFileOutcome::Failed { buffer: move buffer },
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        crash Trap;
-                    }
-                };
-                outcome
-            }
-
-        machine canonicalize_candidate_dynamic_advance(cand_path: @[u8], scratch: |buffer_lib|::ByteBuffer) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                mutable active: |buffer_lib|::ByteBuffer = move scratch;
-                let cap_now: u64 = active.run.count;
-                let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active.run);
-                let canon_res: |fs|::UnitResult = blocks? |fs|::Filesystem::canonicalize(cand_path as + |paths|::Path, out_slice);
-                transition canon_res {
-                    |fs|::UnitResult::Ok -> blocks? canonicalize_candidate_dynamic_step_2(cand_path, cap_now, move active),
-                    |fs|::UnitResult::Error { kind } ->
-                        blocks? canonicalize_candidate_dynamic_step_3(cand_path, kind, cap_now, move active)
-                }
-
-                machine canonicalize_candidate_dynamic_step_2(cand_path: @[u8], cap_now: u64, initial_active: |buffer_lib|::ByteBuffer) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                    mutable active: |buffer_lib|::ByteBuffer = move initial_active;
-                    let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active.run);
-                    let nul_pos: u64 = find_first_zero(out_slice, 0u64);
-                        let outcome: ReadFileOutcome = match nul_pos > 0u64 && nul_pos <= cap_now {
-                            false -> ReadFileOutcome::Failed { buffer: move active },
-                            true -> {
-                                active.length = nul_pos;
-                                ReadFileOutcome::Ok { buffer: move active }
-                            }
-                        };
-                        outcome
-                    }
-
-                machine canonicalize_candidate_dynamic_step_3(cand_path: @[u8], kind: |fs|::ErrorKind, cap_now: u64, active: |buffer_lib|::ByteBuffer) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort { transition kind {
-                            |fs|::ErrorKind::NotFound -> ReadFileOutcome::Failed { buffer: move active },
-                            |fs|::ErrorKind::PermissionDenied -> ReadFileOutcome::Failed { buffer: move active },
-                            _ -> blocks? canonicalize_candidate_dynamic_step_4(cand_path, cap_now, move active)
-                        }
-
-        machine canonicalize_candidate_dynamic_step_4(cand_path: @[u8], cap_now: u64, active: |buffer_lib|::ByteBuffer) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort {
-                                let next_hint: u64 = cap_now +| 4096u64;
-                                |buffer_lib|::buffer_close(move active);
-                                transition next_hint > cap_now {
-                                    true -> blocks? canonicalize_candidate_dynamic(cand_path, next_hint),
-                                    false ->
-                                        blocks? canonicalize_candidate_dynamic_step_5(cand_path, cap_now, next_hint)
-                                }
-
-                                machine canonicalize_candidate_dynamic_step_5(cand_path: @[u8], cap_now: u64, next_hint: u64) -> ReadFileOutcome
-        requires |byte_obs|::no_nul(cand_path)
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
-        crashes? Trap
-        crashes? Abort
-                                    requires next_hint <= cap_now { let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(0u64) {
-                                            |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> ReadFileOutcome::Failed { buffer: move buffer },
-                                            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                                crash Trap;
-                                            }
-                                        };
-                                    outcome }
-                            } }
-            }
-    }
-
-    machine find_first_zero(
-        bytes: @mutable [u8],
-        cursor: u64
-    ) -> u64
-        requires cursor <= bytes.length
-        reaches none
-        terminates by bytes.length - cursor {
-        transition cursor == bytes.length {
-            true -> cursor,
-            false ->
-                find_first_zero_advance(bytes, cursor)
-        }
-
-        machine find_first_zero_advance(bytes: @mutable [u8], cursor: u64) -> u64
-        requires cursor <= bytes.length
-        reaches none
-        terminates by bytes.length - cursor
-            requires cursor != bytes.length { transition bytes[cursor] == 0u8 {
-                    true -> cursor,
-                    false -> find_first_zero(bytes, cursor + 1u64)
-                } }
-    }
-
-    machine build_up(
-        buffer: |buffer_lib|::ByteBuffer,
-        step: u64,
-        depth: u64
-    ) -> |buffer_lib|::BufferGrowOutcome
-        requires step <= depth
-        terminates by depth - step
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition step < depth {
-            false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
-            true -> build_up_advance(move buffer, step, depth)
-        }
-
-        machine build_up_advance(buffer: |buffer_lib|::ByteBuffer, step: u64, depth: u64) -> |buffer_lib|::BufferGrowOutcome
-        requires step <= depth
-        terminates by depth - step
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires step < depth {
-                let push_outcome: |buffer_lib|::BufferGrowOutcome = match step == 0u64 {
-                    true -> |buffer_lib|::buffer_push_slice(move buffer, ".."),
-                    false -> |buffer_lib|::buffer_push_slice(move buffer, "/..")
-                };
-                transition push_outcome {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } -> build_up(move next, step + 1u64, depth)
-                }
-            }
-    }
+    crashes? Abort
+{
+    let shared_outcome: |shared_buffer|::ReadFileOutcome = blocks? |shared_process|::find_repo_root(to_shared_buffer(move output));
+    from_shared_root(move shared_outcome)
 }
 
 public machine declaration_span(
     definitions: @[u8],
     header: @[u8]
 ) -> Span
-    reaches none {
+    reaches none
+{
     let outcome: Span = match |buffer_lib|::bytes_find_from(definitions, header, 0u64) {
         |buffer_lib|::FindOutcome::Missing -> Span { ok: false, start: 0u64, end: 0u64 },
         |buffer_lib|::FindOutcome::Found { offset as start } -> {
@@ -860,7 +208,8 @@ public machine numeric_policy_domains(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> ReadFileOutcome::Failed { buffer: move output },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
@@ -970,7 +319,8 @@ public machine numeric_policy_carriers(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> ReadFileOutcome::Failed { buffer: move output },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
@@ -1015,8 +365,8 @@ public machine numeric_policy_carriers(
                                                     let sp3: Span = declaration_span(i_slice, "public machine is_fixed_width_integer<T>");
                                                     mutable next_out: |buffer_lib|::ByteBuffer = move output;
                                                     |buffer_lib|::buffer_clear(@mutable next_out);
-                                                    match sp1.ok && sp2.ok && sp3.ok && sp1.start <= sp1.end && sp1.end <= i_slice.length
-                                                            && sp2.start <= sp2.end && sp2.end <= i_slice.length && sp3.start <= sp3.end && sp3.end <= i_slice.length {
+                                                    match sp1.ok && sp2.ok && sp3.ok && sp1.start <= sp1.end && sp1.end <= i_slice.length && sp2.start <= sp2.end
+                                                            && sp2.end <= i_slice.length && sp3.start <= sp3.end && sp3.end <= i_slice.length {
                                                         false -> {
                                                             |buffer_lib|::buffer_close(move loaded_i);
                                                             ReadFileOutcome::Failed { buffer: move next_out }
@@ -1059,7 +409,8 @@ public machine numeric_policy_carriers(
     ) -> |buffer_lib|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move output, first) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_first } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_first },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as after_first } ->
@@ -1091,7 +442,8 @@ public machine read_repo_file(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ReadFileOutcome = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> ReadFileOutcome::Failed { buffer: move output },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
@@ -1127,7 +479,8 @@ public machine push_declaration(
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let sp: Span = declaration_span(definitions, header);
     transition sp.ok && sp.start <= sp.end && sp.end <= definitions.length {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
@@ -1143,7 +496,8 @@ public machine push_single_replace(
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::bytes_count(haystack, needle) == 1u64 {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         true -> |buffer_lib|::buffer_replace_all(haystack, needle, replacement, move output)
@@ -1159,7 +513,8 @@ public machine push_matching_lines(
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     scan_lines(source, prefix, 0u64, false, move output)
 
     machine scan_lines(
@@ -1173,7 +528,8 @@ public machine push_matching_lines(
         terminates by source.length - cursor
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor < source.length {
             false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
             true -> scan_line(source, prefix, cursor, wrote_any, move output)
@@ -1190,7 +546,8 @@ public machine push_matching_lines(
             terminates by source.length - cursor
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let line_end: u64 = find_nl(source, cursor);
             let end: u64 = match line_end > cursor && source[line_end - 1u64] == 13u8 {
                 true -> line_end - 1u64,
@@ -1217,7 +574,8 @@ public machine push_matching_lines(
         ) -> |buffer_lib|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let result_line: |buffer_lib|::BufferGrowOutcome = match {
                 !keep -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
                 !wrote_any -> |buffer_lib|::buffer_push_slice(move output, line),
@@ -1238,22 +596,28 @@ public machine push_matching_lines(
         requires pos <= bytes.length
         ensures result >= pos && result <= bytes.length
         terminates by bytes.length - pos
-        reaches none {
+        reaches none
+    {
         transition pos < bytes.length {
             false -> pos,
-            true ->
-                find_nl_advance(bytes, pos)
+            true -> find_nl_advance(bytes, pos)
         }
 
-        machine find_nl_advance(bytes: @[u8], pos: u64) -> u64
-        requires pos <= bytes.length
-        ensures result >= pos && result <= bytes.length
-        terminates by bytes.length - pos
-        reaches none
-            requires pos < bytes.length { transition bytes[pos] == 10u8 {
-                    true -> pos,
-                    false -> find_nl(bytes, pos + 1u64)
-                } }
+        machine find_nl_advance(
+            bytes: @[u8],
+            pos: u64
+        ) -> u64
+            requires pos <= bytes.length
+            ensures result >= pos && result <= bytes.length
+            terminates by bytes.length - pos
+            reaches none
+            requires pos < bytes.length
+        {
+            transition bytes[pos] == 10u8 {
+                true -> pos,
+                false -> find_nl(bytes, pos + 1u64)
+            }
+        }
     }
 }
 
@@ -1264,7 +628,8 @@ public machine push_constant_chain(
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     loop_consts(first, 0u64, count, move output)
 
     machine loop_consts(
@@ -1277,66 +642,98 @@ public machine push_constant_chain(
         terminates by count - offset
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition offset < count {
             false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
-            true ->
-                loop_consts_advance(first, offset, count, move output)
+            true -> loop_consts_advance(first, offset, count, move output)
         }
 
-        machine loop_consts_advance(first: u64, offset: u64, count: u64, output: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires offset <= count
-        terminates by count - offset
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires offset < count { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, "const C");
+        machine loop_consts_advance(
+            first: u64,
+            offset: u64,
+            count: u64,
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires offset <= count
+            terminates by count - offset
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires offset < count
+        {
+            let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, "const C");
             transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_prefix } ->
-                        loop_consts_step_2(first, offset, count, move buffer_prefix)
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_prefix } -> loop_consts_step_2(first, offset, count, move buffer_prefix)
+            }
+
+            machine loop_consts_step_2(
+                first: u64,
+                offset: u64,
+                count: u64,
+                buffer_prefix: |buffer_lib|::ByteBuffer
+            ) -> |buffer_lib|::BufferGrowOutcome
+                requires offset <= count
+                terminates by count - offset
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires offset < count
+            {
+                transition first <= 18446744073709551615u64 - offset {
+                    false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer_prefix },
+                    true -> loop_consts_step_3(first, offset, count, move buffer_prefix)
                 }
 
-            machine loop_consts_step_2(first: u64, offset: u64, count: u64, buffer_prefix: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires offset <= count
-        terminates by count - offset
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires offset < count { transition first <= 18446744073709551615u64 - offset {
-                            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer_prefix },
-                            true ->
-                                loop_consts_step_3(first, offset, count, move buffer_prefix)
+                machine loop_consts_step_3(
+                    first: u64,
+                    offset: u64,
+                    count: u64,
+                    buffer_prefix: |buffer_lib|::ByteBuffer
+                ) -> |buffer_lib|::BufferGrowOutcome
+                    requires offset <= count
+                    terminates by count - offset
+                    reaches |vm|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires offset < count
+                    requires first <= 18446744073709551615u64 - offset
+                {
+                    let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(move buffer_prefix, first + offset);
+                    transition selected_branch {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_with_index } -> loop_consts_step_4(first, offset, count, move buffer_with_index)
+                    }
+
+                    machine loop_consts_step_4(
+                        first: u64,
+                        offset: u64,
+                        count: u64,
+                        buffer_with_index: |buffer_lib|::ByteBuffer
+                    ) -> |buffer_lib|::BufferGrowOutcome
+                        requires offset <= count
+                        terminates by count - offset
+                        reaches |vm|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires offset < count
+                        requires first <= 18446744073709551615u64 - offset
+                    {
+                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+                            move buffer_with_index,
+                            ":u32=1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1;"
+                        );
+                        transition selected_branch {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_with_decl } ->
+                                loop_consts(first, offset + 1u64, count, move buffer_with_decl)
                         }
-
-            machine loop_consts_step_3(first: u64, offset: u64, count: u64, buffer_prefix: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires offset <= count
-        terminates by count - offset
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires offset < count
-                requires first <= 18446744073709551615u64 - offset { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(move buffer_prefix, first + offset);
-                transition selected_branch {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_with_index } ->
-                                        loop_consts_step_4(first, offset, count, move buffer_with_index)
-                                }
-
-                machine loop_consts_step_4(first: u64, offset: u64, count: u64, buffer_with_index: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
-        requires offset <= count
-        terminates by count - offset
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires offset < count
-                requires first <= 18446744073709551615u64 - offset { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer_with_index, ":u32=1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1;");
-                transition selected_branch {
-                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as buffer_with_decl } ->
-                                                loop_consts(first, offset + 1u64, count, move buffer_with_decl)
-                                        } } } } }
+                    }
+                }
+            }
+        }
     }
 }

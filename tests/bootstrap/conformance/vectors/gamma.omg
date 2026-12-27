@@ -25,7 +25,8 @@ public machine frame_gamma_request(
 ) -> |byte_arena|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_arena|::BufferGrowOutcome = match source.length > 0xFFFFFFFFu64 {
         true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
         false ->
@@ -40,7 +41,8 @@ public machine frame_gamma_request(
 public machine gamma_case_parts(
     case_index: u64
 ) -> GammaCaseParts
-    reaches none {
+    reaches none
+{
     transition case_index {
         0u64 -> make_parts("constant", "(def main () Int 42)", "", 0u32, "*"),
         1u64 -> make_parts("wrap", "(def main () Int (+ 18446744073709551615 43))", "", 0u32, "*"),
@@ -131,7 +133,8 @@ public machine gamma_case_parts(
         expected_exit: u32,
         expected_stdout: @[u8]
     ) -> GammaCaseParts
-        reaches none {
+        reaches none
+    {
         GammaCaseParts {
             ok: true,
             name: name,
@@ -148,7 +151,8 @@ public machine append_gamma_observations(
 ) -> |case_table|::ObservationListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     walk(move list, 0u64)
 
     machine walk(
@@ -159,90 +163,109 @@ public machine append_gamma_observations(
         terminates by GAMMA_CASE_COUNT - case_index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index >= GAMMA_CASE_COUNT {
             true -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
             false -> walk_advance(move list, case_index)
         }
 
-        machine walk_advance(list: |case_table|::ObservationList, case_index: u64) -> |case_table|::ObservationListStepOutcome
-        requires case_index <= GAMMA_CASE_COUNT
-        terminates by GAMMA_CASE_COUNT - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index < GAMMA_CASE_COUNT {
-                let parts: GammaCaseParts = gamma_case_parts(case_index);
-                transition parts.ok {
-                    false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
-                    true ->
-                        walk_step_2(move list, case_index, parts)
-                }
-
-                machine walk_step_2(list: |case_table|::ObservationList, case_index: u64, parts: GammaCaseParts) -> |case_table|::ObservationListStepOutcome
-        requires case_index <= GAMMA_CASE_COUNT
-        terminates by GAMMA_CASE_COUNT - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
+        machine walk_advance(
+            list: |case_table|::ObservationList,
+            case_index: u64
+        ) -> |case_table|::ObservationListStepOutcome
             requires case_index < GAMMA_CASE_COUNT
-                    requires parts.ok { let selected_branch: |byte_arena|::BufferOpenOutcome = |byte_arena|::buffer_open(parts.source.length +| parts.stdin_bytes.length +| 16u64);
-                    transition selected_branch {
-                            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
-                            |byte_arena|::BufferOpenOutcome::Ok { buffer as request_init } ->
-                                walk_step_3(move list, case_index, parts, move request_init)
-                        }
-
-                    machine walk_step_3(list: |case_table|::ObservationList, case_index: u64, parts: GammaCaseParts, request_init: |byte_arena|::ByteBuffer) -> |case_table|::ObservationListStepOutcome
-        requires case_index <= GAMMA_CASE_COUNT
-        terminates by GAMMA_CASE_COUNT - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index < GAMMA_CASE_COUNT
-                    requires parts.ok { let selected_branch: |byte_arena|::BufferGrowOutcome = frame_gamma_request(parts.source, parts.stdin_bytes, move request_init);
-                    transition selected_branch {
-                                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> walk_step_4(move list, case_index, parts, move kept),
-                                    |byte_arena|::BufferGrowOutcome::Ok { buffer as request_buffer } -> walk_step_5(move list, case_index, parts, move request_buffer)
-                                }
-
-                    machine walk_step_4(list: |case_table|::ObservationList, case_index: u64, parts: GammaCaseParts, kept: |byte_arena|::ByteBuffer) -> |case_table|::ObservationListStepOutcome
-        requires case_index <= GAMMA_CASE_COUNT
-        terminates by GAMMA_CASE_COUNT - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index < GAMMA_CASE_COUNT
-                    requires parts.ok {
-                                        |byte_arena|::buffer_close(move kept);
-                                        |case_table|::ObservationListStepOutcome::Failed { list: move list }
-                                    }
-
-                    machine walk_step_5(list: |case_table|::ObservationList, case_index: u64, parts: GammaCaseParts, request_buffer: |byte_arena|::ByteBuffer) -> |case_table|::ObservationListStepOutcome
-        requires case_index <= GAMMA_CASE_COUNT
-        terminates by GAMMA_CASE_COUNT - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index < GAMMA_CASE_COUNT
-                    requires parts.ok {
-                                        let request_raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
-                                        let safe_length: u64 = |byte_arena|::min_u64(request_buffer.length, request_raw.length);
-                                        let step: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
-                                            move list,
-                                            parts.name,
-                                            @request_raw[0..safe_length],
-                                            parts.expected_exit as u64,
-                                            parts.expected_stdout
-                                        );
-                                        |byte_arena|::buffer_close(move request_buffer);
-                                        transition step {
-                                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
-                                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
-                                            |case_table|::ObservationListStepOutcome::Ok { list as next_list } -> walk(move next_list, case_index + 1u64)
-                                        }
-                                    } } }
+            terminates by GAMMA_CASE_COUNT - case_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let parts: GammaCaseParts = gamma_case_parts(case_index);
+            let step: |case_table|::ObservationListStepOutcome = append_single_gamma_case(move list, parts);
+            transition step {
+                |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                |case_table|::ObservationListStepOutcome::Ok { list as next_list } -> walk(move next_list, case_index + 1u64)
             }
+        }
+    }
+
+    machine append_single_gamma_case(
+        list: |case_table|::ObservationList,
+        parts: GammaCaseParts
+    ) -> |case_table|::ObservationListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        transition parts.ok {
+            false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+            true -> open_and_push(move list, parts)
+        }
+
+        machine open_and_push(
+            list: |case_table|::ObservationList,
+            parts: GammaCaseParts
+        ) -> |case_table|::ObservationListStepOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let open_outcome: |byte_arena|::BufferOpenOutcome = |byte_arena|::buffer_open(parts.source.length +| parts.stdin_bytes.length +| 16u64);
+            transition open_outcome {
+                |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                |byte_arena|::BufferOpenOutcome::Ok { buffer as request_init } -> frame_and_push(move list, parts, move request_init)
+            }
+        }
+
+        machine frame_and_push(
+            list: |case_table|::ObservationList,
+            parts: GammaCaseParts,
+            request_init: |byte_arena|::ByteBuffer
+        ) -> |case_table|::ObservationListStepOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let frame_outcome: |byte_arena|::BufferGrowOutcome = frame_gamma_request(parts.source, parts.stdin_bytes, move request_init);
+            transition frame_outcome {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> close_and_fail(move list, move kept),
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as request_buffer } -> push_and_close(move list, parts, move request_buffer)
+            }
+        }
+
+        machine close_and_fail(
+            list: |case_table|::ObservationList,
+            kept: |byte_arena|::ByteBuffer
+        ) -> |case_table|::ObservationListStepOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            |byte_arena|::buffer_close(move kept);
+            |case_table|::ObservationListStepOutcome::Failed { list: move list }
+        }
+
+        machine push_and_close(
+            list: |case_table|::ObservationList,
+            parts: GammaCaseParts,
+            request_buffer: |byte_arena|::ByteBuffer
+        ) -> |case_table|::ObservationListStepOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let request_raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
+            let safe_length: u64 = |byte_arena|::min_u64(request_buffer.length, request_raw.length);
+            let outcome: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
+                move list,
+                parts.name,
+                @request_raw[0..safe_length],
+                parts.expected_exit as u64,
+                parts.expected_stdout
+            );
+            |byte_arena|::buffer_close(move request_buffer);
+            outcome
+        }
     }
 }
 
@@ -250,7 +273,8 @@ public machine invalid_gamma_source(
     case_index: u64
 ) -> @[u8]
     requires case_index < INVALID_GAMMA_COUNT
-    reaches none {
+    reaches none
+{
     transition case_index {
         0u64 -> "(def main () Int 42",
         1u64 -> "(def main () Int 42)\x00",
