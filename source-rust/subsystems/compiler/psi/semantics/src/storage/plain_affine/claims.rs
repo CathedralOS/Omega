@@ -71,7 +71,7 @@ use plan_and_catalogues::{
 };
 pub use plan_and_catalogues::{publish_callable_claims, publish_contract_claims};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct BindingTable<K> {
     entries: Vec<(K, Option<(u32, u32)>)>,
     bindings: Vec<Binding>,
@@ -169,7 +169,7 @@ fn invocation_site_hash(site: InvocationSite) -> u64 {
 }
 
 /// Flat inline-16-to-open-addressed table keyed by `InvocationSite`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteTable<V> {
     rows: arena::InlineProbeTable<(InvocationSite, V)>,
 }
@@ -214,7 +214,7 @@ impl<V> SiteTable<V> {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimsPlan {
     pub entry_claims: Vec<EntryClaim>,
     pub block_entry_claims: Vec<EntryClaim>,
@@ -420,7 +420,9 @@ mod claims_plan_table_tests {
         plan.record_call_transfers(op1, vec![t1.clone()]);
         plan.record_call_transfers(op5, vec![t2.clone()]);
         plan.record_call_transfers(op3, vec![t1.clone(), t2.clone()]);
+        let before_transfer_change = plan.clone();
         plan.record_call_transfers(op1, vec![t2.clone()]);
+        assert_ne!(plan, before_transfer_change);
 
         assert_eq!(plan.call_transfers.len(), 3);
         assert_eq!(plan.call_transfers_at(op1), Some(std::slice::from_ref(&t2)));

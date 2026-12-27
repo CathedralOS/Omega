@@ -932,30 +932,56 @@ fn validate_shape_from_facts_all(
     let declaration_start = std::time::Instant::now();
     #[cfg(feature = "publication-profile")]
     let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
-    let owned_changes_index = rows.analyses().is_err().then(|| {
+    let change_source = rows.analyses().map_err(|_| {
         machine_validation::MachineChangesIndex::new(&module.types.structural_qualification_changes)
     });
-    let shared_analyses = rows.analyses().ok();
     // All machines see the same immutable type contracts. A failed preparation
     // cannot establish the empty-return exception for any of them.
     let inhabitation = std::sync::OnceLock::new();
     let mut permissions = operation_permissions::PermissionRoots::new(module);
-    let routed_flags = routed_domain_flags(&module.types.structural_domains);
+    let routed_domains =
+        RoutedDomains::new(&module.types.structural_domains).map_err(|error| vec![error])?;
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    // Only an exact mask can justify skipping a machine.
+    let changed_non_scalar = changed_non_scalar.filter(|mask| mask.len() == module.machines.len());
     let mut any_changed_routed = changed_non_scalar.is_none();
     let mut any_changed_permission = changed_non_scalar.is_none();
-    for (slot, machine) in module.machines.iter().enumerate() {
-        let should_validate_machine = changed_non_scalar
-            .and_then(|mask| mask.get(slot).copied())
-            .unwrap_or(true);
-        let places = match Declared::new(machine) {
-            Ok(places) => places,
+    let should_validate = |slot: usize| !matches!(changed_non_scalar, Some(mask) if !mask[slot]);
+    // Each machine's declarations are checked on their own. Workers return one
+    // row per machine, and the loop below merges the rows in module order, so
+    // roots and refusals do not depend on which worker finished first.
+    let checked_machines = crate::ordered_work::map_in_order(
+        module.machines.iter().enumerate().collect(),
+        || (),
+        |(), (slot, machine)| {
+            let places = Declared::new(machine)?;
+            let root = permissions.select(&places);
+            let refused = if should_validate(slot) {
+                let changes = match &change_source {
+                    Ok(analyses) => analyses.qualification_changes(machine.id),
+                    Err(index) => index
+                        .for_machine(&module.types.structural_qualification_changes, machine.id),
+                };
+                validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
+            } else {
+                None
+            };
+            let routed = (!routed_domains.is_empty()
+                && machine_mentions_routed(machine, &routed_domains))
+            .then_some(places);
+            Ok((root, refused, routed))
+        },
+    );
+    for (slot, checked) in checked_machines.into_iter().enumerate() {
+        let (root, refused, routed) = match checked {
+            Ok(checked) => checked,
             Err(error) => {
                 // Permission discovery skips bodyless declarations and
                 // stops at its first malformed inventory. Transfer checking
                 // still reports every machine's error.
+                let error: StructuralQualificationError = error;
                 errors.push(error.clone());
-                if machine.blocks.is_empty() {
+                if module.machines[slot].blocks.is_empty() {
                     permissions.record(Ok(None));
                 } else {
                     permissions.record(Err(error));
@@ -963,26 +989,11 @@ fn validate_shape_from_facts_all(
                 continue;
             }
         };
-        let root = permissions.select(&places);
-        if should_validate_machine && root.is_some() {
-            any_changed_permission = true;
-        }
-        let changes = match (&shared_analyses, &owned_changes_index) {
-            (Some(analyses), _) => analyses.qualification_changes(machine.id),
-            (None, Some(index)) => {
-                index.for_machine(&module.types.structural_qualification_changes, machine.id)
-            }
-            (None, None) => MachineChanges::empty(),
-        };
-        if should_validate_machine {
-            errors
-                .extend(validate_machine(rows, &places, changes, facts, &inhabitation, None).err());
-        }
+        any_changed_permission |= should_validate(slot) && root.is_some();
+        errors.extend(refused);
         permissions.record(Ok(root));
-        if !routed_flags.is_empty() && machine_mentions_routed(machine, &routed_flags) {
-            if should_validate_machine {
-                any_changed_routed = true;
-            }
+        if let Some(places) = routed {
+            any_changed_routed |= should_validate(slot);
             routed_declared.push((slot, places));
         }
     }
@@ -993,12 +1004,11 @@ fn validate_shape_from_facts_all(
         declaration_start.elapsed().as_nanos() as usize,
         std::sync::atomic::Ordering::Relaxed,
     );
-    // Both checks consume the same frozen descriptor rows. Discover closed
-    // callers while checking replacements, then report in declaration order.
+    // Both checks consume the same frozen descriptor rows. Report errors in declaration order.
     let routed_result = if any_changed_routed {
         #[cfg(feature = "publication-profile")]
         let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
-        validate_routed_replacements_with_declared(rows, &routed_flags, routed_declared)
+        validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)
     } else {
         Ok(())
     };
@@ -1220,7 +1230,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
     );
     let inhabitation = std::sync::OnceLock::new();
     let mut permissions = operation_permissions::PermissionRoots::new(module);
-    let routed_flags = routed_domain_flags(&module.types.structural_domains);
+    let routed_domains = RoutedDomains::new(&module.types.structural_domains)?;
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
     for (slot, machine) in module.machines.iter().enumerate() {
         let places = Declared::new(machine)?;
@@ -1241,105 +1251,156 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
                 "a byte transfer's source does not establish its primitive byte-domain qualifications",
             );
         }
-        if !routed_flags.is_empty() && machine_mentions_routed(machine, &routed_flags) {
+        if !routed_domains.is_empty() && machine_mentions_routed(machine, &routed_domains) {
             routed_declared.push((slot, places));
         }
     }
-    validate_routed_replacements_with_declared(rows, &routed_flags, routed_declared)?;
+    validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)?;
     operation_permissions::validate(permissions, rows, &[], &[], &[])?;
     validate_change_owners(module)
 }
 
-/// Build a dense `domain_id -> bool` table marking domains that have
-/// establishment routes or transitively require a domain with establishment routes.
-/// Returns an empty `Vec` when no domain in the module declares establishment routes.
-fn routed_domain_flags(domains: &[StructuralDomainDeclaration]) -> Vec<bool> {
-    if !domains
-        .iter()
-        .any(|domain| domain.establishment_routes.is_some())
-    {
-        return Vec::new();
-    }
-    let Some(max_id) = domains
-        .iter()
-        .map(|domain| domain.id.get())
-        .max()
-        .and_then(|raw| usize::try_from(raw).ok())
-    else {
-        return Vec::new();
-    };
-    let mut flags = vec![false; max_id + 1];
-    let mut any = false;
-    for domain in domains {
-        let is_routed = domain.establishment_routes.is_some()
-            || domain
-                .required_domain_closure(domains)
-                .is_none_or(|closure| {
-                    closure
-                        .into_iter()
-                        .any(|required| required.establishment_routes.is_some())
-                });
-        if is_routed && let Ok(idx) = usize::try_from(domain.id.get()) {
-            flags[idx] = true;
-            any = true;
+/// The module's routed domains and the domains each declaration requires.
+/// Every replaced or lent place asks what its domains require, so the
+/// requirement walk runs once per declaration instead of once per write.
+/// All tables are empty when no domain declares establishment routes.
+struct RoutedDomains<'m> {
+    domains: &'m [StructuralDomainDeclaration],
+    routed: std::sync::Arc<[bool]>, // By domain position: declares routes, or requires a domain that does.
+    closure_ends: std::sync::Arc<[usize]>, // By domain position: where its row in `closure_ids` ends.
+    closure_ids: std::sync::Arc<[StructuralDomainId]>, // Includes the declaring domain itself.
+}
+
+impl<'m> RoutedDomains<'m> {
+    fn new(domains: &'m [StructuralDomainDeclaration]) -> Judged<Self> {
+        if !domains
+            .iter()
+            .any(|domain| domain.establishment_routes.is_some())
+        {
+            return Ok(Self {
+                domains,
+                routed: std::sync::Arc::default(),
+                closure_ends: std::sync::Arc::default(),
+                closure_ids: std::sync::Arc::default(),
+            });
         }
+        if !domains.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            return malformed(None, "routed domains require distinct ordered declarations");
+        }
+        let closures = crate::ordered_work::map_in_order(
+            domains.iter().collect(),
+            || (),
+            |(), domain| domain.required_domain_closure(domains),
+        );
+        let mut routed = Vec::with_capacity(domains.len());
+        let mut closure_ends = Vec::with_capacity(domains.len());
+        let mut closure_ids = Vec::new();
+        for (domain, closure) in domains.iter().zip(closures) {
+            match closure {
+                Some(required) => {
+                    routed.push(
+                        required
+                            .iter()
+                            .any(|row| row.establishment_routes.is_some()),
+                    );
+                    closure_ids.extend(required.iter().map(|row| row.id));
+                }
+                // An opaque declaration exposes only its own membership.
+                None if domain.required_memberships.is_none() => {
+                    routed.push(domain.establishment_routes.is_some());
+                    closure_ids.push(domain.id);
+                }
+                None => return malformed(None, "a routed domain has incomplete requirements"),
+            }
+            closure_ends.push(closure_ids.len());
+        }
+        Ok(Self {
+            domains,
+            routed: routed.into(),
+            closure_ends: closure_ends.into(),
+            closure_ids: closure_ids.into(),
+        })
     }
-    if any { flags } else { Vec::new() }
+
+    fn is_empty(&self) -> bool {
+        self.routed.is_empty()
+    }
+
+    fn is_routed(&self, id: StructuralDomainId) -> bool {
+        self.position(id)
+            .is_some_and(|position| self.routed[position])
+    }
+
+    fn any_routed(
+        &self,
+        whole: &[StructuralDomainId],
+        projected: &[terminal_psi::StructuralPathQualification],
+    ) -> bool {
+        whole.iter().any(|id| self.is_routed(*id))
+            || projected.iter().any(|row| self.is_routed(row.domain))
+    }
+
+    fn position(&self, id: StructuralDomainId) -> Option<usize> {
+        sorted_index_by_u64_id(self.domains, id.get(), |row| row.id.get())
+    }
+
+    /// The domains `id` requires, itself included. Empty for an ID
+    /// with no declaration.
+    fn closure(&self, id: StructuralDomainId) -> &[StructuralDomainId] {
+        let Some(position) = self.position(id) else {
+            return &[];
+        };
+        let start = match position.checked_sub(1) {
+            Some(previous) => self.closure_ends[previous],
+            None => 0,
+        };
+        &self.closure_ids[start..self.closure_ends[position]]
+    }
+
+    fn establishment_routes(
+        &self,
+        id: StructuralDomainId,
+    ) -> Option<&'m [terminal_psi::StructuralEstablishmentRoute]> {
+        self.domains[self.position(id)?]
+            .establishment_routes
+            .as_deref()
+    }
 }
 
-#[inline]
-fn has_routed_domain(
-    routed_flags: &[bool],
-    whole: &[StructuralDomainId],
-    projected: &[terminal_psi::StructuralPathQualification],
-) -> bool {
-    whole.iter().any(|id| {
-        usize::try_from(id.get())
-            .ok()
-            .and_then(|idx| routed_flags.get(idx))
-            .copied()
-            .unwrap_or(false)
-    }) || projected.iter().any(|row| {
-        usize::try_from(row.domain.get())
-            .ok()
-            .and_then(|idx| routed_flags.get(idx))
-            .copied()
-            .unwrap_or(false)
+fn machine_mentions_routed(machine: &TerminalMachine, routed: &RoutedDomains<'_>) -> bool {
+    machine.structural_parameters.iter().any(|parameter| {
+        routed.any_routed(
+            &parameter.qualifications,
+            &parameter.projected_qualifications,
+        )
+    }) || machine.block_structural_parameters().any(|parameter| {
+        routed.any_routed(
+            &parameter.qualifications,
+            &parameter.projected_qualifications,
+        )
+    }) || machine.result.structural().is_some_and(|result| {
+        routed.any_routed(&result.qualifications, &result.projected_qualifications)
+    }) || machine.operations().any(|operation| {
+        operation.result.structural().is_some_and(|result| {
+            routed.any_routed(&result.qualifications, &result.projected_qualifications)
+        })
     })
-}
-
-fn machine_mentions_routed(machine: &TerminalMachine, routed_flags: &[bool]) -> bool {
-    machine
-        .structural_parameters
-        .iter()
-        .any(|p| has_routed_domain(routed_flags, &p.qualifications, &p.projected_qualifications))
-        || machine.block_structural_parameters().any(|p| {
-            has_routed_domain(routed_flags, &p.qualifications, &p.projected_qualifications)
-        })
-        || machine.result.structural().is_some_and(|r| {
-            has_routed_domain(routed_flags, &r.qualifications, &r.projected_qualifications)
-        })
-        || machine.operations().any(|op| {
-            op.result.structural().is_some_and(|r| {
-                has_routed_domain(routed_flags, &r.qualifications, &r.projected_qualifications)
-            })
-        })
 }
 
 #[cfg(test)]
 fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
     let module = rows.module();
-    let routed_flags = routed_domain_flags(&module.types.structural_domains);
-    if routed_flags.is_empty() {
+    let routed_domains = RoutedDomains::new(&module.types.structural_domains)?;
+    if routed_domains.is_empty() {
         return Ok(());
     }
     let mut prebuilt = Vec::new();
     for (slot, machine) in module.machines.iter().enumerate() {
-        if machine_mentions_routed(machine, &routed_flags) {
+        if machine_mentions_routed(machine, &routed_domains) {
             prebuilt.push((slot, Declared::new(machine)?));
         }
     }
-    validate_routed_replacements_with_declared(rows, &routed_flags, prebuilt)
+    validate_routed_replacements_with_declared(rows, &routed_domains, prebuilt)
 }
 
 /// Reject whole-value replacements and weakened exclusive mutable loans that
@@ -1350,27 +1411,28 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
 /// and are judged by `operation_permissions::validate` against `allow_writers`.
 fn validate_routed_replacements_with_declared<'a>(
     rows: &DescriptorRowSource<'_, '_>,
-    routed_flags: &[bool],
+    routed_domains: &RoutedDomains<'_>,
     prebuilt: Vec<(usize, Declared<'a>)>,
 ) -> Judged<()> {
     let module = rows.module();
     let domains = &module.types.structural_domains;
-    if routed_flags.is_empty() || prebuilt.is_empty() {
+    if routed_domains.is_empty() || prebuilt.is_empty() {
         return Ok(());
     }
     let type_index = rows.type_index();
-    let mut routed_machines: Vec<&TerminalMachine> = Vec::with_capacity(prebuilt.len());
-    let mut defaults: Vec<DefaultRequirements<'_>> = Vec::with_capacity(prebuilt.len());
+    let mut routed_machines: Vec<(&TerminalMachine, DefaultRequirements<'_>)> =
+        Vec::with_capacity(prebuilt.len());
     for (slot, declared) in prebuilt {
         let machine = &module.machines[slot];
-        defaults.push(DefaultRequirements::with_type_index_and_declared(
-            type_index, domains, machine, declared,
-        )?);
-        routed_machines.push(machine);
+        routed_machines.push((
+            machine,
+            DefaultRequirements::with_type_index_and_declared(
+                type_index, domains, machine, declared,
+            )?,
+        ));
     }
     let roots_vec: Vec<MachineId> = routed_machines
         .iter()
-        .zip(&defaults)
         .filter(|(_, required)| required.needs_borrowed_storage())
         .map(|(machine, _)| machine.id)
         .collect();
@@ -1391,23 +1453,36 @@ fn validate_routed_replacements_with_declared<'a>(
             machine: Some(error.machine()),
             detail: "a routed replacement has no complete borrowed-storage graph",
         })?;
-    {
-        let mut references = analyses.analysis(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            &graph,
-        );
-        for (machine, required) in routed_machines.into_iter().zip(&defaults) {
-            check_machine_routed_replacements(module, machine, required, &mut references)?;
+    // Every machine is checked, and the first refusal in module order is reported.
+    crate::ordered_work::map_in_order(
+        routed_machines,
+        || {
+            analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                &graph,
+            )
+        },
+        |references, (machine, required)| {
+            let checked = check_machine_routed_replacements(
+                module,
+                machine,
+                &required,
+                routed_domains,
+                references,
+            );
             references.release_storage_snapshots();
-        }
-    }
-    Ok(())
+            checked
+        },
+    )
+    .into_iter()
+    .collect()
 }
 
 fn check_machine_routed_replacements(
     module: &TerminalModule,
     machine: &TerminalMachine,
     required: &DefaultRequirements<'_>,
+    routed_domains: &RoutedDomains<'_>,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Judged<()> {
     for block in &machine.blocks {
@@ -1420,6 +1495,7 @@ fn check_machine_routed_replacements(
             if required
                 .unauthorized_routed_replacement(
                     module,
+                    routed_domains,
                     operation,
                     (block.id, position),
                     references,

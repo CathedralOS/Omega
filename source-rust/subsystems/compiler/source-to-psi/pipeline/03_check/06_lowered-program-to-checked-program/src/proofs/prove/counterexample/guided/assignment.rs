@@ -51,13 +51,7 @@ impl Prover<'_> {
         let mut read_values: Vec<(StructuralReadKey, ScalarTerm)> = Vec::new();
         let relaxed_intervals = (!hints.var_orders.is_empty()).then(|| {
             let mut work = hints.intervals.clone();
-            relax_var_orders(
-                &mut work,
-                &values,
-                &prep.is_defined,
-                &hints.var_orders,
-                &hints.distinct_pairs,
-            );
+            relax_var_orders(&mut work, &values, &prep.is_defined, hints);
             work
         });
         let effective_intervals = relaxed_intervals.as_ref().unwrap_or(&hints.intervals);
@@ -121,7 +115,7 @@ impl Prover<'_> {
             }
         }
         // Apply two-variable boolean disequality hints (`a != b`).
-        for &(first, second) in &hints.distinct_booleans {
+        for &(first, second) in hints.distinct_booleans.iter() {
             if !self.is_assignable_structural_read_target(first)
                 || !self.is_assignable_structural_read_target(second)
             {
@@ -148,26 +142,19 @@ impl Prover<'_> {
                         *slot = Some(ScalarTerm::Boolean(!flag));
                     }
                 }
-                _ => {}
+                (Some(_), Some(_)) | (None, Some(_)) | (Some(_), None) => {}
             }
         }
         // Apply two-variable disequality hints (`a != b`) by giving distinct values.
         // Pairs already ordered in `var_orders` were upgraded to strict edges in
         // `relax_var_orders`, so let `effective_intervals` place them in order.
-        for &(first, second, integer) in &hints.distinct_pairs {
+        for &(first, second, integer) in hints.distinct_pairs.iter() {
             if !self.is_assignable_structural_read_target(first)
                 || !self.is_assignable_structural_read_target(second)
             {
                 continue;
             }
-            if hints
-                .var_orders
-                .iter()
-                .any(|&(order_left, order_right, _, _)| {
-                    (order_left == first && order_right == second)
-                        || (order_left == second && order_right == first)
-                })
-            {
+            if hints.ordered(first, second, false) {
                 continue;
             }
             let a_val = values.get(first).and_then(Option::as_ref).cloned();
@@ -296,7 +283,7 @@ impl Prover<'_> {
         if !hints.equal_pairs.is_empty() {
             for _ in 0..4 {
                 let mut eq_changed = false;
-                for &(first, second) in &hints.equal_pairs {
+                for &(first, second) in hints.equal_pairs.iter() {
                     let av = values.get(first).and_then(Option::as_ref).cloned();
                     let bv = values.get(second).and_then(Option::as_ref).cloned();
                     match (av, bv) {
@@ -316,7 +303,7 @@ impl Prover<'_> {
                                 eq_changed = true;
                             }
                         }
-                        _ => {}
+                        (Some(_), Some(_)) | (None, None) | (Some(_), None) | (None, Some(_)) => {}
                     }
                 }
                 if !eq_changed {
@@ -764,7 +751,7 @@ impl Prover<'_> {
                                     }
                                     return Ok(true);
                                 }
-                                _ => {}
+                                (None, _) | (Some(_), None) => {}
                             }
                         } else if let Some(lit) =
                             eval_scalar_fast(val_side, &|value_id| lookup(value_id, values))

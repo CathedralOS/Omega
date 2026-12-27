@@ -256,6 +256,18 @@ impl<T: Clone> ValueRows<T> {
         self.family.rows(default)
     }
 
+    /// Counterexample candidates branch by cloning their tentative assignments.
+    /// Keep the full namespace, but allocate a row only on first write. The
+    /// existing overflow index supplies lookup and ordered matching for these
+    /// values, including values outside the original fact family.
+    pub(crate) fn sparse_like<U: Clone>(&self, default: U) -> ValueRows<U> {
+        ValueFamily {
+            namespace: self.family.namespace.clone(),
+            ..ValueFamily::default()
+        }
+        .rows(default)
+    }
+
     pub(crate) fn family(&self) -> &ValueFamily {
         &self.family
     }
@@ -336,6 +348,29 @@ mod tests {
             .filter(|&id| rows.get(id).unwrap().is_some())
             .collect();
         assert_eq!(rows.matching_ids(Option::is_some), expected);
+    }
+
+    #[test]
+    fn candidate_rows_clone_only_writes_and_keep_namespace_order() {
+        let facts: Vec<_> = (17..=4096).map(named).collect();
+        let family = ValueFamily::of(&Namespace(17..=100_000), &facts);
+        let template = family.rows(None::<usize>);
+        let mut candidate = template.sparse_like(None);
+        assert_eq!(candidate.row_count(), 0);
+        for raw in [90_000, 1024, 42, 17, 128, 4096, 256, 33, 77, 84] {
+            *candidate.get_mut(value(raw)).unwrap() = Some(raw);
+        }
+        let mut branch = candidate.clone();
+        assert_eq!(branch.row_count(), 10);
+        *branch.get_mut(value(42)).unwrap() = None;
+        assert_eq!(candidate.get(value(42)), Some(&Some(42)));
+        assert_eq!(branch.get(value(43)), Some(&None));
+        assert_eq!(branch.get(value(16)), None);
+        assert_eq!(branch.get_mut(value(100_001)), None);
+        assert_eq!(
+            branch.matching_ids(Option::is_some),
+            [17, 33, 77, 84, 128, 256, 1024, 4096, 90_000].map(value)
+        );
     }
 
     #[test]

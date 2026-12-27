@@ -1093,7 +1093,8 @@ impl Minted<'_> {
 }
 
 /// Claim plan reconstructed by `MachineAffine::verify_claims`, or its refusal.
-pub(crate) type ReceivedClaims = Result<terminal_semantics::plain_affine::ClaimsPlan, Refusal>;
+pub(crate) type ReceivedClaims =
+    Result<std::sync::Arc<terminal_semantics::plain_affine::ClaimsPlan>, Refusal>;
 
 /// Converts an affine-check error into a `Refusal` for `machine`.
 pub(crate) fn affine_refusal(
@@ -1233,7 +1234,7 @@ pub(crate) fn follow_the_lowered_form(
     let received =
         module_checks.and_then(|module_checks| module_checks.received_claims(module, id));
     let claims = match received {
-        Some(received) => Some(received.as_ref().map_err(Clone::clone)?),
+        Some(received) => Some(received.as_deref().map_err(Clone::clone)?),
         None => {
             // Reuse shared module analyses when available; build locally otherwise.
             let walks = match module_checks.and_then(|module_checks| module_checks.analyses(module))

@@ -39,6 +39,41 @@ fn make_table(rows: &[(u64, ScalarType)]) -> (IdTable<ValueId, ValueRow>, Propos
 }
 
 #[test]
+fn late_guided_relations_are_retained_and_contradictions_are_detected() {
+    let integer = u64_ty();
+    let mut rows = Vec::new();
+    for group in 0..160 {
+        for offset in 1..=6 {
+            let kind = if offset <= 4 {
+                ScalarType::Integer(integer)
+            } else {
+                ScalarType::Boolean
+            };
+            rows.push((group * 6 + offset, kind));
+        }
+    }
+    let (values, context) = make_table(&rows);
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    let mut hints = GuidedHints::new(&prover.definitions);
+    let value = |ordinal| ValueId::new(ordinal).unwrap();
+    for group in 0..160 {
+        let start = group * 6;
+        assert!(hints.add_equal_integer_pair(value(start + 1), value(start + 2), integer));
+        assert!(hints.add_distinct_integer_pair(value(start + 3), value(start + 4), integer));
+        assert!(hints.add_distinct_boolean_pair(value(start + 5), value(start + 6)));
+    }
+    assert_eq!(hints.equal_pairs.len(), 160);
+    assert_eq!(hints.var_orders.len(), 320);
+    assert!(!hints.add_distinct_integer_pair(value(956), value(955), integer));
+    assert!(!hints.add_equal_integer_pair(value(958), value(957), integer));
+    assert!(!hints.add_equal_boolean_pair(value(960), value(959)));
+    hints.add_var_order_gap(value(956), value(955), integer, 2);
+    assert_eq!(hints.var_orders.len(), 320);
+    assert!(hints.ordered(value(955), value(956), true));
+}
+
+#[test]
 fn equation_slots_only_cover_referenced_values() {
     let scalar = ScalarType::Integer(u64_ty());
     let rows: Vec<_> = (1..=1024).map(|id| (id, scalar)).collect();

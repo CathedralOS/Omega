@@ -446,7 +446,7 @@ fn permission_histories_require_the_same_rows_and_available_callees() {
 }
 
 #[test]
-fn permission_history_reserve_shares_only_completed_hot_preparations() {
+fn permission_history_shares_completed_preparations_after_the_second_visit() {
     use crate::descriptors::dataflow::engine::PermissionStates;
     let types = types();
     let graph = graph();
@@ -457,19 +457,18 @@ fn permission_history_reserve_shares_only_completed_hot_preparations() {
         assert!(analysis.share_summaries(&shared, NOMINAL));
         analysis
     };
-    let mut histories = PermissionStates::new(&new_analysis());
-    histories.exhaust_base();
+    let histories = PermissionStates::new(&new_analysis());
     let analysis = || new_analysis().with_permission_states(&histories).dataflow;
     let visits: [_; 5] = std::array::from_fn(|_| analysis().states(id(TOP), 0).unwrap());
     for pair in visits.windows(2) {
         assert!(pair[0] == pair[1]);
     }
+    assert!(!Arc::ptr_eq(&visits[0], &visits[1]));
     assert!(
-        visits[..4]
+        visits[1..]
             .windows(2)
-            .all(|pair| !Arc::ptr_eq(&pair[0], &pair[1]))
+            .all(|pair| Arc::ptr_eq(&pair[0], &pair[1]))
     );
-    assert!(Arc::ptr_eq(&visits[3], &visits[4]));
     let mut blocked = analysis();
     blocked.summaries.insert(id(LEAF), None);
     assert!(blocked.states(id(TOP), 0).is_none());

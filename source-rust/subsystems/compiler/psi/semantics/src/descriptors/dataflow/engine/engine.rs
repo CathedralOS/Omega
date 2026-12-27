@@ -282,6 +282,16 @@ impl<T> std::ops::Index<&MachineId> for MachineTable<T> {
     }
 }
 
+/// The machines whose summaries differ from the module's shared ones because
+/// their own row, or the row of something they call, was replaced.
+#[derive(Clone, Copy)]
+pub(crate) struct ReplacedRows<'a> {
+    pub(crate) slots: &'a crate::module_analyses::MachineSlots,
+    pub(crate) affected: &'a [bool], // By machine slot; a machine without a slot counts as affected.
+    /// Original summaries usable only for unaffected machines.
+    pub(crate) original: &'a super::module_summaries::ModuleSummaries<'a>,
+}
+
 pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: DataflowTypeIndex<'a>,
@@ -289,9 +299,8 @@ pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) follows_current_returns: bool, // When true, direct calls whose callee has no normal exit stop local propagation.
     /// Exact Boolean inputs for a call whose possible returned loans depend on them.
     call_inputs: Option<&'a CallInputs<'a>>,
-    /// When set, `shared` is read-only and entries whose slot is marked `true`
-    /// (or absent from `MachineSlots`) are never adopted.
-    pub(crate) excluded_shared: Option<(&'a crate::module_analyses::MachineSlots, &'a [bool])>,
+    /// When set, `shared` belongs exclusively to this write-frame inference.
+    pub(crate) replaced_rows: Option<ReplacedRows<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
     slice_rows: Option<DataflowSliceRows<'a>>,
@@ -501,7 +510,7 @@ impl<'a> DescriptorDataflow<'a> {
             slot_kind,
             follows_current_returns: false,
             call_inputs: None,
-            excluded_shared: None,
+            replaced_rows: None,
             slice_rows: Some(DataflowSliceRows::Borrowed(slice_rows)),
             machines,
             summaries: MachineTable::new(),
@@ -530,7 +539,7 @@ impl<'a> DescriptorDataflow<'a> {
             slot_kind,
             follows_current_returns: false,
             call_inputs: None,
-            excluded_shared: None,
+            replaced_rows: None,
             slice_rows: machines
                 .as_slice()
                 .map(|rows| DataflowSliceRows::Owned(SliceRowsById::new(rows))),

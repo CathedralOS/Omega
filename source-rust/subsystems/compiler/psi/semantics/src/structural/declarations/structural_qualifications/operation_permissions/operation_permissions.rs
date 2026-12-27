@@ -80,12 +80,13 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     }
 
     #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
     fn clear(&mut self) {
         self.rows.clear_preserving_slots();
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 }
 
@@ -317,33 +318,6 @@ enum IncomingAccess<'a> {
     Prepared(DescriptorActualInputs<'a>),
 }
 
-// During one validation the descriptor graph, incoming arguments and public
-// contracts are fixed. Share only the direct substitutions for an exact
-// subject. Each access still walks these edges under its own policy, with
-// its own principal, recursion and retained-owner state.
-#[derive(Default)]
-struct CallerShard {
-    edges: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
-    subjects: usize,
-}
-
-impl CallerShard {
-    fn remember(&mut self, subject: &Subject, callers: &std::sync::Arc<SubjectCallers>) {
-        // Bound both keys and fan-out. The per-machine table still covers
-        // leaves, large substitutions and any evicted edges.
-        let cost = 1 + callers.subjects.len();
-        if cost > 1024 || self.edges.get(subject).is_some() {
-            return;
-        }
-        if cost > 1024 - self.subjects {
-            self.edges.clear();
-            self.subjects = 0;
-        }
-        self.edges.insert(subject.clone(), callers.clone());
-        self.subjects += cost;
-    }
-}
-
 // Only declared, unqualified inputs with no producing instruction can
 // share a path judgment across call sites. Keep the same uniqueness and
 // carrier checks as terminal_payload_contract, query and requirements.
@@ -378,21 +352,29 @@ fn whole_bits(is_incoming: bool, may_write: bool) -> (u8, u8, u8) {
     }
 }
 
+/// Each checked machine's bare inputs. Every worker reads the same rows.
+#[derive(Default)]
+struct BareInputRows {
+    machines: Vec<BareInputs>,
+    slot_count: usize, // One `whole_states` slot per bare input.
+}
+
+/// The shared bare inputs, with the whole-input answers one worker has found.
 #[derive(Default)]
 struct BareParameters {
-    machines: Vec<BareInputs>,
+    rows: std::sync::Arc<BareInputRows>,
     whole_states: std::sync::Arc<[std::cell::Cell<u8>]>,
 }
 
 struct BareInputs {
     machine: MachineId,
     entry: BlockId,
-    inputs: Vec<(PlaceId, StructuralTypeId, u32)>,
+    inputs: Vec<(PlaceId, StructuralTypeId, usize)>,
 }
 
-impl BareParameters {
+impl BareInputRows {
     fn new(context: &PermissionsContext<'_>) -> Self {
-        let mut next_slot: u32 = 0;
+        let mut next_slot = 0usize;
         let machines = context
             .by_id
             .iter()
@@ -412,7 +394,7 @@ impl BareParameters {
                             .is_some_and(|declared| std::ptr::eq(declared, formal))
                     {
                         let slot = next_slot;
-                        next_slot = next_slot.saturating_add(1);
+                        next_slot += 1;
                         inputs.push((root, formal.structural_type, slot));
                     }
                 }
@@ -423,13 +405,19 @@ impl BareParameters {
                 })
             })
             .collect();
-        let whole_states = (0..next_slot as usize)
-            .map(|_| std::cell::Cell::new(0))
-            .collect();
         Self {
             machines,
-            whole_states,
+            slot_count: next_slot,
         }
+    }
+}
+
+impl BareParameters {
+    fn new(rows: std::sync::Arc<BareInputRows>) -> Self {
+        let whole_states = (0..rows.slot_count)
+            .map(|_| std::cell::Cell::new(0))
+            .collect();
+        Self { rows, whole_states }
     }
 
     #[inline]
@@ -448,10 +436,11 @@ impl BareParameters {
         machine: MachineId,
         root: PlaceId,
     ) -> Option<(BlockId, StructuralTypeId, usize)> {
-        let index = sorted_index_by_u64_id(&self.machines, machine.get(), |row| row.machine.get())?;
-        let BareInputs { entry, inputs, .. } = &self.machines[index];
+        let machines = &self.rows.machines;
+        let index = sorted_index_by_u64_id(machines, machine.get(), |row| row.machine.get())?;
+        let BareInputs { entry, inputs, .. } = &machines[index];
         let &(_, carrier, slot) = inputs.iter().find(|(place, _, _)| *place == root)?;
-        Some((*entry, carrier, slot as usize))
+        Some((*entry, carrier, slot))
     }
 
     fn get(&self, subject: &Subject) -> Option<(BlockId, StructuralTypeId)> {
@@ -485,15 +474,15 @@ struct UnrestrictedBinding {
     include_contents: bool,
 }
 
+/// The module facts every permission check reads. Workers share one context.
 struct PermissionsContext<'a> {
-    shared_callers: std::sync::Arc<[std::cell::RefCell<CallerShard>]>,
-    unrestricted: UnrestrictedBranches,
+    bare_inputs: std::sync::Arc<BareInputRows>,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
     governed_scalars: GovernedScalars<'a>,
     graph: DescriptorRowView<'a>,
     // All checked alternatives, including those without a policy route.
-    checked_boundaries: std::cell::OnceCell<Vec<semantic_vocabulary::BoundaryMachineId>>,
+    checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     // Inventory roots never participate in executable boundary dispatch.
@@ -520,6 +509,7 @@ struct PermissionsContext<'a> {
 
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
+    unrestricted: std::rc::Rc<UnrestrictedBranches>,
     analysis: DescriptorAnalysis<'a>,
     unrestricted_bindings: FlatMap<UnrestrictedBinding, ()>,
     subject_callers: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
@@ -537,6 +527,9 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
     fn new(ctx: &'ctx PermissionsContext<'a>, analysis: DescriptorAnalysis<'a>) -> Self {
         Self {
             ctx,
+            unrestricted: std::rc::Rc::new(UnrestrictedBranches::new(BareParameters::new(
+                ctx.bare_inputs.clone(),
+            ))),
             analysis,
             unrestricted_bindings: FlatMap::default(),
             subject_callers: FlatMap::default(),
@@ -655,7 +648,7 @@ impl<'a> Permissions<'_, 'a> {
     ) -> Judged<SubjectCallers> {
         // Completed proofs already cover repeated ungoverned paths. Hand
         // projected inputs directly to the walk instead of duplicating
-        // their fan-out in two more tables. Rule routes still memoize.
+        // their fan-out in the caller table. Rule routes still memoize.
         if checked_root.is_some()
             && self.unrestricted.parameters.get(subject).is_some()
             && match &subject.source {
@@ -680,23 +673,11 @@ impl<'a> Permissions<'_, 'a> {
             return Ok(known.as_ref().clone());
         }
 
-        let shards = &self.ctx.shared_callers;
-        // FlatMap uses the low bits for its own probe sequence.
-        let index = (arena::BuildIndexHasher.hash_one(subject) >> 32) as usize % shards.len();
-        let known = shards[index].borrow().edges.get(subject).cloned();
-        let result = if let Some(known) = known {
-            #[cfg(feature = "publication-profile")]
-            let _hit = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
-            known
-        } else {
-            #[cfg(feature = "publication-profile")]
-            let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
-            let resolved = std::sync::Arc::new(self.resolve_callers(subject, checked_root)?);
-            if !resolved.subjects.is_empty() {
-                shards[index].borrow_mut().remember(subject, &resolved);
-            }
-            resolved
-        };
+        // Substitutions depend on the full subject (including the executing
+        // principal) and the frozen graph. Keep one table for this worker.
+        #[cfg(feature = "publication-profile")]
+        let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
+        let result = std::sync::Arc::new(self.resolve_callers(subject, checked_root)?);
         self.subject_callers.insert(subject.clone(), result.clone());
         Ok(result.as_ref().clone())
     }
@@ -712,12 +693,12 @@ impl<'a> Permissions<'_, 'a> {
         may_write: bool,
     ) -> bool {
         let Some((entry, carrier, root_slot)) =
-            self.ctx.unrestricted.parameters.whole_slot(machine, root)
+            self.unrestricted.parameters.whole_slot(machine, root)
         else {
             return false;
         };
         let (root_ok_bit, root_blocked_bit, _) = whole_bits(is_incoming, may_write);
-        let state = self.ctx.unrestricted.parameters.whole_state(root_slot);
+        let state = self.unrestricted.parameters.whole_state(root_slot);
         if state & root_ok_bit != 0 {
             return true;
         }
@@ -725,8 +706,7 @@ impl<'a> Permissions<'_, 'a> {
             return false;
         }
         if self.any_scalar_rules && self.governed_scalars.contains(carrier) {
-            self.ctx
-                .unrestricted
+            self.unrestricted
                 .parameters
                 .mark_whole_state(root_slot, root_blocked_bit);
             return false;
@@ -757,8 +737,7 @@ impl<'a> Permissions<'_, 'a> {
         let mut requirements = Vec::new();
         while let Some(current) = pending.pop() {
             if current.public_input.is_some() || !current.active_principal {
-                self.ctx
-                    .unrestricted
+                self.unrestricted
                     .parameters
                     .mark_whole_state(root_slot, root_blocked_bit);
                 return false;
@@ -781,21 +760,19 @@ impl<'a> Permissions<'_, 'a> {
             };
             if let Some((source, current_incoming)) = whole_bare
                 && let Some((_, current_carrier, current_slot)) = self
-                    .ctx
                     .unrestricted
                     .parameters
                     .whole_slot(current.machine, source)
             {
                 let (cur_ok, cur_blocked, _) = whole_bits(current_incoming, may_write);
-                let current_state = self.ctx.unrestricted.parameters.whole_state(current_slot);
+                let current_state = self.unrestricted.parameters.whole_state(current_slot);
                 if current_state & cur_ok != 0 {
                     continue;
                 }
                 if current_state & cur_blocked != 0
                     || (self.any_scalar_rules && self.governed_scalars.contains(current_carrier))
                 {
-                    self.ctx
-                        .unrestricted
+                    self.unrestricted
                         .parameters
                         .mark_whole_state(root_slot, root_blocked_bit);
                     return false;
@@ -814,15 +791,13 @@ impl<'a> Permissions<'_, 'a> {
                     place,
                 }) => {
                     if may_write {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(desc) = self.descriptor(*literal_machine) else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -831,8 +806,7 @@ impl<'a> Permissions<'_, 'a> {
                         desc.place_definition(*place),
                         Some(DescriptorDefinition::Literal)
                     ) {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -842,8 +816,7 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|body| terminal_payload_contract(body, *place))
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -860,8 +833,7 @@ impl<'a> Permissions<'_, 'a> {
                         .is_err()
                         || !requirements.is_empty()
                     {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -869,22 +841,19 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 DescriptorSourceOrigin::Provider(provider) => {
                     let Some(access) = self.borrowed_provider_access(provider.boundary) else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if access == terminal_psi::StructuralAccess::SharedBorrow && may_write {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Some(boundary) = self.module.boundary_machine(provider.boundary) else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -905,8 +874,7 @@ impl<'a> Permissions<'_, 'a> {
                                 && self.governed_scalars.contains(result.structural_type))
                             || !requirements.is_empty())
                     {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -914,8 +882,7 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress { .. }) => {
                     if may_write || !self.local_native_slice(current.machine, &current.source) {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -923,8 +890,7 @@ impl<'a> Permissions<'_, 'a> {
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -934,8 +900,7 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&checked_root).copied())
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -943,8 +908,7 @@ impl<'a> Permissions<'_, 'a> {
                     if !requirements.is_empty()
                         || (self.any_scalar_rules && self.governed_scalars.contains(ty))
                     {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -955,8 +919,7 @@ impl<'a> Permissions<'_, 'a> {
                     projection,
                 }) => {
                     if !Self::is_inline_only_projection(projection) {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -967,15 +930,13 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&source).copied())
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if self.any_scalar_rules && self.governed_scalars.contains(ty) {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -983,22 +944,19 @@ impl<'a> Permissions<'_, 'a> {
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !requirements.is_empty() {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -1009,8 +967,7 @@ impl<'a> Permissions<'_, 'a> {
                     if !Self::is_whole_walk_contents_steps(&query.steps)
                         || !Self::is_inline_only_projection(projection)
                     {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -1021,15 +978,13 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&source).copied())
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if self.any_scalar_rules && self.governed_scalars.contains(ty) {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -1037,22 +992,19 @@ impl<'a> Permissions<'_, 'a> {
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !requirements.is_empty() {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
-                        self.ctx
-                            .unrestricted
+                        self.unrestricted
                             .parameters
                             .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
@@ -1062,8 +1014,7 @@ impl<'a> Permissions<'_, 'a> {
                 DescriptorSourceOrigin::Backing(_)
                 | DescriptorSourceOrigin::IncomingSlot(_)
                 | DescriptorSourceOrigin::OwnerBacking(_) => {
-                    self.ctx
-                        .unrestricted
+                    self.unrestricted
                         .parameters
                         .mark_whole_state(root_slot, root_blocked_bit);
                     return false;
@@ -1072,8 +1023,7 @@ impl<'a> Permissions<'_, 'a> {
         }
         for (slot, current_incoming) in visited_bare_slots {
             let (_, _, grant_bits) = whole_bits(current_incoming, may_write);
-            self.ctx
-                .unrestricted
+            self.unrestricted
                 .parameters
                 .mark_whole_state(slot, grant_bits);
         }
@@ -1106,7 +1056,7 @@ pub(super) use validate::{validate, validate_all};
 // query, and share only this Boolean answer, never a permission verdict.
 struct GovernedScalars<'module> {
     module: &'module TerminalModule,
-    reachable: std::cell::OnceCell<Vec<bool>>,
+    reachable: std::sync::OnceLock<Vec<bool>>,
 }
 
 impl<'module> GovernedScalars<'module> {

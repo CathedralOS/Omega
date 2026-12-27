@@ -2,8 +2,7 @@
 // generic write-frame dependencies across a module's call graph.
 
 use crate::descriptor_results::{
-    DescriptorAnalysis, DescriptorGraphError, DescriptorInvocationTarget, DescriptorMachine,
-    terminal_flow,
+    DescriptorAnalysis, DescriptorGraphError, DescriptorMachine, terminal_flow,
 };
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
@@ -166,38 +165,57 @@ fn derive_write_frames(
             unreadable,
         )?;
         let shared_for_unaffected = hybrid.shared_rows();
-        let mut shared_analysis = analyses.analysis(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            &shared_for_unaffected,
-        );
-        let mut hybrid_analysis = DescriptorAnalysis::with_type_index(
-            analyses,
-            hybrid.view(),
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-        );
-        if let Some(summaries) = analyses.borrowed_storage_summaries() {
-            hybrid_analysis.share_unaffected_summaries(
-                summaries,
-                analyses.machine_slots(),
-                hybrid.affected_slice(),
+        let affected_summaries =
+            crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module);
+        let new_analyses = || {
+            let shared_analysis = analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                &shared_for_unaffected,
             );
-        }
-        for &slot in &included_slots {
+            let mut hybrid_analysis = DescriptorAnalysis::with_type_index(
+                analyses,
+                hybrid.view(),
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            );
+            if let Some(summaries) = analyses.borrowed_storage_summaries() {
+                hybrid_analysis.share_with_replaced_rows(
+                    &affected_summaries,
+                    crate::descriptors::dataflow::engine::ReplacedRows {
+                        slots: analyses.machine_slots(),
+                        affected: hybrid.affected_slice(),
+                        original: summaries,
+                    },
+                );
+            }
+            (shared_analysis, hybrid_analysis)
+        };
+        let frame_of = |machine: &terminal_psi::TerminalMachine,
+                        analysis: &mut DescriptorAnalysis<'_>| {
+            let frame = machine_write_frame(machine, analysis)
+                .map_err(|detail| WriteFrameError::at(machine.id, detail));
+            analysis.release_storage_snapshots();
+            frame.map(|frame| (machine.id, frame))
+        };
+        let infer = |(shared_analysis, hybrid_analysis): &mut (
+            DescriptorAnalysis<'_>,
+            DescriptorAnalysis<'_>,
+        ),
+                     slot: usize| {
             let machine = &module.machines[slot];
-            let frame = if hybrid.is_affected(slot) {
-                let frame = machine_write_frame(machine, &mut hybrid_analysis)
-                    .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
-                hybrid_analysis.release_storage_snapshots();
-                frame
+            if hybrid.is_affected(slot) {
+                frame_of(machine, hybrid_analysis)
             } else {
-                let frame = machine_write_frame(machine, &mut shared_analysis)
-                    .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
-                shared_analysis.release_storage_snapshots();
-                frame
-            };
-            *frames.get_mut(machine.id).ok_or_else(|| {
-                WriteFrameError::at(machine.id, "write-frame owner disappeared")
-            })? = frame;
+                frame_of(machine, shared_analysis)
+            }
+        };
+        // Rows and completed summaries are immutable once published, so the
+        // frames do not depend on which worker reaches a machine first.
+        for frame in crate::ordered_work::map_in_order(included_slots, new_analyses, infer) {
+            let (identity, frame) = frame?;
+            *frames
+                .get_mut(identity)
+                .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
+                frame;
         }
         return Ok(frames);
     }
@@ -260,7 +278,7 @@ fn derive_write_frames(
     };
     // Immutable shared rows expose the same callee summaries to every
     // worker. Keep publication and refusal order identical to the serial walk.
-    if shared_rows.is_some() && included_slots.len() >= 16 && worker_budget::current_workers() > 1 {
+    if shared_rows.is_some() && crate::ordered_work::workers_for(included_slots.len()) > 1 {
         use worker_budget::prelude::*;
         let results = graph_refs
             .par_iter()
@@ -321,29 +339,12 @@ fn write_frame_rows(
     // The closure also refuses a known callee absent from the module. The
     // caller can publish an effects body or multiple possible realizations.
     let mut missing = None;
-    let mut check_target = |id: &MachineId| {
-        if id.get() > roster.len() as u64 {
-            missing = Some(missing.map_or(*id, |old: MachineId| old.min(*id)));
-        }
-    };
     for row in rows.iter().flatten() {
-        for (_, call) in row.known_invocations() {
-            match &call.target {
-                DescriptorInvocationTarget::Machine(id) => check_target(id),
-                DescriptorInvocationTarget::Public {
-                    effects_machine,
-                    realizations,
-                    ..
-                } => {
-                    effects_machine
-                        .iter()
-                        .chain(realizations)
-                        .for_each(&mut check_target);
-                }
-                DescriptorInvocationTarget::Provider { .. }
-                | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+        crate::module_analyses::for_each_callee(row, |id| {
+            if id.get() > roster.len() as u64 {
+                missing = Some(missing.map_or(id, |old: MachineId| old.min(id)));
             }
-        }
+        });
     }
     if let Some(id) = missing {
         rows.push(Err(DescriptorGraphError::MissingOrAmbiguousMachine(id)));
@@ -979,10 +980,8 @@ fn validate_write_frames_inner(
         if mask.len() != module.machines.len() {
             return true;
         }
-        usize::try_from(machine.id.get() - 1)
-            .ok()
-            .and_then(|slot| mask.get(slot).copied())
-            .unwrap_or(true)
+        // A missing or invalid machine slot must be checked.
+        !matches!(usize::try_from(machine.id.get() - 1), Ok(slot) if mask.get(slot) == Some(&false))
     };
     if module
         .machines
@@ -1038,6 +1037,7 @@ fn validate_write_frames_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::descriptor_results::DescriptorInvocationTarget;
     use semantic_vocabulary::{
         IeeeFloatFormat, Proposition, ScalarQualificationSetId, ScalarType, ValueId,
     };
@@ -1526,6 +1526,12 @@ mod tests {
                 refinement: ProviderRefinement::empty(),
             });
 
+        // Exercise parallel hybrid rows with several callers of the same provider.
+        for ordinal in 3..=24 {
+            let mut caller = module.machines[1].clone();
+            caller.id = MachineId::new(ordinal).unwrap();
+            module.machines.push(caller);
+        }
         // Warm the BorrowedStorage row while `completion_receipts` is empty,
         // caching `CheckedProvider(provider_machine_id)` in the shared family.
         let analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
@@ -1561,7 +1567,10 @@ mod tests {
         }
         let rebound =
             crate::module_analyses::ModuleAnalyses::from_reusable(&module, reusable, &[]).unwrap();
-        let shared = inferred_published_write_frames_in(&rebound, std::iter::empty()).unwrap();
+        let parallel = worker_budget::ExecutionBudget::with_workers(4).unwrap();
+        let shared = parallel
+            .run(|| inferred_published_write_frames_in(&rebound, std::iter::empty()))
+            .unwrap();
         let standalone = inferred_published_write_frames(&module, std::iter::empty()).unwrap();
         assert_eq!(shared.get(caller_machine_id), Some(&None));
         assert_eq!(shared, standalone);

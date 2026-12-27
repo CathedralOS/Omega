@@ -279,14 +279,8 @@ impl Prover<'_> {
                             if !hints.add_equal_boolean_pair(left_alias, right_alias) {
                                 return false;
                             }
-                        } else if hints.distinct_booleans.len() < 16 {
-                            if hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
-                                (pair_left == left_alias && pair_right == right_alias)
-                                    || (pair_left == right_alias && pair_right == left_alias)
-                            }) {
-                                return false;
-                            }
-                            hints.distinct_booleans.push((left_alias, right_alias));
+                        } else if !hints.add_distinct_boolean_pair(left_alias, right_alias) {
+                            return false;
                         }
                     }
                 }
@@ -571,24 +565,13 @@ impl Prover<'_> {
                     if !hints.add_equal_integer_pair(left_alias, right_alias, integer) {
                         return false;
                     }
-                } else {
-                    if hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
-                        (pair_left == left_alias && pair_right == right_alias)
-                            || (pair_left == right_alias && pair_right == left_alias)
-                    }) {
-                        return false;
-                    }
-                    if hints.distinct_pairs.len() < 16 {
-                        hints
-                            .distinct_pairs
-                            .push((left_alias, right_alias, integer));
-                    }
+                } else if !hints.add_distinct_integer_pair(left_alias, right_alias, integer) {
+                    return false;
                 }
             }
         }
         true
     }
-
     pub(super) fn unwrap_order_value_term(
         &self,
         term: &ScalarTerm,
@@ -1068,12 +1051,7 @@ impl Prover<'_> {
             if a_id == b_id {
                 return !strict;
             }
-            if strict
-                && hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
-                    (pair_left == a_id && pair_right == b_id)
-                        || (pair_left == b_id && pair_right == a_id)
-                })
-            {
+            if strict && hints.equal(a_id, b_id) {
                 return false;
             }
             hints.add_var_order(a_id, b_id, integer, strict);
@@ -1659,8 +1637,10 @@ impl Prover<'_> {
                         {
                             let left_alias = self.unwrap_value_alias(*left_id);
                             let right_alias = self.unwrap_value_alias(*right_id);
-                            if left_alias != right_alias && hints.distinct_booleans.len() < 16 {
-                                hints.distinct_booleans.push((left_alias, right_alias));
+                            if left_alias != right_alias
+                                && !hints.add_distinct_boolean_pair(left_alias, right_alias)
+                            {
+                                return false;
                             }
                         } else if let (
                             ScalarTerm::Value { id: value_id, .. },

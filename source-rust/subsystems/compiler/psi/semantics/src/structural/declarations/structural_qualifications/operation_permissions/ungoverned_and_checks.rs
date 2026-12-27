@@ -43,8 +43,9 @@ impl<'a> Permissions<'_, 'a> {
                 }
             }
         }
+        let unrestricted = std::rc::Rc::clone(&self.unrestricted);
         let mut walk = CallerWalk::new(
-            &self.ctx.unrestricted,
+            &unrestricted,
             Check::Access(operation, include_contents),
             original.clone(),
         );
@@ -1170,7 +1171,8 @@ impl<'a> Permissions<'_, 'a> {
             active_principal: true,
             public_input: None,
         };
-        let mut walk = CallerWalk::new(&self.ctx.unrestricted, Check::Outside(may_write), original);
+        let unrestricted = std::rc::Rc::clone(&self.unrestricted);
+        let mut walk = CallerWalk::new(&unrestricted, Check::Outside(may_write), original);
         loop {
             let subject = match walk.next() {
                 Ok(Some(subject)) => subject,

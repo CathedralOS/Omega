@@ -311,9 +311,6 @@ impl<'a> Permissions<'_, 'a> {
                 requirements,
             )?;
             if !used_position && requirements.is_empty() {
-                if self.unrestricted_bindings.rows.len() >= 1024 {
-                    self.unrestricted_bindings.clear();
-                }
                 self.unrestricted_bindings.insert(
                     UnrestrictedBinding {
                         carrier,

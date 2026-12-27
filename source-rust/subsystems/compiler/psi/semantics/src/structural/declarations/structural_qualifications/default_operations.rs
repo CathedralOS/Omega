@@ -105,6 +105,7 @@ impl<'a> DefaultRequirements<'a> {
     pub(super) fn unauthorized_routed_replacement(
         &self,
         module: &TerminalModule,
+        routed_domains: &RoutedDomains<'_>,
         operation: &Operation,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
@@ -141,7 +142,7 @@ impl<'a> DefaultRequirements<'a> {
                 return Ok(());
             }
             let backing = self.declared.at(root, &path);
-            if !backing.whole.is_empty() {
+            if routed_domains.any_routed(&backing.whole, &[]) {
                 let delivered = self.delivered_domains(
                     module,
                     operation,
@@ -149,14 +150,17 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     call_argument,
                 );
-                if let Some(denied) =
-                    self.unauthorized_routed_domain(module, &backing.whole, &delivered)
-                {
+                if let Some(denied) = self.unauthorized_routed_domain(
+                    module,
+                    routed_domains,
+                    &backing.whole,
+                    &delivered,
+                ) {
                     unauthorized = Some(denied);
                     return Ok(());
                 }
             }
-            if !backing.projected.is_empty() {
+            if routed_domains.any_routed(&[], &backing.projected) {
                 let disp_base_len = displayed_path.len();
                 let mut disp_sub = displayed_path.to_vec();
                 let mut ref_sub = Vec::with_capacity(disp_base_len + 1);
@@ -164,6 +168,9 @@ impl<'a> DefaultRequirements<'a> {
                 ref_sub.push(StructuralPathSegment::Referent);
                 let ref_base_len = ref_sub.len();
                 for row in &backing.projected {
+                    if !routed_domains.is_routed(row.domain) {
+                        continue;
+                    }
                     disp_sub.truncate(disp_base_len);
                     disp_sub.extend_from_slice(&row.path);
                     let mut delivered = self.declared.at(displayed_root, &disp_sub).whole;
@@ -178,9 +185,12 @@ impl<'a> DefaultRequirements<'a> {
                             &row.path,
                         ));
                     }
-                    if let Some(denied) =
-                        self.unauthorized_routed_domain(module, &[row.domain], &delivered)
-                    {
+                    if let Some(denied) = self.unauthorized_routed_domain(
+                        module,
+                        routed_domains,
+                        &[row.domain],
+                        &delivered,
+                    ) {
                         unauthorized = Some(denied);
                         return Ok(());
                     }
@@ -191,62 +201,39 @@ impl<'a> DefaultRequirements<'a> {
         Ok(unauthorized)
     }
 
-    fn domain_closure_ids(&self, seeds: &[StructuralDomainId]) -> Vec<StructuralDomainId> {
-        let mut closure = Vec::with_capacity(seeds.len());
-        for &id in seeds {
-            if !closure.contains(&id) {
-                closure.push(id);
-            }
-            if let Some(position) =
-                super::sorted_index_by_u64_id(self.domains, id.get(), |row| row.id.get())
-                && let Some(rows) = self.domains[position].required_domain_closure(self.domains)
-            {
-                for row in rows {
-                    if !closure.contains(&row.id) {
-                        closure.push(row.id);
-                    }
-                }
-            }
-        }
-        closure
-    }
-
+    /// The first routed domain that `required` asks for, that `delivered` does
+    /// not supply, and that this machine may not establish.
     fn unauthorized_routed_domain(
         &self,
         module: &TerminalModule,
+        routed_domains: &RoutedDomains<'_>,
         required: &[StructuralDomainId],
         delivered: &[StructuralDomainId],
     ) -> Option<StructuralDomainId> {
-        if required.is_empty() {
-            return None;
-        }
-        let required_ids = self.domain_closure_ids(required);
-        let mut delivered_ids: Option<Vec<StructuralDomainId>> = None;
-        for id in required_ids {
-            let Some(position) =
-                super::sorted_index_by_u64_id(self.domains, id.get(), |row| row.id.get())
-            else {
-                continue;
-            };
-            let Some(routes) = self.domains[position].establishment_routes.as_deref() else {
-                continue;
-            };
-            let delivered_closure =
-                delivered_ids.get_or_insert_with(|| self.domain_closure_ids(delivered));
-            if delivered_closure.contains(&id) {
-                continue;
-            }
-            let authorized = self
-                .machine
-                .declaration
-                .as_ref()
-                .is_some_and(|declaration| {
-                    routes.iter().any(|route| {
-                        issuer_route_authorizes(module, self.machine, declaration, route)
-                    })
-                });
-            if !authorized {
-                return Some(id);
+        let routed_requirements = required.iter().filter(|id| routed_domains.is_routed(**id));
+        for &owner in routed_requirements {
+            for &id in routed_domains.closure(owner) {
+                let Some(routes) = routed_domains.establishment_routes(id) else {
+                    continue;
+                };
+                if delivered
+                    .iter()
+                    .any(|&given| given == id || routed_domains.closure(given).contains(&id))
+                {
+                    continue;
+                }
+                let authorized = self
+                    .machine
+                    .declaration
+                    .as_ref()
+                    .is_some_and(|declaration| {
+                        routes.iter().any(|route| {
+                            issuer_route_authorizes(module, self.machine, declaration, route)
+                        })
+                    });
+                if !authorized {
+                    return Some(id);
+                }
             }
         }
         None
@@ -1028,7 +1015,125 @@ impl<'a> DefaultRequirements<'a> {
                     );
                 }
             }
-            _ => {}
+            // The remaining operations owe only the defaults of displayed containers.
+            OperationKind::EstablishReference { storage: None, .. }
+            | OperationKind::CpuSupports { .. }
+            | OperationKind::ActivateTaskRegister { .. }
+            | OperationKind::PackedIntegerUnary { .. }
+            | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedIntegerTernary { .. }
+            | OperationKind::PackedFloatUnary { .. }
+            | OperationKind::PackedFloatBinary { .. }
+            | OperationKind::PackedFloatTernary { .. }
+            | OperationKind::ReadTaskRegister { .. }
+            | OperationKind::ReloadSegmentDescriptors { .. }
+            | OperationKind::ReadSegmentSelector { .. }
+            | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::EstablishNativeCodeLayout { .. }
+            | OperationKind::MachineAddress { .. }
+            | OperationKind::BorrowAt { .. }
+            | OperationKind::UpgradeMutability { .. }
+            | OperationKind::StorageAddress { .. }
+            | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
+            | OperationKind::GlobalDescriptorTable { .. }
+            | OperationKind::FxState { .. }
+            | OperationKind::EstablishAccessReference { .. }
+            | OperationKind::ReleaseReference { .. }
+            | OperationKind::EstablishScalarArray { .. }
+            | OperationKind::EstablishActivationClaim { .. }
+            | OperationKind::ReleaseActivationClaim { .. }
+            | OperationKind::SplitActivationClaim { .. }
+            | OperationKind::MergeActivationClaim { .. }
+            | OperationKind::EstablishStructuralArray { .. }
+            | OperationKind::EstablishStructuralLocal { .. }
+            | OperationKind::EstablishPrimitiveLocal { .. }
+            | OperationKind::PrimitiveScalarRead { .. }
+            | OperationKind::StructuralByteSequenceFieldLength { .. }
+            | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+            | OperationKind::WriteOnlyPrimitiveStore { .. }
+            | OperationKind::ByteSequenceStore { .. }
+            | OperationKind::StructuralByteSequenceFieldStore { .. }
+            | OperationKind::StructuralByteViewFieldStore { .. }
+            | OperationKind::StructuralByteSequenceFieldRead { .. }
+            | OperationKind::StructuralScalarFieldStore { .. }
+            | OperationKind::MoveStructuralField { .. }
+            | OperationKind::StoreStructuralField { .. }
+            | OperationKind::StructuralCaseMembership { .. }
+            | OperationKind::MoveStructuralValue { .. }
+            | OperationKind::DecomposeStructuralValue { .. }
+            | OperationKind::TransformContent { .. }
+            | OperationKind::StructuralLeafCopy { .. }
+            | OperationKind::StructuralCaseLeafCopy { .. }
+            | OperationKind::EstablishByteSequenceConcatenation { .. }
+            | OperationKind::EstablishByteSequenceLiteral { .. }
+            | OperationKind::ByteSequenceLength { .. }
+            | OperationKind::ByteSequenceRead { .. }
+            | OperationKind::ByteSequenceWrite { .. }
+            | OperationKind::ByteSequenceSubslice { .. }
+            | OperationKind::ByteSequencePredicate { .. }
+            | OperationKind::ByteSequenceEqual { .. }
+            | OperationKind::EstablishElementView { .. }
+            | OperationKind::EstablishMutableElementView { .. }
+            | OperationKind::ElementViewLength { .. }
+            | OperationKind::ElementViewRead { .. }
+            | OperationKind::ElementViewSubslice { .. }
+            | OperationKind::ElementViewFixedArray { .. }
+            | OperationKind::ElementViewWrite { .. }
+            | OperationKind::EstablishTrivialAffineLocal { .. }
+            | OperationKind::SelectMachine { .. }
+            | OperationKind::CallMachine { .. }
+            | OperationKind::Call { .. }
+            | OperationKind::CallUnit { .. }
+            | OperationKind::CallStructuralScalar { .. }
+            | OperationKind::CallStructural { .. }
+            | OperationKind::CallStructuralWithScalarArguments { .. }
+            | OperationKind::BoundaryCall { .. }
+            | OperationKind::PortWrite { .. }
+            | OperationKind::RegisterAccess { .. }
+            | OperationKind::IntegerConstant { .. }
+            | OperationKind::BooleanConstant { .. }
+            | OperationKind::IeeeFloatConstant { .. }
+            | OperationKind::FloatResultPolicy { .. }
+            | OperationKind::IeeeFloatCompare { .. }
+            | OperationKind::ScalarRepresentationView { .. }
+            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | OperationKind::BooleanStructuralField { .. }
+            | OperationKind::ScalarStructuralField { .. }
+            | OperationKind::BooleanNot { .. }
+            | OperationKind::BooleanEqual { .. }
+            | OperationKind::IntegerEqual { .. }
+            | OperationKind::IntegerLessThan { .. }
+            | OperationKind::IntegerLessOrEqual { .. }
+            | OperationKind::IntegerBitwiseNot { .. }
+            | OperationKind::IntegerBitOp { .. }
+            | OperationKind::IntegerWiden { .. }
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::IntegerBitwiseAnd { .. }
+            | OperationKind::IntegerBitwiseOr { .. }
+            | OperationKind::IntegerBitwiseXor { .. }
+            | OperationKind::WrappingIntegerShiftLeft { .. }
+            | OperationKind::WrappingIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerAdd { .. }
+            | OperationKind::ExactIntegerSubtract { .. }
+            | OperationKind::ExactIntegerMultiply { .. }
+            | OperationKind::ExactIntegerDivide { .. }
+            | OperationKind::ExactIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerDivide { .. }
+            | OperationKind::WrappingIntegerRemainder { .. }
+            | OperationKind::SaturatingIntegerDivide { .. }
+            | OperationKind::SaturatingIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerAdd { .. }
+            | OperationKind::SaturatingIntegerAdd { .. }
+            | OperationKind::WrappingIntegerSubtract { .. }
+            | OperationKind::SaturatingIntegerSubtract { .. }
+            | OperationKind::WrappingIntegerMultiply { .. }
+            | OperationKind::SaturatingIntegerMultiply { .. }
+            | OperationKind::TrappingInteger { .. }
+            | OperationKind::AtomicAccess { .. }
+            | OperationKind::AtomicFence { .. } => {}
         }
         for (root, path) in self.displayed_containers(operation) {
             result.extend(self.owners(root, &path, true)?);
