@@ -2406,12 +2406,33 @@ machine emit_hosted_image_impl(
     }
 }
 
-// Run `post_alloc_opt/aarch64` (`fold_register_operations` -> `ldp/stp` pairing +
-// post-index + vector stream -> post-pairing `fold_store_to_load`) over one
-// emitted AArch64 basic block before its terminator is emitted and before the
-// next block's offset is recorded. Fail closed (leave bytes untouched) on any
-// block exceeding 256 words or containing any branch, barrier, or PC-relative
-// instruction so zero relocations or intra-block branch offsets can shift.
+// Run `post_alloc_opt/aarch64` (`optimize_aarch64_region_and_forward` ->
+// `fold_zero_stores` -> `fold_redundant_zero_stores` -> `fold_add_memory_offsets`
+// -> `fold_address_anchors`) over one emitted AArch64 basic block before its
+// terminator is emitted and before the next block's offset is recorded. Fail
+// closed (leave bytes untouched) on any block exceeding 256 words or containing
+// any branch, barrier, or PC-relative instruction so zero relocations or
+// intra-block branch offsets can shift.
+machine run_a64_post_alloc_passes(
+    words: @mutable [u32],
+    word_count: u64
+) -> bool8
+    requires word_count <= words.length && word_count <= 256u64 {
+    mutable scratch_positions: [u64; 256u64];
+    mutable scratch_rewritten: [u32; 256u64];
+    mutable anchors: [|a64_opt|::AnchorSlot; 31u64];
+    let c_region: bool8 = |a64_opt|::optimize_aarch64_region_and_forward(@mutable words[..word_count]);
+    let c_zero: bool8 = |a64_opt|::fold_zero_stores(@mutable words[..word_count]);
+    let c_rzero: bool8 = |a64_opt|::fold_redundant_zero_stores(@mutable words[..word_count]);
+    let c_add: bool8 = |a64_opt|::fold_add_memory_offsets(
+        @mutable words[..word_count],
+        @mutable scratch_positions[..word_count],
+        @mutable scratch_rewritten[..word_count]
+    );
+    let c_anchor: bool8 = |a64_opt|::fold_address_anchors(@mutable words[..word_count], @mutable anchors[..]);
+    c_region || c_zero || c_rzero || c_add || c_anchor
+}
+
 machine optimize_a64_block_text(
     text_store: @mutable [u8],
     start_len: u64,
@@ -2429,7 +2450,7 @@ machine optimize_a64_block_text(
                     transition !safe {
                         true -> end_len,
                         false -> {
-                            let changed: bool8 = |a64_opt|::optimize_aarch64_region_and_forward(@mutable words[..word_count]);
+                            let changed: bool8 = run_a64_post_alloc_passes(@mutable words[..], word_count);
                             transition !changed {
                                 true -> end_len,
                                 false -> compact_a64_words(@words[..word_count], 0u64, text_store, start_len, end_len)
