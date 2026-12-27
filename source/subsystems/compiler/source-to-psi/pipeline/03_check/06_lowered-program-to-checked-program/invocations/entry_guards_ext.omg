@@ -998,9 +998,13 @@ public machine prove_entry_cond_orders(
     ) -> bool8
         requires idx <= lim && lim <= program.comparisons.length
         terminates by lim - idx {
-        transition idx >= lim || lo.local == 0u32 || hi.local == 0u32 || lo.field != 0u32 || hi.field != 0u32 {
-            true -> false,
-            false -> {
+        // The same stable scalar or collection length proves a non-strict
+        // order even when the caller has no explicit comparisons.
+        transition {
+            lo.local == 0u32 || hi.local == 0u32 || lo.field != 0u32 || hi.field != 0u32 -> false,
+            !strict && same_subj(lo, hi) -> true,
+            idx >= lim -> false,
+            _ -> {
                 let cmp: |ir|::ParameterComparison = |ir|::comparisons_at(program, idx);
                 let cmp_lo: |ir|::GuardSubject = |ir|::GuardSubject { local: cmp.left, field: 0u32, is_length: cmp.left_length };
                 let cmp_hi: |ir|::GuardSubject = |ir|::GuardSubject { local: cmp.right, field: 0u32, is_length: cmp.right_length };

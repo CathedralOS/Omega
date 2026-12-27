@@ -269,6 +269,123 @@ machine at_most(
     ordered(program, machine_id, |types|::TYPE_U64, value, Limit::Parameter { local: local, length: length }, false, edges, positive, negative)
 }
 
+// A conditional requires clause records the flag value which satisfies
+// the disjunction on its own. Only the opposite edge implies the order.
+// The dominator sets describe the use, so a join cannot inherit a fact
+// from just one predecessor.
+machine condition_excluded(
+    program: @|ir|::LoweredProgram,
+    guard: |ir|::ResultBoolGuard,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet
+) -> bool8 {
+    let flag: u64 = guard.entry_flag_local as u64;
+    transition {
+        flag == 0u64 || flag > program.locals.length || flag >(program.local_count as u64) -> false,
+        _ -> {
+            let local: |ir|::LoweredLocal = |ir|::locals_at(program, flag - 1u64);
+            local.is_param && !local.is_mutable && |types|::is_boolean_type(@program.types.pool, local.type_id) && excluded_on_path(
+                guard.entry_flag_local,
+                guard.entry_flag_value,
+                edges,
+                positive,
+                negative,
+                0u64
+            )
+        }
+    }
+
+    machine excluded_on_path(
+        flag: u32,
+        alternative: bool8,
+        edges: @[|branches|::Branch],
+        positive: @|branches|::BlockSet,
+        negative: @|branches|::BlockSet,
+        slot: u64
+    ) -> bool8
+        requires slot <= edges.length
+        terminates by edges.length - slot {
+        transition slot == edges.length || (slot >= positive.limit && slot >= negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branches|::has_block(positive, slot);
+                let no: bool8 = |branches|::has_block(negative, slot);
+                let edge: |branches|::Branch = edges[slot];
+                transition yes != no && yes != alternative && edge.left.local == flag && edge.left.delta == 0i128 && |branches|::is_boolean_truth_branch(edge) {
+                    true -> true,
+                    false -> excluded_on_path(flag, alternative, edges, positive, negative, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data ConditionalOrder [copy] {
+    case Inactive;
+    case Holds(lower: |ir|::GuardSubject, upper: |ir|::GuardSubject, strict: bool8, endpoint: u64);
+}
+
+// Only use rows covered by the call-site check in prove_entry_cond_orders.
+// A constant occupies the missing side of an order. A pair needs both
+// subjects. Projected fields require separate field-sensitive tracking.
+machine active_order(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    slot: u64,
+    constant: bool8,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet
+) -> ConditionalOrder {
+    let guard: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, slot);
+    transition guard.owner == owner && guard.row_kind == |ir|::RBG_KIND_ENTRY_COND_ORDER && guard.has_const_bound == constant {
+        false -> ConditionalOrder::Inactive,
+        true ->
+            match guard.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if lower.field == 0u32 && upper.field == 0u32 && upper_prefix == 0u32 -> {
+                    let valid: bool8 = match constant {
+                        true -> (lower.local == 0u32) != (upper.local == 0u32),
+                        false -> lower.local != 0u32 && upper.local != 0u32
+                    };
+                    match valid && condition_excluded(program, guard, edges, positive, negative) {
+                        true -> ConditionalOrder::Holds {
+                                lower: lower,
+                                upper: upper,
+                                strict: guard.strict,
+                                endpoint: guard.const_bound
+                            },
+                        false -> ConditionalOrder::Inactive
+                    }
+                },
+                _ -> ConditionalOrder::Inactive
+            }
+    }
+}
+
+machine conditional_bounds(
+    program: @|ir|::LoweredProgram,
+    query: Query,
+    known: Bounds,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet,
+    slot: u64
+) -> Bounds
+    terminates by program.result_bool_guard_count -| slot {
+    transition known.at_most == 0u64 || slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
+        true -> known,
+        false -> {
+            let next: Bounds = match active_order(program, query.owner, slot, false, edges, positive, negative) {
+                ConditionalOrder::Inactive -> known,
+                ConditionalOrder::Holds { lower, upper, strict,.. } ->
+                    follow(known, bit(program, query, lower.local, lower.is_length), bit(program, query, upper.local, upper.is_length), strict)
+            };
+            conditional_bounds(program, query, next, edges, positive, negative, slot + 1u64)
+        }
+    }
+}
+
 // Each bit still denotes the original scalar or collection length. A
 // strict edge to any such endpoint proves the index below this capacity.
 machine bounded_parameters(
@@ -458,7 +575,7 @@ machine ordered(
         requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
         terminates by query.count - index {
         transition index == query.count {
-            true -> known,
+            true -> conditional_bounds(program, query, known, edges, positive, negative, 0u64),
             false -> {
                 let slot: u64 = query.first + index;
                 let local: u32 = match slot < 4294967294u64 {

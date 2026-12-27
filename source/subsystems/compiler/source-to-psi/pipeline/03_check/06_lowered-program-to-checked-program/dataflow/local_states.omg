@@ -1,4 +1,5 @@
 use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/ordering/parameter_order.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use borrows/field_restoration.omg;
 use {lowered_program_names}/lowered_types.omg;
@@ -348,14 +349,44 @@ machine tighten_immutable_param_comparisons(
     }
 }
 
+machine intersect_local(
+    states: @mutable |check_workspace|::LocalStateTable,
+    local_id: u32,
+    lo: i128,
+    hi: i128
+) {
+    let index: u64 = local_id as u64;
+    match index > 0u64 && |check_workspace|::state_slot_in_window(states, index - 1u64) && lo <= hi {
+        false -> {},
+        true -> {
+            let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, index - 1u64);
+            let new_lo: i128 = match prior.known && prior.minimum > lo {
+                true -> prior.minimum,
+                false -> lo
+            };
+            let new_hi: i128 = match prior.known && prior.maximum < hi {
+                true -> prior.maximum,
+                false -> hi
+            };
+            match new_lo <= new_hi {
+                true -> {
+                    |check_workspace|::set_state_range(states, index - 1u64, |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi });
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
 machine tighten_immutable_dominator_branches(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
     block_local_slot: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    transition block_local_slot < workspace.dominators.length {
+    transition machine_idx != 0u32 && block_local_slot < workspace.dominators.length {
         false -> {},
         true -> {
             let pos_lim: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).positive.limit;
@@ -368,7 +399,75 @@ machine tighten_immutable_dominator_branches(
                 true -> raw_lim,
                 false -> workspace.branches.length
             };
+            let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+            apply_conditional_ranges(
+                program,
+                facts,
+                (machine_idx as u64) - 1u64,
+                |check_workspace|::branches_slice(workspace),
+                @dominators.positive,
+                @dominators.negative,
+                states,
+                0u64
+            );
             passes(program, facts, block_local_slot, limit, 4u64, workspace, states);
+        }
+    }
+
+    machine apply_conditional_ranges(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        edges: @[|branch_bounds|::Branch],
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        states: @mutable |check_workspace|::LocalStateTable,
+        slot: u64
+    )
+        terminates by program.result_bool_guard_count -| slot {
+        transition slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
+            false -> {},
+            true -> {
+                match |parameter_order|::active_order(program, owner, slot, true, edges, positive, negative) {
+                    |parameter_order|::ConditionalOrder::Inactive -> {},
+                    |parameter_order|::ConditionalOrder::Holds { lower, upper, strict, endpoint } -> {
+                        let step: i128 = match strict {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        let limit: i128 = endpoint as i128;
+                        match upper.local == 0u32 {
+                            true -> apply_constant(program, facts, lower, 0i128, limit - step, states),
+                            false -> apply_constant(program, facts, upper, limit + step, 18446744073709551615i128, states)
+                        }
+                    }
+                };
+                apply_conditional_ranges(program, facts, owner, edges, positive, negative, states, slot + 1u64)
+            }
+        }
+    }
+
+    machine apply_constant(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        subject: |lpir|::GuardSubject,
+        minimum: i128,
+        maximum: i128,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) {
+        let index: u64 = subject.local as u64;
+        match index > 0u64 && index <= program.locals.length && |check_workspace|::state_slot_in_window(states, index - 1u64) {
+            true -> {
+                let local: |lpir|::LoweredLocal = |lpir|::locals_at(program, index - 1u64);
+                let carrier: u32 = operand_carrier_type(facts, local, subject.is_length);
+                let width: u32 = |scalar_facts|::int_type_bit_width(facts, carrier);
+                match local.is_param && carrier != |lowered_types|::TYPE_NONE && !|scalar_facts|::int_type_is_signed(facts, carrier) && width > 0u32
+                        && width <= 64u32 {
+                    true -> intersect_local(states, subject.local, minimum, maximum),
+                    false -> {}
+                }
+            },
+            false -> {}
         }
     }
 
@@ -981,35 +1080,6 @@ machine tighten_from_linear_guards(
                 false -> {}
             };
             tighten_from_linear_guards(program, machine_idx, states, slot + 1u64)
-        }
-    }
-
-    machine intersect_local(
-        states: @mutable |check_workspace|::LocalStateTable,
-        local_id: u32,
-        lo: i128,
-        hi: i128
-    ) {
-        let index: u64 = local_id as u64;
-        match index > 0u64 && |check_workspace|::state_slot_in_window(states, index - 1u64) && lo <= hi {
-            false -> {},
-            true -> {
-                let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, index - 1u64);
-                let new_lo: i128 = match prior.known && prior.minimum > lo {
-                    true -> prior.minimum,
-                    false -> lo
-                };
-                let new_hi: i128 = match prior.known && prior.maximum < hi {
-                    true -> prior.maximum,
-                    false -> hi
-                };
-                match new_lo <= new_hi {
-                    true -> {
-                        |check_workspace|::set_state_range(states, index - 1u64, |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi });
-                    },
-                    false -> {}
-                }
-            }
         }
     }
 
