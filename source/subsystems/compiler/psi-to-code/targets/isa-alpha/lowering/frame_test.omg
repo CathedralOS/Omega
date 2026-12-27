@@ -5765,6 +5765,75 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     }
 }
 
+// The requested result can overlap the sign, magnitude, or constant used
+// while packing it. Exercise both signs and both widths on the emitted tape.
+public machine test_float_results_in_scratch_registers()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code: [u8; 32768];
+    mutable program: |tape|::Tape;
+    program.writing = true;
+    let single: u8 = |float|::ALPHA_FLOAT_F32;
+    let double: u8 = |float|::ALPHA_FLOAT_F64;
+    let one: u64 = 1065353216u64;
+    let two: u64 = 1073741824u64;
+    let negative_one: u64 = 3212836864u64;
+    let negative_two: u64 = 3221225472u64;
+    let negative_one_double: u64 = 13830554455654793216u64;
+
+    require_true(|float|::emit_ieee_float_negate(@mutable program, @mutable code[..], 8u8, 16u8, single));
+    check(@mutable program, @mutable code[..], one, 0u64, 8u8, negative_one);
+    require_true(|float|::emit_ieee_float_classify_scalar(@mutable program, @mutable code[..], 3u8, 16u8, double));
+    check(@mutable program, @mutable code[..], negative_one_double, 0u64, 3u8, 4294967298u64);
+    require_true(|float|::emit_float_result_policy(@mutable program, @mutable code[..], 9u8, 16u8, 17u8, single, |float|::ALPHA_FLOAT_POLICY_SATURATING));
+    check(@mutable program, @mutable code[..], 4286578688u64, 1u64, 9u8, 4286578687u64);
+    require_true(|float|::emit_ieee_float_convert_format(@mutable program, @mutable code[..], 3u8, 16u8, double));
+    check(@mutable program, @mutable code[..], negative_one, 0u64, 3u8, negative_one_double);
+    require_true(|float|::emit_ieee_float_from_integer(@mutable program, @mutable code[..], 8u8, 16u8, single, true, 64u8));
+    check(@mutable program, @mutable code[..], 1u64, 0u64, 8u8, one);
+    require_true(|float|::emit_ieee_float_truncate_to_integer(
+        @mutable program,
+        @mutable code[..],
+        11u8,
+        16u8,
+        double,
+        true,
+        64u8,
+        |float|::ALPHA_FLOAT_TRUNC_SATURATING
+    ));
+    check(@mutable program, @mutable code[..], negative_one_double, 0u64, 11u8, 18446744073709551615u64);
+
+    require_true(|float|::emit_ieee_float_add_sub(@mutable program, @mutable code[..], 8u8, 16u8, 17u8, single, false));
+    check(@mutable program, @mutable code[..], one, one, 8u8, two);
+    require_true(|float|::emit_ieee_float_multiply(@mutable program, @mutable code[..], 3u8, 16u8, 17u8, single));
+    check(@mutable program, @mutable code[..], negative_one, two, 3u8, negative_two);
+    require_true(|float|::emit_ieee_float_divide(@mutable program, @mutable code[..], 8u8, 16u8, 17u8, single));
+    check(@mutable program, @mutable code[..], 0u64, negative_one, 8u8, 2147483648u64);
+    require_true(|float|::emit_ieee_float_square_root(@mutable program, @mutable code[..], 8u8, 16u8, single));
+    check(@mutable program, @mutable code[..], one, 0u64, 8u8, one);
+    require_true(|float|::emit_ieee_float_multiply_then_add(@mutable program, @mutable code[..], 8u8, 16u8, 17u8, 16u8, single));
+    check(@mutable program, @mutable code[..], one, one, 8u8, two);
+    require_true(|float|::emit_ieee_float_fma(@mutable program, @mutable code[..], 3u8, 16u8, 17u8, 16u8, single));
+    check(@mutable program, @mutable code[..], negative_one, one, 3u8, negative_two);
+
+    machine check(
+        target: @mutable |tape|::Tape,
+        output: @mutable [u8],
+        first: u64,
+        second: u64,
+        destination: u8,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        |tape|::byte(target, output, |tape|::HALT);
+        |tape|::byte(target, output, destination);
+        expect_tape_result(@output[..], target.length, first, second, destination, expected);
+        target.length = 0u64;
+    }
+}
+
 public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     crashes? Trap {
     mutable code_buf: [u8; 4096];

@@ -329,20 +329,36 @@ public machine emit_ieee_float_classify(
     }
 }
 
+// Final packing can still read R3 (constant), R8 (sign), R9 (absolute
+// value), or R11 (integer magnitude) after starting to write the result.
+// R4 is scratch in all these emitters and dead by then. Stage overlapping
+// results there until the paths rejoin. Tape.pair elides self moves for
+// all other destinations.
+machine result_register(
+    destination: u8
+) -> u8 {
+    match destination == 3u8 || destination == 8u8 || destination == 9u8 || destination == 11u8 {
+        true -> 4u8,
+        false -> destination
+    }
+}
+
 // Mirrors `#20276` `NearestIeeeFloatArithmetic` `Classify`: returns the packed
 // 64-bit `FloatClass` word directly in `dst_reg`. Aliasing-safe across all
 // registers `< 32`. Clobbers `R3..R5`, `R8`, and `R9`.
 public machine emit_ieee_float_classify_scalar(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     format: u8
 ) -> bool8 {
-    transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             emit_ieee_float_classify_word(table, out, dst_reg, arg_reg, format);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -356,17 +372,18 @@ public machine emit_ieee_float_classify_scalar(
 public machine emit_float_result_policy(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     raw_reg: u8,
     eligible_reg: u8,
     format: u8,
     policy_kind: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING
-        && eligible_reg >= 32u8);
+    let invalid_args: bool8 = destination >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING
+        || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING && eligible_reg >= 32u8);
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let inf: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 2139095040u64,
                 false -> 9218868437227405312u64
@@ -403,6 +420,7 @@ public machine emit_float_result_policy(
                     |tape|::resolve(table, out, skip_noninf);
                 }
             };
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -510,13 +528,14 @@ public machine emit_ieee_float_predicate(
 public machine emit_ieee_float_negate(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     format: u8
 ) -> bool8 {
-    transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let sign_bit: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 2147483648u64,
                 false -> 9223372036854775808u64
@@ -532,6 +551,7 @@ public machine emit_ieee_float_negate(
             |tape|::immediate(table, out, 3u8, sign_bit);
             |tape|::pair(table, out, |tape|::ADD, dst_reg, 3u8);
             |tape|::resolve(table, out, done);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -616,13 +636,14 @@ machine emit_round_nearest_even(
 public machine emit_ieee_float_convert_format(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     target_format: u8
 ) -> bool8 {
-    transition dst_reg >= 32u8 || arg_reg >= 32u8 || target_format > ALPHA_FLOAT_F64 {
+    transition destination >= 32u8 || arg_reg >= 32u8 || target_format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             match target_format == ALPHA_FLOAT_F64 {
                 // Widen `f32 -> f64`.
                 true -> {
@@ -791,6 +812,7 @@ public machine emit_ieee_float_convert_format(
                     |tape|::resolve(table, out, done);
                 }
             };
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -803,16 +825,17 @@ public machine emit_ieee_float_convert_format(
 public machine emit_ieee_float_from_integer(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     format: u8,
     is_signed: bool8,
     int_bits: u8
 ) -> bool8 {
     let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
-    transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits {
+    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let implicit: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 8388608u64,
                 false -> 4503599627370496u64
@@ -953,6 +976,7 @@ public machine emit_ieee_float_from_integer(
                 true -> |tape|::resolve(table, out, special_done),
                 false -> {}
             };
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -1121,7 +1145,7 @@ machine emit_normalize_down_with_div(
 public machine emit_ieee_float_truncate_to_integer(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     format: u8,
     is_signed: bool8,
@@ -1129,10 +1153,11 @@ public machine emit_ieee_float_truncate_to_integer(
     domain: u8
 ) -> bool8 {
     let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
-    let invalid: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits || domain > ALPHA_FLOAT_TRUNC_TRAPPING;
+    let invalid: bool8 = destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits || domain > ALPHA_FLOAT_TRUNC_TRAPPING;
     transition invalid {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let prec: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 23u64,
                 false -> 52u64
@@ -1388,6 +1413,7 @@ public machine emit_ieee_float_truncate_to_integer(
                 true -> |tape|::resolve(table, out, done_nf),
                 false -> {}
             };
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -1798,18 +1824,20 @@ machine emit_ieee_float_add_sub_unchecked(
 public machine emit_ieee_float_add_sub_directed(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     left_reg: u8,
     right_reg: u8,
     format: u8,
     subtract: bool8,
     rounding: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             emit_ieee_float_add_sub_unchecked(table, out, dst_reg, left_reg, right_reg, format, subtract, rounding);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -2213,17 +2241,19 @@ machine emit_ieee_float_multiply_unchecked(
 public machine emit_ieee_float_multiply_directed(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     left_reg: u8,
     right_reg: u8,
     format: u8,
     rounding: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             emit_ieee_float_multiply_unchecked(table, out, dst_reg, left_reg, right_reg, format, rounding);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -2250,16 +2280,17 @@ public machine emit_ieee_float_multiply(
 public machine emit_ieee_float_divide_directed(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     left_reg: u8,
     right_reg: u8,
     format: u8,
     rounding: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let prec_plus_3: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 26u64,
                 false -> 55u64
@@ -2398,6 +2429,7 @@ public machine emit_ieee_float_divide_directed(
             |tape|::resolve(table, out, done_ninf);
             |tape|::resolve(table, out, done_pzero);
             |tape|::resolve(table, out, done_nzero);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -2424,15 +2456,16 @@ public machine emit_ieee_float_divide(
 public machine emit_ieee_float_square_root_directed(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     arg_reg: u8,
     format: u8,
     rounding: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    let invalid_args: bool8 = destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let prec_plus_3: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 26u64,
                 false -> 55u64
@@ -2564,6 +2597,7 @@ public machine emit_ieee_float_square_root_directed(
             |tape|::resolve(table, out, done_pzero);
             |tape|::resolve(table, out, done_nzero);
             |tape|::resolve(table, out, done_inf);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -2588,19 +2622,21 @@ public machine emit_ieee_float_square_root(
 public machine emit_ieee_float_multiply_then_add(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     left_reg: u8,
     right_reg: u8,
     addend_reg: u8,
     format: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64;
+    let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             |tape|::pair(table, out, |tape|::MOV, 34u8, addend_reg);
             emit_ieee_float_multiply_unchecked(table, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN);
             emit_ieee_float_add_sub_unchecked(table, out, dst_reg, dst_reg, 34u8, format, false, ALPHA_FLOAT_ROUND_NEAREST_EVEN);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
@@ -2614,17 +2650,18 @@ public machine emit_ieee_float_multiply_then_add(
 public machine emit_ieee_float_fma_directed(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst_reg: u8,
+    destination: u8,
     left_reg: u8,
     right_reg: u8,
     addend_reg: u8,
     format: u8,
     rounding: u8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
+            let dst_reg: u8 = result_register(destination);
             let bias: u64 = match format == ALPHA_FLOAT_F32 {
                 true -> 127u64,
                 false -> 1023u64
@@ -3254,6 +3291,7 @@ public machine emit_ieee_float_fma_directed(
             |tape|::resolve(table, out, done_bz_p);
             |tape|::resolve(table, out, done_bz_n);
             |tape|::resolve(table, out, done_cancel);
+            |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
     }
