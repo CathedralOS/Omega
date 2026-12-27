@@ -1,9 +1,9 @@
 # Chapter 6: Pattern matching and dispatch
 
-`match` produces a value and `transition` chooses what runs next
-([Chapter 4](chapter_4_nested_machines_transitions.md)). Both evaluate their
-subject once, test arms top to bottom, run only the first match, and must cover
-every case.
+`match` does local work and rejoins. `transition` finishes the machine
+with a result or a transfer ([Chapter 4](chapter_4_nested_machines_transitions.md)).
+Both evaluate their subject once, test arms top to bottom, run only the
+first matching arm, and must cover every case.
 
 ## Match and transition
 
@@ -20,6 +20,14 @@ transition navigation.choice {
     NavigationChoice::Invalid -> invalid_command(),
 }
 ```
+
+A match arm can bind locals, make calls, update storage and nest matches.
+Its value goes back to the surrounding code. It cannot contain a
+`transition`, and a final `match` cannot finish the machine.
+
+In a transition, the only call is the successor itself. Bind a call's result
+before testing it. Subjects, guards, results and arguments can use values
+and arithmetic, but cannot contain calls, statement blocks or dispatches.
 
 Separate arms with commas (trailing comma optional). A bare identifier in a
 pattern binds a fresh local and cannot shadow an existing name—compare against
@@ -40,11 +48,13 @@ data Command {
     };
 }
 
-match command.operation {
+transition command.operation {
     Command::Operation::GetUser { user_id } -> lookup(user_id),
     Command::Operation::CountUsers -> count(),
 }
+```
 
+```omega
 transition header {
     Header { ok: 0, version } -> accept(version),
     Header { ok as _, version as _ } -> reject(),
@@ -68,14 +78,14 @@ Group multiple subjects in a tuple to test them together, or destructure an
 irrefutable record directly with `let`:
 
 ```omega
+let Command { command_id as _, operation as selected_operation } = command;
+let (_, other_operation) = other_command; // positional form
+
 transition (player_defeated, enemy_defeated) {
     (true, _) -> player_died(),
     (false, true) -> enemy_died(),
     (false, false) -> exchange_blows(),
 }
-
-let Command { command_id as _, operation as selected_operation } = command;
-let (_, other_operation) = other_command; // positional form
 ```
 
 ## Facts, exhaustiveness, and domains

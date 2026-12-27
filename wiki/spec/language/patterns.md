@@ -6,8 +6,8 @@ program point; skipped arms do not run. Both forms share the same pattern
 vocabulary. They differ in where normal execution continues.
 
 In both forms, a comma separates each arm from the next, including after a
-block-valued `match` arm. The final arm may end with a trailing comma. A newline alone
-never separates arms.
+block-valued `match` arm. The final arm may end with a trailing comma.
+A newline alone never separates arms.
 
 Decomposing a `some` package opens its witness once for that stable subject and
 storage version across all dependent fields. Patterns cannot guess the concrete
@@ -35,11 +35,11 @@ expression. Each arm selects exactly one exit:
 - Crash directly (for example, `{ crash Abort; }`). This and `{}` are
   terminal forms, not general statement blocks.
 
-Subjects, guards (including subjectless tests), result expressions and
-successor arguments may use ordinary value operations such as projections,
+Transition subjects, guards (including subjectless tests), result expressions
+and successor arguments may use ordinary value operations such as projections,
 comparisons, arithmetic and casts. None may contain a statement block,
 `match`, another `transition` or an intermediate call, at any depth. The
-only call allowed is the entire successor arm, including any required
+only call allowed occupies the entire arm after the arrow, including any required
 acknowledgements. This also excludes calls in its callee expression and
 calls hidden in indices or aggregate fields. Resolving an operator to a
 user machine does not exempt that intermediate call. Check before folding
@@ -128,7 +128,11 @@ transition command.operation {
     Command::Operation::GetUser { user_id } -> lookup(user_id),
     Command::Operation::CountUsers -> count(),
 }
+```
 
+To test the command ID as well, use a tuple instead:
+
+```omega
 transition (command.command_id, command.operation) {
     (0, _) -> reject(),
     (_, Command::Operation::GetUser { user_id }) -> lookup(user_id),
@@ -192,7 +196,7 @@ compiler rejects any pattern that can fail; a binding never inserts a hidden
 branch, trap, fallback, or runtime check. Use match arms when multiple
 alternatives remain possible.
 
-For an existing `command: @Command`, the outer match above can be written:
+For an existing `command: @Command`, the dispatch above can be written:
 
 ```omega
 let Command { command_id as _, operation as action } = command;

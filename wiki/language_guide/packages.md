@@ -65,8 +65,9 @@ Use the slices directly, or import the same parser in a Build or a program.
 ```omega
 use {omega}/language/core/process/arguments.omg as options;
 
-machine version(builder: @BuildPlan) {
-    transition |options|::lookup(builder.arguments, "version") {
+machine version<'input>(arguments: @[@'input [u8]]) {
+    let option: |options|::OptionValue<'input> = |options|::lookup(arguments, "version");
+    transition option {
         |options|::OptionValue::Value { bytes } -> record_version(bytes),
         |options|::OptionValue::Missing -> use_default_version(),
         _ -> report_bad_version()
@@ -74,7 +75,8 @@ machine version(builder: @BuildPlan) {
 }
 ```
 
-Here the three handlers are project code. The library also provides
+Call `version(builder.arguments)` from the Build. The three handlers are
+project code. The library also provides
 `parse_bool` and `parse_u64`. Each query distinguishes a missing option
 from a duplicate or invalid one. A numeric query can report overflow.
 The CLI leaves that policy to the project. See the

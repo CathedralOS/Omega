@@ -86,7 +86,7 @@ machine divide(
 crashes? Trap denominator == 0
 {
     transition denominator == 0 {
-        true -> zero_divisor()
+        true -> zero_divisor(),
         false -> (numerator / denominator)
     }
 
@@ -104,7 +104,7 @@ machine distribute_damage_to_enemies(
 ) -> u32
 {
     transition enemy_count == 0 {
-        true -> 0
+        true -> 0,
         false -> divide(total_damage, enemy_count)
     }
 }
@@ -152,10 +152,10 @@ data Command {
 machine targets_one_user(command: @Command) -> bool8 {
     let Command { command_id as _, operation } = command;
 
-    match operation {
-        Command::Operation::GetUser { user_id as _ } -> true
-        Command::Operation::CountUsers -> false
-        Command::Operation::DeleteUser { user_id as _ } -> true
+    transition operation {
+        Command::Operation::GetUser { user_id as _ } -> true,
+        Command::Operation::CountUsers -> false,
+        Command::Operation::DeleteUser { user_id as _ } -> true,
     }
 }
 ```
@@ -164,7 +164,7 @@ machine targets_one_user(command: @Command) -> bool8 {
 `command.command_id` without matching first. `user_id` exists only in GetUser
 and DeleteUser. The `let` pattern reads the common field once and binds the
 operation held in `operation`. This pattern cannot fail for a valid Command; an
-equivalent one-arm match is also allowed. The match patterns name only
+equivalent one-arm match is also allowed. The transition patterns name only
 payload fields; `as _` explicitly ignores values this helper does not need.
 Nesting `Operation` scopes its name; the `operation` field stores its value. See
 [records and sums](wiki/spec/language/data_and_literals.md#records-sums-and-nested-declarations),
@@ -204,7 +204,7 @@ ensures
 
 machine update(player: @mutable Player) {
     transition player in Player::Respawnable {
-        true -> respawn(player)
+        true -> respawn(player),
         false -> {}
     }
 }
@@ -267,8 +267,8 @@ machine execute<Response>(
     let (_, _, _, operation) = command;
 
     transition operation {
-        Command<Response>::Operation::GetUser { user_id } -> database::get_user(connection, user_id)
-        Command<Response>::Operation::CountUsers -> database::count_users(connection)
+        Command<Response>::Operation::GetUser { user_id } -> database::get_user(connection, user_id),
+        Command<Response>::Operation::CountUsers -> database::count_users(connection),
         Command<Response>::Operation::DeleteUser { user_id } -> database::delete_user(connection, user_id)
     }
 }

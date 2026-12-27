@@ -19,7 +19,8 @@ machine parse_digit(byte: u8) -> ParseResult {
 }
 
 machine digit_or_zero(byte: u8) -> u32 {
-    transition parse_digit(byte) {
+    let parsed: ParseResult = parse_digit(byte);
+    transition parsed {
         ParseResult::Parsed { value } -> value,
         ParseResult::BadDigit { byte } -> 0
     }

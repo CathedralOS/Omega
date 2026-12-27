@@ -257,9 +257,8 @@ nested machine declarations. The executable portion ends with a transition, a
 result expression, or an allowed Unit completion. Use a final `transition`
 for branching completion; a `match` is local and must rejoin, not take the
 place of a terminal expression. See [local work and terminal dispatch](patterns.md#local-work-and-terminal-dispatch).
-Trailing nested declarations
-do not require a transition. Once nested declarations start, executable
-statements cannot resume. This layout rule applies recursively. Nested machines
+Trailing nested declarations do not require a transition. Once they start,
+executable statements cannot resume. This layout rule applies recursively. Nested machines
 are visible throughout their enclosing body (including before their textual
 position) and inside its nested scopes. Duplicates obey ordinary name and
 overload rules; nesting adds no new overloading rule.
