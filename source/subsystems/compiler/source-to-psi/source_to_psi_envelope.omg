@@ -64,7 +64,8 @@ public data Stage02WorkspaceCreateOutcome {
 
 public machine stage02_workspace_create(
 ) -> Stage02WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage02WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -85,7 +86,8 @@ public machine stage02_workspace_create(
 public machine stage02_workspace_release(
     workspace: Stage02Workspace
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { parsed, resolved } = move workspace;
     |rside|::resolved_syntax_side_table_release(move resolved);
     |syntax|::parsed_text_release(move parsed);
@@ -105,7 +107,8 @@ public machine parse_and_resolve_text(
     source: @[u8],
     workspace: @mutable Stage02Workspace
 ) -> ParseAndResolveResult
-    crashes? Trap {
+    crashes? Trap
+{
     let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -162,7 +165,8 @@ public data Stage03WorkspaceCreateOutcome {
 
 public machine stage03_workspace_create(
 ) -> Stage03WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage03WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -196,7 +200,8 @@ public machine stage03_workspace_create(
 public machine stage03_workspace_release(
     workspace: Stage03Workspace
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { parsed, resolved, typed } = move workspace;
     |tside|::typed_syntax_side_table_release(move typed);
     |rside|::resolved_syntax_side_table_release(move resolved);
@@ -218,7 +223,8 @@ public machine parse_resolve_and_type_text(
     source: @[u8],
     workspace: @mutable Stage03Workspace
 ) -> ParseResolveAndTypeResult
-    crashes? Trap {
+    crashes? Trap
+{
     let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -282,7 +288,8 @@ public data Stage04WorkspaceCreateOutcome {
 
 public machine stage04_workspace_create(
 ) -> Stage04WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage04WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -327,7 +334,8 @@ public machine stage04_workspace_create(
 public machine stage04_workspace_release(
     workspace: Stage04Workspace
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { parsed, resolved, typed, prepared } = move workspace;
     |pside|::prepared_syntax_side_table_release(move prepared);
     |tside|::typed_syntax_side_table_release(move typed);
@@ -341,7 +349,8 @@ public machine parse_through_prepare_text(
     source: @[u8],
     workspace: @mutable Stage04Workspace
 ) -> ParseThroughPrepareResult
-    crashes? Trap {
+    crashes? Trap
+{
     let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -458,7 +467,8 @@ machine reflect_fields(
         output: @mutable ScalarRecordSchema
     ) -> bool8
         requires index <= end && end <= roots.tables.data_members.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition index == end {
             true -> true,
             false ->
@@ -533,7 +543,8 @@ machine decode_placements(
     index: u64
 )
     requires index <= active, active <= plan.entries.length, active <= placements.length
-    terminates by active - index {
+    terminates by active - index
+{
     transition index == active {
         true -> {},
         false -> {
@@ -651,7 +662,8 @@ public data Stage05WorkspaceCreateOutcome {
 
 public machine stage05_workspace_create(
 ) -> Stage05WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage05WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -692,7 +704,8 @@ machine finish_stage05_workspace_create(
     typed: |tside|::TypedSyntaxSideTable,
     prepared: |pside|::PreparedSyntaxSideTable
 ) -> Stage05WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             |pside|::prepared_syntax_side_table_release(move prepared);
@@ -717,7 +730,8 @@ machine finish_stage05_workspace_create(
 public machine stage05_workspace_release(
     workspace: Stage05Workspace
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { parsed, resolved, typed, prepared, lowered } = move workspace;
     |lpir|::lowered_program_release(move lowered);
     |pside|::prepared_syntax_side_table_release(move prepared);
@@ -730,7 +744,8 @@ public machine parse_through_lower_text(
     source: @[u8],
     workspace: @mutable Stage05Workspace
 ) -> ParseThroughLowerResult
-    crashes? Trap {
+    crashes? Trap
+{
     let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -806,7 +821,8 @@ public data Stage06WorkspaceCreateOutcome {
 
 public machine stage06_workspace_create(
 ) -> Stage06WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> Stage06WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -847,7 +863,8 @@ machine finish_stage06_workspace_create(
     typed: |tside|::TypedSyntaxSideTable,
     prepared: |pside|::PreparedSyntaxSideTable
 ) -> Stage06WorkspaceCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             |pside|::prepared_syntax_side_table_release(move prepared);
@@ -885,7 +902,8 @@ machine finish_stage06_workspace_create(
 public machine stage06_workspace_release(
     workspace: Stage06Workspace
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { parsed, resolved, typed, prepared, lowered, verdict } = move workspace;
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move lowered);
@@ -921,7 +939,8 @@ public data Stage06ScratchCreateOutcome {
 
 public machine stage06_scratch_create(
 ) -> Stage06ScratchCreateOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |stage06_check|::machine_check_scratch_create() {
         |stage06_check|::MachineCheckScratchCreateOutcome::Failed -> Stage06ScratchCreateOutcome::Failed,
         |stage06_check|::MachineCheckScratchCreateOutcome::Ok { scratch } ->
@@ -932,7 +951,8 @@ public machine stage06_scratch_create(
 public machine stage06_scratch_release(
     scratch: Stage06Scratch
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { machine } = move scratch;
     |stage06_check|::machine_check_scratch_release(move machine);
 }
@@ -1127,7 +1147,8 @@ public machine compute_lowered_proof_digests(
         count: u64,
         capacity: u64
     ) -> u64
-        ensures result <= capacity {
+        ensures result <= capacity
+    {
         match count <= capacity {
             true -> count,
             false -> capacity
@@ -1151,7 +1172,8 @@ public machine compute_lowered_proof_digests(
         local_end: u64
     )
         requires local_end <= program.locals.length && local_cursor <= local_end
-        terminates by local_end - local_cursor {
+        terminates by local_end - local_cursor
+    {
         transition local_cursor < local_end {
             false -> {},
             true -> {
@@ -1179,7 +1201,8 @@ public machine compute_lowered_proof_digests(
         local_end: u64
     )
         requires local_end <= program.locals.length && local_cursor <= local_end
-        terminates by local_end - local_cursor {
+        terminates by local_end - local_cursor
+    {
         transition local_cursor < local_end {
             false -> {},
             true -> {
@@ -1205,7 +1228,8 @@ public machine compute_lowered_proof_digests(
         inst_end: u64
     )
         requires inst_end <= program.insts.length && inst_cursor <= inst_end
-        terminates by inst_end - inst_cursor {
+        terminates by inst_end - inst_cursor
+    {
         transition inst_cursor < inst_end {
             false -> {},
             true -> {
@@ -1231,7 +1255,8 @@ public machine compute_lowered_proof_digests(
     )
         requires block_end <= program.
         blocks.length && block_cursor <= block_end
-        terminates by block_end - block_cursor {
+        terminates by block_end - block_cursor
+    {
         transition block_cursor < block_end {
             false -> {},
             true -> {
@@ -1275,7 +1300,8 @@ public machine compute_lowered_proof_digests(
             && count <= out_abi_hashes.length
             && count <= out_content_digests.length
             && slot <= count
-        terminates by count - slot {
+        terminates by count - slot
+    {
         transition slot < count {
             false -> {},
             true -> {
@@ -1350,7 +1376,8 @@ public machine compute_lowered_proof_digests(
         slot: u64
     )
         requires count <= decl_ids.length && count <= abi_hashes.length && count <= content_digests.length && slot <= count
-        terminates by count - slot {
+        terminates by count - slot
+    {
         transition slot < count {
             false -> {},
             true -> {
@@ -1379,7 +1406,8 @@ public machine parse_through_check_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
 ) -> ParseThroughCheckResult
-    crashes? Trap {
+    crashes? Trap
+{
     let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> check_parsed_text(source, workspace),
@@ -1396,7 +1424,8 @@ public machine check_parsed_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
 ) -> ParseThroughCheckResult
-    crashes? Trap {
+    crashes? Trap
+{
     // A reused workspace can still hold a checked program. A refusal before
     // Stage 06 must leave no permission to publish that earlier program.
     workspace.verdict.admitted = false;
@@ -1466,7 +1495,8 @@ public machine compile_source_to_canonical_psiart_v4(
     publish_workspace: @mutable CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiartResult
-    crashes? Trap {
+    crashes? Trap
+{
     let check_res: ParseThroughCheckResult = parse_through_check_text(source, workspace);
     transition check_res {
         ParseThroughCheckResult::Complete -> {
@@ -1550,7 +1580,8 @@ machine selected_import(
         index: u64
     ) -> bool8
         requires index <= table.file_aliases.length
-        terminates by table.file_aliases.length - index {
+        terminates by table.file_aliases.length - index
+    {
         transition {
             index >= table.file_alias_count || index >= table.file_aliases.length -> false,
             _ -> {
@@ -1578,7 +1609,8 @@ machine direct_application(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
+    terminates by roots.count - index
+{
     transition {
         index == roots.count -> supported_helpers(workspace, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length || index > 4294967295u64 -> false,
@@ -1690,7 +1722,8 @@ machine specialized_machine(
         index: u64
     ) -> bool8
         requires index <= workspace.lowered.machines.length
-        terminates by workspace.lowered.machines.length - index {
+        terminates by workspace.lowered.machines.length - index
+    {
         transition {
             index == workspace.lowered.machine_count as u64 -> true,
             index >= workspace.lowered.machines.length -> false,
@@ -1721,7 +1754,8 @@ machine has_field_bounds(
     missing: u32
 ) -> bool8
     requires offset <= program.field_bound_count
-    terminates by program.field_bound_count - offset {
+    terminates by program.field_bound_count - offset
+{
     // One requirement may contribute several bounds. As in explicit_bounds,
     // only rows owned by this declaration count toward its required minimum.
     // Check the remaining rows even after reaching that minimum.
@@ -1810,7 +1844,8 @@ machine supported_helpers(
     index: u64
 ) -> bool8
     requires index <= workspace.parsed.roots.tables.nested_machines.items.length
-    terminates by workspace.parsed.roots.tables.nested_machines.items.length - index {
+    terminates by workspace.parsed.roots.tables.nested_machines.items.length - index
+{
     transition {
         index == workspace.parsed.roots.tables.nested_machines.used as u64 -> true,
         index >= workspace.parsed.roots.tables.nested_machines.items.length -> false,
@@ -1877,7 +1912,8 @@ machine has_abort_crash_clause(
     count: u64,
     ceiling: bool8
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> false,
         first == 0 || first > page.used as u64 || first > page.items.length -> !ceiling,
@@ -1930,7 +1966,8 @@ machine supported_conformance(
         count: u64
     ) -> bool8
         requires offset <= count && base <= roots.conformances.items.length && count <= roots.conformances.items.length - base
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> true,
             false -> {
@@ -2018,7 +2055,8 @@ machine borrowed_result(
         remaining: u32,
         found: bool8
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> found,
             slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
@@ -2062,7 +2100,8 @@ machine supported_clauses(
     count: u64,
     has_parameters: bool8
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     let page: @|machine_decl|::ClausePage = @workspace.parsed.roots.clauses;
     transition {
         count == 0 -> true,
@@ -2120,7 +2159,8 @@ machine local_receiver(
     receiver: u64,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     transition depth == 0u64 || receiver == 0u64 || receiver > roots.tables.expressions.count || receiver > roots.tables.expressions.nodes.length
             || receiver > workspace.resolved.expr_syms.length || receiver > workspace.typed.expr_types.length {
         true -> false,
@@ -2329,7 +2369,8 @@ machine dormant_local(
         workspace: @Stage06Workspace,
         scope: u32
     ) -> bool8
-        terminates by scope {
+        terminates by scope
+    {
         let table: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
         let id: u64 = scope as u64;
         transition {
@@ -2365,7 +2406,8 @@ machine dormant_local(
         index: u64
     ) -> bool8
         requires index <= program.machines.length
-        terminates by program.machines.length - index {
+        terminates by program.machines.length - index
+    {
         transition {
             index == program.machine_count as u64 -> true,
             index >= program.machines.length || |lpir|::machines_at(program, index).sym_id == symbol -> false,
@@ -2414,7 +2456,8 @@ machine supported_statements(
     index: u64
 ) -> bool8
     requires index <= roots.tables.statements.statements.length
-    terminates by roots.tables.statements.statements.length - index {
+    terminates by roots.tables.statements.statements.length - index
+{
     transition {
         index == roots.tables.statements.count as u64 -> supported_expressions(roots, @workspace.resolved, @workspace.typed, @workspace.prepared, 0),
         index >= roots.tables.statements.statements.length -> false,
@@ -2466,7 +2509,8 @@ machine scalar_index_parameters(
     first: u32,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         first == 0 -> false,
@@ -2506,7 +2550,8 @@ machine closed_domain_indices(
     first: u32,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         first == 0 -> false,
@@ -2625,7 +2670,8 @@ machine callable_alias_clause_fact(
     index: u64,
     expression: |values|::TableBinaryExpression
 ) -> bool8
-    requires index < roots.tables.expressions.nodes.length {
+    requires index < roots.tables.expressions.nodes.length
+{
     let equality: bool8 = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
     let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
@@ -2649,7 +2695,8 @@ machine callable_alias_clause_fact(
         root_index: u64
     ) -> bool8
         requires root_index <= roots.count
-        terminates by roots.count - root_index {
+        terminates by roots.count - root_index
+    {
         transition {
             root_index == roots.count || root_index >= roots.items.length -> false,
             _ -> {
@@ -2712,7 +2759,8 @@ machine callable_alias_clause_fact(
         count: u64,
         target: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 || first == 0 || first >(roots.signatures.used as u64) || first > roots.signatures.items.length -> false,
             _ -> {
@@ -2732,7 +2780,8 @@ machine callable_alias_clause_fact(
         target: u64,
         require_contract_clause: bool8
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 || first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
             _ -> {
@@ -2760,7 +2809,8 @@ machine callable_alias_clause_fact(
         target: u64,
         descend: bool8
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 || first == 0 || first > roots.clauses.fact_count as u64 || first > roots.clauses.facts.length -> false,
             _ -> {
@@ -2798,7 +2848,8 @@ machine callable_alias_clause_fact(
             fuel: u64
         ) -> bool8
             requires stack.length == 32 && count <= 32
-            terminates by fuel {
+            terminates by fuel
+        {
             transition {
                 count == 0 || fuel == 0 -> false,
                 _ -> {
@@ -2898,7 +2949,8 @@ machine supported_expressions(
     index: u64
 ) -> bool8
     requires index <= roots.tables.expressions.nodes.length
-    terminates by roots.tables.expressions.nodes.length - index {
+    terminates by roots.tables.expressions.nodes.length - index
+{
     transition {
         index == roots.tables.expressions.count -> true,
         index >= roots.tables.expressions.nodes.length -> false,
@@ -3109,7 +3161,8 @@ public machine publish_selected_layout(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     publish_workspace.publication.boundaries.requests.entry_id = 0;
     publish_workspace.publication.application_target = 0;
     let selection: |tside|::RecordLayoutSelection = |tside|::select_record_layout(@workspace.resolved, @workspace.typed.pool, record);
@@ -3147,7 +3200,8 @@ machine publish_callable(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
         @workspace.lowered,
@@ -3178,7 +3232,8 @@ public machine publish_checked_cli_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|tests|::Entry; 0] = [];
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     let symbol: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
@@ -3209,7 +3264,8 @@ public machine stage_checked_application(
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|tests|::Entry; 0] = [];
     stage_direct(@entries[..], entry_name, target, workspace, publish_workspace)
 }
@@ -3221,7 +3277,8 @@ public machine publish_checked_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|tests|::Entry; 0] = [];
     publish_direct(@entries[..], entry_name, target, workspace, publish_workspace, output)
 }
@@ -3330,7 +3387,8 @@ public machine publish_checked_adapter(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
     publish_adapter_entry(entry, requirement, symbol, adapter, target, workspace, publication, output)
 }
@@ -3349,7 +3407,8 @@ public machine publish_checked_imported_adapter(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     transition target == 0 {
         true -> ApplicationPublication { .. },
         false -> {
@@ -3369,7 +3428,8 @@ machine publish_adapter_entry(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     transition entry.adapter == 0 {
         true -> ApplicationPublication { .. },
         false -> {
@@ -3408,7 +3468,8 @@ public machine publish_checked_test(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let slot: u64 = (symbol as u64) -| 1;
     let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
@@ -3452,7 +3513,8 @@ public machine publish_checked_imported_test(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let refused: ApplicationPublication = ApplicationPublication { .. };
     transition {
@@ -3516,7 +3578,8 @@ machine stage_direct(
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
@@ -3547,7 +3610,8 @@ machine publish_direct(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
@@ -3593,7 +3657,8 @@ public machine publish_selected_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
-    crashes? Trap {
+    crashes? Trap
+{
     // A failure before publication must invalidate the previous invocation.
     publication.publication.boundaries.requests.entry_id = 0;
     publication.publication.application_target = 0;
@@ -3622,7 +3687,8 @@ public machine publish_selected_build_in(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
-    crashes? Trap {
+    crashes? Trap
+{
     // A failure before publication must invalidate the previous invocation.
     publication.publication.boundaries.requests.entry_id = 0;
     publication.publication.application_target = 0;
@@ -3651,7 +3717,8 @@ machine publish_admitted_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let admission: |build_receiver|::Admission = |build_receiver|::admit(@workspace.parsed.roots, entry, @workspace.resolved, @workspace.typed, symbol);
     match admission {
         |build_receiver|::Admission::Refused { status } -> BuildPublication::ReceiverRefused { status: status },
@@ -3673,7 +3740,8 @@ machine publish_checked_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
-    crashes? Trap {
+    crashes? Trap
+{
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = host as u32;
     custody.selection_target_id = host as u32;
