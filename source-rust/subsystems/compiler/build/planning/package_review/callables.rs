@@ -425,6 +425,13 @@ impl Inventory<'_> {
             count: sig.lifetime_parameters.len(),
         };
         let sig_type_params = ast.items.type_parameters(sig.type_parameters);
+        let type_ctx = super::traits::TraitMemberTypeContext {
+            declarations: self.declarations,
+            files: self.files,
+            owner_parameters,
+            signature_parameters: sig_type_params,
+            owner_path,
+        };
         let parameters = ast
             .items
             .state_parameters(sig.parameters)
@@ -432,12 +439,8 @@ impl Inventory<'_> {
             .map(|&handle| {
                 let param = ast.items.state_parameter(handle);
                 let canonical = super::traits::trait_member_type(
-                    self.declarations,
-                    self.files,
-                    owner_parameters,
-                    sig_type_params,
+                    type_ctx,
                     param.type_reference,
-                    owner_path,
                     &mut lifetimes,
                     false,
                     0,
@@ -455,12 +458,8 @@ impl Inventory<'_> {
             .is_valid()
             .then(|| {
                 let canonical = super::traits::trait_member_type(
-                    self.declarations,
-                    self.files,
-                    owner_parameters,
-                    sig_type_params,
+                    type_ctx,
                     sig.return_type,
-                    owner_path,
                     &mut lifetimes,
                     true,
                     0,
@@ -586,6 +585,13 @@ impl Inventory<'_> {
             names: &machine.lifetime_parameters,
             count: machine.lifetime_parameters.len(),
         };
+        let type_ctx = super::traits::TraitMemberTypeContext {
+            declarations: self.declarations,
+            files: self.files,
+            owner_parameters: &[],
+            signature_parameters: raw_type_parameters,
+            owner_path: &identity.path,
+        };
         let parameters = syntax
             .items
             .state_parameters(state.parameters)
@@ -593,12 +599,8 @@ impl Inventory<'_> {
             .map(|&handle| {
                 let parameter = syntax.items.state_parameter(handle);
                 let canonical = super::traits::trait_member_type(
-                    self.declarations,
-                    self.files,
-                    &[],
-                    raw_type_parameters,
+                    type_ctx,
                     parameter.type_reference,
-                    &identity.path,
                     &mut lifetimes,
                     false,
                     0,
@@ -616,12 +618,8 @@ impl Inventory<'_> {
             .is_valid()
             .then(|| {
                 let canonical = super::traits::trait_member_type(
-                    self.declarations,
-                    self.files,
-                    &[],
-                    raw_type_parameters,
+                    type_ctx,
                     state.return_type,
-                    &identity.path,
                     &mut lifetimes,
                     true,
                     0,

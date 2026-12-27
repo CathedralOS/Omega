@@ -154,11 +154,14 @@ pub(super) fn clauses(
         declarations,
         files,
         state,
-        machine
-            .is_public
-            .then_some(machine.name.as_str(&declarations.syntax.ast)),
-        &[],
-        items.type_parameters(machine.type_parameters),
+        ClauseOwnerContext {
+            owner: machine
+                .is_public
+                .then_some(machine.name.as_str(&declarations.syntax.ast)),
+            owner_parameters: &[],
+            owner_trait_arguments: &[],
+            type_parameters: items.type_parameters(machine.type_parameters),
+        },
         Some(header),
         items
             .capability_contracts(machine.contracts)
@@ -178,11 +181,14 @@ pub(super) fn generic_clauses(
         declarations,
         files,
         state,
-        machine
-            .is_public
-            .then_some(machine.name.as_str(&declarations.syntax.ast)),
-        &[],
-        items.type_parameters(machine.type_parameters),
+        ClauseOwnerContext {
+            owner: machine
+                .is_public
+                .then_some(machine.name.as_str(&declarations.syntax.ast)),
+            owner_parameters: &[],
+            owner_trait_arguments: &[],
+            type_parameters: items.type_parameters(machine.type_parameters),
+        },
         None,
         items
             .capability_contracts(machine.contracts)
@@ -226,14 +232,16 @@ pub(super) fn inherited_requirement_clauses(
             ..Default::default()
         }
     };
-    reviewed_clauses_with_owner_args(
+    reviewed_clauses(
         declarations,
         files,
         &state,
-        public_owner,
-        owner_parameters,
-        owner_trait_arguments,
-        items.type_parameters(signature.type_parameters),
+        ClauseOwnerContext {
+            owner: public_owner,
+            owner_parameters,
+            owner_trait_arguments,
+            type_parameters: items.type_parameters(signature.type_parameters),
+        },
         None,
         items.capability_contracts(signature.contracts).iter(),
     )
@@ -256,9 +264,12 @@ pub(super) fn requirement_clauses(
         declarations,
         files,
         &state,
-        public_owner,
-        owner_parameters,
-        items.type_parameters(signature.type_parameters),
+        ClauseOwnerContext {
+            owner: public_owner,
+            owner_parameters,
+            owner_trait_arguments: &[],
+            type_parameters: items.type_parameters(signature.type_parameters),
+        },
         None,
         items.capability_contracts(signature.contracts).iter(),
     )
@@ -386,41 +397,28 @@ fn reviewed_crash_routes<'a>(
     Ok(routes)
 }
 
+#[derive(Clone, Copy)]
+struct ClauseOwnerContext<'a> {
+    owner: Option<&'a str>,
+    owner_parameters: &'a [syntax_trees::item::TypeParameter],
+    owner_trait_arguments: &'a [syntax_trees::types::TypeReferenceHandle],
+    type_parameters: &'a [syntax_trees::item::TypeParameter],
+}
+
 fn reviewed_clauses<'a>(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     state: &State,
-    owner: Option<&str>,
-    owner_parameters: &'a [syntax_trees::item::TypeParameter],
-    type_parameters: &'a [syntax_trees::item::TypeParameter],
+    owner_ctx: ClauseOwnerContext<'a>,
     header: Option<&terminal_psi::MachineContract>,
     contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
-    reviewed_clauses_with_owner_args(
-        declarations,
-        files,
-        state,
+    let ClauseOwnerContext {
         owner,
         owner_parameters,
-        &[],
+        owner_trait_arguments,
         type_parameters,
-        header,
-        contracts,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reviewed_clauses_with_owner_args<'a>(
-    declarations: &PackageDeclarations,
-    files: &SourceMap,
-    state: &State,
-    owner: Option<&str>,
-    owner_parameters: &'a [syntax_trees::item::TypeParameter],
-    owner_trait_arguments: &'a [syntax_trees::types::TypeReferenceHandle],
-    type_parameters: &'a [syntax_trees::item::TypeParameter],
-    header: Option<&terminal_psi::MachineContract>,
-    contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
-) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    } = owner_ctx;
     let items = &declarations.syntax.ast.items;
     let mut clauses = Vec::new();
     for clause in contracts {
