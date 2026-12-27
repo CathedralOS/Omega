@@ -491,3 +491,55 @@ public machine emit_resident_slice(
     };
     outcome
 }
+
+// Canonical CoreResidentOperation wire tags (`structural_signature_wire.rs:213-216`).
+public const CORE_RESIDENT_OP_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_OP_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_OP_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_OP_RELOCATE: u8 = 15u8;
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_UNSUPPORTED_OP: u8 = 1u8;
+public const CUSTODY_ERR_NON_STRUCTURAL_RESULT: u8 = 2u8;
+public const CUSTODY_ERR_UNKNOWN_LAYOUT: u8 = 3u8;
+public const CUSTODY_ERR_NON_ZERO_SIZE: u8 = 4u8;
+
+public data ResidentCustodyRequest [copy] {
+    operation: u8;
+    has_structural_result: bool8;
+    result_place: u64;
+    result_structural_type: u64;
+    has_known_layout: bool8;
+    layout_byte_size: u64;
+}
+
+public data ResidentCustodyResult [copy] {
+    status: u8;
+    registered_place: bool8;
+    place: u64;
+    structural_type: u64;
+    emitted_op_count: u64;
+}
+
+// Lowers erased page-buffer custody transitions (`AdoptZeroed` / `RetirePlain`),
+// mirroring `ops_ext.rs:194-213`. Requires a structural result with a known
+// zero-byte layout, registers `(place, structural_type)`, and emits zero runtime ops.
+public machine lower_resident_custody_transition(
+    req: ResidentCustodyRequest
+) -> ResidentCustodyResult {
+    transition {
+        req.operation != CORE_RESIDENT_OP_ADOPT_ZEROED && req.operation != CORE_RESIDENT_OP_RETIRE_PLAIN ->
+            ResidentCustodyResult { status: CUSTODY_ERR_UNSUPPORTED_OP, .. },
+        !req.has_structural_result -> ResidentCustodyResult { status: CUSTODY_ERR_NON_STRUCTURAL_RESULT, .. },
+        !req.has_known_layout -> ResidentCustodyResult { status: CUSTODY_ERR_UNKNOWN_LAYOUT, .. },
+        req.layout_byte_size != 0u64 -> ResidentCustodyResult { status: CUSTODY_ERR_NON_ZERO_SIZE, .. },
+        _ ->
+            ResidentCustodyResult {
+                status: CUSTODY_OK,
+                registered_place: true,
+                place: req.result_place,
+                structural_type: req.result_structural_type,
+                emitted_op_count: 0u64
+            }
+    }
+}

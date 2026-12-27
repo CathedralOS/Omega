@@ -1594,40 +1594,32 @@ public machine recognize_counted_loop(
                     match inc.found {
                         false -> no_rec_loop(),
                         true -> {
-                            let base_vals: u64 = match header_param_count <= |vs|::VECTOR_NODE_INDEX_LIMIT && prefix_count <= |vs|::VECTOR_NODE_INDEX_LIMIT
-                                    && tail_count <= |vs|::VECTOR_NODE_INDEX_LIMIT {
-                                true -> header_param_count + prefix_count + tail_count + 16u64,
-                                false -> 0u64
-                            };
+                            let base_vals: u64 = header_param_count + prefix_count + tail_count + 16u64;
                             let val_cap: u64 = match base_vals > 64u64 {
                                 true -> base_vals,
                                 false -> 64u64
                             };
-                            match base_vals == 0u64 {
-                                true -> no_rec_loop(),
-                                false ->
-                                    match |dyn|::allocate_zeroed::<ValueSlot>(val_cap) {
-                                        |dyn|::CreateOutcome::Failed -> no_rec_loop(),
-                                        |dyn|::CreateOutcome::Ok { buffer as vals_init } -> {
-                                            mutable vals_buf: |dyn|::DynamicBuffer<ValueSlot> = move vals_init;
-                                            let vals: @mutable [ValueSlot] = |dyn|::as_mut_slice::<ValueSlot>(@mutable vals_buf);
-                                            let outcome: RecLoopResult = recognize_counted_loop_in(
-                                                inp,
-                                                header_params,
-                                                header_param_count,
-                                                prefix_ops,
-                                                prefix_count,
-                                                tail_ops,
-                                                tail_count,
-                                                idx_param,
-                                                inc,
-                                                vals,
-                                                out_nodes
-                                            );
-                                            |dyn|::release::<ValueSlot>(move vals_buf);
-                                            outcome
-                                        }
-                                    }
+                            match |dyn|::allocate_zeroed::<ValueSlot>(val_cap) {
+                                |dyn|::CreateOutcome::Failed -> no_rec_loop(),
+                                |dyn|::CreateOutcome::Ok { buffer as vals_init } -> {
+                                    mutable vals_buf: |dyn|::DynamicBuffer<ValueSlot> = move vals_init;
+                                    let vals: @mutable [ValueSlot] = |dyn|::as_mut_slice::<ValueSlot>(@mutable vals_buf);
+                                    let outcome: RecLoopResult = recognize_counted_loop_in(
+                                        inp,
+                                        header_params,
+                                        header_param_count,
+                                        prefix_ops,
+                                        prefix_count,
+                                        tail_ops,
+                                        tail_count,
+                                        idx_param,
+                                        inc,
+                                        vals,
+                                        out_nodes
+                                    );
+                                    |dyn|::release::<ValueSlot>(move vals_buf);
+                                    outcome
+                                }
                             }
                         }
                     }

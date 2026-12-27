@@ -417,6 +417,161 @@ public machine emit_view_element_addr(
     emit_addr_add(out_ops, s7, req.is_memory64)
 }
 
+public data ByteAccessRequest [copy] {
+    is_memory64: bool8;
+    scalar_type: u8;
+    src_desc_offset: u64;
+    index_local: u32;
+    index_scalar_type: u8;
+    length_local: u32;
+    length_scalar_type: u8;
+    tmp_i64_b: u32;
+}
+
+public data ByteAccessOpcodeResult [copy] {
+    ok: bool8;
+    opcode: u8;
+}
+
+machine byte_access_width(
+    scalar_type: u8
+) -> u64 {
+    let outcome: u64 = match |ir|::is_integer(scalar_type) && !|ir|::signed_integer(scalar_type) {
+        false -> 0u64,
+        true -> {
+            let bits: u16 = |ir|::integer_bits(scalar_type);
+            match bits {
+                8u16 -> 1u64,
+                32u16 -> 4u64,
+                64u16 -> 8u64,
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Width-preserving load opcode selection for unsigned byte-sequence access (u8/u32/u64).
+public machine byte_access_load_opcode(
+    scalar_type: u8
+) -> ByteAccessOpcodeResult {
+    let width: u64 = byte_access_width(scalar_type);
+    transition width {
+        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_LOAD8_U },
+        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_LOAD },
+        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I64_LOAD },
+        _ -> ByteAccessOpcodeResult { ok: false, opcode: 0u8 }
+    }
+}
+
+// Width-preserving store opcode selection for unsigned byte-sequence access (u8/u32/u64).
+public machine byte_access_store_opcode(
+    scalar_type: u8
+) -> ByteAccessOpcodeResult {
+    let width: u64 = byte_access_width(scalar_type);
+    transition width {
+        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_STORE8 },
+        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_STORE },
+        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I64_STORE },
+        _ -> ByteAccessOpcodeResult { ok: false, opcode: 0u8 }
+    }
+}
+
+machine push_value_as_i64(
+    out_ops: @mutable [|am|::WasmOp],
+    text: |am|::EmitStreamResult,
+    local_index: u32,
+    scalar_type: u8
+) -> |am|::EmitStreamResult
+    requires text.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match !|ir|::is_integer(scalar_type) {
+        true -> fail_stream(text),
+        false -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_index));
+            match |ir|::integer_bits(scalar_type) > 32u16 {
+                true -> s1,
+                false ->
+                    match |ir|::signed_integer(scalar_type) {
+                        true -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_S)),
+                        false -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U))
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_value_as_addr(
+    out_ops: @mutable [|am|::WasmOp],
+    text: |am|::EmitStreamResult,
+    local_index: u32,
+    scalar_type: u8,
+    is_memory64: bool8,
+    tmp_i64_b: u32
+) -> |am|::EmitStreamResult
+    requires text.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match !|ir|::is_integer(scalar_type) {
+        true -> fail_stream(text),
+        false -> {
+            let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_index));
+            let is_i64: bool8 = |ir|::integer_bits(scalar_type) > 32u16;
+            match {
+                is_i64 && !is_memory64 ->
+                    match s1.ok {
+                        true -> |am|::emit_checked_u64_to_addr(false, tmp_i64_b, out_ops, s1.count),
+                        false -> s1
+                    },
+                !is_i64 && is_memory64 -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+                _ -> s1
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `ops.rs::emit_byte_access_address`: requires unsigned u8/u32/u64 scalar
+// width, emits full-extent bounds check (`index >= length || (length - index) < width`)
+// before narrowing `index` to an address, and assumes the descriptor base address is on stack.
+public machine emit_byte_access_address(
+    req: ByteAccessRequest,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    let width: u64 = byte_access_width(req.scalar_type);
+    let outcome: |am|::EmitStreamResult = match (width == 0u64) || !|ir|::is_integer(req.index_scalar_type) || !|ir|::is_integer(req.length_scalar_type) {
+        true -> fail_stream(s0),
+        false -> {
+            let s1: |am|::EmitStreamResult = push_value_as_i64(out_ops, s0, req.index_local, req.index_scalar_type);
+            let s2: |am|::EmitStreamResult = push_value_as_i64(out_ops, s1, req.length_local, req.length_scalar_type);
+            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
+            let s4: |am|::EmitStreamResult = match width > 1u64 {
+                false -> s3,
+                true -> {
+                    let r1: |am|::EmitStreamResult = push_value_as_i64(out_ops, s3, req.length_local, req.length_scalar_type);
+                    let r2: |am|::EmitStreamResult = push_value_as_i64(out_ops, r1, req.index_local, req.index_scalar_type);
+                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2, |am|::wasm_op_simple(|am|::OP_I64_SUB));
+                    let r4: |am|::EmitStreamResult = push_op(out_ops, r3, |am|::wasm_op_i64(|am|::OP_I64_CONST, width));
+                    let r5: |am|::EmitStreamResult = push_op(out_ops, r4, |am|::wasm_op_simple(|am|::OP_I64_LT_U));
+                    push_op(out_ops, r5, |am|::wasm_op_simple(|am|::OP_I32_OR))
+                }
+            };
+            let s5: |am|::EmitStreamResult = emit_trap_if_true(out_ops, s4);
+            let s6: |am|::EmitStreamResult = emit_addr_load(out_ops, s5, req.src_desc_offset, req.is_memory64);
+            let s7: |am|::EmitStreamResult = push_value_as_addr(out_ops, s6, req.index_local, req.index_scalar_type, req.is_memory64, req.tmp_i64_b);
+            emit_addr_add(out_ops, s7, req.is_memory64)
+        }
+    };
+    outcome
+}
+
 // Emits `LocalTee`-optimized `EstablishByteSequenceLiteral` assuming `dst_ptr` is on stack.
 public machine emit_establish_byte_sequence_literal(
     ptr_addr: u64,

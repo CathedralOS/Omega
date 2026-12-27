@@ -230,10 +230,10 @@ machine scopes_slices(
                 false -> {
                     let scope_total: u64 = left_bound + field_value;
                     // At most 2^30 blocks, each contributing at most one loop and one forward scope.
-                    match {
-                        scope_total > plan_scopes.length || scope_total > count * 2 -> false,
-                        scope_total <= 2147483648u64 -> {
-                            let nesting_budget: u64 = scope_total * 2;
+                    match scope_total > plan_scopes.length || scope_total > count * 2 {
+                        true -> false,
+                        false -> {
+                            let nesting_budget: u64 = left_bound * 2u64 + field_value * 2u64;
                             |cfg|::resolve_forward_span_crossings_dsu(count, @loops[..], left_bound, forwards, field_value, work, stamps);
                             open(@loops[..left_bound], true, @mutable plan_scopes[..left_bound], 0);
                             open(@forwards[..field_value], false, @mutable plan_scopes[left_bound..scope_total], 0);
@@ -244,8 +244,7 @@ machine scopes_slices(
                                 false -> fallback_header(plan_header),
                                 true -> heights_slices(plan_rows, 0, count, 0, 0)
                             }
-                        },
-                        _ -> false
+                        }
                     }
                 }
             }
