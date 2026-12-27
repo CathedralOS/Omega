@@ -207,22 +207,7 @@ fn linear_property_is_first_class_on_data_and_type_parameters() {
         data Envelope<T [linear]> [linear] { value: T; }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let data: Vec<_> = parsed
-        .root_items()
-        .filter_map(|item| match item {
-            Item::Data(data) => Some(data),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
-        .collect();
+    let data: Vec<_> = parsed.root_items().filter_map(Item::as_data).collect();
 
     assert_eq!(data.len(), 2);
     assert_eq!(data[0].properties.multiplicity, Multiplicity::Linear);
@@ -237,19 +222,8 @@ fn multiplicity_property_lists_accept_trailing_commas() {
     let parsed = crate::tests::parse_source(source);
     let multiplicities = parsed
         .root_items()
-        .filter_map(|item| match item {
-            Item::Data(data) => Some(data.properties.multiplicity),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .map(|data| data.properties.multiplicity)
         .collect::<Vec<_>>();
 
     assert_eq!(
@@ -349,19 +323,7 @@ fn parses_plain_and_boundary_traits() {
     let parsed = crate::tests::parse_source(source);
     let traits: Vec<_> = parsed
         .root_items()
-        .filter_map(|item| match item {
-            Item::Trait(trait_definition) => Some(trait_definition),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_trait)
         .collect();
 
     assert_eq!(traits.len(), 2);
@@ -459,20 +421,8 @@ fn parses_independent_operational_clauses_on_machines_and_requirements() {
 
     let alias = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "CallbackFn" => Some(alias),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_type_alias)
+        .find(|alias| alias.name.as_str(&parsed) == "CallbackFn")
         .expect("structural callable alias");
     let syntax_trees::types::TypeReferenceNode::Callable { signature: handle } =
         parsed.type_references.type_reference(alias.expansion)
@@ -584,20 +534,8 @@ fn parses_contract_clause_orderings_and_predicate_boundaries() {
     let machine = |name: &str| {
         parsed
             .root_items()
-            .find_map(|item| match item {
-                Item::Machine(machine) if machine.name.as_str(&parsed) == name => Some(machine),
-                Item::Capability(_)
-                | Item::Conformance(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => None,
-            })
+            .filter_map(Item::as_machine)
+            .find(|machine| machine.name.as_str(&parsed) == name)
             .unwrap_or_else(|| panic!("machine {name}"))
     };
     let reach_count = |machine: &Machine| {
@@ -1223,19 +1161,7 @@ fn preserves_bodyless_guarantee_selectors_without_requires_evidence() {
     let parsed = crate::tests::parse_source(source);
     let worker = parsed
         .root_items()
-        .filter_map(|item| match item {
-            Item::Trait(definition) => Some(definition),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_trait)
         .find(|definition| definition.name.as_str(&parsed) == "Worker")
         .expect("worker trait");
     let [requirement] = parsed.items.state_signatures(worker.machines) else {
@@ -1280,20 +1206,8 @@ fn parses_nested_machine_requires() {
     let positive = machine
         .nested_machines
         .handles()
-        .find_map(|handle| match parsed.items.item(handle) {
-            Item::Machine(child) if child.name.as_str(&parsed) == "positive" => Some(child),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(|handle| parsed.items.item(handle).as_machine())
+        .find(|child| child.name.as_str(&parsed) == "positive")
         .expect("positive machine");
     let contracts = parsed.items.capability_contracts(positive.contracts);
     assert_eq!(contracts.len(), 1);

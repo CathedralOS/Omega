@@ -8,6 +8,13 @@ use std::sync::Arc;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::Item;
 
+fn as_import(item: &Item) -> Option<&syntax_trees::item::UseItem> {
+    let Item::Use(import) = item else {
+        return None;
+    };
+    Some(import)
+}
+
 fn lex_owned(text: &str) -> (Arc<str>, tokens::TokenStream<'static>) {
     let source: Arc<str> = Arc::from(text);
     let tokens = source_lexer::lex_unit_reusing(&source, &mut tokens::TokenScratch::default())
@@ -274,29 +281,24 @@ machine build(builder: @mutable Build) {
     let imports = roots
         .items
         .iter()
-        .filter_map(|root| match trees.root_item(*root) {
-            Item::Use(UseItem {
-                alias, qualifiers, ..
-            }) => Some((
-                alias.as_str(&trees),
-                !qualifiers.is_empty()
-                    && trees
-                        .items
-                        .file_qualifiers(*qualifiers)
-                        .iter()
-                        .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
-            )),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(|root| as_import(trees.root_item(*root)))
+        .map(
+            |UseItem {
+                 alias, qualifiers, ..
+             }| {
+                (
+                    alias.as_str(&trees),
+                    !qualifiers.is_empty()
+                        && trees
+                            .items
+                            .file_qualifiers(*qualifiers)
+                            .iter()
+                            .all(|usage| {
+                                usage.role == syntax_trees::item::FileQualifierRole::Product
+                            }),
+                )
+            },
+        )
         .collect::<Vec<_>>();
     assert_eq!(
         imports,
@@ -331,29 +333,22 @@ machine build(builder: @mutable BuildPlan) {
     let imports = roots
         .items
         .iter()
-        .filter_map(|root| match trees.root_item(*root) {
-            Item::Use(UseItem {
-                alias, qualifiers, ..
-            }) => Some((
-                alias.as_str(&trees),
-                trees
-                    .items
-                    .file_qualifiers(*qualifiers)
-                    .iter()
-                    .map(|usage| usage.role)
-                    .collect::<Vec<_>>(),
-            )),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(|root| as_import(trees.root_item(*root)))
+        .map(
+            |UseItem {
+                 alias, qualifiers, ..
+             }| {
+                (
+                    alias.as_str(&trees),
+                    trees
+                        .items
+                        .file_qualifiers(*qualifiers)
+                        .iter()
+                        .map(|usage| usage.role)
+                        .collect::<Vec<_>>(),
+                )
+            },
+        )
         .collect::<Vec<_>>();
     assert_eq!(
         imports,
@@ -752,33 +747,27 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
         "#
         );
         let parsed = crate::tests::parse_source(&text);
-        let import = parsed.root_items().find_map(|item| match item {
-            Item::Use(UseItem { qualifiers, .. }) => Some(
-                !qualifiers.is_empty()
-                    && parsed
-                        .items
-                        .file_qualifiers(*qualifiers)
-                        .iter()
-                        .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
-            ),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        });
+        let import =
+            parsed
+                .root_items()
+                .find_map(as_import)
+                .map(|UseItem { qualifiers, .. }| {
+                    !qualifiers.is_empty()
+                        && parsed
+                            .items
+                            .file_qualifiers(*qualifiers)
+                            .iter()
+                            .all(|usage| {
+                                usage.role == syntax_trees::item::FileQualifierRole::Product
+                            })
+                });
         assert_eq!(import, Some(product_only), "{text}");
     }
 }
 
 #[test]
 fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
-    use syntax_trees::item::{FileQualifierRole, Item, UseItem};
+    use syntax_trees::item::{FileQualifierRole, UseItem};
     let text = r#"
         use main/provider.omg;
         machine configure<const Tag: u64>(builder: @mutable BuildPlan) {
@@ -788,21 +777,8 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
     let parsed = crate::tests::parse_source(text);
     let qualifiers = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Use(UseItem { qualifiers, .. }) => {
-                Some(parsed.items.file_qualifiers(*qualifiers))
-            }
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(as_import)
+        .map(|UseItem { qualifiers, .. }| parsed.items.file_qualifiers(*qualifiers))
         .expect("provider use item");
     assert_eq!(qualifiers.len(), 3);
     assert!(
@@ -815,7 +791,7 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
 
 #[test]
 fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
-    use syntax_trees::item::{FileQualifierRole, Item, UseItem};
+    use syntax_trees::item::{FileQualifierRole, UseItem};
     let parsed = crate::tests::parse_source(
         r#"
         use {omega}/language/core/types/reflect.omg as reflection;
@@ -827,28 +803,15 @@ fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
     );
     let roles = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Use(UseItem {
-                alias, qualifiers, ..
-            }) if alias.as_str(&parsed) == "model" => Some(
-                parsed
-                    .items
-                    .file_qualifiers(*qualifiers)
-                    .iter()
-                    .map(|qualifier| qualifier.role)
-                    .collect::<Vec<_>>(),
-            ),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
+        .filter_map(as_import)
+        .find(|import| import.alias.as_str(&parsed) == "model")
+        .map(|UseItem { qualifiers, .. }| {
+            parsed
+                .items
+                .file_qualifiers(*qualifiers)
+                .iter()
+                .map(|qualifier| qualifier.role)
+                .collect::<Vec<_>>()
         })
         .expect("the model file import");
     assert_eq!(

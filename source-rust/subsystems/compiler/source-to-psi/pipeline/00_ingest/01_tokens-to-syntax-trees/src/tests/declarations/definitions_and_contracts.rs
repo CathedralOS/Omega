@@ -17,19 +17,7 @@ fn machine_first_call_argument(
 ) -> syntax_trees::expression::ExpressionHandle {
     let machine = parsed
         .root_items()
-        .filter_map(|item| match item {
-            Item::Machine(machine) => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
         .find(|machine| machine.name.as_str(parsed) == machine_name)
         .expect("caller machine");
     let state = parsed.items.state(
@@ -335,19 +323,7 @@ fn domain_semicolon_preserves_following_mathematical_declarations() {
         let parsed = crate::tests::parse_source(&source);
         let domain = parsed
             .root_items()
-            .find_map(|item| match item {
-                Item::Domain(domain) => Some(domain),
-                Item::Capability(_)
-                | Item::Conformance(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => None,
-            })
+            .find_map(Item::as_domain)
             .expect("domain declaration remains present");
         assert_eq!(parsed.items.proof_facts(domain.facts).len(), 1);
     }
@@ -870,20 +846,8 @@ fn parses_machine_parameter_with_mandatory_contract() {
     let parsed = crate::tests::parse_source(source);
     let alias = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "KeyFn" => Some(alias),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_type_alias)
+        .find(|alias| alias.name.as_str(&parsed) == "KeyFn")
         .expect("KeyFn callable alias");
     let syntax_trees::types::TypeReferenceNode::Callable { signature } =
         parsed.type_references.type_reference(alias.expansion)
@@ -989,19 +953,7 @@ fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
     let parsed = crate::tests::parse_source(source);
     let requirement = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Trait(definition) => Some(definition),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(crate::tests::as_trait)
         .expect("CallbackApply trait");
     let apply = parsed
         .items
@@ -1113,20 +1065,8 @@ fn retains_nominal_machine_parameter_trait_application() {
     let parsed = crate::tests::parse_source(source);
     let machine = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "walk" => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "walk")
         .expect("generic machine");
     let step = parsed
         .items
@@ -1266,20 +1206,9 @@ fn parses_proof_quotient_data_declaration() {
     let parsed = crate::tests::parse_source(source);
     let quotient = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) if data.name.as_str(&parsed) == "Quotient" => data.quotient.as_ref(),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .filter(|data| data.name.as_str(&parsed) == "Quotient")
+        .find_map(|data| data.quotient.as_ref())
         .expect("Quotient metadata");
     assert!(matches!(
         parsed.type_references.type_reference(quotient.carrier),
@@ -1306,22 +1235,9 @@ fn parses_quotient_equivalence_selection_requirement() {
     let parsed = crate::tests::parse_source(source);
     let selection = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) if data.name.as_str(&parsed) == "Quotient" => {
-                data.quotient.as_ref()?.equivalence.as_ref()
-            }
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .filter(|data| data.name.as_str(&parsed) == "Quotient")
+        .find_map(|data| data.quotient.as_ref()?.equivalence.as_ref())
         .expect("quotient equivalence selection");
     assert_eq!(selection.trait_name.as_str(&parsed), "Equivalence");
     assert_eq!(selection.conformance_name.as_str(&parsed), "Laws");
@@ -1345,19 +1261,8 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
     let parsed = crate::tests::parse_source(source);
     let quotient = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) => data.quotient.as_ref(),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .find_map(|data| data.quotient.as_ref())
         .expect("quotient metadata");
     let selection = quotient
         .equivalence
@@ -1396,19 +1301,8 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
     );
     let quotient = plain
         .root_items()
-        .find_map(|item| match item {
-            Item::Data(data) => data.quotient.as_ref(),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_data)
+        .find_map(|data| data.quotient.as_ref())
         .expect("quotient metadata");
     assert!(quotient.relation_arguments.is_empty());
     let selection = quotient
@@ -1435,36 +1329,8 @@ fn parses_static_machine_symbol_call_argument() {
     let parsed = crate::tests::parse_source(source);
     let (_, call) = parsed
         .expressions
-        .iter_expressions()
-        .find_map(|(handle, expression)| match expression {
-            ExpressionNode::Call(call) if !call.machine_arguments.is_empty() => {
-                Some((handle, call))
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+        .calls()
+        .find(|(_, call)| !call.machine_arguments.is_empty())
         .expect("generic call expression");
     assert_eq!(call.machine_arguments.len(), 1);
     assert_eq!(
@@ -1484,34 +1350,9 @@ fn static_call_lookahead_keeps_delimiters_inside_argument_groups() {
     );
     let calls = parsed
         .expressions
-        .iter_expressions()
-        .filter_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "select" => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+        .calls()
+        .map(|(_, call)| call)
+        .filter(|call| call.target.as_str(&parsed) == "select")
         .collect::<Vec<_>>();
     assert_eq!(calls.len(), 3);
     assert!(calls.iter().all(|call| call.machine_arguments.len() == 1));
@@ -1532,37 +1373,7 @@ fn parses_nested_static_conformance_application() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "send" => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("generic call expression");
+    let call = crate::tests::call_named(&parsed, "send").expect("generic call expression");
     let application = call.machine_arguments[1]
         .application
         .as_ref()
@@ -1593,37 +1404,7 @@ fn parses_evidence_term_member_as_a_distinct_proof_static_argument() {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let call = parsed
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, expression)| match expression {
-            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "consume" => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("generic call expression");
+    let call = crate::tests::call_named(&parsed, "consume").expect("generic call expression");
     let [argument] = call.machine_arguments.as_ref() else {
         panic!("one proof-static argument")
     };
@@ -1645,26 +1426,7 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
     );
     let machine = crate::tests::root_machine(&parsed, "main is the first machine");
     let state = crate::tests::entry_state(&parsed, machine);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
     let [value, flag, prepared] = locals.as_slice() else {
         panic!("three local declarations")
     };
@@ -1725,26 +1487,7 @@ fn an_empty_record_pattern_keeps_its_consuming_marker() {
     );
     let machine = crate::tests::root_machine(&parsed, "machine root item");
     let state = crate::tests::entry_state(&parsed, machine);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
     let [marker] = locals.as_slice() else {
         panic!("one empty pattern marker")
     };
@@ -1768,26 +1511,7 @@ fn record_pattern_marker_carries_its_field_roster() {
     let parsed = crate::tests::parse_source(source);
     let machine = crate::tests::root_machine(&parsed, "machine root item");
     let state = crate::tests::entry_state(&parsed, machine);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
     let [marker, bound @ ..] = locals.as_slice() else {
         panic!("the pattern leaves a marker local");
     };
@@ -1852,26 +1576,7 @@ fn record_pattern_head_accepts_a_file_qualified_nested_generic_type() {
     let parsed = crate::tests::parse_source(source);
     let machine = crate::tests::root_machine(&parsed, "machine root item");
     let state = crate::tests::entry_state(&parsed, machine);
-    let locals = parsed
-        .items
-        .statements(state.statements)
-        .iter()
-        .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local_handle) => {
-                Some(parsed.statements.local_data(*local_handle))
-            }
-            StatementNode::Assembly(_)
-            | StatementNode::RootBinding(_)
-            | StatementNode::AssemblyFact(_)
-            | StatementNode::Assignment(_)
-            | StatementNode::Call(_)
-            | StatementNode::ProofOutputBindingStatement(_)
-            | StatementNode::Expression(_)
-            | StatementNode::Transition(_)
-            | StatementNode::Dispatch(_)
-            | StatementNode::AuthoredAssembly(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let locals = crate::tests::local_bindings(&parsed, state).collect::<Vec<_>>();
     let [marker, bound] = locals.as_slice() else {
         panic!("expected pattern marker and bound field local");
     };
@@ -1895,20 +1600,8 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
     let parsed = crate::tests::parse_source(source);
     let machine = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "consume" => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "consume")
         .expect("consume machine");
     let state = crate::tests::entry_state(&parsed, machine);
     let package = parsed
@@ -1965,19 +1658,8 @@ fn parse_domain_facts(source: &str) -> (syntax_trees::SyntaxTrees, Vec<ProofFact
     let parsed = crate::tests::parse_source(source);
     let facts = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Domain(domain) => Some(domain.facts),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(Item::as_domain)
+        .map(|domain| domain.facts)
         .expect("one domain");
     let facts = parsed.items.proof_facts(facts).to_vec();
     (parsed, facts)
@@ -2251,19 +1933,7 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
     let parsed = crate::tests::parse_source(source);
     let requirement = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Trait(definition) => Some(definition),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(crate::tests::as_trait)
         .expect("boundary trait");
     let signature = parsed.items.state_signatures(requirement.machines)[0];
     let signature = parsed.items.state_signature(signature);
@@ -2304,19 +1974,7 @@ fn explicit_empty_rows_spell_none() {
     let parsed = crate::tests::parse_source(source);
     let requirement = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Trait(definition) => Some(definition),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .find_map(crate::tests::as_trait)
         .expect("boundary trait");
     let signature = parsed.items.state_signatures(requirement.machines)[0];
     let signature = parsed.items.state_signature(signature);
@@ -2324,20 +1982,8 @@ fn explicit_empty_rows_spell_none() {
     assert_eq!(signature.service_reach_keyword_source_spans.len(), 1);
     let quiet = parsed
         .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "quiet" => Some(machine),
-            Item::Capability(_)
-            | Item::Conformance(_)
-            | Item::Const(_)
-            | Item::Data(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_)
-            | Item::TypeAlias(_) => None,
-        })
+        .filter_map(Item::as_machine)
+        .find(|machine| machine.name.as_str(&parsed) == "quiet")
         .expect("quiet machine");
     assert!(
         parsed
@@ -2378,19 +2024,9 @@ fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() 
     let sig_parsed = crate::tests::parse_source(
         "data Total = machine() -> u64; data Partial = machine() -> u64 terminates?;",
     );
-    let mut aliases = sig_parsed.root_items().filter_map(|item| match item {
-        Item::TypeAlias(alias) => Some(alias),
-        Item::Capability(_)
-        | Item::Conformance(_)
-        | Item::Const(_)
-        | Item::Data(_)
-        | Item::Domain(_)
-        | Item::Measure(_)
-        | Item::Package(_)
-        | Item::Use(_)
-        | Item::Machine(_)
-        | Item::Trait(_) => None,
-    });
+    let mut aliases = sig_parsed
+        .root_items()
+        .filter_map(crate::tests::as_type_alias);
     let total_sig = match sig_parsed
         .type_references
         .type_reference(aliases.next().expect("Total").expansion)

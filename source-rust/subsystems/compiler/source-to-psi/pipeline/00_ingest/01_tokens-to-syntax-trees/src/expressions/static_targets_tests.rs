@@ -28,36 +28,7 @@ fn explicit_call_lifetimes_precede_the_other_static_arguments() {
 fn evidence_projections_retain_identifiers_without_a_path() {
     let source = "machine process_batch() { encode::<witness.key, | catalog | :: witness.key, Storage::Block>() } use catalog.omg;";
     let syntax = crate::tests::parse_source(source);
-    let call = syntax
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .unwrap();
+    let (_, call) = syntax.expressions.calls().next().unwrap();
     let [plain, qualified, name] = &*call.machine_arguments else {
         panic!("two projections and a name");
     };
@@ -80,36 +51,7 @@ fn evidence_projections_retain_identifiers_without_a_path() {
 fn nested_static_arguments_keep_each_list_contiguous() {
     let source = "machine process_batch() { encode::<'outer, Header, Outer<'inner, Inner<Entry>, Key>, Tool::<Policy>, Footer>(record) }";
     let syntax = crate::tests::parse_source(source);
-    let call = syntax
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .unwrap();
+    let (_, call) = syntax.expressions.calls().next().unwrap();
     assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "outer");
     let [header, outer, tool, footer] = &*call.machine_arguments else {
         panic!("four direct arguments");
@@ -136,36 +78,7 @@ fn nested_static_arguments_keep_each_list_contiguous() {
     let syntax = crate::tests::parse_source(
         "machine process_batch() { encode::<Owner<Entry>::Group<Key>::field, Footer>() }",
     );
-    let call = syntax
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .unwrap();
+    let (_, call) = syntax.expressions.calls().next().unwrap();
     let [owner, footer] = &*call.machine_arguments else {
         panic!("two direct arguments");
     };
@@ -261,19 +174,8 @@ fn check_call_extents(text: &str, expected: &[(&str, &str, &str)]) {
     for program in [&syntax, &copied] {
         let mut pending = program
             .root_items()
-            .filter_map(|item| match item {
-                syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-                syntax_trees::item::Item::Capability(_)
-                | syntax_trees::item::Item::Conformance(_)
-                | syntax_trees::item::Item::Data(_)
-                | syntax_trees::item::Item::Domain(_)
-                | syntax_trees::item::Item::Measure(_)
-                | syntax_trees::item::Item::Package(_)
-                | syntax_trees::item::Item::Use(_)
-                | syntax_trees::item::Item::Machine(_)
-                | syntax_trees::item::Item::Trait(_)
-                | syntax_trees::item::Item::TypeAlias(_) => None,
-            })
+            .filter_map(crate::tests::as_const)
+            .map(|definition| definition.initializer)
             .collect::<Vec<_>>();
         let mut spans = Vec::new();
         let mut target_spans = Vec::new();
@@ -402,19 +304,8 @@ fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
     let syntax = crate::tests::parse_source(text);
     let values = syntax
         .root_items()
-        .filter_map(|item| match item {
-            syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
-            | syntax_trees::item::Item::Data(_)
-            | syntax_trees::item::Item::Domain(_)
-            | syntax_trees::item::Item::Measure(_)
-            | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Use(_)
-            | syntax_trees::item::Item::Machine(_)
-            | syntax_trees::item::Item::Trait(_)
-            | syntax_trees::item::Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_const)
+        .map(|definition| definition.initializer)
         .collect::<Vec<_>>();
     let applied = |expression, trait_name: &str, arity: u32, member: &str, static_arguments| {
         let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
@@ -515,35 +406,7 @@ fn chained_requirement_calls_retain_only_the_receiver_selection() {
     ] {
         let syntax = crate::tests::parse_source(source);
         let expressions = &syntax.expressions;
-        let call = expressions
-            .iter_expressions()
-            .find_map(|(_, node)| match node {
-                ExpressionNode::Call(call) => Some(call),
-                ExpressionNode::Match(_)
-                | ExpressionNode::Block(_)
-                | ExpressionNode::SavedSubject(_)
-                | ExpressionNode::ArrayLiteral(_)
-                | ExpressionNode::Atomic(_)
-                | ExpressionNode::Binary(_)
-                | ExpressionNode::Boolean(_)
-                | ExpressionNode::Cast(_)
-                | ExpressionNode::Float(_)
-                | ExpressionNode::UndeterminedNaN(_)
-                | ExpressionNode::Indexed(_)
-                | ExpressionNode::Integer(_)
-                | ExpressionNode::Membership(_)
-                | ExpressionNode::Member(_)
-                | ExpressionNode::Borrow(_)
-                | ExpressionNode::Name { .. }
-                | ExpressionNode::Range(_)
-                | ExpressionNode::RequirementBinding(_)
-                | ExpressionNode::StructLiteral(_)
-                | ExpressionNode::String(_)
-                | ExpressionNode::Unary(_)
-                | ExpressionNode::TypeExpression(_)
-                | ExpressionNode::ZeroValue(_) => None,
-            })
-            .unwrap();
+        let (_, call) = expressions.calls().next().unwrap();
         assert!(call.target_is_static && !call.callee.is_valid());
         assert_eq!(call.target.as_str(&syntax), target);
         let ExpressionNode::TypeExpression(reference) = expressions.expression(call.receiver)
@@ -724,19 +587,7 @@ fn boolean_type_operands_do_not_turn_qualified_type_arguments_into_indices() {
     let syntax = crate::tests::parse_source(text);
     let machine = syntax
         .root_items()
-        .find_map(|item| match item {
-            syntax_trees::item::Item::Machine(machine) => Some(machine),
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
-            | syntax_trees::item::Item::Const(_)
-            | syntax_trees::item::Item::Data(_)
-            | syntax_trees::item::Item::Domain(_)
-            | syntax_trees::item::Item::Measure(_)
-            | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Use(_)
-            | syntax_trees::item::Item::Trait(_)
-            | syntax_trees::item::Item::TypeAlias(_) => None,
-        })
+        .find_map(syntax_trees::item::Item::as_machine)
         .expect("machine");
     let state = syntax
         .items
@@ -780,19 +631,8 @@ fn explicit_arguments_belong_to_their_expression_path_component() {
     let parsed = crate::tests::parse_source(source);
     let roots = parsed
         .root_items()
-        .filter_map(|item| match item {
-            syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
-            | syntax_trees::item::Item::Data(_)
-            | syntax_trees::item::Item::Domain(_)
-            | syntax_trees::item::Item::Measure(_)
-            | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Use(_)
-            | syntax_trees::item::Item::Machine(_)
-            | syntax_trees::item::Item::Trait(_)
-            | syntax_trees::item::Item::TypeAlias(_) => None,
-        })
+        .filter_map(crate::tests::as_const)
+        .map(|definition| definition.initializer)
         .collect::<Vec<_>>();
     let call = |index: usize| {
         let ExpressionNode::Call(call) = parsed.expressions.expression(roots[index]) else {

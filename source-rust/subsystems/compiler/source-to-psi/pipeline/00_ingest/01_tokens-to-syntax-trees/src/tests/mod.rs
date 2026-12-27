@@ -11,9 +11,12 @@
 use crate::errors::parse_error::ParseError;
 use crate::frontend_fixture::Lexer;
 use syntax_trees::SyntaxTrees;
+use syntax_trees::expression::{
+    ExpressionHandle, ExpressionNode, ExpressionTable, TableCallExpression, TableMatchExpression,
+};
 use syntax_trees::identifier::Identifier;
-use syntax_trees::item::State;
-use syntax_trees::item::StateHandle;
+use syntax_trees::item::{Item, State, StateHandle};
+use syntax_trees::statement::{StatementNode, TableLocalData};
 
 /// Parses source that must tokenize and parse, naming the source when it fails.
 pub(crate) fn parse_source(source: &str) -> SyntaxTrees {
@@ -38,9 +41,7 @@ fn dispatch(
     parsed: &SyntaxTrees,
     statement: syntax_trees::statement::StatementHandle,
 ) -> &syntax_trees::statement::TableDispatch {
-    let syntax_trees::statement::StatementNode::Dispatch(handle) =
-        parsed.statements.statement(statement)
-    else {
+    let StatementNode::Dispatch(handle) = parsed.statements.statement(statement) else {
         panic!("expected one grouped source dispatch")
     };
     parsed.statements.dispatch(*handle)
@@ -50,55 +51,99 @@ fn argument_path<'p>(parsed: &'p SyntaxTrees, path: &'p [Identifier]) -> Vec<&'p
     path.iter().map(|member| member.as_str(parsed)).collect()
 }
 
+fn call_named<'syntax>(
+    parsed: &'syntax SyntaxTrees,
+    name: &str,
+) -> Option<&'syntax TableCallExpression> {
+    parsed
+        .expressions
+        .calls()
+        .map(|(_, call)| call)
+        .find(|call| call.target.as_str(parsed) == name)
+}
+
+fn match_expressions(
+    table: &ExpressionTable,
+) -> impl Iterator<Item = (ExpressionHandle, &TableMatchExpression)> {
+    table.iter_expressions().filter_map(|(handle, node)| {
+        let ExpressionNode::Match(dispatch) = node else {
+            return None;
+        };
+        Some((handle, dispatch))
+    })
+}
+
+fn local_bindings<'syntax>(
+    parsed: &'syntax SyntaxTrees,
+    state: &State,
+) -> impl Iterator<Item = &'syntax TableLocalData> {
+    parsed
+        .items
+        .statements(state.statements)
+        .iter()
+        .filter_map(move |handle| {
+            let StatementNode::LocalData(local) = parsed.statements.statement(*handle) else {
+                return None;
+            };
+            Some(parsed.statements.local_data(*local))
+        })
+}
+
+pub(crate) fn as_const(item: &Item) -> Option<&syntax_trees::item::ConstDefinition> {
+    let Item::Const(definition) = item else {
+        return None;
+    };
+    Some(definition)
+}
+
+fn as_trait(item: &Item) -> Option<&syntax_trees::item::TraitDefinition> {
+    let Item::Trait(definition) = item else {
+        return None;
+    };
+    Some(definition)
+}
+
+fn as_type_alias(item: &Item) -> Option<&syntax_trees::item::TypeAliasDefinition> {
+    let Item::TypeAlias(alias) = item else {
+        return None;
+    };
+    Some(alias)
+}
+
 macro_rules! root_item {
-    ($name:ident -> $variant:ident ($binding:ident): $ty:ident ;) => {
-        fn $name<'p>(
-            parsed: &'p syntax_trees::SyntaxTrees,
+    ($first:ident, $selector:path, $ty:ident $(, $all:ident)?) => {
+        fn $first<'syntax>(
+            parsed: &'syntax SyntaxTrees,
             message: &str,
-        ) -> &'p syntax_trees::item::$ty {
-            parsed
-                .root_items()
-                .find_map(|item| match item {
-                    syntax_trees::item::Item::$variant($binding) => Some($binding),
-                    _ => None,
-                })
-                .expect(message)
+        ) -> &'syntax syntax_trees::item::$ty {
+            parsed.root_items().find_map($selector).expect(message)
         }
-    };
-    ($name:ident unwrap -> $variant:ident ($binding:ident): $ty:ident ;) => {
-        fn $name(parsed: &syntax_trees::SyntaxTrees) -> &syntax_trees::item::$ty {
-            parsed
-                .root_items()
-                .find_map(|item| match item {
-                    syntax_trees::item::Item::$variant($binding) => Some($binding),
-                    _ => None,
-                })
-                .unwrap()
-        }
-    };
-    ($name:ident all -> $variant:ident ($binding:ident): $ty:ident ;) => {
-        fn $name(parsed: &syntax_trees::SyntaxTrees) -> Vec<&syntax_trees::item::$ty> {
-            parsed
-                .root_items()
-                .filter_map(|item| match item {
-                    syntax_trees::item::Item::$variant($binding) => Some($binding),
-                    _ => None,
-                })
-                .collect()
-        }
+
+        $(
+            fn $all(parsed: &SyntaxTrees) -> Vec<&syntax_trees::item::$ty> {
+                parsed.root_items().filter_map($selector).collect()
+            }
+        )?
     };
 }
 
-root_item!(root_machine -> Machine(machine): Machine;);
-root_item!(root_machine_unwrap unwrap -> Machine(machine): Machine;);
-root_item!(root_trait -> Trait(definition): TraitDefinition;);
-root_item!(root_data -> Data(definition): DataDefinition;);
-root_item!(root_domain -> Domain(definition): DomainDefinition;);
-root_item!(root_conformance -> Conformance(item): ConformanceItem;);
-root_item!(root_const -> Const(definition): ConstDefinition;);
-root_item!(root_machines all -> Machine(machine): Machine;);
-root_item!(root_domains all -> Domain(domain): DomainDefinition;);
-root_item!(root_traits all -> Trait(definition): TraitDefinition;);
+fn root_machine_unwrap(parsed: &SyntaxTrees) -> &syntax_trees::item::Machine {
+    parsed.root_items().find_map(Item::as_machine).unwrap()
+}
+
+pub(crate) fn as_conformance(item: &Item) -> Option<&syntax_trees::item::ConformanceItem> {
+    let Item::Conformance(conformance) = item else {
+        return None;
+    };
+    Some(conformance)
+}
+
+root_item!(root_machine, Item::as_machine, Machine, root_machines);
+root_item!(root_trait, as_trait, TraitDefinition, root_traits);
+root_item!(root_data, Item::as_data, DataDefinition);
+root_item!(root_domain, Item::as_domain, DomainDefinition, root_domains);
+root_item!(root_conformance, as_conformance, ConformanceItem);
+root_item!(root_const, as_const, ConstDefinition);
 
 fn entry_state_handle(parsed: &SyntaxTrees, machine: &syntax_trees::item::Machine) -> StateHandle {
     parsed

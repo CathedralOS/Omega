@@ -51,17 +51,22 @@ fn unsigned(bits: u16) -> ScalarType {
 }
 
 fn scratch(id: u32, class: RegisterClassId, scalar_type: ScalarType) -> VirtualRegister {
-    VirtualRegister {
-        id: VirtualRegisterId(id),
+    scratch_at(id, class, scalar_type, SelectedInstructionId(id), 0)
+}
+
+fn scratch_at(
+    id: u32,
+    class: RegisterClassId,
+    scalar_type: ScalarType,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> VirtualRegister {
+    vreg_plain(
+        VirtualRegisterId(id),
         scalar_type,
         class,
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(id),
-            operand: 0,
-        },
-        definition_site: None,
-        entry_fixed_view: None,
-    }
+        orig_scratch(instruction, operand),
+    )
 }
 
 /// Builds instructions whose ids count up from zero, so register `n` can name
@@ -71,7 +76,62 @@ struct Body<'environment> {
     instructions: Vec<SelectedInstruction>,
 }
 
-impl Body<'_> {
+impl<'environment> Body<'environment> {
+    fn new(environment: &'environment ValidatedTargetRegisterEnvironment) -> Self {
+        Self {
+            environment,
+            instructions: Vec::new(),
+        }
+    }
+
+    fn local_address(
+        &mut self,
+        slot: LocalStorageSlotId,
+        byte_offset: u32,
+        key: RegisterConstraintKey,
+        destination: u32,
+    ) -> SelectedInstructionId {
+        self.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset,
+            },
+            key,
+            &[destination],
+        )
+    }
+
+    fn store_word(
+        &mut self,
+        byte_offset: u32,
+        key: RegisterConstraintKey,
+        address: u32,
+        value: u32,
+    ) -> SelectedInstructionId {
+        self.push(
+            SelectedInstructionKind::Store {
+                byte_offset,
+                byte_size: 8,
+            },
+            key,
+            &[address, value],
+        )
+    }
+
+    fn compare_immediate_zero(
+        &mut self,
+        key: RegisterConstraintKey,
+        register: u32,
+    ) -> SelectedInstructionId {
+        self.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            key,
+            &[register],
+        )
+    }
+
     fn push(
         &mut self,
         kind: SelectedInstructionKind,
@@ -237,6 +297,23 @@ fn vreg_of(
     }
 }
 
+fn word_result(
+    id: VirtualRegisterId,
+    class: RegisterClassId,
+    instruction: u32,
+    source_value: ValueId,
+    definition_site: Option<ValueDefinitionSite>,
+) -> VirtualRegister {
+    vreg_of(
+        id,
+        unsigned(64),
+        class,
+        orig_res(SelectedInstructionId(instruction), source_value),
+        definition_site,
+        None,
+    )
+}
+
 fn vreg_plain(
     id: VirtualRegisterId,
     scalar_type: ScalarType,
@@ -366,6 +443,41 @@ fn param_site(
             position: position.into(),
         },
     )
+}
+
+// Multi-block fixtures assign instruction IDs explicitly, including gaps and
+// out-of-order definitions. Preserve the operand metadata of the chosen row.
+fn row_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    row: &register_model::RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: row.key,
+        operands: row
+            .operands
+            .iter()
+            .zip(registers)
+            .map(
+                |(operand, &virtual_register)| selected_instructions::SelectedOperand {
+                    operand: operand.operand,
+                    virtual_register,
+                    access: operand.access,
+                    class: operand.class,
+                    fixed_view: operand.fixed_view,
+                    tied_to: operand.tied_to,
+                    early_clobber: operand.early_clobber,
+                },
+            )
+            .collect(),
+        implicit_uses: row.implicit_uses.as_slice().into(),
+        implicit_defs: row.implicit_defs.as_slice().into(),
+        clobbers: row.clobbers.as_slice().into(),
+        provenance: Default::default(),
+    }
 }
 
 fn make_block(
@@ -534,10 +646,7 @@ fn live_vectors(
         call_site: 0,
         slot_index: 0,
     };
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let mut registers = Vec::new();
     for vector in 0..count {
         body.push(
@@ -548,14 +657,7 @@ fn live_vectors(
         registers.push(scratch(vector, vector_class, vector_type));
     }
     let pointer = count;
-    body.push(
-        SelectedInstructionKind::FrameAddress {
-            slot: slot_of(array),
-            byte_offset: 0,
-        },
-        frame_address,
-        &[pointer],
-    );
+    body.local_address(array, 0, frame_address, pointer);
     registers.push(scratch(pointer, pointer_class, unsigned(64)));
     for vector in (0..count).rev() {
         body.push(
@@ -651,18 +753,8 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
     ] {
         let bytes = u32::from(bits) / 8;
         let class = environment.constraint(load).unwrap().operands[1].class;
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(array),
-                byte_offset: 0,
-            },
-            address,
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        body.local_address(array, 0, address, 0);
         let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
         for vector in 1..=count {
             let byte_offset = (vector - 1) * bytes;
@@ -824,19 +916,9 @@ fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
         call_site: 0,
         slot_index: 0,
     };
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[0]);
-    body.push(
-        SelectedInstructionKind::FrameAddress {
-            slot: slot_of(array),
-            byte_offset: 0,
-        },
-        frame_address,
-        &[1],
-    );
+    body.local_address(array, 0, frame_address, 1);
     body.push(
         SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
         store,
@@ -935,10 +1017,7 @@ fn vector_through_bits(
     let to_word = keys.float64_to_bits.unwrap();
     let word_class = environment.constraint(to_vector).unwrap().operands[0].class;
     let vector_class = environment.constraint(to_vector).unwrap().operands[1].class;
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     body.push(mat_u64(7), keys.materialize_i64, &[0]);
     body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
     body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
@@ -966,10 +1045,7 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
         let to_word = keys.float64_to_bits.unwrap();
         let word_class = environment.constraint(to_vector).unwrap().operands[0].class;
         let vector_class = environment.constraint(to_vector).unwrap().operands[1].class;
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         body.push(mat_u64(7), keys.materialize_i64, &[0]);
         body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
         body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
@@ -1044,19 +1120,9 @@ fn pointer_live_across_pressure(
             slot_index: 0,
         },
     };
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let offset = transport.map_or(0, |(_, offset)| offset);
-    let pointer = body.push(
-        SelectedInstructionKind::FrameAddress {
-            slot: slot_of(array),
-            byte_offset: offset,
-        },
-        frame_address,
-        &[0],
-    );
+    let pointer = body.local_address(array, offset, frame_address, 0);
     let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
     if let Some((place, byte_offset)) = transport {
         registers[0].origin = VirtualRegisterOrigin::AbiTransport {
@@ -1078,23 +1144,9 @@ fn pointer_live_across_pressure(
     // Each value is consumed by storing it through itself, so the values die
     // before the pointer's one use and leave a free register behind.
     for value in 1..=values {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            store,
-            &[value, value],
-        );
+        body.store_word(0, store, value, value);
     }
-    body.push(
-        SelectedInstructionKind::Store {
-            byte_offset: 0,
-            byte_size: 8,
-        },
-        store,
-        &[0, 0],
-    );
+    body.store_word(0, store, 0, 0);
     let memory_accesses = if let Some(origin) = evidence {
         vec![mem_access(
             pointer,
@@ -1123,10 +1175,7 @@ fn constant_batch_preserves_sequential_victim_order_and_budget() {
         .unwrap()
         .operands[0]
         .class;
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let mut registers = Vec::new();
     for value in 0..64 {
         body.push(
@@ -1139,14 +1188,7 @@ fn constant_batch_preserves_sequential_victim_order_and_budget() {
         registers.push(scratch(value, class, unsigned(64)));
     }
     for address in (0..64).step_by(2) {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[address, address + 1],
-        );
+        body.store_word(0, keys.store.unwrap(), address, address + 1);
     }
     let selected = program(&environment, Vec::new(), registers, body, Vec::new());
     let tree = dominance(&selected);
@@ -1536,10 +1578,7 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         call_site: 0,
         slot_index: 2,
     };
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let mut registers = Vec::new();
     let src_ptr = 0u32;
     let dst_a_ptr = 1u32;
@@ -1549,14 +1588,7 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         (dst_a_ptr, dst_a_slot),
         (dst_b_ptr, dst_b_slot),
     ] {
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[reg],
-        );
+        body.local_address(slot, 0, frame_address, reg);
         registers.push(scratch(reg, gpr_class, unsigned(64)));
     }
     let first_val = 3u32;
@@ -1581,25 +1613,11 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
     }
     // First pass: store every loaded value to dst_a.
     for i in 0..value_count {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 8 * i,
-                byte_size: 8,
-            },
-            store,
-            &[dst_a_ptr, first_val + i],
-        );
+        body.store_word(8 * i, store, dst_a_ptr, first_val + i);
     }
     // Second pass: store every loaded value to dst_b (no unit-writes between passes).
     for i in 0..value_count {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 8 * i,
-                byte_size: 8,
-            },
-            store,
-            &[dst_b_ptr, first_val + i],
-        );
+        body.store_word(8 * i, store, dst_b_ptr, first_val + i);
     }
     let byte_size = 8 * value_count;
     let slots = vec![
@@ -1719,37 +1737,13 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
         slot_index: 0,
     };
     let build_case = |origin: VirtualRegisterOrigin, with_access: bool| -> SelectedProgram {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let ptr_reg = 0u32;
         let imm_reg = 1u32;
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[ptr_reg],
-        );
+        body.local_address(slot, 0, frame_address, ptr_reg);
         let imm_inst = body.push(mat_u64(24), materialize, &[imm_reg]);
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            store,
-            &[ptr_reg, imm_reg],
-        );
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            store,
-            &[ptr_reg, imm_reg],
-        );
+        body.store_word(0, store, ptr_reg, imm_reg);
+        body.store_word(8, store, ptr_reg, imm_reg);
         let load_reg = 2u32;
         body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
@@ -1860,31 +1854,14 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
     assert_eq!(allocatable_views.len(), 2);
 
     let imm_reg = 0u32;
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     body.push(mat_u64(1u128 << 26), materialize, &[imm_reg]);
-    body.push(
-        SelectedInstructionKind::Store {
-            byte_offset: 0,
-            byte_size: 8,
-        },
-        store,
-        &[imm_reg, imm_reg],
-    );
+    body.store_word(0, store, imm_reg, imm_reg);
     // Pin both uses on the store to distinct fixed views (as call arguments do).
     body.instructions[1].operands[0].fixed_view = Some(allocatable_views[0]);
     body.instructions[1].operands[1].fixed_view = Some(allocatable_views[1]);
     // Also add a second store pinning both uses to the same fixed view to verify reuse.
-    body.push(
-        SelectedInstructionKind::Store {
-            byte_offset: 8,
-            byte_size: 8,
-        },
-        store,
-        &[imm_reg, imm_reg],
-    );
+    body.store_word(8, store, imm_reg, imm_reg);
     body.instructions[2].operands[0].fixed_view = Some(allocatable_views[0]);
     body.instructions[2].operands[1].fixed_view = Some(allocatable_views[0]);
 
@@ -2007,14 +1984,7 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
             ret_term(ret_inst, eid(2)),
         );
         let registers = vec![
-            vreg_of(
-                imm_reg,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(0), vid(1)),
-                node_site(bid(1), 0),
-                None,
-            ),
+            word_result(imm_reg, gpr_class, 0, vid(1), node_site(bid(1), 0)),
             vreg_of(
                 param_reg,
                 unsigned(64),
@@ -2098,22 +2068,12 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
         slot_index: 0,
     };
     let build_prog = |clobber_gpr: bool| -> SelectedProgram {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let ptr_reg = 0u32;
         let victim_reg = 1u32;
         let other_reg = 2u32;
         let sum_reg = 3u32;
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[ptr_reg],
-        );
+        body.local_address(slot, 0, frame_address, ptr_reg);
         body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64,
@@ -2125,14 +2085,7 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
             &[ptr_reg, other_reg],
         );
         // Use 1 of victim_reg.
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 16,
-                byte_size: 8,
-            },
-            store,
-            &[ptr_reg, victim_reg],
-        );
+        body.store_word(16, store, ptr_reg, victim_reg);
         // Intervening flag-writing arithmetic instruction.
         body.push(
             SelectedInstructionKind::WrappingMultiplyI64,
@@ -2158,14 +2111,7 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
                 .push(gpr_unit);
         }
         // Use 2 of victim_reg.
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 24,
-                byte_size: 8,
-            },
-            store,
-            &[ptr_reg, victim_reg],
-        );
+        body.store_word(24, store, ptr_reg, victim_reg);
         let registers = vec![
             scratch(ptr_reg, gpr_class, unsigned(64)),
             vreg_plain(
@@ -2251,18 +2197,8 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             call_site: 0,
             slot_index: 0,
         };
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(array),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[1],
-        );
+        let mut body = Body::new(&environment);
+        body.local_address(array, 0, frame_address, 1);
         body.push(
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             load,
@@ -2280,14 +2216,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             call_unit,
             &[],
         );
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(array),
-                byte_offset: 16,
-            },
-            frame_address,
-            &[2],
-        );
+        body.local_address(array, 16, frame_address, 2);
         body.push(
             SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
             store,
@@ -3034,26 +2963,9 @@ fn check_initializing_byte_destination(
     };
     let victim = VirtualRegisterId(0);
     for destination in [true, false] {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let address = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(destination_slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[victim.0],
-        );
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(source_slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[1],
-        );
+        let mut body = Body::new(&environment);
+        let address = body.local_address(destination_slot, 0, frame_address, victim.0);
+        body.local_address(source_slot, 0, frame_address, 1);
         body.push(mat_u64(64), keys.materialize_i64, &[2]);
         let mut operands = if destination_operand == 1 {
             vec![1, victim.0, 2, 3, 4]
@@ -3064,14 +2976,7 @@ fn check_initializing_byte_destination(
             operands.swap(0, 1);
         }
         let initializer = body.push(kind, key, &operands);
-        let late_store = body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[victim.0, 2],
-        );
+        let late_store = body.store_word(0, keys.store.unwrap(), victim.0, 2);
         let mut registers = (0..4 + destination_operand as u32)
             .map(|register| scratch(register, class, unsigned(64)))
             .collect::<Vec<_>>();
@@ -3147,10 +3052,7 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
     let frame_address = keys.frame_address.unwrap();
     let class = environment.constraint(frame_address).unwrap().operands[0].class;
     let build = |duplicate_write| {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let mut slots = Vec::new();
         let mut registers = vec![scratch(0, class, unsigned(64))];
         let mut evidence = Vec::new();
@@ -3160,14 +3062,7 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
             let place = PlaceId::new(u64::from(register)).unwrap();
             let slot = LocalStorageSlotId::Structural { operation, place };
             slots.push(make_slot(slot, 8, 8));
-            let address = body.push(
-                SelectedInstructionKind::FrameAddress {
-                    slot: slot_of(slot),
-                    byte_offset: 0,
-                },
-                frame_address,
-                &[register],
-            );
+            let address = body.local_address(slot, 0, frame_address, register);
             registers.push(VirtualRegister {
                 id: VirtualRegisterId(register),
                 origin: VirtualRegisterOrigin::AbiTransport {
@@ -3177,14 +3072,7 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
                 },
                 ..scratch(register, class, unsigned(64))
             });
-            let store = body.push(
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                keys.store.unwrap(),
-                &[register, 0],
-            );
+            let store = body.store_word(0, keys.store.unwrap(), register, 0);
             let write = mem_access(
                 store,
                 SelectedMemoryAccessRole::WritePlace,
@@ -3204,14 +3092,7 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
             }
         }
         for register in [1, 2] {
-            body.push(
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                keys.store.unwrap(),
-                &[register, 0],
-            );
+            body.store_word(0, keys.store.unwrap(), register, 0);
         }
         program(&environment, slots, registers, body, evidence)
     };
@@ -3264,10 +3145,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
     let keys = environment.selected_keys();
     let frame_address = keys.frame_address.unwrap();
     let class = environment.constraint(frame_address).unwrap().operands[0].class;
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let mut slots = Vec::new();
     let mut registers = vec![scratch(0, class, unsigned(64))];
     let mut evidence = Vec::new();
@@ -3277,14 +3155,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
         let place = PlaceId::new(u64::from(register)).unwrap();
         let slot = LocalStorageSlotId::Structural { operation, place };
         slots.push(make_slot(slot, 8, 8));
-        let address = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[register],
-        );
+        let address = body.local_address(slot, 0, frame_address, register);
         registers.push(VirtualRegister {
             id: VirtualRegisterId(register),
             origin: VirtualRegisterOrigin::AbiTransport {
@@ -3294,14 +3165,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
             },
             ..scratch(register, class, unsigned(64))
         });
-        let store = body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[register, 0],
-        );
+        let store = body.store_word(0, keys.store.unwrap(), register, 0);
         let write = mem_access(
             store,
             SelectedMemoryAccessRole::WritePlace,
@@ -3318,14 +3182,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
         evidence.push(write);
     }
     for register in 1..=4u32 {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[register, 0],
-        );
+        body.store_word(0, keys.store.unwrap(), register, 0);
     }
     let selected = program(&environment, slots, registers, body, evidence);
     let function = &selected.plan.functions[0];
@@ -3365,8 +3222,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
 fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
     use selected_instructions::{
         FrameStorageSlotId, LocalStorageSlotId, SelectedBlockId, SelectedBlockOrigin,
-        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-        SelectedInstructionPlan, SelectedInstructionProvenance, SelectedOperand,
+        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
         SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport,
     };
     use semantic_vocabulary::MachineId;
@@ -3381,36 +3237,6 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
         let br_row = environment.constraint(keys.conditional_branch).unwrap();
 
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &register_model::RegisterInstructionConstraint,
-                         regs: &[VirtualRegisterId]| {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: row.key,
-                operands: (row
-                    .operands
-                    .iter()
-                    .zip(regs)
-                    .map(|(op, &vr)| SelectedOperand {
-                        operand: op.operand,
-                        access: op.access,
-                        class: op.class,
-                        virtual_register: vr,
-                        fixed_view: op.fixed_view,
-                        tied_to: op.tied_to,
-                        early_clobber: op.early_clobber,
-                    })
-                    .collect::<Vec<_>>())
-                .into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
-        };
-
         let v_init = VirtualRegisterId(0);
         let v_init_copy = VirtualRegisterId(1);
         let v_param = VirtualRegisterId(2);
@@ -3422,7 +3248,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             let b0 = make_block(
                 SelectedBlockId(0),
                 SelectedBlockOrigin::Source(bid(1)),
-                vec![make_inst(
+                vec![row_instruction(
                     0,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(42),
@@ -3431,7 +3257,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     &[v_init],
                 )],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         1,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -3458,14 +3284,14 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     edge: eid(1),
                     target: bid(2),
                 },
-                vec![make_inst(
+                vec![row_instruction(
                     2,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
                     &[v_init, v_init_copy],
                 )],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         3,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -3490,13 +3316,13 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                 SelectedBlockId(2),
                 SelectedBlockOrigin::Source(bid(2)),
                 vec![
-                    make_inst(
+                    row_instruction(
                         4,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
                         &[v_param, v_use],
                     ),
-                    make_inst(
+                    row_instruction(
                         10,
                         SelectedInstructionKind::CompareI64Zero,
                         cmp_row,
@@ -3504,7 +3330,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     ),
                 ],
                 br_zero_term(
-                    make_inst(
+                    row_instruction(
                         5,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
@@ -3529,13 +3355,13 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             let back_instructions = if unchanged_back_edge {
                 // 2-step edge-transfer copy chain: v_snap = CopyI64(v_param); v_back = CopyI64(v_snap)
                 vec![
-                    make_inst(
+                    row_instruction(
                         6,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
                         &[v_param, v_snap],
                     ),
-                    make_inst(
+                    row_instruction(
                         7,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
@@ -3543,7 +3369,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     ),
                 ]
             } else {
-                vec![make_inst(
+                vec![row_instruction(
                     7,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(99),
@@ -3560,7 +3386,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                 },
                 back_instructions,
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         8,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -3586,7 +3412,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                 SelectedBlockOrigin::Source(bid(3)),
                 Vec::new(),
                 ret_term(
-                    make_inst(
+                    row_instruction(
                         9,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
@@ -3596,22 +3422,8 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                 ),
             );
             let virtual_registers = vec![
-                vreg_of(
-                    v_init,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(0), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_init_copy,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(2), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
+                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
+                word_result(v_init_copy, gpr_class, 2, vid(1), node_site(bid(1), 0)),
                 vreg_of(
                     v_param,
                     unsigned(64),
@@ -3620,22 +3432,8 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     param_site(bid(2), 0),
                     None,
                 ),
-                vreg_of(
-                    v_use,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(4), vid(3)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_snap,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(6), vid(2)),
-                    param_site(bid(2), 0),
-                    None,
-                ),
+                word_result(v_use, gpr_class, 4, vid(3), node_site(bid(2), 0)),
+                word_result(v_snap, gpr_class, 6, vid(2), param_site(bid(2), 0)),
                 vreg_of(
                     v_back,
                     unsigned(64),
@@ -3741,14 +3539,14 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             argument: v_init,
             parameter: v_param,
         };
-        entry.instructions.push(make_inst(
+        entry.instructions.push(row_instruction(
             11,
             SelectedInstructionKind::CompareI64Zero,
             cmp_row,
             &[v_init],
         ));
         entry.terminator = br_zero_term(
-            make_inst(
+            row_instruction(
                 1,
                 SelectedInstructionKind::ConditionalBranchZero,
                 br_row,
@@ -3812,34 +3610,11 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
     };
 
     let build = |alignment: u16| -> SelectedProgram {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(slot, 0, keys.frame_address.unwrap(), 0);
         body.push(mat_u64(42), keys.materialize_i64, &[1]);
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[1],
-        );
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[0, 1],
-        );
+        body.compare_immediate_zero(keys.compare_i64_immediate, 1);
+        body.store_word(0, keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::MaterializeBooleanEqual,
             keys.materialize_boolean,
@@ -3908,10 +3683,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
     };
     let view = environment.physical().model().view_named("rdi").unwrap().id;
     for keep_copy in [false, true] {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let copy = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
         let direct_store = SelectedInstructionKind::Store64 {
             slot: slot_of(slot),
@@ -4002,10 +3774,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
     };
     let view = environment.physical().model().view_named("rdi").unwrap().id;
     for anchor_to_copy in [false, true] {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let copy = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
         let store = body.push(
             SelectedInstructionKind::Store64 {
@@ -4083,8 +3852,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
 fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_origins() {
     use selected_instructions::{
         FrameStorageSlotId, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
-        SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance,
-        SelectedOperand, SelectedSuccessorRole, SelectedValueTransport,
+        SelectedInstructionKind, SelectedSuccessorRole, SelectedValueTransport,
     };
     use semantic_vocabulary::MachineId;
 
@@ -4100,33 +3868,6 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
     let view_b = environment.physical().model().view_named("rdi").unwrap().id;
     let view_self = environment.physical().model().view_named("rsi").unwrap().id;
     let place = PlaceId::new(1).unwrap();
-    let make_inst = |id: u32,
-                     kind: SelectedInstructionKind,
-                     row: &register_model::RegisterInstructionConstraint,
-                     regs: &[VirtualRegisterId]| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind,
-        constraint: row.key,
-        operands: (row
-            .operands
-            .iter()
-            .zip(regs)
-            .map(|(op, &vr)| SelectedOperand {
-                operand: op.operand,
-                access: op.access,
-                class: op.class,
-                virtual_register: vr,
-                fixed_view: op.fixed_view,
-                tied_to: op.tied_to,
-                early_clobber: op.early_clobber,
-            })
-            .collect::<Vec<_>>())
-        .into(),
-        implicit_uses: (row.implicit_uses.as_slice()).into(),
-        implicit_defs: (row.implicit_defs.as_slice()).into(),
-        clobbers: (row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
-    };
 
     let slot_reuse = LocalStorageSlotId::Spill {
         register: VirtualRegisterId(99),
@@ -4150,7 +3891,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         SelectedBlockId(0),
         SelectedBlockOrigin::Source(bid(1)),
         vec![
-            make_inst(
+            row_instruction(
                 0,
                 SelectedInstructionKind::Load64Frame {
                     slot: FrameStorageSlotId::Local(slot_reuse),
@@ -4159,13 +3900,13 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 load_frame_row,
                 &[v_entry_load],
             ),
-            make_inst(
+            row_instruction(
                 1,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
                 &[v_entry_load, v_entry_arg],
             ),
-            make_inst(
+            row_instruction(
                 12,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
@@ -4173,7 +3914,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             ),
         ],
         jump_term(
-            make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
+            row_instruction(2, SelectedInstructionKind::Jump, jump_row, &[]),
             sem_succ(
                 Some(eid(1)),
                 SelectedBlockId(1),
@@ -4192,13 +3933,13 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         SelectedBlockId(1),
         SelectedBlockOrigin::Source(bid(2)),
         vec![
-            make_inst(
+            row_instruction(
                 3,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
                 &[v_param, v_use],
             ),
-            make_inst(
+            row_instruction(
                 4,
                 SelectedInstructionKind::CompareI64Zero,
                 cmp_row,
@@ -4206,7 +3947,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             ),
         ],
         br_zero_term(
-            make_inst(
+            row_instruction(
                 11,
                 SelectedInstructionKind::ConditionalBranchZero,
                 br_row,
@@ -4236,13 +3977,13 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             target: bid(2),
         },
         vec![
-            make_inst(
+            row_instruction(
                 5,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
                 &[v_param, v_snap],
             ),
-            make_inst(
+            row_instruction(
                 6,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
@@ -4250,7 +3991,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             ),
         ],
         jump_term(
-            make_inst(7, SelectedInstructionKind::Jump, jump_row, &[]),
+            row_instruction(7, SelectedInstructionKind::Jump, jump_row, &[]),
             succ_of(
                 SelectedSuccessorRole::EdgeTransferContinuation,
                 Some(eid(2)),
@@ -4264,13 +4005,13 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         SelectedBlockId(3),
         SelectedBlockOrigin::Source(bid(3)),
         vec![
-            make_inst(
+            row_instruction(
                 8,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
                 &[v_other_b, v_sink_b],
             ),
-            make_inst(
+            row_instruction(
                 9,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
@@ -4278,7 +4019,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             ),
         ],
         ret_term(
-            make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+            row_instruction(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
             eid(4),
         ),
     );
@@ -4295,22 +4036,8 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         memory_accesses: Vec::new(),
         boundary_settlements: Vec::new(),
         virtual_registers: vec![
-            vreg_of(
-                v_entry_load,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(0), vid(1)),
-                node_site(bid(1), 0),
-                None,
-            ),
-            vreg_of(
-                v_entry_arg,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(1), vid(1)),
-                node_site(bid(1), 1),
-                None,
-            ),
+            word_result(v_entry_load, gpr_class, 0, vid(1), node_site(bid(1), 0)),
+            word_result(v_entry_arg, gpr_class, 1, vid(1), node_site(bid(1), 1)),
             vreg_of(
                 v_param,
                 unsigned(64),
@@ -4319,24 +4046,9 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 param_site(bid(2), 0),
                 None,
             ),
-            vreg_plain(
-                v_use,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(3), vid(3)),
-            ),
-            vreg_plain(
-                v_snap,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(5), vid(2)),
-            ),
-            vreg_plain(
-                v_back,
-                unsigned(64),
-                gpr_class,
-                orig_res(SelectedInstructionId(6), vid(2)),
-            ),
+            word_result(v_use, gpr_class, 3, vid(3), None),
+            word_result(v_snap, gpr_class, 5, vid(2), None),
+            word_result(v_back, gpr_class, 6, vid(2), None),
             vreg_of(
                 v_other_b,
                 unsigned(64),
@@ -4422,10 +4134,8 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
 
 #[test]
 fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
-    use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
-        SelectedValueTransport,
+        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
     };
     use semantic_vocabulary::MachineId;
 
@@ -4440,34 +4150,6 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
         let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
         let load64_frame_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
         let gpr_class = copy_row.operands[0].class;
-
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind,
-            constraint: row.key,
-            operands: (row
-                .operands
-                .iter()
-                .zip(vregs.iter().copied())
-                .map(|(op, virtual_register)| SelectedOperand {
-                    operand: op.operand,
-                    access: op.access,
-                    class: op.class,
-                    fixed_view: op.fixed_view,
-                    tied_to: op.tied_to,
-                    early_clobber: op.early_clobber,
-                    virtual_register,
-                })
-                .collect::<Vec<_>>())
-            .into(),
-            implicit_uses: (row.implicit_uses.as_slice()).into(),
-            implicit_defs: (row.implicit_defs.as_slice()).into(),
-            clobbers: (row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
 
         // Pre-populate two existing spill slots: `slot_other` (index 0, unused)
         // followed by `slot_target` (index 1, holding a loop-carried parameter).
@@ -4493,7 +4175,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 SelectedBlockId(0),
                 SelectedBlockOrigin::Source(bid(1)),
                 vec![
-                    make_inst(
+                    row_instruction(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(1),
@@ -4501,7 +4183,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                         mat_row,
                         &[v_target_owner],
                     ),
-                    make_inst(
+                    row_instruction(
                         1,
                         SelectedInstructionKind::Store64 {
                             slot: FrameStorageSlotId::Local(slot_target),
@@ -4512,7 +4194,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     ),
                 ],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         2,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -4522,7 +4204,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 ),
             );
             let mut b1_insts = vec![
-                make_inst(
+                row_instruction(
                     3,
                     SelectedInstructionKind::Load64Frame {
                         slot: FrameStorageSlotId::Local(slot_target),
@@ -4531,7 +4213,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     load64_frame_row,
                     &[v_read],
                 ),
-                make_inst(
+                row_instruction(
                     4,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(99),
@@ -4541,7 +4223,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 ),
             ];
             if overlap_target_after_def {
-                b1_insts.push(make_inst(
+                b1_insts.push(row_instruction(
                     5,
                     SelectedInstructionKind::Load64Frame {
                         slot: FrameStorageSlotId::Local(slot_target),
@@ -4550,14 +4232,14 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     load64_frame_row,
                     &[v_late_read],
                 ));
-                b1_insts.push(make_inst(
+                b1_insts.push(row_instruction(
                     6,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_row,
                     &[v_late_read],
                 ));
             } else {
-                b1_insts.push(make_inst(
+                b1_insts.push(row_instruction(
                     6,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_row,
@@ -4569,7 +4251,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 SelectedBlockOrigin::Source(bid(2)),
                 b1_insts,
                 br_zero_term(
-                    make_inst(
+                    row_instruction(
                         7,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
@@ -4585,7 +4267,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     edge: eid(2),
                     target: bid(2),
                 },
-                vec![make_inst(
+                vec![row_instruction(
                     8,
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(slot_target),
@@ -4595,7 +4277,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     &[v_next, v_back_scratch],
                 )],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         9,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -4622,7 +4304,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 SelectedBlockOrigin::Source(bid(3)),
                 Vec::new(),
                 ret_term(
-                    make_inst(
+                    row_instruction(
                         10,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
@@ -4638,30 +4320,9 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     gpr_class,
                     orig_scratch(SelectedInstructionId(99), 0),
                 ),
-                vreg_of(
-                    v_target_owner,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(0), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_next,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(4), vid(2)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_read,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(3), vid(3)),
-                    node_site(bid(2), 1),
-                    None,
-                ),
+                word_result(v_target_owner, gpr_class, 0, vid(1), node_site(bid(1), 0)),
+                word_result(v_next, gpr_class, 4, vid(2), node_site(bid(2), 0)),
+                word_result(v_read, gpr_class, 3, vid(3), node_site(bid(2), 1)),
                 vreg_plain(
                     v_init_scratch,
                     unsigned(64),
@@ -4676,13 +4337,12 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                 ),
             ];
             if overlap_target_after_def {
-                virtual_registers.push(vreg_of(
+                virtual_registers.push(word_result(
                     v_late_read,
-                    unsigned(64),
                     gpr_class,
-                    orig_res(SelectedInstructionId(5), vid(4)),
+                    5,
+                    vid(4),
                     node_site(bid(2), 2),
-                    None,
                 ));
             }
             let function = SelectedFunction {
@@ -4769,10 +4429,8 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
 
 #[test]
 fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
-    use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
-        SelectedValueTransport,
+        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
     };
     use semantic_vocabulary::MachineId;
 
@@ -4787,34 +4445,6 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
         let load64_frame_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
         let gpr_class = copy_row.operands[0].class;
-
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind,
-            constraint: row.key,
-            operands: (row
-                .operands
-                .iter()
-                .zip(vregs.iter().copied())
-                .map(|(op, virtual_register)| SelectedOperand {
-                    operand: op.operand,
-                    access: op.access,
-                    class: op.class,
-                    fixed_view: op.fixed_view,
-                    tied_to: op.tied_to,
-                    early_clobber: op.early_clobber,
-                    virtual_register,
-                })
-                .collect::<Vec<_>>())
-            .into(),
-            implicit_uses: (row.implicit_uses.as_slice()).into(),
-            implicit_defs: (row.implicit_defs.as_slice()).into(),
-            clobbers: (row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
 
         // Entry block B0 reloads from `slot_entry` through a 2-step copy chain;
         // loop back-edge B2 reloads from `slot_back` through a 2-step copy chain.
@@ -4840,7 +4470,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 SelectedBlockId(0),
                 SelectedBlockOrigin::Source(bid(1)),
                 vec![
-                    make_inst(
+                    row_instruction(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(1),
@@ -4848,7 +4478,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         mat_row,
                         &[v_init],
                     ),
-                    make_inst(
+                    row_instruction(
                         1,
                         SelectedInstructionKind::Store64 {
                             slot: FrameStorageSlotId::Local(slot_entry),
@@ -4859,7 +4489,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     ),
                 ],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         17,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -4887,7 +4517,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     target: bid(2),
                 },
                 vec![
-                    make_inst(
+                    row_instruction(
                         2,
                         SelectedInstructionKind::Load64Frame {
                             slot: FrameStorageSlotId::Local(slot_entry),
@@ -4896,13 +4526,13 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         load64_frame_row,
                         &[v_entry_load],
                     ),
-                    make_inst(
+                    row_instruction(
                         3,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
                         &[v_entry_load, v_entry_snap],
                     ),
-                    make_inst(
+                    row_instruction(
                         4,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
@@ -4910,7 +4540,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     ),
                 ],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         5,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -4933,14 +4563,14 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
             );
             let mut b2_insts = Vec::new();
             if !overlap_back_slot {
-                b2_insts.push(make_inst(
+                b2_insts.push(row_instruction(
                     6,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_row,
                     &[v_param],
                 ));
             }
-            b2_insts.push(make_inst(
+            b2_insts.push(row_instruction(
                 7,
                 SelectedInstructionKind::MaterializeI64 {
                     value: semantic_vocabulary::IntegerValue::Unsigned(2),
@@ -4948,7 +4578,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 mat_row,
                 &[v_next],
             ));
-            b2_insts.push(make_inst(
+            b2_insts.push(row_instruction(
                 8,
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot_back),
@@ -4960,13 +4590,13 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
             if overlap_back_slot {
                 // Read `v_param` AFTER `Store64(v_next, slot_back)` so
                 // `slot_back` interferes with `v_param` in memory and cannot be coalesced.
-                b2_insts.push(make_inst(
+                b2_insts.push(row_instruction(
                     9,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
                     &[v_param, v_conflict_use],
                 ));
-                b2_insts.push(make_inst(
+                b2_insts.push(row_instruction(
                     10,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_row,
@@ -4978,7 +4608,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 SelectedBlockOrigin::Source(bid(2)),
                 b2_insts,
                 br_zero_term(
-                    make_inst(
+                    row_instruction(
                         11,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
@@ -5007,7 +4637,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     target: bid(2),
                 },
                 vec![
-                    make_inst(
+                    row_instruction(
                         12,
                         SelectedInstructionKind::Load64Frame {
                             slot: FrameStorageSlotId::Local(slot_back),
@@ -5016,13 +4646,13 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         load64_frame_row,
                         &[v_back_load],
                     ),
-                    make_inst(
+                    row_instruction(
                         13,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
                         &[v_back_load, v_back_snap],
                     ),
-                    make_inst(
+                    row_instruction(
                         14,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
@@ -5030,7 +4660,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     ),
                 ],
                 jump_term(
-                    make_inst(
+                    row_instruction(
                         15,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
@@ -5056,7 +4686,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 SelectedBlockOrigin::Source(bid(3)),
                 Vec::new(),
                 ret_term(
-                    make_inst(
+                    row_instruction(
                         16,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
@@ -5066,22 +4696,8 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 ),
             );
             let mut virtual_registers = vec![
-                vreg_of(
-                    v_init,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(0), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_next,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(7), vid(2)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
+                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
+                word_result(v_next, gpr_class, 7, vid(2), node_site(bid(2), 0)),
                 vreg_of(
                     v_param,
                     unsigned(64),
@@ -5090,54 +4706,12 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     param_site(bid(2), 0),
                     None,
                 ),
-                vreg_of(
-                    v_entry_load,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(2), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_entry_snap,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(3), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_entry_arg,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(4), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_back_load,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(12), vid(2)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_back_snap,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(13), vid(2)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_back_arg,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(14), vid(2)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
+                word_result(v_entry_load, gpr_class, 2, vid(1), node_site(bid(1), 0)),
+                word_result(v_entry_snap, gpr_class, 3, vid(1), node_site(bid(1), 0)),
+                word_result(v_entry_arg, gpr_class, 4, vid(1), node_site(bid(1), 0)),
+                word_result(v_back_load, gpr_class, 12, vid(2), node_site(bid(2), 0)),
+                word_result(v_back_snap, gpr_class, 13, vid(2), node_site(bid(2), 0)),
+                word_result(v_back_arg, gpr_class, 14, vid(2), node_site(bid(2), 0)),
                 vreg_plain(
                     v_entry_scratch,
                     unsigned(64),
@@ -5152,13 +4726,12 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                 ),
             ];
             if overlap_back_slot {
-                virtual_registers.push(vreg_of(
+                virtual_registers.push(word_result(
                     v_conflict_use,
-                    unsigned(64),
                     gpr_class,
-                    orig_res(SelectedInstructionId(9), vid(4)),
+                    9,
+                    vid(4),
                     node_site(bid(2), 1),
-                    None,
                 ));
             }
             let function = SelectedFunction {
@@ -5230,10 +4803,8 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
 
 #[test]
 fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_retained() {
-    use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
-        SelectedValueTransport,
+        SelectedBlockOrigin, SelectedSuccessorRole, SelectedValueTransport,
     };
     use semantic_vocabulary::MachineId;
 
@@ -5251,36 +4822,6 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
         let ret_row = environment.constraint(keys.return_unit).unwrap();
         let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
         let gpr_class = copy_row.operands[0].class;
-
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]|
-         -> SelectedInstruction {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: row.key,
-                operands: row
-                    .operands
-                    .iter()
-                    .zip(vregs.iter().copied())
-                    .map(|(spec, vreg)| SelectedOperand {
-                        operand: spec.operand,
-                        virtual_register: vreg,
-                        access: spec.access,
-                        class: spec.class,
-                        fixed_view: spec.fixed_view,
-                        tied_to: spec.tied_to,
-                        early_clobber: spec.early_clobber,
-                    })
-                    .collect(),
-                implicit_uses: row.implicit_uses.as_slice().into(),
-                implicit_defs: row.implicit_defs.as_slice().into(),
-                clobbers: row.clobbers.as_slice().into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
-        };
 
         let v_init = VirtualRegisterId(0);
         let v_cond = VirtualRegisterId(1);
@@ -5329,7 +4870,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 SelectedBlockId(0),
                 SelectedBlockOrigin::Source(bid(1)),
                 vec![
-                    make_inst(
+                    row_instruction(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(7),
@@ -5337,7 +4878,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         mat_row,
                         &[v_init],
                     ),
-                    make_inst(
+                    row_instruction(
                         12,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(9),
@@ -5345,7 +4886,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         mat_row,
                         &[v_init2],
                     ),
-                    make_inst(
+                    row_instruction(
                         13,
                         SelectedInstructionKind::Store64 {
                             slot: FrameStorageSlotId::Local(load_slot),
@@ -5354,7 +4895,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         store64_row,
                         &b0_store_vregs,
                     ),
-                    make_inst(
+                    row_instruction(
                         1,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(1),
@@ -5362,7 +4903,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         mat_row,
                         &[v_cond],
                     ),
-                    make_inst(
+                    row_instruction(
                         2,
                         SelectedInstructionKind::CompareI64Zero,
                         cmp_row,
@@ -5370,7 +4911,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     ),
                 ],
                 br_zero_term(
-                    make_inst(
+                    row_instruction(
                         3,
                         SelectedInstructionKind::ConditionalBranchZero,
                         cbr_row,
@@ -5426,14 +4967,14 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     edge: eid(1),
                     target: bid(2),
                 },
-                vec![make_inst(
+                vec![row_instruction(
                     4,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
                     &[v_init, v_arm1_arg],
                 )],
                 jump_term(
-                    make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    row_instruction(5, SelectedInstructionKind::Jump, jump_row, &[]),
                     join_succ(1, v_arm1_arg, 1),
                 ),
             );
@@ -5445,7 +4986,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     target: bid(2),
                 },
                 vec![
-                    make_inst(
+                    row_instruction(
                         6,
                         SelectedInstructionKind::Load64Frame {
                             slot: FrameStorageSlotId::Local(load_slot),
@@ -5454,7 +4995,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         load_frame_row,
                         &load_vregs,
                     ),
-                    make_inst(
+                    row_instruction(
                         7,
                         SelectedInstructionKind::CopyI64,
                         copy_row,
@@ -5462,7 +5003,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     ),
                 ],
                 jump_term(
-                    make_inst(8, SelectedInstructionKind::Jump, jump_row, &[]),
+                    row_instruction(8, SelectedInstructionKind::Jump, jump_row, &[]),
                     join_succ(2, v_arm2_arg, 2),
                 ),
             );
@@ -5476,7 +5017,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 } else {
                     vec![v_init]
                 };
-                b3_insts.push(make_inst(
+                b3_insts.push(row_instruction(
                     11,
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(slot_other),
@@ -5486,7 +5027,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     &store_vregs,
                 ));
             }
-            b3_insts.push(make_inst(
+            b3_insts.push(row_instruction(
                 9,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
@@ -5497,28 +5038,14 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 SelectedBlockOrigin::Source(bid(2)),
                 b3_insts,
                 ret_term(
-                    make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    row_instruction(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
                     eid(3),
                 ),
             );
 
             let mut virtual_registers = vec![
-                vreg_of(
-                    v_init,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(0), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_cond,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(1), vid(4)),
-                    node_site(bid(1), 1),
-                    None,
-                ),
+                word_result(v_init, gpr_class, 0, vid(1), node_site(bid(1), 0)),
+                word_result(v_cond, gpr_class, 1, vid(4), node_site(bid(1), 1)),
                 vreg_of(
                     v_param,
                     unsigned(64),
@@ -5527,46 +5054,11 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     param_site(bid(2), 0),
                     None,
                 ),
-                vreg_of(
-                    v_arm1_arg,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(4), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_loaded,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(6), vid(2)),
-                    node_site(bid(1), 2),
-                    None,
-                ),
-                vreg_of(
-                    v_arm2_arg,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(7), vid(2)),
-                    node_site(bid(1), 2),
-                    None,
-                ),
-                vreg_of(
-                    v_use,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(9), vid(5)),
-                    node_site(bid(2), 0),
-                    None,
-                ),
-                vreg_of(
-                    v_init2,
-                    unsigned(64),
-                    gpr_class,
-                    orig_res(SelectedInstructionId(12), vid(2)),
-                    node_site(bid(1), 2),
-                    None,
-                ),
+                word_result(v_arm1_arg, gpr_class, 4, vid(1), node_site(bid(1), 0)),
+                word_result(v_loaded, gpr_class, 6, vid(2), node_site(bid(1), 2)),
+                word_result(v_arm2_arg, gpr_class, 7, vid(2), node_site(bid(1), 2)),
+                word_result(v_use, gpr_class, 9, vid(5), node_site(bid(2), 0)),
+                word_result(v_init2, gpr_class, 12, vid(2), node_site(bid(1), 2)),
             ];
             if let Some(s) = v_init2_scratch {
                 virtual_registers.push(vreg_plain(
@@ -5662,8 +5154,6 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
 
 #[test]
 fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
-    use selected_instructions::SelectedOperand;
-
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();
         let keys = environment.selected_keys();
@@ -5674,57 +5164,16 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
         let ret_row = environment.constraint(keys.return_unit).unwrap();
         let gpr = mat_row.operands[0].class;
 
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &register_model::RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: row.key,
-                operands: (row
-                    .operands
-                    .iter()
-                    .zip(vregs)
-                    .map(|(spec, &vr)| SelectedOperand {
-                        operand: spec.operand,
-                        virtual_register: vr,
-                        access: spec.access,
-                        class: spec.class,
-                        fixed_view: spec.fixed_view,
-                        tied_to: spec.tied_to,
-                        early_clobber: spec.early_clobber,
-                    })
-                    .collect::<Vec<_>>())
-                .into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: Default::default(),
-            }
-        };
-
         let v_victim = VirtualRegisterId(0);
         let v_copy_dst = VirtualRegisterId(1);
 
         let build = |include_second_use: bool| -> SelectedProgram {
-            let mut virtual_registers = vec![vreg_of(
-                v_victim,
-                unsigned(64),
-                gpr,
-                orig_res(SelectedInstructionId(0), vid(1)),
-                node_site(bid(1), 0),
-                None,
-            )];
+            let mut virtual_registers =
+                vec![word_result(v_victim, gpr, 0, vid(1), node_site(bid(1), 0))];
             let mut b1_insts = Vec::new();
             if include_second_use {
-                virtual_registers.push(vreg_plain(
-                    v_copy_dst,
-                    unsigned(64),
-                    gpr,
-                    orig_res(SelectedInstructionId(3), vid(2)),
-                ));
-                b1_insts.push(make_inst(
+                virtual_registers.push(word_result(v_copy_dst, gpr, 3, vid(2), None));
+                b1_insts.push(row_instruction(
                     3,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
@@ -5735,7 +5184,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                 SelectedBlockId(0),
                 SelectedBlockOrigin::Source(bid(1)),
                 vec![
-                    make_inst(
+                    row_instruction(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
                             value: semantic_vocabulary::IntegerValue::Unsigned(42),
@@ -5743,7 +5192,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                         mat_row,
                         &[v_victim],
                     ),
-                    make_inst(
+                    row_instruction(
                         1,
                         SelectedInstructionKind::CompareI64Zero,
                         cmp_row,
@@ -5751,7 +5200,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                     ),
                 ],
                 jump_term(
-                    make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
+                    row_instruction(2, SelectedInstructionKind::Jump, jump_row, &[]),
                     sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
                 ),
             );
@@ -5760,7 +5209,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                 SelectedBlockOrigin::Source(bid(2)),
                 b1_insts,
                 ret_term(
-                    make_inst(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    row_instruction(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
                     eid(2),
                 ),
             );
@@ -5867,7 +5316,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
 
 #[test]
 fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_later_reload() {
-    use selected_instructions::{FrameStorageSlotId, SelectedOperand};
+    use selected_instructions::FrameStorageSlotId;
 
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();
@@ -5885,36 +5334,6 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         let ret_row = environment.constraint(keys.return_unit).unwrap();
         let gpr = mat_row.operands[0].class;
 
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         row: &register_model::RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| {
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: row.key,
-                operands: (row
-                    .operands
-                    .iter()
-                    .zip(vregs)
-                    .map(|(spec, &vr)| SelectedOperand {
-                        operand: spec.operand,
-                        virtual_register: vr,
-                        access: spec.access,
-                        class: spec.class,
-                        fixed_view: spec.fixed_view,
-                        tied_to: spec.tied_to,
-                        early_clobber: spec.early_clobber,
-                    })
-                    .collect::<Vec<_>>())
-                .into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
-                provenance: Default::default(),
-            }
-        };
-
         let v_victim = VirtualRegisterId(0);
         let v_other = VirtualRegisterId(1);
         let v_copy_dst = VirtualRegisterId(2);
@@ -5923,7 +5342,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
 
         let build = |store_before_later_use: bool, restore_slot: bool| -> SelectedProgram {
             let mut b0_insts = vec![
-                make_inst(
+                row_instruction(
                     0,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(42),
@@ -5931,13 +5350,13 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                     mat_row,
                     &[v_victim],
                 ),
-                make_inst(
+                row_instruction(
                     1,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_row,
                     &[v_victim],
                 ),
-                make_inst(
+                row_instruction(
                     2,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(99),
@@ -5946,7 +5365,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                     &[v_other],
                 ),
             ];
-            let store_other = make_inst(
+            let store_other = row_instruction(
                 3,
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(existing_slot),
@@ -5955,7 +5374,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 store64_row,
                 &[v_other],
             );
-            let later_victim_use = make_inst(
+            let later_victim_use = row_instruction(
                 4,
                 SelectedInstructionKind::CopyI64,
                 copy_row,
@@ -5966,7 +5385,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 // a shared reload and the copy and store use that register.
                 b0_insts.swap(1, 2);
                 b0_insts.push(later_victim_use);
-                let restore = make_inst(
+                let restore = row_instruction(
                     8,
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(existing_slot),
@@ -5992,14 +5411,14 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 SelectedBlockOrigin::Source(bid(1)),
                 b0_insts,
                 jump_term(
-                    make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    row_instruction(5, SelectedInstructionKind::Jump, jump_row, &[]),
                     sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
                 ),
             );
             let b1 = make_block(
                 SelectedBlockId(1),
                 SelectedBlockOrigin::Source(bid(2)),
-                vec![make_inst(
+                vec![row_instruction(
                     6,
                     SelectedInstructionKind::Load64Frame {
                         slot: FrameStorageSlotId::Local(existing_slot),
@@ -6009,37 +5428,15 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                     &[v_other_reload],
                 )],
                 ret_term(
-                    make_inst(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    row_instruction(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
                     eid(2),
                 ),
             );
             let virtual_registers = vec![
-                vreg_of(
-                    v_victim,
-                    unsigned(64),
-                    gpr,
-                    orig_res(SelectedInstructionId(0), vid(1)),
-                    node_site(bid(1), 0),
-                    None,
-                ),
-                vreg_plain(
-                    v_other,
-                    unsigned(64),
-                    gpr,
-                    orig_res(SelectedInstructionId(2), vid(2)),
-                ),
-                vreg_plain(
-                    v_copy_dst,
-                    unsigned(64),
-                    gpr,
-                    orig_res(SelectedInstructionId(4), vid(3)),
-                ),
-                vreg_plain(
-                    v_other_reload,
-                    unsigned(64),
-                    gpr,
-                    orig_res(SelectedInstructionId(6), vid(4)),
-                ),
+                word_result(v_victim, gpr, 0, vid(1), node_site(bid(1), 0)),
+                word_result(v_other, gpr, 2, vid(2), None),
+                word_result(v_copy_dst, gpr, 4, vid(3), None),
+                word_result(v_other_reload, gpr, 6, vid(4), None),
             ];
             let function = SelectedFunction {
                 contracts: fn_contracts(
@@ -6203,46 +5600,18 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
 
     // Positive twin 1: 64-bit Word spill (alignment 8 <= 16) across live condition_flags.
     {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
         let def_id = body.push(mat_u64(99), keys.materialize_i64, &[1]);
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[0],
-        );
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[0, 1],
-        );
+        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
+        body.store_word(0, keys.store.unwrap(), 0, 1);
         body.push(
             SelectedInstructionKind::MaterializeBooleanEqual,
             keys.materialize_boolean,
             &[2],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_of(
                 VirtualRegisterId(1),
                 unsigned(64),
@@ -6267,30 +5636,14 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
 
     // Positive twin 2: 128-bit Packed128 spill (alignment 16 <= 16) across live condition_flags.
     {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
         let load_id = body.push(
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             keys.packed_load_128.unwrap(),
             &[0, 1],
         );
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[0],
-        );
+        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
         body.push(
             SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
             keys.packed_store_128.unwrap(),
@@ -6302,12 +5655,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             &[2],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(128),
@@ -6334,30 +5682,14 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
 
     // A direct unaligned YMM move preserves live flags.
     {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
         let load_id = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             keys.packed_load_256.unwrap(),
             &[0, 1],
         );
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[0],
-        );
+        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
         body.push(
             SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
             keys.packed_store_256.unwrap(),
@@ -6369,12 +5701,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             &[2],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(256),
@@ -6412,10 +5739,7 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
 
     // Positive twin: synthetic InstructionResult with definition_site: None
     // (as emitted by if_convert / cfg_cleanup) admits both spill and rematerialization.
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let def_id = body.push(mat_u64(123), keys.materialize_i64, &[0]);
     body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
     let registers = vec![
@@ -6439,10 +5763,7 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
     assign(&environment, &remat).expect("home assignment succeeds after synthetic remat");
 
     // Negative twin: BlockParameter without definition_site still refuses.
-    let mut bad_body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut bad_body = Body::new(&environment);
     bad_body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
     let bad_registers = vec![
         vreg_plain(
@@ -6631,25 +5952,9 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
     // (which ends the flag span without touching v1), and then used afterwards.
     // The spill store must be deferred until after MaterializeBooleanEqual.
     {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
+        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
         let load_id = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             keys.packed_load_256.unwrap(),
@@ -6666,12 +5971,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             &[0, 1],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(256),
@@ -6718,25 +6018,9 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
     // Negative twin 1: v1 is read before flags die, so deferring past the flag span
     // would move the store after a use and must refuse.
     {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
-        let fa_id = body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[0],
-        );
-        body.push(
-            SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
-            },
-            keys.compare_i64_immediate,
-            &[0],
-        );
+        let mut body = Body::new(&environment);
+        let fa_id = body.local_address(local_slot, 0, keys.frame_address.unwrap(), 0);
+        body.compare_immediate_zero(keys.compare_i64_immediate, 0);
         let load_id = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             keys.packed_load_256.unwrap(),
@@ -6753,12 +6037,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             &[2],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(256),
@@ -6870,12 +6149,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
         contracts.calls.clear();
         contracts.outgoing_arguments.clear();
         contracts.virtual_registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(fa_id, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), fa_id, 0),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(256),
@@ -6927,10 +6201,7 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             slot_index: 0,
         };
 
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let mut registers = Vec::new();
 
         // Seed register 0 (GPR) -> register 1 (scalar float base in FLOAT64 / VECTOR128).
@@ -6989,23 +6260,9 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
         );
         registers.push(scratch(bits_reg, gpr_class, unsigned(64)));
         let ptr_reg = next_reg;
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(out_slot),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[ptr_reg],
-        );
+        body.local_address(out_slot, 0, frame_address, ptr_reg);
         registers.push(scratch(ptr_reg, gpr_class, unsigned(64)));
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            store,
-            &[ptr_reg, bits_reg],
-        );
+        body.store_word(0, store, ptr_reg, bits_reg);
 
         let slots = vec![make_slot(out_slot, 8, 8)];
         let selected = program(&environment, slots, registers, body, Vec::new());
@@ -7129,20 +6386,10 @@ fn check_packed_pressure(zeros: bool) {
             slot_index: 0,
         };
 
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let mut registers = Vec::new();
         let ptr = 0;
-        body.push(
-            SelectedInstructionKind::FrameAddress {
-                slot: slot_of(array),
-                byte_offset: 0,
-            },
-            frame_address,
-            &[ptr],
-        );
+        body.local_address(array, 0, frame_address, ptr);
         registers.push(scratch(ptr, pointer_class, unsigned(64)));
         for v in 1..=COUNT {
             if zeros {
@@ -7364,10 +6611,7 @@ fn check_call_pressure(with_constants: bool) {
     let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
     let keys = environment.selected_keys();
     let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let call = |machine| SelectedInstructionKind::CallScalar {
         target: SelectedCallTarget::Machine(MachineId::new(machine).unwrap()),
     };
@@ -7615,10 +6859,7 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
         abi_stack_byte_offset: 0,
     };
 
-    let mut body = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&environment);
     let load_id = body.push(
         SelectedInstructionKind::Load64Frame {
             slot: incoming_slot,
@@ -7627,13 +6868,7 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
         keys.load64_frame.unwrap(),
         &[0],
     );
-    body.push(
-        SelectedInstructionKind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(0),
-        },
-        keys.compare_i64_immediate,
-        &[0],
-    );
+    body.compare_immediate_zero(keys.compare_i64_immediate, 0);
     body.push(
         SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
         keys.add_i64_immediate,
@@ -7645,12 +6880,7 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
         &[2],
     );
     let registers = vec![
-        vreg_plain(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_scratch(load_id, 0),
-        ),
+        scratch_at(0, gpr_class, unsigned(64), load_id, 0),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
@@ -7695,10 +6925,7 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
             place: PlaceId::new(1).unwrap(),
         },
     };
-    let mut body_img = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body_img = Body::new(&environment);
     let img_def = body_img.push(img_kind, keys.byte_literal_image_address.unwrap(), &[0]);
     body_img.push(
         SelectedInstructionKind::WrappingAddI64Immediate { offset: 4 },
@@ -7711,12 +6938,7 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         &[0, 2],
     );
     let regs_img = vec![
-        vreg_plain(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_scratch(img_def, 0),
-        ),
+        scratch_at(0, gpr_class, unsigned(64), img_def, 0),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
@@ -7741,10 +6963,7 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         slot: incoming_slot,
         byte_offset: 0,
     };
-    let mut body_in = Body {
-        environment: &environment,
-        instructions: Vec::new(),
-    };
+    let mut body_in = Body::new(&environment);
     let frame_def = body_in.push(frame_kind, keys.frame_address.unwrap(), &[0]);
     body_in.push(
         SelectedInstructionKind::CompareI64Immediate {
@@ -7764,12 +6983,7 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         &[2],
     );
     let regs_in = vec![
-        vreg_plain(
-            VirtualRegisterId(0),
-            unsigned(64),
-            gpr_class,
-            orig_scratch(frame_def, 0),
-        ),
+        scratch_at(0, gpr_class, unsigned(64), frame_def, 0),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
@@ -7820,22 +7034,14 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
     // Case 1: `B0 (def v0) -> B1 (call-free loop using v0) -> B2 (call; use v0; ret)`.
     // Call-boundary split must retain `v0` in B1 (0 reloads in loop) and reload only in B2.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def_id = body.push(
             SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
             keys.add_i64_immediate,
             &[1, 0],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(def_id, 1),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), def_id, 1),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(64),
@@ -7930,10 +7136,7 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
     // Case 2: `B0 (def v0; call; jmp B1) -> B1 (call-free loop using v0) -> B2 (ret)`.
     // Loop-preheader hoist must emit 1 Load64Frame at end of B0 and 0 reloads inside B1.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def_id = body.push(
             SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
             keys.add_i64_immediate,
@@ -7949,12 +7152,7 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             &[],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(def_id, 1),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), def_id, 1),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(64),
@@ -8032,10 +7230,7 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
     // `B0 (def v0; branch B1/B2) -> {B1, B2} -> B3 (loop using v0) -> B4 (ret)`.
     // Must hoist 1 Load64Frame into `idom(B3) == B0` and emit 0 reloads inside B3!
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def_id = body.push(
             SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
             keys.add_i64_immediate,
@@ -8047,12 +7242,7 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             &[1],
         );
         let registers = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(def_id, 1),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), def_id, 1),
             vreg_plain(
                 VirtualRegisterId(1),
                 unsigned(64),
@@ -8237,10 +7427,7 @@ fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
         let key = key.unwrap();
         let vector_class = environment.constraint(key).unwrap().operands[1].class;
         for redefine in [false, true] {
-            let mut body = Body {
-                environment: &environment,
-                instructions: Vec::new(),
-            };
+            let mut body = Body::new(&environment);
             body.push(
                 Kind::MaterializeI64 {
                     value: IntegerValue::Unsigned(7),
@@ -8305,10 +7492,7 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
         (Kind::PackedLoad512 { byte_offset: 64 }, load),
         (Kind::PackedBroadcastGpr512 { lane_bytes: 4 }, load),
     ] {
-        let mut body = Body {
-            environment: &environment,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&environment);
         let place = PlaceId::new(1).unwrap();
         let mut registers = vec![scratch(0, scalar_class, unsigned(64))];
         if matches!(kind, Kind::PackedLoad512 { .. }) {
@@ -8441,10 +7625,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
 
     // 1. Positive: PackedLoad256 from a SharedBorrow structural parameter rematerializes cleanly.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let load_def = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 32 },
             load256_key,
@@ -8474,12 +7655,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
                     place: shared_place,
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
         ];
@@ -8499,10 +7675,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
 
     // 2. Negative: PackedLoad256 from an unknown EntryParameter pointer (not SharedBorrow) rejects.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let load_def = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             load256_key,
@@ -8526,12 +7699,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
                     source_value: vid(1),
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
             scratch(2, vec256_class, vec256_ty),
         ];
         let selected = program(&env, Vec::new(), regs, body, Vec::new());
@@ -8552,10 +7720,7 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
     let ret_row = env.constraint(keys.return_unit).unwrap();
 
     let build_program = |attach_borrowed_case: bool| {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def_v0 = body.push(
             SelectedInstructionKind::MaterializeI64 {
                 value: semantic_vocabulary::IntegerValue::Unsigned(42),
@@ -8565,12 +7730,7 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         );
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
         let regs = vec![
-            vreg_plain(
-                VirtualRegisterId(0),
-                unsigned(64),
-                gpr_class,
-                orig_scratch(def_v0, 0),
-            ),
+            scratch_at(0, gpr_class, unsigned(64), def_v0, 0),
             scratch(1, gpr_class, unsigned(64)),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
@@ -8795,10 +7955,7 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
             scratch(5, gpr_class, unsigned(64)),
         ];
 
-        let dummy_body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let dummy_body = Body::new(&env);
         let mut selected = program(&env, Vec::new(), regs, dummy_body, Vec::new());
         let plan = Arc::make_mut(&mut selected.plan);
         let func = &mut plan.functions[0];
@@ -8982,10 +8139,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
     //    (loading a pointer field out of a SharedBorrow struct) may point to mutable
     //    memory and must NOT be treated as a provably read-only base.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let ptr_load = body.push(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
@@ -9026,12 +8180,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
                     byte_offset: 0,
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(2),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(2, vec256_class, vec256_ty, load_def, 1),
             scratch(3, vec256_class, vec256_ty),
             scratch(4, vec256_class, vec256_ty),
         ];
@@ -9046,10 +8195,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
     // 2. Negative: a multi-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
     //    must be refused so rematerialization does not duplicate settled work.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let load_def = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             load256_key,
@@ -9087,12 +8233,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
                     place: shared_place,
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
         ];
@@ -9195,10 +8336,7 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
     // 1. Runtime rematerialization at terminator keeps ClaimCompletion before
     //    the pre-terminator materialization and HostedExitProcessI32 on the terminator.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def_id = body.push(mat_u64(42), keys.materialize_i64, &[0]);
         body.push(mat_u64(99), keys.materialize_i64, &[1]);
         let regs = vec![
@@ -9231,10 +8369,7 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
     //    ClaimCompletion before the pre-terminator reload and HostedExitProcessI32
     //    on the terminator.
     let build_spill_case = || {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def0 = body.push(mat_u64(7), keys.materialize_i64, &[0]);
         let def1 = body.push(mat_u64(11), keys.materialize_i64, &[1]);
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 2]);
@@ -9337,10 +8472,7 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
         .unwrap();
 
     let build_case = || {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
         let def1 = body.push(mat_u64(9), keys.materialize_i64, &[1]);
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
@@ -9448,10 +8580,7 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
         register: VirtualRegisterId(99),
     };
 
-    let mut body = Body {
-        environment: &env,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&env);
     let def0 = body.push(mat_u64(1), keys.materialize_i64, &[0]);
     let def1 = body.push(mat_u64(2), keys.materialize_i64, &[1]);
     // Clobber `shared_slot` between `def0`/`def1` and their uses.
@@ -9584,10 +8713,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
     // 1. Negative: a `WriteBacking` access on `shared_place` must disqualify
     //    `ReadOnlyPackedLoad` rematerialization even without a `WritePlace` row.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let load_def = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             load256_key,
@@ -9620,12 +8746,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
                     place: shared_place,
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
             scratch(4, gpr_class, unsigned(64)),
@@ -9651,10 +8772,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
     // 2. Negative: a single-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
     //    must also be refused because the original definition remains in the block.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let load_def = body.push(
             SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             load256_key,
@@ -9694,12 +8812,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
                     place: shared_place,
                 },
             ),
-            vreg_plain(
-                VirtualRegisterId(1),
-                vec256_ty,
-                vec256_class,
-                orig_scratch(load_def, 1),
-            ),
+            scratch_at(1, vec256_class, vec256_ty, load_def, 1),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, gpr_class, unsigned(64)),
         ];
@@ -9796,10 +8909,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
         target,
     )
     .unwrap();
-    let mut body = Body {
-        environment: &env,
-        instructions: Vec::new(),
-    };
+    let mut body = Body::new(&env);
     let mut registers = Vec::new();
     let mut arguments = Vec::new();
     let mut transports = Vec::new();
@@ -9990,10 +9100,7 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
     // 1. Positive: two untied uses of `v0` pinned to the same `fixed_view` (`rax`)
     //    on one instruction must both rebind to the single fresh split register.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
         let use_inst = body
@@ -10038,10 +9145,7 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
     // 2. Negative: a `Use` and a `UseDef` of `v0` sharing the same `fixed_view`
     //    on one instruction must be refused rather than splitting only the `Use`.
     {
-        let mut body = Body {
-            environment: &env,
-            instructions: Vec::new(),
-        };
+        let mut body = Body::new(&env);
         let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
         let use_inst = body
@@ -10095,10 +9199,7 @@ fn check_loop_state(local: bool) {
     let class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
     // The live output pointer occupies one of the 15 allocatable views.
     assert_eq!(homes_in(&env, class) - 1, 14);
-    let mut body = Body {
-        environment: &env,
-        instructions: vec![],
-    };
+    let mut body = Body::new(&env);
     let mut registers = vec![VirtualRegister {
         origin: VirtualRegisterOrigin::EntryParameter {
             parameter_index: 0,
@@ -10132,14 +9233,7 @@ fn check_loop_state(local: bool) {
     // Emit every store before the counter update, compare and branch.
     let sparse_inputs = if local { 5 } else { 0 };
     for input in (6..=16).chain(1..=sparse_inputs) {
-        body.push(
-            SelectedInstructionKind::Store {
-                byte_offset: input * 8,
-                byte_size: 8,
-            },
-            keys.store.unwrap(),
-            &[0, input],
-        );
+        body.store_word(input * 8, keys.store.unwrap(), 0, input);
     }
     let update = body.push(
         SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },

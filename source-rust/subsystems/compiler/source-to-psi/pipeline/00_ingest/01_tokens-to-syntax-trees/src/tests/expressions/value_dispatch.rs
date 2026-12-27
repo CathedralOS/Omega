@@ -88,42 +88,13 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
     );
     let machine = trees
         .root_items()
-        .find_map(|item| match item {
-            syntax_trees::item::Item::Machine(machine) => Some(machine),
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
-            | syntax_trees::item::Item::Const(_)
-            | syntax_trees::item::Item::Data(_)
-            | syntax_trees::item::Item::Domain(_)
-            | syntax_trees::item::Item::Measure(_)
-            | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Use(_)
-            | syntax_trees::item::Item::Trait(_)
-            | syntax_trees::item::Item::TypeAlias(_) => None,
-        })
+        .find_map(syntax_trees::item::Item::as_machine)
         .expect("machine");
     let state = trees
         .items
         .state(trees.items.state_handles(machine.states)[0]);
-    let local = trees
-        .items
-        .statements(state.statements)
-        .iter()
-        .find_map(|statement| match trees.statements.statement(*statement) {
-            syntax_trees::statement::StatementNode::LocalData(local_handle) => {
-                Some(trees.statements.local_data(*local_handle))
-            }
-            syntax_trees::statement::StatementNode::Assembly(_)
-            | syntax_trees::statement::StatementNode::RootBinding(_)
-            | syntax_trees::statement::StatementNode::AssemblyFact(_)
-            | syntax_trees::statement::StatementNode::Assignment(_)
-            | syntax_trees::statement::StatementNode::Call(_)
-            | syntax_trees::statement::StatementNode::ProofOutputBindingStatement(_)
-            | syntax_trees::statement::StatementNode::Expression(_)
-            | syntax_trees::statement::StatementNode::Transition(_)
-            | syntax_trees::statement::StatementNode::Dispatch(_)
-            | syntax_trees::statement::StatementNode::AuthoredAssembly(_) => None,
-        })
+    let local = crate::tests::local_bindings(&trees, state)
+        .next()
         .expect("initializer owner");
     let ExpressionNode::Match(outer) = trees.expressions.expression(local.initial_value) else {
         panic!("initializer retains outer dispatch");
@@ -148,37 +119,12 @@ fn nested_match_spans_stop_before_trailing_comments() {
         "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ } }",
     );
     let table = &trees.expressions;
-    let mut matches = table
-        .iter_expressions()
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Match(dispatch) => Some((
-                table.source_span(handle).span,
-                table.match_arms(dispatch.arms),
-            )),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        });
+    let mut matches = crate::tests::match_expressions(table).map(|(handle, dispatch)| {
+        (
+            table.source_span(handle).span,
+            table.match_arms(dispatch.arms),
+        )
+    });
     let (inner_span, [condition, fallback]) = matches.next().expect("inner match") else {
         panic!("expected both inner arms");
     };
@@ -199,35 +145,7 @@ fn nested_tuple_subjects_preserve_order_and_enclosing_arguments() {
         "machine choose() { collect(prefix, match (first, match (left, right) { _ -> middle }, last,) { _ if ready -> selected, _ -> fallback }, suffix) }",
     );
     let table = &trees.expressions;
-    let call = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Call(call) => Some(call),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
-        .expect("enclosing call");
+    let (_, call) = table.calls().next().expect("enclosing call");
     let name = |expression| {
         let ExpressionNode::Name { members, .. } = table.expression(expression) else {
             panic!("expected a name");
@@ -348,32 +266,7 @@ fn nested_field_tests_publish_one_contiguous_span_per_arm() {
         "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 } }",
     );
     let table = &trees.expressions;
-    let mut matches = table.iter_expressions().filter_map(|(_, node)| match node {
-        ExpressionNode::Match(dispatch) => Some(dispatch),
-        ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => None,
-    });
+    let mut matches = crate::tests::match_expressions(table).map(|(_, dispatch)| dispatch);
     let inner = matches.next().expect("nested match");
     let outer = matches.next().expect("outer match");
     let [entry] = table.match_arms(inner.arms) else {
@@ -486,35 +379,8 @@ fn value_match_keeps_proof_selectors_on_each_destructure() {
     let trees = crate::tests::parse_source(
         "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }",
     );
-    let dispatch = trees
-        .expressions
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let (_, dispatch) = crate::tests::match_expressions(&trees.expressions)
+        .next()
         .expect("value match");
     let [success, failure, empty] = trees.expressions.match_arms(dispatch.arms) else {
         panic!("expected three result arms");
@@ -796,34 +662,9 @@ fn bound_values_keep_nested_fields_and_operands_contiguous() {
         "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } } }",
     );
     let table = &trees.expressions;
-    let dispatch = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(*dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let dispatch = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
+        .next()
         .expect("match");
     let capture = table.match_captures(dispatch)[0];
     let literal = |handle| {
@@ -879,35 +720,9 @@ fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
         "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } } }",
     );
     let table = &trees.expressions;
-    let outer = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) if dispatch.arms.len() == 1 => Some(*dispatch),
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let outer = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
+        .find(|dispatch| dispatch.arms.len() == 1)
         .expect("outer match");
     let capture = table.match_captures(outer)[0];
     let arms = |handle| {
@@ -923,37 +738,9 @@ fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
     let [inner, default] = arms(nested.value) else {
         panic!("expected the two innermost arms");
     };
-    let original = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) if dispatch.arms.len() == 4 => {
-                Some(table.match_arms(dispatch.arms))
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let original = crate::tests::match_expressions(table)
+        .find(|(_, dispatch)| dispatch.arms.len() == 4)
+        .map(|(_, dispatch)| table.match_arms(dispatch.arms))
         .expect("original arms");
     assert_eq!(&original[0], unchanged);
     assert_ne!(original[1].patterns, selected.patterns);
@@ -1000,34 +787,8 @@ fn shadowed_binding_keeps_the_original_nested_match() {
         "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }",
     );
     let table = &trees.expressions;
-    let mut matches = table
-        .iter_expressions()
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Match(dispatch) => Some((handle, *dispatch)),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        });
+    let mut matches =
+        crate::tests::match_expressions(table).map(|(handle, dispatch)| (handle, *dispatch));
     let (inner_handle, inner) = matches.next().expect("inner match");
     let (_, outer) = matches.next().expect("outer match");
     assert!(matches.next().is_none(), "unchanged match was copied");
@@ -1100,33 +861,9 @@ fn nested_match_reuses_the_unaffected_tuple_subject() {
         "machine choose() { match packet { selected -> match (other, selected) { (first, second) -> first + second } } }",
     );
     let table = &trees.expressions;
-    let mut tuples = table.iter_expressions().filter_map(|(_, node)| match node {
-        ExpressionNode::Match(dispatch) if dispatch.subjects.len() == 2 => Some(*dispatch),
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => None,
-    });
+    let mut tuples = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
+        .filter(|dispatch| dispatch.subjects.len() == 2);
     let original = tuples.next().expect("authored tuple");
     let rewritten = tuples.next().expect("tuple reading the outer binding");
     let [first, second] = table.match_captures(rewritten) else {
@@ -1203,34 +940,8 @@ fn tuple_record_fields_bind_after_sibling_tests() {
         "machine choose() { match packet { selected -> match (left, right) { (Pair { payload as selected, ignored as _, .. }, Status::Ready { code: selected, valid }) if valid -> selected, _ -> selected } } }",
     );
     let table = &trees.expressions;
-    let outer = table
-        .iter_expressions()
-        .filter_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(*dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let outer = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
         .last()
         .expect("outer match");
     let enclosing = table.match_captures(outer)[0];
@@ -1287,34 +998,8 @@ fn tuple_components_keep_nested_rows_and_enclosing_bindings() {
         "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } } }",
     );
     let table = &trees.expressions;
-    let outer = table
-        .iter_expressions()
-        .filter_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(*dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let outer = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
         .last()
         .expect("outer match");
     let enclosing = table.match_captures(outer)[0];
@@ -1423,34 +1108,9 @@ fn positional_match_projections_keep_their_subject_and_position() {
         "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload } }",
     );
     let table = &trees.expressions;
-    let dispatch = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(*dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let dispatch = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
+        .next()
         .expect("tuple match");
     let [first, second] = table.match_captures(dispatch) else {
         panic!("expected two subjects");
@@ -1497,34 +1157,9 @@ fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
         "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 } }",
     );
     let table = &trees.expressions;
-    let dispatch = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(*dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let dispatch = crate::tests::match_expressions(table)
+        .map(|(_, dispatch)| *dispatch)
+        .next()
         .unwrap();
     let [empty, pair, rest, grouped, fallback] = table.match_arms(dispatch.arms) else {
         panic!("expected three positional arms, a grouped value and a wildcard")

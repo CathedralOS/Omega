@@ -170,34 +170,8 @@ fn an_applied_pattern_retains_each_selected_member_and_the_full_span() {
     }";
     let parsed = crate::tests::parse_source(source);
     let table = &parsed.expressions;
-    let dispatch = table
-        .iter_expressions()
-        .find_map(|(_, node)| match node {
-            ExpressionNode::Match(dispatch) => Some(dispatch),
-            ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
-        })
+    let (_, dispatch) = crate::tests::match_expressions(table)
+        .next()
         .expect("match expression");
     let arm = &table.match_arms(dispatch.arms)[0];
     let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
