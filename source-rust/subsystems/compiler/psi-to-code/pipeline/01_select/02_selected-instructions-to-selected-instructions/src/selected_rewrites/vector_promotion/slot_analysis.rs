@@ -443,6 +443,7 @@ impl SlotScratch {
                             _ => {
                                 if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
                                     op_pos == 0
+                                        && !is_streaming_store(&inst.kind)
                                         && width > 0
                                         && (off as usize)
                                             .checked_add(byte_offset as usize)

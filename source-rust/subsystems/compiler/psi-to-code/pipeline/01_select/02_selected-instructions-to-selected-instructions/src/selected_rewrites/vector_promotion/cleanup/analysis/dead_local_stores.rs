@@ -308,7 +308,7 @@ impl DseScratch {
                             && let Some(end) = total_off.checked_add(width)
                             && end <= slot_size
                         {
-                            if writes {
+                            if writes && !is_streaming_store(&inst.kind) {
                                 slot_has_store[slot_idx] = true;
                                 any_store_candidate = true;
                             }
@@ -774,6 +774,7 @@ impl DseScratch {
                         if let Some((slot, slot_offset, len)) = zero_bytes_range(inst) {
                             Some((slot, slot_offset, len))
                         } else if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
+                            && !is_streaming_store(&inst.kind)
                             && let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                                 .operands
                                 .first()
@@ -978,7 +979,9 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
             direct_frame_access(&inst.kind)
         {
             Some(slot)
-        } else if pointer_access(&inst.kind).is_some_and(|(writes, _, _)| writes) {
+        } else if pointer_access(&inst.kind).is_some_and(|(writes, _, _)| writes)
+            && !is_streaming_store(&inst.kind)
+        {
             inst.operands
                 .first()
                 .and_then(|operand| slot_ptr(operand.virtual_register))
@@ -1159,8 +1162,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                         })
                 })
             });
-        let is_safe_ptr_access =
-            pointer_access(&inst.kind).is_some_and(|(writes, access_offset, width)| {
+        let is_safe_ptr_access = !is_streaming_store(&inst.kind)
+            && pointer_access(&inst.kind).is_some_and(|(writes, access_offset, width)| {
                 let expected_op1 = if writes {
                     RegisterOperandAccess::Use
                 } else {
@@ -1359,6 +1362,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                         if let Some(ranges) = overwritten.get_mut(&slot) {
                             ranges.retain(|&(w_s, w_e)| !(w_s < end && start < w_e));
                         }
+                    } else if is_streaming_store(&inst.kind) {
+                        overwritten.row(slot).push((start, end));
                     } else {
                         let covered = overwritten.get(&slot).is_some_and(|ranges| {
                             intervals_cover_range(&mut scratch.clipped, ranges, start, end)
@@ -1492,4 +1497,207 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
         }
     }
     true
+}
+
+#[cfg(test)]
+mod streaming_store_dse_tests {
+    use super::*;
+    use crate::selected_rewrites::vector_promotion::fixtures::{
+        blk, empty_contracts, entry_vreg, ret_term, row_inst, scratch_vreg,
+    };
+    use crate::selected_rewrites::vector_promotion::slot_analysis::{
+        analyze_non_escaping_slots, collect_multi_def_vregs,
+    };
+    use selected_instructions::{
+        SelectedBlocks, SelectedLocalStorageSlot, SelectedOperand, StackSlotReason,
+        VirtualRegisterId,
+    };
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType, ValueId,
+    };
+
+    #[test]
+    fn dead_local_stores_and_slot_analysis_preserve_streaming_zeroization_stores() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::macos_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.expect("frame_address key");
+        let frame_row = env.constraint(frame_key).unwrap();
+        let store_key = keys.packed_store_128.expect("packed_store_128 key");
+        let store_row = env.constraint(store_key).unwrap();
+        let stream_key = keys.packed_store_128_streaming.expect("streaming key");
+        let stream_row = env.constraint(stream_key).unwrap();
+        let pair_key = keys.packed_store128_pair.expect("pair key");
+        let pair_row = env.constraint(pair_key).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+
+        let gpr = stream_row.operands[0].class;
+        let vec_class = stream_row.operands[1].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+
+        let ptr = VirtualRegisterId(0);
+        let val_a = VirtualRegisterId(1);
+        let val_b = VirtualRegisterId(2);
+        let mut contracts = empty_contracts(
+            MachineId::new(1).unwrap(),
+            vec![
+                scratch_vreg(ptr, gpr, u64_ty, SelectedInstructionId(0), 0),
+                entry_vreg(val_a, vec_class, u128_ty, ValueId::new(1).unwrap(), 0),
+                entry_vreg(val_b, vec_class, u128_ty, ValueId::new(2).unwrap(), 1),
+            ],
+        );
+        contracts
+            .local_storage_slots
+            .push(SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 32,
+                alignment: 16,
+                reason: StackSlotReason::for_test_slot(slot),
+            });
+
+        let bind_ops = |key: register_model::RegisterConstraintKey, vregs: &[VirtualRegisterId]| {
+            let row = env.constraint(key).unwrap();
+            row.operands
+                .iter()
+                .zip(vregs.iter().copied())
+                .map(|(constraint, virtual_register)| SelectedOperand {
+                    operand: constraint.operand,
+                    virtual_register,
+                    access: constraint.access,
+                    class: constraint.class,
+                    fixed_view: constraint.fixed_view,
+                    tied_to: constraint.tied_to,
+                    early_clobber: constraint.early_clobber,
+                })
+                .collect::<Vec<_>>()
+                .into()
+        };
+
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(contracts),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![blk(
+                0,
+                1,
+                vec![
+                    row_inst(
+                        SelectedInstructionId(0),
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        frame_key,
+                        bind_ops(frame_key, &[ptr]),
+                        frame_row,
+                    ),
+                    // Ordinary unread non-streaming store should still be eliminated by DSE.
+                    row_inst(
+                        SelectedInstructionId(1),
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        store_key,
+                        bind_ops(store_key, &[ptr, val_a]),
+                        store_row,
+                    ),
+                    // Streaming single and paired stores must never be deleted by DSE.
+                    row_inst(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 },
+                        stream_key,
+                        bind_ops(stream_key, &[ptr, val_a]),
+                        stream_row,
+                    ),
+                    row_inst(
+                        SelectedInstructionId(3),
+                        SelectedInstructionKind::PackedStore128Pair {
+                            byte_offset: 0,
+                            streaming: true,
+                        },
+                        pair_key,
+                        bind_ops(pair_key, &[ptr, val_a, val_b]),
+                        pair_row,
+                    ),
+                ],
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(4),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Vec::new().into(),
+                        ret_row,
+                    ),
+                    1,
+                ),
+            )]),
+        };
+
+        let mut slot_sizes = SlotMap::default();
+        slot_sizes.insert(slot, 32);
+
+        // 1. Slot escape analysis must treat streaming-stored local slots as externally observable.
+        let multi_def = collect_multi_def_vregs(&func);
+        let analysis = analyze_non_escaping_slots(&func, &slot_sizes, &multi_def);
+        assert!(
+            !analysis.non_escaping_slots.contains(&slot),
+            "slot cleared via streaming store must not be classified as non-escaping"
+        );
+
+        // 2. Even if DSE is invoked directly on the slot, streaming stores stay preserved
+        //    while ordinary unread non-streaming stores are still removed.
+        let mut local_slots = FlatSet::default();
+        local_slots.insert(slot);
+        let mut frame_slot_ptr = StampMap::default();
+        frame_slot_ptr.prepare_len(func.virtual_registers.len());
+        frame_slot_ptr.insert(ptr.0, (FrameStorageSlotId::Local(slot), 0));
+        let structural_edge_read_slots = FlatMap::default();
+        let const_u64 = StampMap::default();
+        let protected_origin_insts = StampSet::default();
+
+        let removed = eliminate_dead_local_stores_cfg(
+            &mut func,
+            &slot_sizes,
+            &local_slots,
+            &frame_slot_ptr,
+            &structural_edge_read_slots,
+            &const_u64,
+            &protected_origin_insts,
+        );
+        assert!(
+            removed,
+            "ordinary unread PackedStore128 should still be removed"
+        );
+        let kinds: Vec<_> = func.blocks[0]
+            .instructions
+            .iter()
+            .map(|inst| inst.kind)
+            .collect();
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedStore128 { .. })),
+            "ordinary unread PackedStore128 should be eliminated"
+        );
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedStore128Streaming { .. })),
+            "PackedStore128Streaming must be preserved by DSE"
+        );
+        assert!(
+            kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedStore128Pair {
+                    streaming: true,
+                    ..
+                }
+            )),
+            "streaming PackedStore128Pair must be preserved by DSE"
+        );
+    }
 }
