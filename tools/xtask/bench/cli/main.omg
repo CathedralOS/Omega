@@ -29,6 +29,8 @@ public machine main()
             match tail_args_outcome {
                 |page_arena|::TextListOpenOutcome::Failed -> 2i32,
                 |page_arena|::TextListOpenOutcome::Ready { list as command_arguments } -> {
+                    // Keep stage-gate and the other bench commands on the same
+                    // argument path as the top-level xtask bench dispatcher.
                     let result_code: i32 = blocks? |bench|::run_bench_cli(@command_arguments);
                     |page_arena|::text_list_close(move command_arguments);
                     result_code

@@ -3,5 +3,8 @@
 # source-rust/subsystems/interpreter/. Counts may only fall: pad SIMD lanes,
 # fix the owning stage, or fail closed.
 # Written by `./target/release/xtask check-rules --update-performance-fallbacks`.
+3 source-rust/subsystems/compiler/build/inputs/package/graph/construction.rs
 3 source-rust/subsystems/compiler/build/inputs/source/source_imports/frontier.rs
+3 source-rust/subsystems/compiler/build/inputs/source/source_snapshot/source_snapshot.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/operations/ops_ext.rs
+2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/discharge.rs

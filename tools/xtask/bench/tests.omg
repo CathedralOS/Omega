@@ -807,3 +807,35 @@ public machine test_bench_replace_app_revision_nested_comparator()
     };
     assert_true(matched);
 }
+
+public machine test_stage_gate()
+    satisfies BenchTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let limits: @[u8] = "psi_02_ms=1000\npsi_03_ms=1000\npsi_04_ms=1000\npsi_05_ms=65000\npsi_06_ms=280000\npsi_07_publish_ms=3000\nnative_00_01_bind_ms=1000\nnative_01_exec_ms=1000\nnative_02_ms=19000\nnative_03_ms=30000\nnative_04_ms=105000\npsi_bytes_per_op=455\nkernel_verifications=1070968\njoin_prepares=52198\nmax_knowledge_rows=284837\n";
+    let check: @[u8] = "10.123 ms  Product (source) / Psi 02:\n20 ms  Product (source) / Psi 03:\n30 ms  Product (source) / Psi 04:\n40 ms  Product (source) / Psi 05:\n50 ms  Product (source) / Psi 06:\n0.006 ms  Product (source) / Psi 07: (3 lowered_instructions -> 100 psi_bytes, 100/s)\n60 ms  Product (source) / Product/publish:\nWork counters: kernel_verifications=100 \r\njoin_prepares=5\n";
+    let accepted: |gate|::StageGate = |gate|::evaluate_stage_gate(check, limits, false, false);
+    assert_true(accepted.passed && accepted.observed[14] == 0 && accepted.ceilings[0] == 1000);
+    assert_true(!|gate|::evaluate_stage_gate(check, limits, true, false).passed);
+    let lowered: |gate|::StageGate = |gate|::evaluate_stage_gate(check, limits, false, true);
+    assert_true(lowered.passed && lowered.ceilings[0] == 11 && lowered.ceilings[6] == 1000);
+    assert_true(lowered.ceilings[11] == 34 && lowered.ceilings[12] == 100 && lowered.ceilings[14] == 0);
+
+    let full: @[u8] = "900000 ms  Build / Psi 02:\n[psi-06 slow] finished 10 ms \r\nobligations=13 knowledge=920\n[psi-06 slow] in-flight knowledge=29\n10.123 ms  Product (source) / Psi 02:\n20 ms  Product (source) / Psi 03:\n30 ms  Product (source) / Psi 04:\n40 ms  Product (source) / Psi 05:\n50 ms  Product (source) / Psi 06:\n0.006 ms  Product (source) / Psi 07: (3 lowered_instructions -> 100 psi_bytes, 100/s)\n60 ms  Product (source) / Product/publish:\nWork counters: kernel_verifications=100 \r\njoin_prepares=5\n0.200 ms  Product (host) / Native 00 demand:\n0.800 ms  Product (host) / Native 01 binding: (100 psi_bytes -> \r\n3 psi_ops, 25 psi_bytes/s)\n1000.000 ms  Product (host) / Native 01 execution:\n10.525 ms  Product (host) / Native 02 lowering:\n20.476 ms  Product (host) / Native 02 admission:\n80 ms  Product (host) / Native 03:\n90 ms  Product (host) / Native 04:\n";
+    let measured: |gate|::StageGate = |gate|::evaluate_stage_gate(full, limits, true, true);
+    assert_true(measured.passed && measured.ceilings[6] == 1 && measured.ceilings[8] == 32);
+    assert_true(measured.ceilings[14] == 920 && measured.ceilings[11] == 34);
+
+    let over_time: @[u8] = "1000.001 ms  Product (source) / Psi 02:\n20 ms  Product (source) / Psi 03:\n30 ms  Product (source) / Psi 04:\n40 ms  Product (source) / Psi 05:\n50 ms  Product (source) / Psi 06:\n0.006 ms  Product (source) / Psi 07: (3 lowered_instructions -> 100 psi_bytes, 100/s)\n60 ms  Product (source) / Product/publish:\nWork counters: kernel_verifications=100 \r\njoin_prepares=5\n";
+    let over_work: @[u8] = "10.123 ms  Product (source) / Psi 02:\n20 ms  Product (source) / Psi 03:\n30 ms  Product (source) / Psi 04:\n40 ms  Product (source) / Psi 05:\n50 ms  Product (source) / Psi 06:\n0.006 ms  Product (source) / Psi 07: (3 lowered_instructions -> 100 psi_bytes, 100/s)\n60 ms  Product (source) / Product/publish:\nWork counters: kernel_verifications=100 \r\njoin_prepares=52199\n";
+    let missing: @[u8] = "10.123 ms  Product (source) / Psi 02:\n20 ms  Product (source) / Psi 03:\n30 ms  Product (source) / Psi 04:\n40 ms  Product (source) / Psi 05:\n50 ms  Build / Psi 06:\n0.006 ms  Product (source) / Psi 07: (3 lowered_instructions -> 100 psi_bytes, 100/s)\n60 ms  Product (source) / Product/publish:\nWork counters: kernel_verifications=100 \r\njoin_prepares=5\n";
+    assert_true(!|gate|::evaluate_stage_gate(over_time, limits, false, false).passed);
+    assert_true(!|gate|::evaluate_stage_gate(over_work, limits, false, false).passed);
+    assert_true(!|gate|::evaluate_stage_gate(missing, limits, false, false).passed);
+    let refused: |gate|::StageGate = |gate|::evaluate_stage_gate(over_work, limits, false, true);
+    assert_true(!refused.passed && refused.ceilings[0] == 1000 && refused.ceilings[13] == 52198);
+    assert_true(!|gate|::evaluate_stage_gate(check, "psi_02_ms=1000\n", false, false).passed);
+    assert_true(!|gate|::evaluate_stage_gate(check, "psi_02_ms=1000\npsi_02_ms=2000\n", false, true).passed);
+}

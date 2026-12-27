@@ -1533,6 +1533,14 @@ public machine test_performance_fallbacks_ratchet_positive_and_negative_cases()
 
     let omega_sample: @[u8] = "// push_scalar_chunks linear_fallback\n/* compress_scalar_tail_chunk */\nmachine demo<'a>(x: @'a [u8]) {\n    let msg: @[u8] = \"scalar_fallback slow_path\";\n    let ch: u8 = 'a';\n    let ok: u64 = fallback + fast_path;\n    push_scalar_chunks(x);\n    compress_scalar_tail_chunk(x);\n    linear_fallback(x);\n}\n";
     require_eq_u64(|layout|::count_performance_fallbacks_omega(omega_sample), 3);
+
+    let caps: @[u8] = "MAX_BODY_STORAGE_CAPTURE_MACHINES local_max_reuse_nodes MAX_COMPATIBLE_NESTED_CACHE MAX_CACHE_ENTRIES";
+    let limits: @[u8] = "MAX_CAPTURE_DRAIN_BYTES max_cache_bytes MAX_BUFFER_SIZE CACHE_MAX_BYTES MAX_CACHED_NAMES MAX_REUSED_SLOTS CLIMAX_REUSE";
+    require_eq_u64(|layout|::count_data_layout_clean(caps, false, true, false).performance_fallbacks, 4);
+    require_eq_u64(|layout|::count_data_layout_clean(limits, false, true, false).performance_fallbacks, 0);
+    require_eq_u64(|layout|::count_performance_fallbacks_omega(caps), 4);
+    require_eq_u64(|layout|::count_performance_fallbacks_omega(limits), 0);
+    require_eq_u64(|layout|::count_performance_fallbacks_omega("// MAX_REUSE_ROWS\n/* MAX_CACHE */ \"MAX_BODY_STORAGE_CAPTURE_MACHINES\""), 0);
 }
 
 public machine test_long_win32_workspace_root_246_chars_succeeds()
