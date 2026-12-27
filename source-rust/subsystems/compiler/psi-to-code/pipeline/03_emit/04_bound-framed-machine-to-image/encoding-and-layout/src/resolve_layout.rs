@@ -119,6 +119,8 @@ mod jump_threading;
 mod order_suite;
 #[path = "functions/ordinary.rs"]
 mod ordinary;
+#[path = "pcc_witness.rs"]
+mod pcc_witness;
 #[path = "layout/pgo_layout/pgo_layout.rs"]
 mod pgo_layout;
 #[path = "post_alloc_opt/post_alloc_opt.rs"]
@@ -231,6 +233,7 @@ pub struct PublishedBodyResolution {
     pub occupied_bytes: u64,
     pub published: PublishedFunctionObject, // Final relocation-free object, sections, and optional replay container.
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>, // Captured only when `contracts.audit_requested()` is true.
+    pub pcc_witness: Arc<[u8]>, // Flat POD `PSINWIT\0` lowering witness sealed over `published.sections().text_bytes`.
 }
 
 /// Resolve an encoded function body's function-relative layout, settle branch
@@ -276,6 +279,7 @@ pub fn publish_function_body(
         application,
         unframed,
         branches,
+        pcc_witnesses,
     } = fragment_emission::emit_functions(
         program,
         contracts.retain_original,
@@ -319,6 +323,16 @@ pub fn publish_function_body(
     );
     let published =
         fragment_container::publish_function_object(text, frame_application).map_err(Object)?;
+    let placed_text = published.publication().text();
+    let function_code_len = placed_text.bytes.len();
+    let pcc_witness = pcc_witness::finalize_witness(
+        placed_text.psi,
+        placed_text.target,
+        &published.sections().text_bytes[..function_code_len],
+        &placed_text.functions,
+        &pcc_witnesses,
+    )
+    .map_err(FunctionTextLayoutError::PccWitness)?;
     Ok(PublishedBodyResolution {
         #[cfg(feature = "recovery-trace")]
         occupied_bytes: application
@@ -329,6 +343,7 @@ pub fn publish_function_body(
             .sum(),
         published,
         baseline_for_audit,
+        pcc_witness,
     })
 }
 
@@ -340,6 +355,7 @@ pub enum FunctionTextLayoutError {
     Frame(FunctionFragmentFrameApplicationError),
     Placement(RelocationFreeTextSectionPlacementError),
     Object(RelocationFreeObjectContainerError),
+    PccWitness(native_pcc_witness::WitnessCodecError),
 }
 
 impl std::fmt::Display for FunctionTextLayoutError {
@@ -367,6 +383,12 @@ impl std::fmt::Display for FunctionTextLayoutError {
                 write!(
                     formatter,
                     "native artifact fragment object placement failed: {error}"
+                )
+            }
+            Self::PccWitness(error) => {
+                write!(
+                    formatter,
+                    "native PCC witness serialization failed: {error}"
                 )
             }
         }

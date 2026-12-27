@@ -216,10 +216,11 @@ fn emit_body_with_target<'execution>(
         crate::driver::register::compile_body::encode_physical_body(bound, &observation)
             .and_then(|encoded| {
                 let original = encoded.original_encoding_weak();
-                let projection = crate::driver::register::compile_body::publish_encoded_body(
-                    encoded,
-                    &observation,
-                )?;
+                let projection =
+                    crate::driver::register::compile_body::publish_encoded_body_for_unit_fixture(
+                        encoded,
+                        &observation,
+                    )?;
                 assert_eq!(
                     original.upgrade().is_some(),
                     retain_native_stage_inputs,
@@ -1224,6 +1225,7 @@ fn check_canonical_publication(
     let crate::driver::register::compile_body::BodyObject {
         projection,
         originals,
+        ..
     } = projection;
     let archive =
         published_object_verification::RetainedStageInputs::from_bodies(originals, Vec::new())
@@ -1480,6 +1482,100 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
         };
         assert_eq!(ordinary, expected, "{profile:?}");
         assert_eq!(ordinary, emit(true), "{profile:?}");
+    }
+}
+
+/// Real-compiler red team: the `PSINWIT\0` witness emitted by stage 12 for a
+/// canonical artifact verifies against the exact placed bytes on every hosted
+/// x86-64 and AArch64 ABI, and the independent verifier rejects tampered
+/// machine bytes and a witness transplanted from another target even after the
+/// attacker recomputes both outer BLAKE3 hashes.
+#[test]
+fn native_pcc_verifier_accepts_real_output_and_rejects_tampering_on_every_hosted_target() {
+    use native_pcc_verifier::{NativePccError, recompute_witness_outer_hashes, verify_native_body};
+    use target::TargetProfile::*;
+    let artifact = constant_artifact(false);
+    let mut emitted: Vec<(target::TargetProfile, Vec<u8>, Vec<u8>)> = Vec::new();
+    for profile in [LinuxX64, LinuxArm64, MacosArm64, WindowsX64, WindowsArm64] {
+        let (_, _, _, admitted) = admit_fixture(&artifact, false, profile);
+        let (body, _) = emit_body_inspecting_physical(
+            admitted,
+            profile,
+            false,
+            &optimization_core::PostTerminalOptimizationSelections::default(),
+            |_| {},
+            |_| {},
+        );
+        let text = body.projection.object().text_bytes().to_vec();
+        let witness = body.pcc_witness.to_vec();
+        let report = verify_native_body(&artifact, &text, &witness)
+            .unwrap_or_else(|error| panic!("{profile:?}: real output must verify: {error}"));
+        assert_eq!(report.verified_functions, 1, "{profile:?}");
+        assert!(report.verified_instructions >= 2, "{profile:?}");
+
+        let is_x86 = profile.native_target().architecture == target::Architecture::X86_64;
+        // 1. Unknown opcode in place of the first instruction byte (`0x06` is
+        //    invalid in 64-bit mode; `0x00000000` is permanently undefined on AArch64).
+        let mut unknown = text.clone();
+        if is_x86 {
+            unknown[0] = 0x06;
+        } else {
+            unknown[..4].copy_from_slice(&[0, 0, 0, 0]);
+        }
+        let mut rehashed = witness.clone();
+        recompute_witness_outer_hashes(&mut rehashed, &unknown).unwrap();
+        let error = verify_native_body(&artifact, &unknown, &rehashed).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                NativePccError::X86DecodeFailed { .. } | NativePccError::Aarch64DecodeFailed { .. }
+            ),
+            "{profile:?}: {error:?}"
+        );
+        // 2. Delete the return (`ret` -> trailing stray / padding byte) and rehash.
+        let mut no_return = text.clone();
+        if is_x86 {
+            no_return[5] = 0x90;
+        } else {
+            no_return[4..8].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+        }
+        let mut rehashed = witness.clone();
+        recompute_witness_outer_hashes(&mut rehashed, &no_return).unwrap();
+        assert!(
+            verify_native_body(&artifact, &no_return, &rehashed).is_err(),
+            "{profile:?}: deleting the return must be rejected"
+        );
+        // 3. Plain byte flip without rehash fails the text digest.
+        let mut flipped = text.clone();
+        flipped[0] ^= 0x01;
+        assert_eq!(
+            verify_native_body(&artifact, &flipped, &witness).unwrap_err(),
+            NativePccError::TextDigestMismatch,
+            "{profile:?}"
+        );
+        emitted.push((profile, text, witness));
+    }
+    // 4. A witness transplanted from another target never verifies, even with
+    //    its outer hashes recomputed over the victim's bytes.
+    for (profile, text, _) in &emitted {
+        for (other, _, other_witness) in &emitted {
+            if other == profile {
+                continue;
+            }
+            let mut transplanted = other_witness.clone();
+            recompute_witness_outer_hashes(&mut transplanted, text).unwrap();
+            let same_encoding = emitted
+                .iter()
+                .find(|(candidate, _, _)| candidate == other)
+                .is_some_and(|(_, other_text, _)| other_text == text);
+            let verdict = verify_native_body(&artifact, text, &transplanted);
+            if !same_encoding {
+                assert!(
+                    verdict.is_err(),
+                    "{other:?} witness must not verify {profile:?} bytes"
+                );
+            }
+        }
     }
 }
 

@@ -128,6 +128,8 @@ members = [
     "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations",
     "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/conditions",
     "source-rust/subsystems/compiler/psi-to-code/verification/native-bindings",
+    "source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier",
+    "source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/witness",
     "source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics",
     "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission",
     "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/authority",

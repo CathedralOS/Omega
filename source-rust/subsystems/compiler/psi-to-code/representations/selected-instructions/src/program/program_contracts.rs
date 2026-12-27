@@ -36,6 +36,14 @@ pub struct SelectedProgramContracts {
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>, // Sorted unique by `MachineId`.
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
+    inlined_origins: Option<
+        Arc<
+            [(
+                MachineId,
+                operation_operands::place_facts::InlinedProvenanceOrigins,
+            )],
+        >,
+    >, // Sorted unique by `MachineId`.
     specialized_clones: Option<Arc<[SpecializedCalleeRecord]>>, // Sorted unique by `clone`.
     // Reuse selection's closed-world entry census in later rewrites.
     // Absent execution facts require normalization on every entry.
@@ -139,6 +147,7 @@ impl SelectedProgramContracts {
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
+            inlined_origins: None,
             specialized_clones: None,
             external_entries: None,
             metadata_identity: digest.finish(),
@@ -151,6 +160,73 @@ impl SelectedProgramContracts {
     ) -> Self {
         self.proved_value_ranges = proved_value_ranges;
         self
+    }
+
+    pub fn with_inlined_origins(
+        mut self,
+        inlined_origins: Arc<
+            [(
+                MachineId,
+                operation_operands::place_facts::InlinedProvenanceOrigins,
+            )],
+        >,
+    ) -> Self {
+        self.inlined_origins = (!inlined_origins.is_empty()).then_some(inlined_origins);
+        self
+    }
+
+    pub fn inlined_origins_for(
+        &self,
+        machine: MachineId,
+    ) -> Option<&operation_operands::place_facts::InlinedProvenanceOrigins> {
+        let rows = self.inlined_origins.as_deref()?;
+        let index = rows.binary_search_by_key(&machine, |(id, _)| *id).ok()?;
+        Some(&rows[index].1)
+    }
+
+    pub fn resolve_inlined_operation(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> (MachineId, OperationId) {
+        match self.inlined_origins_for(machine) {
+            Some(origins) => origins.resolve_operation(machine, operation),
+            None => (machine, operation),
+        }
+    }
+
+    pub fn resolve_inlined_block(
+        &self,
+        machine: MachineId,
+        block: semantic_vocabulary::BlockId,
+    ) -> (MachineId, semantic_vocabulary::BlockId) {
+        match self.inlined_origins_for(machine) {
+            Some(origins) => origins.resolve_block(machine, block),
+            None => (machine, block),
+        }
+    }
+
+    pub fn resolve_inlined_value(
+        &self,
+        machine: MachineId,
+        value: semantic_vocabulary::ValueId,
+    ) -> (MachineId, semantic_vocabulary::ValueId) {
+        match self.inlined_origins_for(machine) {
+            Some(origins) => origins.resolve_value(machine, value),
+            None => (machine, value),
+        }
+    }
+
+    pub fn resolve_inlined_obligation(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+        obligation: semantic_vocabulary::ObligationId,
+    ) -> (MachineId, OperationId, semantic_vocabulary::ObligationId) {
+        match self.inlined_origins_for(machine) {
+            Some(origins) => origins.resolve_obligation(machine, operation, obligation),
+            None => (machine, operation, obligation),
+        }
     }
 
     pub fn with_selected_value_ranges(
@@ -287,6 +363,7 @@ impl SelectedProgramContracts {
         updated.proved_value_ranges = self.proved_value_ranges.clone();
         updated.selected_value_ranges = self.selected_value_ranges.clone();
         updated.inlined_callees = self.inlined_callees.clone();
+        updated.inlined_origins = self.inlined_origins.clone();
         updated.external_entries = self.external_entries.clone();
         if let Some(existing) = &self.specialized_clones {
             records.extend_from_slice(existing);

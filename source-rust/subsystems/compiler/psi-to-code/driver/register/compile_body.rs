@@ -615,10 +615,29 @@ pub(crate) fn encode_physical_body(
 pub(crate) struct BodyObject {
     pub projection: native_artifact::FragmentObjectProjection,
     pub originals: Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>,
+    #[cfg(test)]
+    pub pcc_witness: std::sync::Arc<[u8]>,
 }
 
-pub(crate) fn publish_encoded_body(
+pub(crate) fn publish_encoded_body_with_index(
     encoded: EncodedBody,
+    pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    observation: &NativePipelineObservation,
+) -> Result<BodyObject, BodyEmissionError> {
+    publish_encoded_body_inner(encoded, Some(pcc_index), observation)
+}
+
+#[cfg(test)]
+pub(crate) fn publish_encoded_body_for_unit_fixture(
+    encoded: EncodedBody,
+    observation: &NativePipelineObservation,
+) -> Result<BodyObject, BodyEmissionError> {
+    publish_encoded_body_inner(encoded, None, observation)
+}
+
+fn publish_encoded_body_inner(
+    encoded: EncodedBody,
+    pcc_index: Option<&native_pcc_verifier::PsiVerificationIndex>,
     observation: &NativePipelineObservation,
 ) -> Result<BodyObject, BodyEmissionError> {
     let EncodedBody { program, originals } = encoded;
@@ -631,9 +650,9 @@ pub(crate) fn publish_encoded_body(
     let placement::PublishedBodyResolution {
         published,
         baseline_for_audit,
+        pcc_witness,
         #[cfg(feature = "graph-probes")]
         occupied_bytes,
-        ..
     } = observation
         .timings
         .measure_counted(
@@ -667,7 +686,8 @@ pub(crate) fn publish_encoded_body(
             placement::FunctionTextLayoutError::Object(error) => object_publication_error(error),
             error @ placement::FunctionTextLayoutError::Fragment(_)
             | error @ placement::FunctionTextLayoutError::Frame(_)
-            | error @ placement::FunctionTextLayoutError::Placement(_) => {
+            | error @ placement::FunctionTextLayoutError::Placement(_)
+            | error @ placement::FunctionTextLayoutError::PccWitness(_) => {
                 BodyEmissionError::Object(vec![
                     diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
                         diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
@@ -675,6 +695,39 @@ pub(crate) fn publish_encoded_body(
                 ])
             }
         })?;
+    if let Some(pcc_index) = pcc_index {
+        let function_code_len = published.publication().text().bytes.len();
+        let function_text_bytes = &published.sections().text_bytes[..function_code_len];
+        let _report = observation
+            .timings
+            .measure_counted(
+                StageMeta::new("Native PCC", "MachineBytes+PSINWIT", "VerifiedNativeCode"),
+                || {
+                    native_pcc_verifier::verify_native_body_with_index(
+                        pcc_index,
+                        function_text_bytes,
+                        &pcc_witness,
+                    )
+                },
+                |result| match result {
+                    Ok(report) => BoundaryCounts::new(
+                        report.verified_instructions,
+                        "instructions",
+                        report.verified_functions,
+                        "functions",
+                    ),
+                    Err(_) => BoundaryCounts::input(function_code_len as u64, "emitted_bytes"),
+                },
+            )
+            .map_err(|error| {
+                BodyEmissionError::Object(vec![
+                    diagnostics::Diagnostic::error(format!(
+                        "independent native PCC verifier rejected emitted machine code: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+                ])
+            })?;
+    }
     #[cfg(feature = "graph-probes")]
     if let Some(total) = &observation.timings.occupied {
         total.fetch_add(occupied_bytes, std::sync::atomic::Ordering::Relaxed);
@@ -717,6 +770,8 @@ pub(crate) fn publish_encoded_body(
     Ok(BodyObject {
         projection,
         originals: retained,
+        #[cfg(test)]
+        pcc_witness,
     })
 }
 

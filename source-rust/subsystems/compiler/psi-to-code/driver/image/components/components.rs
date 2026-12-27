@@ -371,10 +371,11 @@ pub(crate) fn emit<'a>(
             .map_err(|reason| realization_error("component entry encoding", reason))?;
         let entry = placement::publish(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;
+        let pcc_index = native_pcc_verifier::PsiVerificationIndex::from_artifact(artifact);
         let object = physical
             .bind(&Default::default())?
             .encode()?
-            .publish_object()?;
+            .publish_object(&pcc_index)?;
         let slot = target::component_export_slot(
             artifact.view().identity().vocabulary_marker.get(),
             artifact.view().identity().program_fingerprint.as_bytes(),

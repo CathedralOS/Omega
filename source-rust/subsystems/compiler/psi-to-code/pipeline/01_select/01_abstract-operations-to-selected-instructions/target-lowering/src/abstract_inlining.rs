@@ -16,7 +16,8 @@ use abstract_operations::{
     AbstractParameter, AbstractResult, AbstractStructuralBinding, AbstractStructuralCallResult,
     AbstractStructuralCaseSuccessor, AbstractSuccessor, AtomicResidencyEdge, AtomicResidencySource,
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
-    StructuralCopyPath, StructuralWindowRoot, ValueBinding, compute_function_place_facts,
+    InlinedValueOrigin, StructuralCopyPath, StructuralWindowRoot, ValueBinding,
+    compute_function_place_facts,
 };
 use calling_conventions::terminal_layout::StructuralLayoutResolver;
 use language_core::sealed_intrinsics::CoreResidentOperation;

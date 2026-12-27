@@ -132,9 +132,15 @@ pub(super) fn plan<'proposal>(
         components.products,
     );
     let planned = if cohort.is_some() {
-        image::plan_cohort_program_image(realization, planning, image_request, &observation)?
+        image::plan_cohort_program_image(
+            artifact,
+            realization,
+            planning,
+            image_request,
+            &observation,
+        )?
     } else {
-        image::plan_program_image(realization, planning, image_request, &observation)?
+        image::plan_program_image(artifact, realization, planning, image_request, &observation)?
     };
     Ok(PlannedRegisterProduction::EmitHosted {
         planned,

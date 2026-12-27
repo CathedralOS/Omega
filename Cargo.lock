@@ -1176,6 +1176,7 @@ dependencies = [
  "native-body-plan",
  "native-compiler",
  "native-object",
+ "native-pcc-verifier",
  "optimization-core",
  "physical-program",
  "platform-custody",
@@ -1265,6 +1266,28 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "terminal-psi",
+]
+
+[[package]]
+name = "native-pcc-verifier"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "native-pcc-witness",
+ "psi-publication-records",
+ "semantic-vocabulary",
+ "terminal-codec",
+ "terminal-psi",
+ "terminal-wire",
+ "wire",
+]
+
+[[package]]
+name = "native-pcc-witness"
+version = "0.1.0"
+dependencies = [
+ "arena",
+ "wire",
 ]
 
 [[package]]
@@ -2301,6 +2324,7 @@ dependencies = [
  "layout-plans",
  "machine-code",
  "native-object",
+ "native-pcc-witness",
  "optimization-core",
  "physical-recipes",
  "post-allocation-machine",
