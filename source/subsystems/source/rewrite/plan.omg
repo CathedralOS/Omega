@@ -1,15 +1,11 @@
-use {omega}/language/core/collections/slice.omg as slice_ops;
-/*
-Source/rewrite/plan.omg:
-1:1 Omega port of the token-exact, comment-preserving source span planner and
-single-pass O(N) edit applier from `source-rust/subsystems/source/rewrite/plan.rs`.
-Uses `source/rewrite/tokens.omg` code tokens, O(log T) binary search for token
-anchors, caller-owned line-start slices with O(log L) line/column lookup, and
-proved termination throughout (zero `terminates?`).
-*/
+// Token-exact, comment-preserving source span planner and single-pass O(N)
+// edit applier using `source/rewrite/tokens.omg` code tokens, O(log T) binary
+// search for token anchors, caller-owned line-start slices with O(log L)
+// line/column lookup, and proved termination throughout.
 
-use {wire}/codec_bytes.omg as cb;
-use tokens.omg as lex;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {wire}/codec_bytes.omg;
+use tokens.omg as rewrite_tokens;
 
 public const TARGET_CALL_MARKER: u8 = 0u8;
 public const TARGET_MACHINE_TERMINATES: u8 = 1u8;
@@ -31,16 +27,7 @@ public const PLAN_ERR_CAPACITY_EXCEEDED: u8 = 9u8;
 public const PLAN_ERR_OUT_OF_BOUNDS: u8 = 10u8;
 public const PLAN_ERR_UNKNOWN_TARGET: u8 = 11u8;
 
-const CLAUSE_SATISFIES: [u8; 9] = "satisfies";
-const CLAUSE_STACK: [u8; 5] = "stack";
-const CLAUSE_BYTES: [u8; 5] = "bytes";
-const CLAUSE_SAME_STACK: [u8; 10] = "same_stack";
-const CLAUSE_REGISTERS: [u8; 9] = "registers";
-const CLAUSE_OUTCOMES: [u8; 8] = "outcomes";
-const CLAUSE_SELECTORS: [u8; 9] = "selectors";
-const CLAUSE_WHERE: [u8; 5] = "where";
-const KW_AS: [u8; 2] = "as";
-const KW_IN: [u8; 2] = "in";
+const MAX_U64: u64 = 18446744073709551615u64;
 
 public data ByteSpan [copy] {
     start: u64;
@@ -92,51 +79,64 @@ data LineScanResult [copy] {
     only_whitespace: bool8;
 }
 
-machine bytes_equal(
-    left: @[u8],
-    right: @[u8]
-) -> bool8
+data DelimiterDepths [copy] {
+    parenthesis: u64;
+    bracket: u64;
+    brace: u64;
+}
+
+machine clamp_to_length(
+    offset: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
     reaches none
 {
-    |slice_ops|::bytes_equal(left, right)
+    transition offset <= limit {
+        true -> offset,
+        false -> limit
+    }
+}
+
+machine saturating_inc(
+    value: u64
+) -> u64
+    reaches none
+{
+    transition value < MAX_U64 {
+        true -> value + 1u64,
+        false -> MAX_U64
+    }
 }
 
 machine token_end(
     source_length: u64,
-    token: |lex|::CodeToken
+    token: |rewrite_tokens|::CodeToken
 ) -> u64
     reaches none
 {
-    let start: u64 = token.start;
-    let length: u64 = token.len;
-    transition start <= source_length && length <= source_length - start {
-        true -> start + length,
+    transition token.start <= source_length && token.len <= source_length - token.start {
+        true -> token.start + token.len,
         false -> source_length
     }
 }
 
 machine token_text_matches(
     source: @[u8],
-    token: |lex|::CodeToken,
+    token: |rewrite_tokens|::CodeToken,
     expected: @[u8]
 ) -> bool8
     reaches none
 {
-    let start: u64 = token.start;
-    let length: u64 = token.len;
-    let outcome: bool8 = match start <= source.length && length <= source.length - start {
-        false -> false,
-        true -> {
-            let end: u64 = start + length;
-            bytes_equal(@source[start..end], expected)
-        }
-    };
-    outcome
+    transition token.start <= source.length && token.len <= source.length - token.start {
+        true -> |slice_ops|::bytes_equal(@source[token.start..token.start + token.len], expected),
+        false -> false
+    }
 }
 
 machine token_single_byte(
     source: @[u8],
-    token: |lex|::CodeToken
+    token: |rewrite_tokens|::CodeToken
 ) -> u8
     reaches none
 {
@@ -146,68 +146,80 @@ machine token_single_byte(
     }
 }
 
+machine step_delimiter_depths(
+    depths: DelimiterDepths,
+    token_kind: u16,
+    max_depth: u64
+) -> DelimiterDepths
+    reaches none
+{
+    let next_parenthesis: u64 = match {
+        token_kind == |rewrite_tokens|::TOK_LPAREN && depths.parenthesis < max_depth -> depths.parenthesis + 1u64,
+        token_kind == |rewrite_tokens|::TOK_RPAREN && depths.parenthesis > 0u64 -> depths.parenthesis - 1u64,
+        _ -> depths.parenthesis
+    };
+    let next_bracket: u64 = match {
+        token_kind == |rewrite_tokens|::TOK_LBRACKET && depths.bracket < max_depth -> depths.bracket + 1u64,
+        token_kind == |rewrite_tokens|::TOK_RBRACKET && depths.bracket > 0u64 -> depths.bracket - 1u64,
+        _ -> depths.bracket
+    };
+    let next_brace: u64 = match {
+        token_kind == |rewrite_tokens|::TOK_LBRACE && depths.brace < max_depth -> depths.brace + 1u64,
+        token_kind == |rewrite_tokens|::TOK_RBRACE && depths.brace > 0u64 -> depths.brace - 1u64,
+        _ -> depths.brace
+    };
+    DelimiterDepths {
+        parenthesis: next_parenthesis,
+        bracket: next_bracket,
+        brace: next_brace
+    }
+}
+
 machine is_stack_demand_clause_start(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
     reaches none
 {
-    token_index + 1 < tokens.length && token_index + 2 < tokens.length && token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) && tokens[token_index + 1].kind == |lex|::TOK_NUMBER
-        && token_text_matches(source, tokens[token_index + 2], @CLAUSE_BYTES[..])
+    token_index + 1u64 < tokens.length && token_index + 2u64 < tokens.length && token_text_matches(source, tokens[token_index], "stack") && tokens[token_index + 1u64].kind == |rewrite_tokens|::TOK_NUMBER
+        && token_text_matches(source, tokens[token_index + 2u64], "bytes")
 }
 
 machine clause_word_is_an_operand(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
     reaches none
 {
     let next_index: u64 = token_index + 1u64;
-    let outcome: bool8 = match next_index < tokens.length {
-        false -> false,
-        true -> {
-            let next_token: |lex|::CodeToken = tokens[next_index];
-            match next_token.kind == |lex|::TOK_QUESTION {
-                true -> false,
-                false -> {
-                    match next_token.kind == |lex|::TOK_LBRACKET {
-                        true -> true,
-                        false -> {
-                            let is_as_or_in: bool8 = next_token.kind == |lex|::TOK_IDENT && (token_text_matches(source, next_token, @KW_AS[..])
-                                || token_text_matches(source, next_token, @KW_IN[..]));
-                            match is_as_or_in {
-                                true -> true,
-                                false -> {
-                                    let first_byte: u8 = token_single_byte(source, next_token);
-                                    let is_single_op: bool8 = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8
-                                        || first_byte == 42u8 || first_byte == 47u8 || first_byte == 37u8 || first_byte == 62u8;
-                                    match is_single_op {
-                                        true -> true,
-                                        false -> {
-                                            let second_index: u64 = next_index + 1u64;
-                                            let has_adjacent_second: bool8 = match second_index < tokens.length && next_token.start < source.length {
-                                                true -> tokens[second_index].start == next_token.start + 1u64,
-                                                false -> false
-                                            };
-                                            let second_byte: u8 = match has_adjacent_second && second_index < tokens.length {
-                                                true -> token_single_byte(source, tokens[second_index]),
-                                                false -> 0u8
-                                            };
-                                            match first_byte == 60u8 {
-                                                true -> !(tokens[token_index].kind == |lex|::TOK_REACHES && second_byte == 61u8),
-                                                false ->
-                                                    (first_byte == 61u8 && second_byte == 61u8) || (first_byte == 33u8 && second_byte == 61u8)
-                                                        || (first_byte == 38u8 && second_byte == 38u8) || (first_byte == 124u8 && second_byte == 124u8)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let outcome: bool8 = match next_index >= tokens.length {
+        true -> false,
+        false -> {
+            let next_token: |rewrite_tokens|::CodeToken = tokens[next_index];
+            let first_byte: u8 = token_single_byte(source, next_token);
+            let is_single_op: bool8 = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8 || first_byte == 42u8
+                || first_byte == 47u8 || first_byte == 37u8 || first_byte == 62u8;
+            match {
+                next_token.kind == |rewrite_tokens|::TOK_QUESTION -> false,
+                next_token.kind == |rewrite_tokens|::TOK_LBRACKET -> true,
+                next_token.kind == |rewrite_tokens|::TOK_IDENT && (token_text_matches(source, next_token, "as") || token_text_matches(source, next_token, "in")) ->
+                    true,
+                is_single_op -> true,
+                _ -> {
+                    let second_index: u64 = next_index + 1u64;
+                    let second_byte: u8 = match second_index < tokens.length && next_token.start < source.length && tokens[second_index].start == next_token.start + 1u64 {
+                        true -> token_single_byte(source, tokens[second_index]),
+                        false -> 0u8
+                    };
+                    match first_byte == 60u8 {
+                        true -> !(tokens[token_index].kind == |rewrite_tokens|::TOK_REACHES && second_byte == 61u8),
+                        false ->
+                            (first_byte == 61u8 && second_byte == 61u8) || (first_byte == 33u8 && second_byte == 61u8) || (first_byte == 38u8
+                                && second_byte == 38u8) || (first_byte == 124u8 && second_byte == 124u8)
                     }
                 }
             }
@@ -218,35 +230,23 @@ machine clause_word_is_an_operand(
 
 machine is_header_clause_start(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
     reaches none
 {
-    let token: |lex|::CodeToken = tokens[token_index];
+    let token: |rewrite_tokens|::CodeToken = tokens[token_index];
     let kind: u16 = token.kind;
-    let is_always_clause: bool8 = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_CLOBBERS;
-    let outcome: bool8 = match is_always_clause {
-        true -> true,
-        _ -> {
-            let is_contextual_clause: bool8 = kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES
-                || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS;
-            match is_contextual_clause {
-                true -> !clause_word_is_an_operand(source, tokens, token_index),
-                _ -> {
-                    match kind != |lex|::TOK_IDENT {
-                        true -> false,
-                        _ -> {
-                            token_text_matches(source, token, @CLAUSE_SATISFIES[..]) || token_text_matches(source, token, @CLAUSE_SAME_STACK[..])
-                                || token_text_matches(source, token, @CLAUSE_REGISTERS[..]) || token_text_matches(source, token, @CLAUSE_OUTCOMES[..])
-                                || token_text_matches(source, token, @CLAUSE_SELECTORS[..]) || token_text_matches(source, token, @CLAUSE_WHERE[..])
-                                || is_stack_demand_clause_start(source, tokens, token_index)
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: bool8 = match {
+        kind == |rewrite_tokens|::TOK_REQUIRES || kind == |rewrite_tokens|::TOK_ENSURES || kind == |rewrite_tokens|::TOK_CLOBBERS -> true,
+        kind == |rewrite_tokens|::TOK_REACHES || kind == |rewrite_tokens|::TOK_INVOKES || kind == |rewrite_tokens|::TOK_TERMINATES || kind == |rewrite_tokens|::TOK_CRASHES || kind == |rewrite_tokens|::TOK_BLOCKS || kind == |rewrite_tokens|::TOK_SUSPENDS ->
+            !clause_word_is_an_operand(source, tokens, token_index),
+        kind != |rewrite_tokens|::TOK_IDENT -> false,
+        _ ->
+            token_text_matches(source, token, "satisfies") || token_text_matches(source, token, "same_stack") || token_text_matches(source, token, "registers")
+                || token_text_matches(source, token, "outcomes") || token_text_matches(source, token, "selectors") || token_text_matches(source, token, "where")
+                || is_stack_demand_clause_start(source, tokens, token_index)
     };
     outcome
 }
@@ -259,11 +259,7 @@ public machine line_col_at_offset(
 ) -> LineColumn
     reaches none
 {
-    let clamped_offset: u64 = match byte_offset <= source.length {
-        true -> byte_offset,
-        false -> source.length
-    };
-    scan(source, clamped_offset, 0u64, 0u64, 0u64)
+    scan(source, clamp_to_length(byte_offset, source.length), 0u64, 0u64, 0u64)
 
     machine scan(
         source: @[u8],
@@ -281,28 +277,15 @@ public machine line_col_at_offset(
                 let next_index: u64 = byte_index + 1u64;
                 match source[byte_index] == 10u8 {
                     true -> scan(source, limit, next_index, newline_count + 1u64, next_index),
-                    _ -> scan(source, limit, next_index, newline_count, line_start)
+                    false -> scan(source, limit, next_index, newline_count, line_start)
                 }
             },
-            _ -> {
-                let line_number: u64 = saturating_inc(newline_count);
-                let col_offset: u64 = limit - line_start;
-                let column_number: u64 = saturating_inc(col_offset);
-                LineColumn { line: line_number, column: column_number }
-            }
+            false -> LineColumn {
+                    line: saturating_inc(newline_count),
+                    column: saturating_inc(limit - line_start)
+                }
         };
         outcome
-    }
-
-    machine saturating_inc(
-        value: u64
-    ) -> u64
-        reaches none
-    {
-        transition value < 18446744073709551615u64 {
-            true -> value + 1u64,
-            false -> 18446744073709551615u64
-        }
     }
 }
 
@@ -316,7 +299,7 @@ public machine compute_line_starts_slice(
 {
     let outcome: LineStartsResult = match out_starts.length == 0u64 {
         true -> LineStartsResult { line_count: 0u64, overflowed: true },
-        _ -> {
+        false -> {
             out_starts[0u64] = 0u64;
             mutable result: LineStartsResult = LineStartsResult { line_count: 1u64, overflowed: false };
             scan_newlines(source, out_starts, @mutable result, 0u64);
@@ -327,7 +310,7 @@ public machine compute_line_starts_slice(
 
     machine scan_newlines(
         source: @[u8],
-        out_starts: @mutable [u64],
+        destination_starts: @mutable [u64],
         scan_state: @mutable LineStartsResult,
         byte_index: u64
     )
@@ -335,28 +318,25 @@ public machine compute_line_starts_slice(
         reaches none
         terminates by source.length - byte_index
     {
-        match byte_index < source.length {
-            true -> {
+        match byte_index == source.length {
+            true -> {},
+            false -> {
                 let next_index: u64 = byte_index + 1u64;
                 match source[byte_index] == 10u8 {
-                    true -> {
-                        let line_slot: u64 = scan_state.line_count;
-                        match line_slot < out_starts.length {
+                    true ->
+                        match scan_state.line_count < destination_starts.length {
                             true -> {
-                                out_starts[line_slot] = next_index;
-                                scan_state.line_count = line_slot + 1u64;
-                                scan_newlines(source, out_starts, scan_state, next_index)
+                                destination_starts[scan_state.line_count] = next_index;
+                                scan_state.line_count = scan_state.line_count + 1u64;
                             },
-                            _ -> {
+                            false -> {
                                 scan_state.overflowed = true;
-                                scan_newlines(source, out_starts, scan_state, next_index)
                             }
-                        }
-                    },
-                    _ -> scan_newlines(source, out_starts, scan_state, next_index)
-                }
-            },
-            _ -> {}
+                        },
+                    false -> {}
+                };
+                scan_newlines(source, destination_starts, scan_state, next_index)
+            }
         };
     }
 }
@@ -370,40 +350,26 @@ public machine line_col_from_starts_slice(
 ) -> LineColumn
     reaches none
 {
-    let clamped_offset: u64 = match byte_offset <= source_length {
-        true -> byte_offset,
-        false -> source_length
-    };
-    let count: u64 = match line_count <= starts.length {
-        true -> line_count,
-        false -> starts.length
-    };
+    let clamped_offset: u64 = clamp_to_length(byte_offset, source_length);
+    let count: u64 = clamp_to_length(line_count, starts.length);
     let outcome: LineColumn = match count == 0u64 {
         true -> LineColumn { line: 1u64, column: 1u64 },
-        _ -> {
-            let line_number: u64 = match starts[0u64] > clamped_offset {
-                true -> 0u64,
-                false -> {
-                    let last_index: u64 = count - 1u64;
-                    match last_index == 0u64 || starts[last_index] <= clamped_offset {
-                        true -> count,
-                        false -> find_upper_bound(@starts[0u64..count], clamped_offset, 1u64, last_index - 1u64)
-                    }
-                }
+        false -> {
+            let last_index: u64 = count - 1u64;
+            let line_number: u64 = match {
+                starts[0u64] > clamped_offset -> 0u64,
+                last_index == 0u64 || starts[last_index] <= clamped_offset -> count,
+                _ -> find_upper_bound(@starts[0u64..count], clamped_offset, 1u64, last_index - 1u64)
             };
             match line_number == 0u64 || line_number > count {
                 true -> LineColumn { line: 1u64, column: 1u64 },
-                _ -> {
+                false -> {
                     let line_start: u64 = starts[line_number - 1u64];
                     let column_offset: u64 = match clamped_offset >= line_start {
                         true -> clamped_offset - line_start,
                         false -> 0u64
                     };
-                    let column_number: u64 = match column_offset < 18446744073709551615u64 {
-                        true -> column_offset + 1u64,
-                        false -> 18446744073709551615u64
-                    };
-                    LineColumn { line: line_number, column: column_number }
+                    LineColumn { line: line_number, column: saturating_inc(column_offset) }
                 }
             }
         }
@@ -427,14 +393,14 @@ public machine line_col_from_starts_slice(
                 let remaining_minus_one: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span <= remaining_minus_one && half_span < starts.length - low_index {
+                    false -> low_index,
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         match starts[middle_index] <= target_offset {
                             true -> find_upper_bound(starts, target_offset, middle_index + 1u64, remaining_minus_one - half_span),
-                            _ -> find_upper_bound(starts, target_offset, low_index, half_span)
+                            false -> find_upper_bound(starts, target_offset, low_index, half_span)
                         }
-                    },
-                    false -> low_index
+                    }
                 }
             }
         };
@@ -444,36 +410,22 @@ public machine line_col_from_starts_slice(
 
 /// O(log T) lower-bound binary search for the first token with `token.start >= target_start`.
 machine find_token_lower_bound(
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     target_start: u64
 ) -> u64
     ensures result <= tokens.length
     reaches none
 {
-    let outcome: u64 = match tokens.length == 0u64 {
-        true -> 0u64,
-        _ -> {
-            match tokens[0u64].start >= target_start {
-                true -> 0u64,
-                _ -> {
-                    let last_index: u64 = tokens.length - 1u64;
-                    match last_index == 0u64 || tokens[last_index].start < target_start {
-                        true -> tokens.length,
-                        _ -> {
-                            match last_index == 1u64 {
-                                true -> 1u64,
-                                _ -> search(tokens, target_start, 1u64, last_index - 1u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: u64 = match {
+        tokens.length == 0u64 || tokens[0u64].start >= target_start -> 0u64,
+        tokens.length == 1u64 || tokens[tokens.length - 1u64].start < target_start -> tokens.length,
+        tokens.length == 2u64 -> 1u64,
+        _ -> search(tokens, target_start, 1u64, tokens.length - 2u64)
     };
     outcome
 
     machine search(
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         target_start: u64,
         low_index: u64,
         remaining_span: u64
@@ -489,128 +441,19 @@ machine find_token_lower_bound(
                 let remaining_minus_one: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span <= remaining_minus_one && half_span < tokens.length - low_index {
+                    false -> low_index,
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         match tokens[middle_index].start < target_start {
                             true -> search(tokens, target_start, middle_index + 1u64, remaining_minus_one - half_span),
-                            _ -> search(tokens, target_start, low_index, half_span)
+                            false -> search(tokens, target_start, low_index, half_span)
                         }
-                    },
-                    false -> low_index
+                    }
                 }
             }
         };
         outcome
     }
-}
-
-/// Delete a prefix marker token (`suspends? `, `blocks `) and trailing horizontal spaces.
-public machine expand_inline_prefix_deletion(
-    source: @[u8],
-    raw: ByteSpan
-) -> ByteSpan
-    ensures result.start <= result.end && result.end <= source.length
-    reaches none
-{
-    let clamped_end: u64 = match raw.end <= source.length {
-        true -> raw.end,
-        false -> source.length
-    };
-    let clamped_start: u64 = match raw.start <= clamped_end {
-        true -> raw.start,
-        false -> clamped_end
-    };
-    let expanded_end: u64 = skip_horizontal_spaces(source, clamped_end);
-    ByteSpan { start: clamped_start, end: expanded_end }
-
-    machine skip_horizontal_spaces(
-        source: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= source.length
-        ensures result >= byte_index && result <= source.length
-        reaches none
-        terminates by source.length - byte_index
-    {
-        let outcome: u64 = match byte_index < source.length {
-            true -> {
-                let byte_value: u8 = source[byte_index];
-                match byte_value == 32u8 || byte_value == 9u8 {
-                    true -> skip_horizontal_spaces(source, byte_index + 1u64),
-                    _ -> byte_index
-                }
-            },
-            _ -> byte_index
-        };
-        outcome
-    }
-}
-
-machine clamp_to_length(
-    offset: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
-    reaches none
-{
-    transition offset <= limit {
-        true -> offset,
-        false -> limit
-    }
-}
-
-machine scan_left_line_bytes(
-    source: @[u8],
-    byte_index: u64
-) -> LineScanResult
-    requires byte_index <= source.length
-    ensures result.offset <= byte_index
-    reaches none
-    terminates by byte_index
-{
-    let outcome: LineScanResult = match byte_index > 0u64 {
-        true -> {
-            let previous_byte: u8 = source[byte_index - 1u64];
-            match previous_byte == 10u8 {
-                true -> LineScanResult { offset: byte_index, only_whitespace: true },
-                _ -> {
-                    match previous_byte == 32u8 || previous_byte == 9u8 || previous_byte == 13u8 {
-                        true -> scan_left_line_bytes(source, byte_index - 1u64),
-                        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
-                    }
-                }
-            }
-        },
-        _ -> LineScanResult { offset: 0u64, only_whitespace: true }
-    };
-    outcome
-}
-
-machine scan_right_line_bytes(
-    source: @[u8],
-    byte_index: u64
-) -> LineScanResult
-    requires byte_index <= source.length
-    ensures result.offset >= byte_index && result.offset <= source.length
-    reaches none
-    terminates by source.length - byte_index
-{
-    let outcome: LineScanResult = match byte_index < source.length {
-        true -> {
-            let current_byte: u8 = source[byte_index];
-            match current_byte == 10u8 {
-                true -> LineScanResult { offset: byte_index + 1u64, only_whitespace: true },
-                _ -> {
-                    match current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
-                        true -> scan_right_line_bytes(source, byte_index + 1u64),
-                        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
-                    }
-                }
-            }
-        },
-        _ -> LineScanResult { offset: byte_index, only_whitespace: true }
-    };
-    outcome
 }
 
 machine strip_spaces_left_bounded(
@@ -623,17 +466,11 @@ machine strip_spaces_left_bounded(
     reaches none
     terminates by byte_index - lower_bound
 {
-    let outcome: u64 = match byte_index > lower_bound {
-        true -> {
-            let previous_byte: u8 = source[byte_index - 1u64];
-            match previous_byte == 32u8 || previous_byte == 9u8 {
-                true -> strip_spaces_left_bounded(source, byte_index - 1u64, lower_bound),
-                _ -> byte_index
-            }
-        },
+    transition {
+        byte_index <= lower_bound -> byte_index,
+        source[byte_index - 1u64] == 32u8 || source[byte_index - 1u64] == 9u8 -> strip_spaces_left_bounded(source, byte_index - 1u64, lower_bound),
         _ -> byte_index
-    };
-    outcome
+    }
 }
 
 machine strip_spaces_right_bounded(
@@ -646,17 +483,62 @@ machine strip_spaces_right_bounded(
     reaches none
     terminates by upper_bound - byte_index
 {
-    let outcome: u64 = match byte_index < upper_bound {
-        true -> {
-            let current_byte: u8 = source[byte_index];
-            match current_byte == 32u8 || current_byte == 9u8 {
-                true -> strip_spaces_right_bounded(source, byte_index + 1u64, upper_bound),
-                _ -> byte_index
-            }
-        },
+    transition {
+        byte_index >= upper_bound -> byte_index,
+        source[byte_index] == 32u8 || source[byte_index] == 9u8 -> strip_spaces_right_bounded(source, byte_index + 1u64, upper_bound),
         _ -> byte_index
-    };
-    outcome
+    }
+}
+
+/// Delete a prefix marker token (`suspends? `, `blocks `) and trailing horizontal spaces.
+public machine expand_inline_prefix_deletion(
+    source: @[u8],
+    raw: ByteSpan
+) -> ByteSpan
+    ensures result.start <= result.end && result.end <= source.length
+    reaches none
+{
+    let clamped_end: u64 = clamp_to_length(raw.end, source.length);
+    let clamped_start: u64 = clamp_to_length(raw.start, clamped_end);
+    ByteSpan {
+        start: clamped_start,
+        end: strip_spaces_right_bounded(source, clamped_end, source.length)
+    }
+}
+
+machine scan_left_line_bytes(
+    source: @[u8],
+    byte_index: u64
+) -> LineScanResult
+    requires byte_index <= source.length
+    ensures result.offset <= byte_index
+    reaches none
+    terminates by byte_index
+{
+    transition {
+        byte_index == 0u64 -> LineScanResult { offset: 0u64, only_whitespace: true },
+        source[byte_index - 1u64] == 10u8 -> LineScanResult { offset: byte_index, only_whitespace: true },
+        source[byte_index - 1u64] == 32u8 || source[byte_index - 1u64] == 9u8 || source[byte_index - 1u64] == 13u8 ->
+            scan_left_line_bytes(source, byte_index - 1u64),
+        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
+    }
+}
+
+machine scan_right_line_bytes(
+    source: @[u8],
+    byte_index: u64
+) -> LineScanResult
+    requires byte_index <= source.length
+    ensures result.offset >= byte_index && result.offset <= source.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition {
+        byte_index == source.length -> LineScanResult { offset: byte_index, only_whitespace: true },
+        source[byte_index] == 10u8 -> LineScanResult { offset: byte_index + 1u64, only_whitespace: true },
+        source[byte_index] == 32u8 || source[byte_index] == 9u8 || source[byte_index] == 13u8 -> scan_right_line_bytes(source, byte_index + 1u64),
+        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
+    }
 }
 
 machine range_contains_newline(
@@ -668,16 +550,11 @@ machine range_contains_newline(
     reaches none
     terminates by end_offset - start_offset
 {
-    let outcome: bool8 = match start_offset < end_offset {
-        true -> {
-            match source[start_offset] == 10u8 {
-                true -> true,
-                _ -> range_contains_newline(source, start_offset + 1u64, end_offset)
-            }
-        },
-        _ -> false
-    };
-    outcome
+    transition {
+        start_offset >= end_offset -> false,
+        source[start_offset] == 10u8 -> true,
+        _ -> range_contains_newline(source, start_offset + 1u64, end_offset)
+    }
 }
 
 machine range_is_horizontal_whitespace(
@@ -689,17 +566,12 @@ machine range_is_horizontal_whitespace(
     reaches none
     terminates by end_offset - start_offset
 {
-    let outcome: bool8 = match start_offset < end_offset {
-        true -> {
-            let current_byte: u8 = source[start_offset];
-            match current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
-                true -> range_is_horizontal_whitespace(source, start_offset + 1u64, end_offset),
-                _ -> false
-            }
-        },
-        _ -> true
-    };
-    outcome
+    transition {
+        start_offset >= end_offset -> true,
+        source[start_offset] == 32u8 || source[start_offset] == 9u8 || source[start_offset] == 13u8 ->
+            range_is_horizontal_whitespace(source, start_offset + 1u64, end_offset),
+        _ -> false
+    }
 }
 
 /// 1:1 port of `expand_clause_deletion_span` from `plan.rs`.
@@ -714,20 +586,16 @@ public machine expand_clause_deletion_span(
     let start_clamped: u64 = clamp_to_length(raw.start, end_clamped);
     let left_scan: LineScanResult = scan_left_line_bytes(source, start_clamped);
     let right_scan: LineScanResult = scan_right_line_bytes(source, end_clamped);
-    let outcome: ByteSpan = match left_scan.only_whitespace && right_scan.only_whitespace {
-        true -> ByteSpan { start: left_scan.offset, end: right_scan.offset },
-        _ -> {
-            match !left_scan.only_whitespace {
-                true -> ByteSpan {
-                        start: strip_spaces_left_bounded(source, start_clamped, 0u64),
-                        end: end_clamped
-                    },
-                _ -> ByteSpan {
-                        start: start_clamped,
-                        end: strip_spaces_right_bounded(source, end_clamped, source.length)
-                    }
+    let outcome: ByteSpan = match {
+        left_scan.only_whitespace && right_scan.only_whitespace -> ByteSpan { start: left_scan.offset, end: right_scan.offset },
+        !left_scan.only_whitespace -> ByteSpan {
+                start: strip_spaces_left_bounded(source, start_clamped, 0u64),
+                end: end_clamped
+            },
+        _ -> ByteSpan {
+                start: start_clamped,
+                end: strip_spaces_right_bounded(source, end_clamped, source.length)
             }
-        }
     };
     outcome
 }
@@ -739,7 +607,7 @@ machine expand_clause_deletion_groups(
 )
     reaches none
 {
-    expand_from(source, edits, 0);
+    expand_from(source, edits, 0u64);
 
     machine expand_from(
         source: @[u8],
@@ -753,7 +621,7 @@ machine expand_clause_deletion_groups(
         match group_start == edits.length {
             true -> {},
             false -> {
-                let group_end: u64 = find_group_end(source, @edits[..], group_start + 1);
+                let group_end: u64 = find_group_end(source, @edits[..], group_start + 1u64);
                 expand_same_line_group(source, edits, group_start, group_end);
                 expand_from(source, edits, group_end)
             }
@@ -771,15 +639,15 @@ machine expand_clause_deletion_groups(
         terminates by edits.length - cursor
     {
         let outcome: u64 = match cursor < edits.length {
+            false -> cursor,
             true -> {
                 let previous_end: u64 = clamp_to_length(edits[cursor - 1u64].span.end, source.length);
                 let next_start: u64 = clamp_to_length(edits[cursor].span.start, source.length);
                 match previous_end <= next_start && !range_contains_newline(source, previous_end, next_start) {
                     true -> find_group_end(source, edits, cursor + 1u64),
-                    _ -> cursor
+                    false -> cursor
                 }
-            },
-            _ -> cursor
+            }
         };
         outcome
     }
@@ -796,15 +664,15 @@ machine expand_clause_deletion_groups(
     {
         let next_index: u64 = current_index + 1u64;
         let outcome: bool8 = match next_index < group_end {
+            false -> true,
             true -> {
                 let previous_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
                 let next_start: u64 = clamp_to_length(edits[next_index].span.start, source.length);
                 match previous_end <= next_start && range_is_horizontal_whitespace(source, previous_end, next_start) {
                     true -> group_only_whitespace_between(source, edits, next_index, group_end),
-                    _ -> false
+                    false -> false
                 }
-            },
-            _ -> true
+            }
         };
         outcome
     }
@@ -830,7 +698,7 @@ machine expand_clause_deletion_groups(
         edits[current_index].span = ByteSpan { start: previous_end, end: end_offset };
         transition is_last {
             true -> {},
-            _ -> assign_whole_line_group(source_length, edits, next_index, group_end, end_offset, line_end)
+            false -> assign_whole_line_group(source_length, edits, next_index, group_end, end_offset, line_end)
         }
     }
 
@@ -848,23 +716,20 @@ machine expand_clause_deletion_groups(
         reaches none
         terminates by group_end - current_index
     {
-        match current_index < group_end {
-            true -> {
+        match current_index == group_end {
+            true -> {},
+            false -> {
                 let raw_start: u64 = clamp_to_length(edits[current_index].span.start, source.length);
                 let raw_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
                 let acts_as_line_start: bool8 = (current_index == group_start && only_whitespace_before) || (line_leading_cleared && previous_expanded_end == raw_start);
                 let next_index: u64 = current_index + 1u64;
                 match !acts_as_line_start {
                     true -> {
-                        let lower_bound: u64 = match previous_expanded_end <= raw_start {
-                            true -> previous_expanded_end,
-                            false -> raw_start
-                        };
-                        let new_start: u64 = strip_spaces_left_bounded(source, raw_start, lower_bound);
+                        let new_start: u64 = strip_spaces_left_bounded(source, raw_start, clamp_to_length(previous_expanded_end, raw_start));
                         edits[current_index].span = ByteSpan { start: new_start, end: raw_end };
                         assign_partial_line_group(source, edits, group_start, next_index, group_end, only_whitespace_before, false, raw_end)
                     },
-                    _ -> {
+                    false -> {
                         let next_limit: u64 = match next_index < group_end {
                             true -> clamp_to_length(edits[next_index].span.start, source.length),
                             false -> source.length
@@ -878,8 +743,7 @@ machine expand_clause_deletion_groups(
                         assign_partial_line_group(source, edits, group_start, next_index, group_end, only_whitespace_before, line_leading_cleared, new_end)
                     }
                 }
-            },
-            _ -> {}
+            }
         };
     }
 
@@ -896,10 +760,10 @@ machine expand_clause_deletion_groups(
         let last_end: u64 = clamp_to_length(edits[group_end - 1u64].span.end, source.length);
         let left_scan: LineScanResult = scan_left_line_bytes(source, first_start);
         let right_scan: LineScanResult = scan_right_line_bytes(source, last_end);
-        let only_ws_between: bool8 = group_only_whitespace_between(source, @edits[..], group_start, group_end);
-        transition left_scan.only_whitespace && right_scan.only_whitespace && only_ws_between {
+        let only_whitespace_between: bool8 = group_only_whitespace_between(source, @edits[..], group_start, group_end);
+        transition left_scan.only_whitespace && right_scan.only_whitespace && only_whitespace_between {
             true -> assign_whole_line_group(source.length, edits, group_start, group_end, left_scan.offset, right_scan.offset),
-            _ ->
+            false ->
                 assign_partial_line_group(
                     source,
                     edits,
@@ -915,16 +779,16 @@ machine expand_clause_deletion_groups(
 }
 
 machine find_machine_header_start(
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     machine_span: ByteSpan
 ) -> u64
     ensures result <= tokens.length
     reaches none
 {
     let anchor_index: u64 = find_token_lower_bound(tokens, machine_span.start);
-    let outcome: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_MACHINE {
+    let outcome: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |rewrite_tokens|::TOK_MACHINE {
         true -> anchor_index,
-        _ -> {
+        false -> {
             let search_from: u64 = match anchor_index >= 8u64 {
                 true -> anchor_index - 8u64,
                 false -> 0u64
@@ -932,7 +796,7 @@ machine find_machine_header_start(
             let backward_hit: u64 = search_backward(tokens, search_from, anchor_index);
             match backward_hit < tokens.length {
                 true -> backward_hit,
-                _ -> {
+                false -> {
                     let forward_limit: u64 = match tokens.length - anchor_index > 4u64 {
                         true -> anchor_index + 4u64,
                         false -> tokens.length
@@ -945,7 +809,7 @@ machine find_machine_header_start(
     outcome
 
     machine search_backward(
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         lower_limit: u64,
         cursor_index: u64
     ) -> u64
@@ -954,21 +818,15 @@ machine find_machine_header_start(
         reaches none
         terminates by cursor_index - lower_limit
     {
-        let outcome: u64 = match cursor_index > lower_limit {
-            true -> {
-                let previous_index: u64 = cursor_index - 1u64;
-                match tokens[previous_index].kind == |lex|::TOK_MACHINE {
-                    true -> previous_index,
-                    _ -> search_backward(tokens, lower_limit, previous_index)
-                }
-            },
-            _ -> tokens.length
-        };
-        outcome
+        transition {
+            cursor_index <= lower_limit -> tokens.length,
+            tokens[cursor_index - 1u64].kind == |rewrite_tokens|::TOK_MACHINE -> cursor_index - 1u64,
+            _ -> search_backward(tokens, lower_limit, cursor_index - 1u64)
+        }
     }
 
     machine search_forward(
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         token_index: u64,
         upper_limit: u64
     ) -> u64
@@ -977,121 +835,63 @@ machine find_machine_header_start(
         reaches none
         terminates by upper_limit - token_index
     {
-        let outcome: u64 = match token_index < upper_limit {
-            true -> {
-                match tokens[token_index].kind == |lex|::TOK_MACHINE {
-                    true -> token_index,
-                    _ -> search_forward(tokens, token_index + 1u64, upper_limit)
-                }
-            },
-            _ -> tokens.length
-        };
-        outcome
+        transition {
+            token_index >= upper_limit -> tokens.length,
+            tokens[token_index].kind == |rewrite_tokens|::TOK_MACHINE -> token_index,
+            _ -> search_forward(tokens, token_index + 1u64, upper_limit)
+        }
     }
 }
 
 machine find_machine_header_end(
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     token_index: u64,
-    parenthesis_depth: u64,
-    bracket_depth: u64,
-    brace_depth: u64
+    depths: DelimiterDepths
 ) -> u64
     requires token_index <= tokens.length
     ensures result <= tokens.length
     reaches none
     terminates by tokens.length - token_index
 {
-    let outcome: u64 = match token_index < tokens.length {
-        true -> {
+    let outcome: u64 = match token_index == tokens.length {
+        true -> tokens.length,
+        false -> {
             let kind: u16 = tokens[token_index].kind;
-            let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
-            match at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI) {
+            let at_top_level: bool8 = depths.parenthesis == 0u64 && depths.bracket == 0u64 && depths.brace == 0u64;
+            match at_top_level && (kind == |rewrite_tokens|::TOK_LBRACE || kind == |rewrite_tokens|::TOK_SEMI) {
                 true -> token_index,
-                _ -> {
-                    let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
-                        true -> parenthesis_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RPAREN && parenthesis_depth > 0u64 {
-                                true -> parenthesis_depth - 1u64,
-                                false -> parenthesis_depth
-                            }
-                    };
-                    let next_bracket: u64 = match kind == |lex|::TOK_LBRACKET && bracket_depth < tokens.length {
-                        true -> bracket_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RBRACKET && bracket_depth > 0u64 {
-                                true -> bracket_depth - 1u64,
-                                false -> bracket_depth
-                            }
-                    };
-                    let next_brace: u64 = match kind == |lex|::TOK_LBRACE && brace_depth < tokens.length {
-                        true -> brace_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RBRACE && brace_depth > 0u64 {
-                                true -> brace_depth - 1u64,
-                                false -> brace_depth
-                            }
-                    };
-                    find_machine_header_end(tokens, token_index + 1u64, next_paren, next_bracket, next_brace)
-                }
+                false -> find_machine_header_end(tokens, token_index + 1u64, step_delimiter_depths(depths, kind, tokens.length))
             }
-        },
-        _ -> tokens.length
+        }
     };
     outcome
 }
 
 machine scan_header_clause_end(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     token_index: u64,
-    parenthesis_depth: u64,
-    bracket_depth: u64,
-    brace_depth: u64
+    depths: DelimiterDepths
 ) -> u64
     requires token_index <= tokens.length
     ensures result <= tokens.length
     reaches none
     terminates by tokens.length - token_index
 {
-    let outcome: u64 = match token_index < tokens.length {
-        true -> {
-            let token: |lex|::CodeToken = tokens[token_index];
-            let kind: u16 = token.kind;
-            let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
-            match at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, tokens, token_index)) {
+    let outcome: u64 = match token_index == tokens.length {
+        true -> tokens.length,
+        false -> {
+            let kind: u16 = tokens[token_index].kind;
+            let at_top_level: bool8 = depths.parenthesis == 0u64 && depths.bracket == 0u64 && depths.brace == 0u64;
+            match at_top_level && (kind == |rewrite_tokens|::TOK_LBRACE || kind == |rewrite_tokens|::TOK_SEMI || is_header_clause_start(
+                    source,
+                    tokens,
+                    token_index
+                )) {
                 true -> token_index,
-                _ -> {
-                    let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
-                        true -> parenthesis_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RPAREN && parenthesis_depth > 0u64 {
-                                true -> parenthesis_depth - 1u64,
-                                false -> parenthesis_depth
-                            }
-                    };
-                    let next_bracket: u64 = match kind == |lex|::TOK_LBRACKET && bracket_depth < tokens.length {
-                        true -> bracket_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RBRACKET && bracket_depth > 0u64 {
-                                true -> bracket_depth - 1u64,
-                                false -> bracket_depth
-                            }
-                    };
-                    let next_brace: u64 = match kind == |lex|::TOK_LBRACE && brace_depth < tokens.length {
-                        true -> brace_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_RBRACE && brace_depth > 0u64 {
-                                true -> brace_depth - 1u64,
-                                false -> brace_depth
-                            }
-                    };
-                    scan_header_clause_end(source, tokens, token_index + 1u64, next_paren, next_bracket, next_brace)
-                }
+                false -> scan_header_clause_end(source, tokens, token_index + 1u64, step_delimiter_depths(depths, kind, tokens.length))
             }
-        },
-        _ -> tokens.length
+        }
     };
     outcome
 }
@@ -1099,25 +899,19 @@ machine scan_header_clause_end(
 /// 1:1 port of `resolve_terminates_opt_out`.
 public machine resolve_terminates_opt_out(
     source_length: u64,
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     machine_span: ByteSpan
 ) -> SpanResolveResult
     reaches none
 {
     let header_start: u64 = find_machine_header_start(tokens, machine_span);
     let outcome: SpanResolveResult = match header_start == tokens.length {
-        true -> SpanResolveResult {
-                status: PLAN_ERR_HEADER_NOT_FOUND,
-                span: ByteSpan { start: 0u64, end: 0u64 }
-            },
-        _ -> {
-            let header_end: u64 = find_machine_header_end(tokens, header_start, 0u64, 0u64, 0u64);
+        true -> SpanResolveResult { status: PLAN_ERR_HEADER_NOT_FOUND, .. },
+        false -> {
+            let header_end: u64 = find_machine_header_end(tokens, header_start, DelimiterDepths { .. });
             match header_start <= header_end {
-                false -> SpanResolveResult {
-                        status: PLAN_ERR_HEADER_NOT_FOUND,
-                        span: ByteSpan { start: 0u64, end: 0u64 }
-                    },
-                true -> scan_terminates(source_length, tokens, header_start, header_end, 0u64, 0u64, false, ByteSpan { start: 0u64, end: 0u64 })
+                false -> SpanResolveResult { status: PLAN_ERR_HEADER_NOT_FOUND, .. },
+                true -> scan_terminates(source_length, tokens, header_start, header_end, DelimiterDepths { .. }, false, ByteSpan { .. })
             }
         }
     };
@@ -1125,11 +919,10 @@ public machine resolve_terminates_opt_out(
 
     machine scan_terminates(
         source_length: u64,
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         token_index: u64,
         header_end: u64,
-        parenthesis_depth: u64,
-        bracket_depth: u64,
+        depths: DelimiterDepths,
         found_any: bool8,
         found_span: ByteSpan
     ) -> SpanResolveResult
@@ -1137,52 +930,34 @@ public machine resolve_terminates_opt_out(
         reaches none
         terminates by header_end - token_index
     {
-        let outcome: SpanResolveResult = match token_index < header_end {
-            true -> {
-                let token: |lex|::CodeToken = tokens[token_index];
-                let kind: u16 = token.kind;
-                let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
-                    true -> parenthesis_depth + 1u64,
-                    false ->
-                        match kind == |lex|::TOK_RPAREN && parenthesis_depth > 0u64 {
-                            true -> parenthesis_depth - 1u64,
-                            false -> parenthesis_depth
-                        }
-                };
-                let next_bracket: u64 = match kind == |lex|::TOK_LBRACKET && bracket_depth < tokens.length {
-                    true -> bracket_depth + 1u64,
-                    false ->
-                        match kind == |lex|::TOK_RBRACKET && bracket_depth > 0u64 {
-                            true -> bracket_depth - 1u64,
-                            false -> bracket_depth
-                        }
-                };
-                let next_index: u64 = token_index + 1u64;
-                let is_terminates_opt: bool8 = next_paren == 0u64 && next_bracket == 0u64 && kind == |lex|::TOK_TERMINATES && next_index < header_end
-                    && tokens[next_index].kind == |lex|::TOK_QUESTION;
-                match is_terminates_opt {
-                    true -> {
-                        match found_any {
-                            true -> SpanResolveResult { status: PLAN_ERR_TERMINATES_AMBIGUOUS, span: found_span },
-                            _ -> {
-                                let matched: ByteSpan = ByteSpan {
-                                    start: token.start,
-                                    end: token_end(source_length, tokens[next_index])
-                                };
-                                scan_terminates(source_length, tokens, next_index, header_end, next_paren, next_bracket, true, matched)
-                            }
-                        }
-                    },
-                    _ -> scan_terminates(source_length, tokens, next_index, header_end, next_paren, next_bracket, found_any, found_span)
-                }
-            },
-            _ -> {
+        let outcome: SpanResolveResult = match token_index == header_end {
+            true ->
                 match found_any {
                     true -> SpanResolveResult { status: PLAN_OK, span: found_span },
-                    false -> SpanResolveResult {
-                            status: PLAN_ERR_TERMINATES_NOT_FOUND,
-                            span: ByteSpan { start: 0u64, end: 0u64 }
-                        }
+                    false -> SpanResolveResult { status: PLAN_ERR_TERMINATES_NOT_FOUND, .. }
+                },
+            false -> {
+                let token: |rewrite_tokens|::CodeToken = tokens[token_index];
+                let next_depths: DelimiterDepths = step_delimiter_depths(depths, token.kind, tokens.length);
+                let next_index: u64 = token_index + 1u64;
+                let is_terminates_opt: bool8 = next_depths.parenthesis == 0u64 && next_depths.bracket == 0u64 && token.kind == |rewrite_tokens|::TOK_TERMINATES
+                    && next_index < header_end && tokens[next_index].kind == |rewrite_tokens|::TOK_QUESTION;
+                match {
+                    !is_terminates_opt -> scan_terminates(source_length, tokens, next_index, header_end, next_depths, found_any, found_span),
+                    found_any -> SpanResolveResult { status: PLAN_ERR_TERMINATES_AMBIGUOUS, span: found_span },
+                    _ ->
+                        scan_terminates(
+                            source_length,
+                            tokens,
+                            next_index,
+                            header_end,
+                            next_depths,
+                            true,
+                            ByteSpan {
+                                start: token.start,
+                                end: token_end(source_length, tokens[next_index])
+                            }
+                        )
                 }
             }
         };
@@ -1193,7 +968,7 @@ public machine resolve_terminates_opt_out(
 /// 1:1 port of `resolve_keyword_question` using O(log T) binary search.
 public machine resolve_keyword_question(
     source_length: u64,
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     keyword_span: ByteSpan,
     expected_kind: u16
 ) -> SpanResolveResult
@@ -1201,17 +976,11 @@ public machine resolve_keyword_question(
 {
     let keyword_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
     let outcome: SpanResolveResult = match keyword_index < tokens.length && tokens[keyword_index].start == keyword_span.start && tokens[keyword_index].kind == expected_kind {
-        false -> SpanResolveResult {
-                status: PLAN_ERR_KEYWORD_NOT_FOUND,
-                span: ByteSpan { start: 0u64, end: 0u64 }
-            },
+        false -> SpanResolveResult { status: PLAN_ERR_KEYWORD_NOT_FOUND, .. },
         true -> {
             let question_index: u64 = keyword_index + 1u64;
-            match question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
-                false -> SpanResolveResult {
-                        status: PLAN_ERR_GUARANTEED_CLAUSE,
-                        span: ByteSpan { start: 0u64, end: 0u64 }
-                    },
+            match question_index < tokens.length && tokens[question_index].kind == |rewrite_tokens|::TOK_QUESTION {
+                false -> SpanResolveResult { status: PLAN_ERR_GUARANTEED_CLAUSE, .. },
                 true ->
                     SpanResolveResult {
                         status: PLAN_OK,
@@ -1229,33 +998,24 @@ public machine resolve_keyword_question(
 /// 1:1 port of `resolve_crashes_opt_out` using O(log T) binary search.
 public machine resolve_crashes_opt_out(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     keyword_span: ByteSpan
 ) -> SpanResolveResult
     reaches none
 {
     let crashes_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
-    let outcome: SpanResolveResult = match crashes_index < tokens.length && tokens[crashes_index].start == keyword_span.start && tokens[crashes_index].kind == |lex|::TOK_CRASHES {
-        false -> SpanResolveResult {
-                status: PLAN_ERR_KEYWORD_NOT_FOUND,
-                span: ByteSpan { start: 0u64, end: 0u64 }
-            },
+    let outcome: SpanResolveResult = match crashes_index < tokens.length && tokens[crashes_index].start == keyword_span.start && tokens[crashes_index].kind == |rewrite_tokens|::TOK_CRASHES {
+        false -> SpanResolveResult { status: PLAN_ERR_KEYWORD_NOT_FOUND, .. },
         true -> {
             let question_index: u64 = crashes_index + 1u64;
-            match question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
-                false -> SpanResolveResult {
-                        status: PLAN_ERR_GUARANTEED_CLAUSE,
-                        span: ByteSpan { start: 0u64, end: 0u64 }
-                    },
+            match question_index < tokens.length && tokens[question_index].kind == |rewrite_tokens|::TOK_QUESTION {
+                false -> SpanResolveResult { status: PLAN_ERR_GUARANTEED_CLAUSE, .. },
                 true -> {
                     let payload_start: u64 = question_index + 1u64;
-                    let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
+                    let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, DelimiterDepths { .. });
                     match clause_end <= payload_start {
-                        true -> SpanResolveResult {
-                                status: PLAN_ERR_MALFORMED_CLAUSE,
-                                span: ByteSpan { start: 0u64, end: 0u64 }
-                            },
-                        _ ->
+                        true -> SpanResolveResult { status: PLAN_ERR_MALFORMED_CLAUSE, .. },
+                        false ->
                             SpanResolveResult {
                                 status: PLAN_OK,
                                 span: ByteSpan {
@@ -1274,34 +1034,25 @@ public machine resolve_crashes_opt_out(
 /// 1:1 port of `resolve_invokes_clause`.
 public machine resolve_invokes_clause(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     clause_span: ByteSpan
 ) -> SpanResolveResult
     reaches none
 {
     let anchor_index: u64 = find_token_lower_bound(tokens, clause_span.start);
-    let invokes_index: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_INVOKES {
-        true -> anchor_index,
-        false ->
-            match anchor_index > 0u64 && tokens[anchor_index - 1u64].kind == |lex|::TOK_INVOKES {
-                true -> anchor_index - 1u64,
-                false -> tokens.length
-            }
+    let invokes_index: u64 = match {
+        anchor_index < tokens.length && tokens[anchor_index].kind == |rewrite_tokens|::TOK_INVOKES -> anchor_index,
+        anchor_index > 0u64 && tokens[anchor_index - 1u64].kind == |rewrite_tokens|::TOK_INVOKES -> anchor_index - 1u64,
+        _ -> tokens.length
     };
     let outcome: SpanResolveResult = match invokes_index == tokens.length {
-        true -> SpanResolveResult {
-                status: PLAN_ERR_KEYWORD_NOT_FOUND,
-                span: ByteSpan { start: 0u64, end: 0u64 }
-            },
-        _ -> {
+        true -> SpanResolveResult { status: PLAN_ERR_KEYWORD_NOT_FOUND, .. },
+        false -> {
             let payload_start: u64 = invokes_index + 1u64;
-            let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
+            let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, DelimiterDepths { .. });
             match clause_end <= payload_start {
-                true -> SpanResolveResult {
-                        status: PLAN_ERR_MALFORMED_CLAUSE,
-                        span: ByteSpan { start: 0u64, end: 0u64 }
-                    },
-                _ ->
+                true -> SpanResolveResult { status: PLAN_ERR_MALFORMED_CLAUSE, .. },
+                false ->
                     SpanResolveResult {
                         status: PLAN_OK,
                         span: ByteSpan {
@@ -1316,33 +1067,26 @@ public machine resolve_invokes_clause(
 }
 
 machine insert_planned_edit_slice(
-    out_edits: @mutable [PlannedEditRow],
+    destination_edits: @mutable [PlannedEditRow],
     edit_count: @mutable u64,
     edit: PlannedEditRow
 ) -> u8
     reaches none
 {
     let count: u64 = $edit_count;
-    let outcome: u8 = match count > out_edits.length {
+    let outcome: u8 = match count > destination_edits.length {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
-        _ -> {
-            let slot_index: u64 = find_edit_slot(@out_edits[0u64..count], edit.span, 0u64, count);
-            let is_duplicate: bool8 = match slot_index < count {
-                true -> out_edits[slot_index].span.start == edit.span.start && out_edits[slot_index].span.end == edit.span.end,
-                false -> false
-            };
-            match is_duplicate {
-                true -> PLAN_OK,
+        false -> {
+            let slot_index: u64 = find_edit_slot(@destination_edits[0u64..count], edit.span, 0u64, count);
+            let is_duplicate: bool8 = slot_index < count && destination_edits[slot_index].span.start == edit.span.start && destination_edits[slot_index].span.end == edit.span.end;
+            match {
+                is_duplicate -> PLAN_OK,
+                count >= destination_edits.length -> PLAN_ERR_CAPACITY_EXCEEDED,
                 _ -> {
-                    match count >= out_edits.length {
-                        true -> PLAN_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
-                            shift_edits_right(out_edits, slot_index, count);
-                            out_edits[slot_index] = edit;
-                            $edit_count = count + 1u64;
-                            PLAN_OK
-                        }
-                    }
+                    shift_edits_right(destination_edits, slot_index, count);
+                    destination_edits[slot_index] = edit;
+                    $edit_count = count + 1u64;
+                    PLAN_OK
                 }
             }
         }
@@ -1366,16 +1110,15 @@ machine insert_planned_edit_slice(
                 let remaining_minus_one: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span <= remaining_minus_one && half_span < edits.length - low_index {
+                    false -> low_index,
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let current: ByteSpan = edits[middle_index].span;
-                        let is_less: bool8 = current.start < target.start || (current.start == target.start && current.end < target.end);
-                        match is_less {
+                        match current.start < target.start || (current.start == target.start && current.end < target.end) {
                             true -> find_edit_slot(edits, target, middle_index + 1u64, remaining_minus_one - half_span),
-                            _ -> find_edit_slot(edits, target, low_index, half_span)
+                            false -> find_edit_slot(edits, target, low_index, half_span)
                         }
-                    },
-                    false -> low_index
+                    }
                 }
             }
         };
@@ -1396,18 +1139,18 @@ machine insert_planned_edit_slice(
                 edits[move_index] = edits[move_index - 1u64];
                 shift_edits_right(edits, insert_index, move_index - 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
 
 machine resolve_and_insert_call_markers_slice(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     line_starts: @[u64],
     line_count: u64,
     candidate: RewriteCandidateRow,
-    out_edits: @mutable [PlannedEditRow],
+    destination_edits: @mutable [PlannedEditRow],
     edit_count: @mutable u64
 ) -> u8
     reaches none
@@ -1424,29 +1167,29 @@ machine resolve_and_insert_call_markers_slice(
         true -> find_token_lower_bound(tokens, candidate.anchor.end),
         false -> anchor
     };
-    insert_prefix(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, start, limit, false)
+    insert_prefix(source, tokens, line_starts, line_count, candidate, destination_edits, edit_count, start, limit, false)
 
     machine is_call_marker(
         kind: u16
     ) -> bool8
         reaches none
     {
-        kind == |lex|::TOK_SUSPENDS || kind == |lex|::TOK_BLOCKS
+        kind == |rewrite_tokens|::TOK_SUSPENDS || kind == |rewrite_tokens|::TOK_BLOCKS
     }
 
     machine attached_question(
         source_length: u64,
-        marker: |lex|::CodeToken,
-        following: |lex|::CodeToken
+        marker: |rewrite_tokens|::CodeToken,
+        following: |rewrite_tokens|::CodeToken
     ) -> bool8
         reaches none
     {
-        following.kind == |lex|::TOK_QUESTION && following.start == token_end(source_length, marker)
+        following.kind == |rewrite_tokens|::TOK_QUESTION && following.start == token_end(source_length, marker)
     }
 
     machine prefix_before(
         source_length: u64,
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         cursor: u64
     ) -> u64
         requires cursor <= tokens.length
@@ -1473,11 +1216,11 @@ machine resolve_and_insert_call_markers_slice(
 
     machine insert_prefix(
         source: @[u8],
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         line_starts: @[u64],
         line_count: u64,
         candidate: RewriteCandidateRow,
-        out_edits: @mutable [PlannedEditRow],
+        destination_edits: @mutable [PlannedEditRow],
         edit_count: @mutable u64,
         cursor: u64,
         limit: u64,
@@ -1494,27 +1237,29 @@ machine resolve_and_insert_call_markers_slice(
                     false -> PLAN_ERR_MARKER_NOT_FOUND
                 },
             true -> {
-                let marker: |lex|::CodeToken = tokens[cursor];
+                let marker: |rewrite_tokens|::CodeToken = tokens[cursor];
                 let following: u64 = cursor + 1u64;
                 let last: u64 = match following < tokens.length && attached_question(source.length, marker, tokens[following]) {
                     true -> following,
                     false -> cursor
                 };
-                let selected: bool8 = match marker.kind == |lex|::TOK_SUSPENDS {
+                let selected: bool8 = match marker.kind == |rewrite_tokens|::TOK_SUSPENDS {
                     true -> candidate.strip_suspend,
                     false -> candidate.strip_block
                 };
                 let status: u8 = match selected {
                     false -> PLAN_OK,
                     true -> {
-                        let raw: ByteSpan = ByteSpan {
-                            start: marker.start,
-                            end: token_end(source.length, tokens[last])
-                        };
-                        let deletion: ByteSpan = expand_inline_prefix_deletion(source, raw);
+                        let deletion: ByteSpan = expand_inline_prefix_deletion(
+                            source,
+                            ByteSpan {
+                                start: marker.start,
+                                end: token_end(source.length, tokens[last])
+                            }
+                        );
                         let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, deletion.start);
                         insert_planned_edit_slice(
-                            out_edits,
+                            destination_edits,
                             edit_count,
                             PlannedEditRow {
                                 span: deletion,
@@ -1527,7 +1272,19 @@ machine resolve_and_insert_call_markers_slice(
                 };
                 match status == PLAN_OK {
                     false -> status,
-                    true -> insert_prefix(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, last + 1u64, limit, matched || selected)
+                    true ->
+                        insert_prefix(
+                            source,
+                            tokens,
+                            line_starts,
+                            line_count,
+                            candidate,
+                            destination_edits,
+                            edit_count,
+                            last + 1u64,
+                            limit,
+                            matched || selected
+                        )
                 }
             }
         };
@@ -1539,7 +1296,7 @@ machine resolve_and_insert_call_markers_slice(
 /// `MAX_LINE_STARTS = 256` and `MAX_PLANNED_EDITS = 64`).
 public machine plan_file_edits_slices(
     source: @[u8],
-    tokens: @[|lex|::CodeToken],
+    tokens: @[|rewrite_tokens|::CodeToken],
     candidates: @[RewriteCandidateRow],
     line_starts_scratch: @mutable [u64],
     out_edits: @mutable [PlannedEditRow]
@@ -1547,89 +1304,82 @@ public machine plan_file_edits_slices(
     reaches none
 {
     mutable edit_count: u64 = 0u64;
-    let outcome: PlannedEditsSliceResult = match candidates.length == 0u64 {
-        true -> PlannedEditsSliceResult { status: PLAN_OK, edit_count: 0u64 },
-        _ -> {
-            // Fast path: single non-call-marker candidate avoids building line starts.
-            match candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER {
-                true -> {
-                    let single: RewriteCandidateRow = candidates[0u64];
-                    let resolved: SpanResolveResult = resolve_clause_target(source, tokens, single);
-                    match resolved.status != PLAN_OK {
-                        true -> PlannedEditsSliceResult { status: resolved.status, edit_count: 0u64 },
-                        _ -> {
-                            let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
-                            let location: LineColumn = line_col_at_offset(source, resolved.span.start);
-                            let st_code: u8 = insert_planned_edit_slice(
-                                out_edits,
-                                @mutable edit_count,
-                                PlannedEditRow {
-                                    span: deletion,
-                                    rule: single.rule,
-                                    line: location.line,
-                                    column: location.column
-                                }
-                            );
-                            let final_count: u64 = match st_code == PLAN_OK {
-                                true -> edit_count,
-                                false -> 0u64
-                            };
-                            PlannedEditsSliceResult { status: st_code, edit_count: final_count }
+    let outcome: PlannedEditsSliceResult = match {
+        candidates.length == 0u64 -> PlannedEditsSliceResult { status: PLAN_OK, edit_count: 0u64 },
+        candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER -> {
+            let single: RewriteCandidateRow = candidates[0u64];
+            let resolved: SpanResolveResult = resolve_clause_target(source, tokens, single);
+            match resolved.status != PLAN_OK {
+                true -> PlannedEditsSliceResult { status: resolved.status, edit_count: 0u64 },
+                false -> {
+                    let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
+                    let location: LineColumn = line_col_at_offset(source, resolved.span.start);
+                    let insert_status: u8 = insert_planned_edit_slice(
+                        out_edits,
+                        @mutable edit_count,
+                        PlannedEditRow {
+                            span: deletion,
+                            rule: single.rule,
+                            line: location.line,
+                            column: location.column
+                        }
+                    );
+                    PlannedEditsSliceResult {
+                        status: insert_status,
+                        edit_count: match insert_status == PLAN_OK {
+                            true -> edit_count,
+                            false -> 0u64
                         }
                     }
-                },
-                _ -> {
-                    let starts_res: LineStartsResult = compute_line_starts_slice(source, line_starts_scratch);
-                    match starts_res.overflowed {
-                        true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
+                }
+            }
+        },
+        _ -> {
+            let starts_result: LineStartsResult = compute_line_starts_slice(source, line_starts_scratch);
+            match starts_result.overflowed {
+                true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
+                false -> {
+                    let clause_status: u8 = process_candidates(
+                        source,
+                        tokens,
+                        @line_starts_scratch[..],
+                        starts_result.line_count,
+                        candidates,
+                        out_edits,
+                        @mutable edit_count,
+                        0u64,
+                        false
+                    );
+                    match {
+                        clause_status != PLAN_OK -> PlannedEditsSliceResult { status: clause_status, edit_count: 0u64 },
+                        edit_count > out_edits.length -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                         _ -> {
-                            let clause_status: u8 = process_clause_candidates(
-                                source,
-                                tokens,
-                                @line_starts_scratch[..],
-                                starts_res.line_count,
-                                candidates,
-                                out_edits,
-                                @mutable edit_count,
-                                0u64
-                            );
-                            match clause_status != PLAN_OK {
-                                true -> PlannedEditsSliceResult { status: clause_status, edit_count: 0u64 },
-                                _ -> {
-                                    match edit_count > out_edits.length {
-                                        true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
+                            let raw_overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
+                            match raw_overlap_status != PLAN_OK {
+                                true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: 0u64 },
+                                false -> {
+                                    expand_clause_deletion_groups(source, @mutable out_edits[0u64..edit_count]);
+                                    let marker_status: u8 = process_candidates(
+                                        source,
+                                        tokens,
+                                        @line_starts_scratch[..],
+                                        starts_result.line_count,
+                                        candidates,
+                                        out_edits,
+                                        @mutable edit_count,
+                                        0u64,
+                                        true
+                                    );
+                                    match {
+                                        marker_status != PLAN_OK -> PlannedEditsSliceResult { status: marker_status, edit_count: 0u64 },
+                                        edit_count > out_edits.length -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                         _ -> {
-                                            let raw_overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
-                                            match raw_overlap_status != PLAN_OK {
-                                                true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: 0u64 },
-                                                _ -> {
-                                                    expand_clause_deletion_groups(source, @mutable out_edits[0u64..edit_count]);
-                                                    let marker_status: u8 = process_call_marker_candidates(
-                                                        source,
-                                                        tokens,
-                                                        @line_starts_scratch[..],
-                                                        starts_res.line_count,
-                                                        candidates,
-                                                        out_edits,
-                                                        @mutable edit_count,
-                                                        0u64
-                                                    );
-                                                    match marker_status != PLAN_OK {
-                                                        true -> PlannedEditsSliceResult { status: marker_status, edit_count: 0u64 },
-                                                        _ -> {
-                                                            match edit_count > out_edits.length {
-                                                                true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
-                                                                _ -> {
-                                                                    let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
-                                                                    let final_count: u64 = match overlap_status == PLAN_OK {
-                                                                        true -> edit_count,
-                                                                        false -> 0u64
-                                                                    };
-                                                                    PlannedEditsSliceResult { status: overlap_status, edit_count: final_count }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                            let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
+                                            PlannedEditsSliceResult {
+                                                status: overlap_status,
+                                                edit_count: match overlap_status == PLAN_OK {
+                                                    true -> edit_count,
+                                                    false -> 0u64
                                                 }
                                             }
                                         }
@@ -1644,33 +1394,38 @@ public machine plan_file_edits_slices(
     };
     outcome
 
-    machine process_clause_candidates(
+    machine process_candidates(
         source: @[u8],
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         line_starts: @[u64],
         line_count: u64,
         candidates: @[RewriteCandidateRow],
-        out_edits: @mutable [PlannedEditRow],
+        destination_edits: @mutable [PlannedEditRow],
         edit_count: @mutable u64,
-        candidate_index: u64
+        candidate_index: u64,
+        call_markers_pass: bool8
     ) -> u8
         requires candidate_index <= candidates.length
         reaches none
         terminates by candidates.length - candidate_index
     {
-        let outcome: u8 = match candidate_index < candidates.length {
-            true -> {
+        let outcome: u8 = match candidate_index == candidates.length {
+            true -> PLAN_OK,
+            false -> {
                 let candidate: RewriteCandidateRow = candidates[candidate_index];
-                match candidate.target_kind == TARGET_CALL_MARKER {
-                    true -> process_clause_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64),
+                let matches_pass: bool8 = (candidate.target_kind == TARGET_CALL_MARKER) == call_markers_pass;
+                let step_status: u8 = match {
+                    !matches_pass -> PLAN_OK,
+                    call_markers_pass ->
+                        resolve_and_insert_call_markers_slice(source, tokens, line_starts, line_count, candidate, destination_edits, edit_count),
                     _ -> {
                         let resolved: SpanResolveResult = resolve_clause_target(source, tokens, candidate);
                         match resolved.status != PLAN_OK {
                             true -> resolved.status,
-                            _ -> {
+                            false -> {
                                 let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, resolved.span.start);
-                                let insert_status: u8 = insert_planned_edit_slice(
-                                    out_edits,
+                                insert_planned_edit_slice(
+                                    destination_edits,
                                     edit_count,
                                     PlannedEditRow {
                                         span: resolved.span,
@@ -1678,109 +1433,47 @@ public machine plan_file_edits_slices(
                                         line: location.line,
                                         column: location.column
                                     }
-                                );
-                                match insert_status != PLAN_OK {
-                                    true -> insert_status,
-                                    _ ->
-                                        process_clause_candidates(
-                                            source,
-                                            tokens,
-                                            line_starts,
-                                            line_count,
-                                            candidates,
-                                            out_edits,
-                                            edit_count,
-                                            candidate_index + 1u64
-                                        )
-                                }
+                                )
                             }
                         }
                     }
+                };
+                match step_status != PLAN_OK {
+                    true -> step_status,
+                    false ->
+                        process_candidates(
+                            source,
+                            tokens,
+                            line_starts,
+                            line_count,
+                            candidates,
+                            destination_edits,
+                            edit_count,
+                            candidate_index + 1u64,
+                            call_markers_pass
+                        )
                 }
-            },
-            _ -> PLAN_OK
-        };
-        outcome
-    }
-
-    machine process_call_marker_candidates(
-        source: @[u8],
-        tokens: @[|lex|::CodeToken],
-        line_starts: @[u64],
-        line_count: u64,
-        candidates: @[RewriteCandidateRow],
-        out_edits: @mutable [PlannedEditRow],
-        edit_count: @mutable u64,
-        candidate_index: u64
-    ) -> u8
-        requires candidate_index <= candidates.length
-        reaches none
-        terminates by candidates.length - candidate_index
-    {
-        let outcome: u8 = match candidate_index < candidates.length {
-            true -> {
-                let candidate: RewriteCandidateRow = candidates[candidate_index];
-                match candidate.target_kind == TARGET_CALL_MARKER {
-                    true -> {
-                        let status: u8 = resolve_and_insert_call_markers_slice(source, tokens, line_starts, line_count, candidate, out_edits, edit_count);
-                        match status != PLAN_OK {
-                            true -> status,
-                            _ ->
-                                process_call_marker_candidates(
-                                    source,
-                                    tokens,
-                                    line_starts,
-                                    line_count,
-                                    candidates,
-                                    out_edits,
-                                    edit_count,
-                                    candidate_index + 1u64
-                                )
-                        }
-                    },
-                    _ -> process_call_marker_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
-                }
-            },
-            _ -> PLAN_OK
+            }
         };
         outcome
     }
 
     machine resolve_clause_target(
         source: @[u8],
-        tokens: @[|lex|::CodeToken],
+        tokens: @[|rewrite_tokens|::CodeToken],
         candidate: RewriteCandidateRow
     ) -> SpanResolveResult
         reaches none
     {
-        let outcome: SpanResolveResult = match candidate.target_kind == TARGET_MACHINE_TERMINATES {
-            true -> resolve_terminates_opt_out(source.length, tokens, candidate.anchor),
-            _ -> {
-                match candidate.target_kind == TARGET_MACHINE_SUSPENDS {
-                    true -> resolve_keyword_question(source.length, tokens, candidate.anchor, |lex|::TOK_SUSPENDS),
-                    _ -> {
-                        match candidate.target_kind == TARGET_MACHINE_BLOCKS {
-                            true -> resolve_keyword_question(source.length, tokens, candidate.anchor, |lex|::TOK_BLOCKS),
-                            _ -> {
-                                match candidate.target_kind == TARGET_MACHINE_CRASHES {
-                                    true -> resolve_crashes_opt_out(source, tokens, candidate.anchor),
-                                    _ -> {
-                                        match candidate.target_kind == TARGET_MACHINE_INVOKES {
-                                            true -> resolve_invokes_clause(source, tokens, candidate.anchor),
-                                            _ -> SpanResolveResult {
-                                                    status: PLAN_ERR_UNKNOWN_TARGET,
-                                                    span: ByteSpan { start: 0u64, end: 0u64 }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+        transition {
+            candidate.target_kind == TARGET_MACHINE_TERMINATES -> resolve_terminates_opt_out(source.length, tokens, candidate.anchor),
+            candidate.target_kind == TARGET_MACHINE_SUSPENDS ->
+                resolve_keyword_question(source.length, tokens, candidate.anchor, |rewrite_tokens|::TOK_SUSPENDS),
+            candidate.target_kind == TARGET_MACHINE_BLOCKS -> resolve_keyword_question(source.length, tokens, candidate.anchor, |rewrite_tokens|::TOK_BLOCKS),
+            candidate.target_kind == TARGET_MACHINE_CRASHES -> resolve_crashes_opt_out(source, tokens, candidate.anchor),
+            candidate.target_kind == TARGET_MACHINE_INVOKES -> resolve_invokes_clause(source, tokens, candidate.anchor),
+            _ -> SpanResolveResult { status: PLAN_ERR_UNKNOWN_TARGET, .. }
+        }
     }
 
     machine check_non_overlapping(
@@ -1791,22 +1484,11 @@ public machine plan_file_edits_slices(
         reaches none
         terminates by edits.length - edit_index
     {
-        let outcome: u8 = match edit_index < edits.length {
-            true -> {
-                let next_index: u64 = edit_index + 1u64;
-                match next_index < edits.length {
-                    true -> {
-                        match edits[edit_index].span.end > edits[next_index].span.start {
-                            true -> PLAN_ERR_CONFLICTING_EDITS,
-                            _ -> check_non_overlapping(edits, next_index)
-                        }
-                    },
-                    _ -> PLAN_OK
-                }
-            },
-            _ -> PLAN_OK
-        };
-        outcome
+        transition {
+            edit_index >= edits.length || edit_index + 1u64 >= edits.length -> PLAN_OK,
+            edits[edit_index].span.end > edits[edit_index + 1u64].span.start -> PLAN_ERR_CONFLICTING_EDITS,
+            _ -> check_non_overlapping(edits, edit_index + 1u64)
+        }
     }
 }
 
@@ -1824,11 +1506,11 @@ public machine apply_deletion_edits_slice(
     let preflight: ApplyEditsResult = preflight_from(source, edits, output_buffer.length, 0u64, 0u64, 0u64);
     let outcome: ApplyEditsResult = match preflight.status != PLAN_OK {
         true -> ApplyEditsResult { status: preflight.status, written_length: 0u64 },
-        _ -> {
+        false -> {
             let applied: ApplyEditsResult = apply_from(source, edits, output_buffer, 0u64, 0u64, 0u64);
             match applied.status != PLAN_OK {
                 true -> ApplyEditsResult { status: applied.status, written_length: 0u64 },
-                _ -> applied
+                false -> applied
             }
         }
     };
@@ -1856,30 +1538,26 @@ public machine apply_deletion_edits_slice(
         reaches none
         terminates by edits.length - edit_index
     {
-        let outcome: ApplyEditsResult = match edit_index < edits.length {
+        let outcome: ApplyEditsResult = match edit_index == edits.length {
             true -> {
-                let span: ByteSpan = edits[edit_index].span;
-                match span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
-                    false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
-                    true -> {
-                        match is_utf8_char_boundary(source, span.start) && is_utf8_char_boundary(source, span.end) {
-                            false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
-                            true -> {
-                                let kept_len: u64 = span.start - source_cursor;
-                                match kept_len <= output_capacity - output_cursor {
-                                    false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
-                                    true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_len)
-                                }
-                            }
-                        }
-                    }
+                let tail_length: u64 = source.length - source_cursor;
+                match tail_length <= output_capacity - output_cursor {
+                    false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+                    true -> ApplyEditsResult { status: PLAN_OK, written_length: output_cursor + tail_length }
                 }
             },
-            _ -> {
-                let tail_len: u64 = source.length - source_cursor;
-                match tail_len <= output_capacity - output_cursor {
-                    false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
-                    true -> ApplyEditsResult { status: PLAN_OK, written_length: output_cursor + tail_len }
+            false -> {
+                let span: ByteSpan = edits[edit_index].span;
+                match span.end <= source.length && span.start <= span.end && span.start >= source_cursor && is_utf8_char_boundary(source, span.start)
+                        && is_utf8_char_boundary(source, span.end) {
+                    false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
+                    true -> {
+                        let kept_length: u64 = span.start - source_cursor;
+                        match kept_length <= output_capacity - output_cursor {
+                            false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+                            true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_length)
+                        }
+                    }
                 }
             }
         };
@@ -1896,10 +1574,10 @@ public machine apply_deletion_edits_slice(
         requires source_index <= source_end && source_end <= source.length && output_index <= output_buffer.length
         reaches none
     {
-        let written: |cb|::WriteResult = |cb|::write_bytes(output_buffer, output_index, @source[source_index..source_end]);
+        let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_buffer, output_index, @source[source_index..source_end]);
         transition written.ok {
             true -> ApplyEditsResult { status: PLAN_OK, written_length: written.next_pos },
-            _ -> ApplyEditsResult {
+            false -> ApplyEditsResult {
                     status: PLAN_ERR_CAPACITY_EXCEEDED,
                     written_length: output_index
                 }
@@ -1918,8 +1596,9 @@ public machine apply_deletion_edits_slice(
         reaches none
         terminates by edits.length - edit_index
     {
-        let outcome: ApplyEditsResult = match edit_index < edits.length {
-            true -> {
+        let outcome: ApplyEditsResult = match edit_index == edits.length {
+            true -> copy_range(source, output_buffer, source_cursor, source.length, output_cursor),
+            false -> {
                 let span: ByteSpan = edits[edit_index].span;
                 match span.end <= source.length && span.start <= span.end && span.start >= source_cursor && is_utf8_char_boundary(source, span.start)
                         && is_utf8_char_boundary(source, span.end) {
@@ -1929,23 +1608,18 @@ public machine apply_deletion_edits_slice(
                         },
                     true -> {
                         let copy_result: ApplyEditsResult = copy_range(source, output_buffer, source_cursor, span.start, output_cursor);
-                        match copy_result.status != PLAN_OK {
-                            true -> copy_result,
-                            _ -> {
-                                let next_output: u64 = copy_result.written_length;
-                                match next_output <= output_buffer.length {
-                                    false -> ApplyEditsResult {
-                                            status: PLAN_ERR_CAPACITY_EXCEEDED,
-                                            written_length: next_output
-                                        },
-                                    true -> apply_from(source, edits, output_buffer, edit_index + 1u64, span.end, next_output)
-                                }
-                            }
+                        match {
+                            copy_result.status != PLAN_OK -> copy_result,
+                            copy_result.written_length > output_buffer.length ->
+                                ApplyEditsResult {
+                                    status: PLAN_ERR_CAPACITY_EXCEEDED,
+                                    written_length: copy_result.written_length
+                                },
+                            _ -> apply_from(source, edits, output_buffer, edit_index + 1u64, span.end, copy_result.written_length)
                         }
                     }
                 }
-            },
-            _ -> copy_range(source, output_buffer, source_cursor, source.length, output_cursor)
+            }
         };
         outcome
     }

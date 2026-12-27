@@ -1,228 +1,36 @@
 // Bounded token-window lexer tests. The ingest lexer's Rust and hosted suites
 // check the same quoted bytes and refusal spans across chunk boundaries.
 
-use lexer.omg as lex;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use lexer.omg as bounded_lexer;
 use tokens.omg as vocabulary;
 use identifiers.omg;
 use window_scans.omg as windows;
 
-machine test_lex_empty(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    let source: [u8; 0] = "";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    ok && ts.ok && ts.count == 0
-}
-
-machine test_lex_basic(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    let source: [u8; 39] = "public machine add(a: u32) -> u32 {a+1}";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    ok && ts.count == 15 && ts.tokens[0].kind == |vocabulary|::TOK_EOF && ts.tokens[1].kind == |vocabulary|::TOK_PUBLIC && ts.tokens[2].kind == |vocabulary|::TOK_MACHINE
-        && ts.tokens[3].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].start == 15 && ts.tokens[3].len == 3 && ts.tokens[9].kind == |vocabulary|::TOK_ARROW
-        && ts.tokens[14].kind == |vocabulary|::TOK_INT && ts.tokens[15].kind == |vocabulary|::TOK_RBRACE
-}
-
-machine test_lex_keyword_prefixes_and_retired(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Prefix collisions and retired `invariant` must all lex as TOK_IDENT.
-    let source: [u8; 33] = "machine1 let_x data_a invariant _";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    ok && ts.count == 5 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].kind == |vocabulary|::TOK_IDENT
-        && ts.tokens[4].kind == |vocabulary|::TOK_IDENT && ts.tokens[5].kind == |vocabulary|::TOK_IDENT
-}
-
-machine test_lex_comments_and_ops(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Nested block comments, line comment at EOF, and multi-char ops.
-    let source: [u8; 56] = "/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    ok && ts.count == 15 && ts.tokens[1].kind == |vocabulary|::TOK_PIPE && ts.tokens[4].kind == |vocabulary|::TOK_COLON2 && ts.tokens[8].kind == |vocabulary|::TOK_DOT2EQ
-        && ts.tokens[11].kind == |vocabulary|::TOK_EQ2 && ts.tokens[12].kind == |vocabulary|::TOK_TRUE && ts.tokens[13].kind == |vocabulary|::TOK_AMP2
-        && ts.tokens[15].kind == |vocabulary|::TOK_SEMI
-}
-
-machine test_lex_eof_single_ops(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Operators with multi-char lookahead sitting at the very last byte.
-    let s1: [u8; 1] = "-";
-    let s2: [u8; 1] = ".";
-    let s3: [u8; 1] = "/";
-    let s4: [u8; 2] = "..";
-    let ok1: bool8 = |lex|::lex_slice(@s1[..], ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_MINUS;
-    let ok2: bool8 = |lex|::lex_slice(@s2[..], ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_DOT;
-    let ok3: bool8 = |lex|::lex_slice(@s3[..], ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_SLASH;
-    let ok4: bool8 = |lex|::lex_slice(@s4[..], ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_DOT2;
-    ok1 && ok2 && ok3 && ok4
-}
-
-machine test_lex_string_escapes(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // All valid Omega escapes: \", \\, \n, \r, \t, \0, \x4A
-    let source: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    ok && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_STRING
-}
-
-machine test_lex_neg_whitespace_and_illegal(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Closed whitespace set: vertical tab (0x0B) and '`' must reject; M5/M13/#7584 tokens ($, 'a, write, move, #, ?) must lex.
-    let s1: [u8; 3] = [97, 11, 98]; // "a\x0Bb"
-    let s2: [u8; 11] = "let x = `1;";
-    let s3: [u8; 22] = "@'a write $r = move x;";
-    let s4: [u8; 3] = "#1?";
-    let s5: [u8; 5] = [65, 66, 128, 67, 68];
-    let s6: [u8; 2] = [97, 255];
-    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
-    let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 8;
-    let r3: bool8 = |lex|::lex_slice(@s3[..], ts) && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_AT && ts.tokens[2].kind == |vocabulary|::TOK_TICK_IDENT
-        && ts.tokens[3].kind == |vocabulary|::TOK_WRITE && ts.tokens[4].kind == |vocabulary|::TOK_DOLLAR && ts.tokens[7].kind == |vocabulary|::TOK_MOVE;
-    let r4: bool8 = |lex|::lex_slice(@s4[..], ts) && ts.count == 3 && ts.tokens[1].kind == |vocabulary|::TOK_HASH && ts.tokens[2].kind == |vocabulary|::TOK_INT
-        && ts.tokens[3].kind == |vocabulary|::TOK_QUESTION;
-    let r5: bool8 = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 2;
-    let r6: bool8 = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 1;
-    second_value && r2 && r3 && r4 && r5 && r6
-}
-
-machine test_high_byte_after_ident(
-    ts: @mutable |lex|::TokenStream,
-    byte: u64
-) -> bool8
-    requires byte <= 256
-    terminates by 256 - byte
-{
-    let outcome: bool8 = match byte < 256 {
-        true -> {
-            let source: [u8; 4] = [97, byte as u8, 97, 34];
-            let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-            match !ok && !ts.ok && ts.err_pos == 1 && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[1].start == 0
-                    && ts.tokens[1].len == 1 {
-                true -> test_high_byte_after_ident(ts, byte + 1),
-                false -> false
-            }
-        },
-        false -> true
-    };
-    outcome
-}
-
-machine test_lex_neg_unterminated(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    let s1: [u8; 16] = "let s = \"hello!!";
-    let s2: [u8; 18] = "data X /* /* hi */";
-    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 8;
-    let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 7;
-    second_value && r2
-}
-
-machine test_lex_int_radix_and_suffixes(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    let source: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
-    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
-    let ok1: bool8 = ok && ts.count == 5 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_INT && ts.tokens[3].kind == |vocabulary|::TOK_INT
-        && ts.tokens[4].kind == |vocabulary|::TOK_INT && ts.tokens[5].kind == |vocabulary|::TOK_INT;
-    let w_src: [u8; 29] = "0u1 1i1 17u13 42u12 50u -52i ";
-    let ok_w: bool8 = |lex|::lex_slice(@w_src[..], ts) && ts.count == 7 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_INT
-        && ts.tokens[3].kind == |vocabulary|::TOK_INT && ts.tokens[4].kind == |vocabulary|::TOK_INT && ts.tokens[5].kind == |vocabulary|::TOK_INT
-        && ts.tokens[7].kind == |vocabulary|::TOK_INT;
-    let p_u1: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 0, 3);
-    let p_i1: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 4, 3);
-    let p_u13: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 8, 5);
-    let p_u: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 20, 3);
-    let p_i: |lex|::ParsedInt = |lex|::parse_int_span(@w_src[..], 25, 3);
-    let ok_p: bool8 = p_u1.ok && p_u1.val == 0 && p_u1.suf_kind == |lex|::INT_SUF_UW_BASE + 1 && p_i1.ok && p_i1.val == 1 && p_i1.suf_kind == |lex|::INT_SUF_IW_BASE + 1
-        && p_u13.ok && p_u13.val == 17 && p_u13.suf_kind == |lex|::INT_SUF_UW_BASE + 13 && p_u.ok && p_u.val == 50 && p_u.suf_kind == |lex|::INT_SUF_U
-        && p_i.ok && p_i.val == 52 && p_i.suf_kind == |lex|::INT_SUF_I;
-    ok1 && ok_w && ok_p
-}
-
-machine test_lex_neg_bad_int_literals(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    let s1: [u8; 2] = "0x";
-    let s2: [u8; 3] = "0b2";
-    let s3: [u8; 3] = "0o8";
-    let s4: [u8; 5] = "42u09";
-    let s5: [u8; 5] = "0x_u8";
-    let s6: [u8; 3] = "0u0";
-    let s7: [u8; 4] = "0u08";
-    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r3: bool8 = !|lex|::lex_slice(@s3[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r4: bool8 = !|lex|::lex_slice(@s4[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r5: bool8 = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r6: bool8 = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 0;
-    let r7: bool8 = !|lex|::lex_slice(@s7[..], ts) && !ts.ok && ts.err_pos == 0;
-    let floats: bool8 = |lex|::lex_slice("1.0f32 1e2f64", ts) && ts.count == 2 && ts.tokens[1].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT;
-    let bad_suffix: bool8 = !|lex|::lex_slice("x 1f32", ts) && ts.err_pos == 2 && ts.err_len == 4 && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX;
-    let fresh: bool8 = |lex|::lex_slice("1u8", ts) && ts.err_len == 0 && ts.err_kind == 0;
-    second_value && r2 && r3 && r4 && r5 && r6 && r7 && floats && bad_suffix && fresh && !|lex|::lex_slice("2f64", ts) && !|lex|::lex_slice("1f32", ts)
-}
-
-machine test_lex_use_digit_components(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Digit-prefixed directory/file components inside `use` paths must lex cleanly,
-    // while identical tokens outside `use` paths must still fail as malformed integer literals.
-    let ok_src: [u8; 77] = "use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;";
-    let bad_src: [u8; 17] = "let x = 03_check;";
-    let second_value: bool8 = |lex|::lex_slice(@ok_src[..], ts) && ts.ok && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[4].kind == |vocabulary|::TOK_IDENT
-        && ts.tokens[4].len == 8 && ts.tokens[6].kind == |vocabulary|::TOK_IDENT && ts.tokens[6].len == 10;
-    let r2: bool8 = !|lex|::lex_slice(@bad_src[..], ts) && !ts.ok && ts.err_pos == 8;
-    second_value && r2
-}
-
-machine test_lex_use_digit_prefixed_segments(
-    ts: @mutable |lex|::TokenStream
-) -> bool8 {
-    // Digit-prefixed and pure-digit pipeline directory names inside `use` paths must lex as TOK_IDENT,
-    // while numeric literals after `as` / `;` and invalid numeric literals outside `use` preserve normal lexing.
-    let ok_src: [u8; 77] = "use {compiler_source_to_psi}/pipeline/03_check/06_lowered/check.omg as c; 1u8";
-    let pure_src: [u8; 23] = "use 03/helper.omg as h;";
-    let after_src: [u8; 41] = "use 03/helper.omg as 03; let x: u64 = 03;";
-    let bad_src: [u8; 40] = "use pipeline/03_check/a.omg; let x = 0x;";
-    let ok: bool8 = |lex|::lex_slice(@ok_src[..], ts) && ts.ok && ts.count > 0 && ts.count < 4096 && ts.tokens[1].kind == |vocabulary|::TOK_USE
-        && ts.tokens[ts.count].kind == |vocabulary|::TOK_INT;
-    let pure_ok: bool8 = |lex|::lex_slice(@pure_src[..], ts) && ts.ok && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[2].kind == |vocabulary|::TOK_IDENT
-        && ts.tokens[8].kind == |vocabulary|::TOK_IDENT && ts.tokens[9].kind == |vocabulary|::TOK_SEMI;
-    let after_ok: bool8 = |lex|::lex_slice(@after_src[..], ts) && ts.ok && ts.count == 16 && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[8].kind == |vocabulary|::TOK_INT
-        && ts.tokens[15].kind == |vocabulary|::TOK_INT;
-    let bad: bool8 = !|lex|::lex_slice(@bad_src[..], ts) && !ts.ok && ts.err_pos == 37;
-    ok && pure_ok && after_ok && bad
-}
-
 public trait LexerTests {
     machine run(
-        ts: @mutable |lex|::TokenStream
+        ts: @mutable |bounded_lexer|::TokenStream
     )
         crashes? Trap;
 }
 
-public data LexerTestFn = machine(ts: @mutable |lex|::TokenStream) crashes? Trap;
+public data LexerTestFn = machine(ts: @mutable |bounded_lexer|::TokenStream) crashes? Trap;
 
 public machine with_token_stream<const Test: LexerTestFn>()
     crashes? Trap
 {
-    mutable ts: |lex|::TokenStream;
-    Test(@mutable ts);
+    mutable stream: |bounded_lexer|::TokenStream;
+    Test(@mutable stream);
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition ok {
+    transition condition {
         true -> pass(),
-        _ -> fail()
+        false -> fail()
     }
 
     machine pass() {
@@ -235,234 +43,318 @@ machine require_true(
     }
 }
 
+machine assert_single_token(
+    source: @[u8],
+    expected_kind: u16,
+    stream: @mutable |bounded_lexer|::TokenStream
+)
+    crashes? Trap
+{
+    require_true(|bounded_lexer|::lex_slice(source, stream) && stream.count == 1 && stream.tokens[1].kind == expected_kind);
+}
+
+machine assert_rejected_at(
+    source: @[u8],
+    expected_position: u64,
+    stream: @mutable |bounded_lexer|::TokenStream
+)
+    crashes? Trap
+{
+    require_true(!|bounded_lexer|::lex_slice(source, stream) && !stream.ok && stream.err_pos == expected_position);
+}
+
 public machine lex_lifecycle_example(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(|lex|::lifecycle_example(ts));
+    require_true(|bounded_lexer|::lifecycle_example(ts));
 }
 
 public machine lex_file_qualifier(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
     let source: @[u8] = "blocks | /* file */ blocks | ::read |blocks| + |match|::read";
-    mutable small: [|vocabulary|::Token; 128];
-    let small_res: |lex|::ScanResult = |lex|::lex_into(source, @mutable small[..]);
-    require_true(|lex|::lex_slice(source, ts) && small_res.ok);
+    mutable small_tokens: [|vocabulary|::Token; 128];
+    let small_result: |bounded_lexer|::ScanResult = |bounded_lexer|::lex_into(source, @mutable small_tokens[..]);
+    require_true(|bounded_lexer|::lex_slice(source, ts) && small_result.ok);
     require_true(ts.tokens[1].kind == |vocabulary|::TOK_BLOCKS && ts.tokens[3].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].len == 6 && ts.tokens[8].kind == |vocabulary|::TOK_BLOCKS
         && ts.tokens[12].kind == |vocabulary|::TOK_MATCH);
-    require_true(small[1].kind == |vocabulary|::TOK_BLOCKS && small[3].kind == |vocabulary|::TOK_IDENT && small[3].start == ts.tokens[3].start
-        && small[8].kind == |vocabulary|::TOK_BLOCKS && small[12].kind == |vocabulary|::TOK_MATCH);
+    require_true(small_tokens[1].kind == |vocabulary|::TOK_BLOCKS && small_tokens[3].kind == |vocabulary|::TOK_IDENT && small_tokens[3].start == ts.tokens[3].start
+        && small_tokens[8].kind == |vocabulary|::TOK_BLOCKS && small_tokens[12].kind == |vocabulary|::TOK_MATCH);
 }
 
 public machine lex_compact_budget(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    mutable small: [|vocabulary|::Token; 128];
+    mutable small_tokens: [|vocabulary|::Token; 128];
     let full: [u8; 128] = ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;";
-    require_true(|lex|::lex_slice(@full[..], ts) && ts.count == 128);
-    let over: |lex|::ScanResult = |lex|::lex_into(@full[..], @mutable small[..]);
-    require_true(!over.ok && over.count == 127 && over.err_pos == 127);
-    let exact: |lex|::ScanResult = |lex|::lex_into(@full[0..127], @mutable small[..]);
-    require_true(exact.ok && exact.count == 127 && exact.err_pos == 0);
+    require_true(|bounded_lexer|::lex_slice(@full[..], ts) && ts.count == 128);
+    let overflow_result: |bounded_lexer|::ScanResult = |bounded_lexer|::lex_into(@full[..], @mutable small_tokens[..]);
+    require_true(!overflow_result.ok && overflow_result.count == 127 && overflow_result.err_pos == 127);
+    let exact_result: |bounded_lexer|::ScanResult = |bounded_lexer|::lex_into(@full[0..127], @mutable small_tokens[..]);
+    require_true(exact_result.ok && exact_result.count == 127 && exact_result.err_pos == 0);
     let malformed: @[u8] = "1 /* unclosed";
-    let bad: |lex|::ScanResult = |lex|::lex_into(malformed, @mutable small[..]);
-    require_true(!|lex|::lex_slice(malformed, ts) && !bad.ok);
-    require_true(ts.err_pos == 2 && bad.err_pos == ts.err_pos && ts.count == 1 && bad.count == ts.count);
+    let bad_result: |bounded_lexer|::ScanResult = |bounded_lexer|::lex_into(malformed, @mutable small_tokens[..]);
+    require_true(!|bounded_lexer|::lex_slice(malformed, ts) && !bad_result.ok);
+    require_true(ts.err_pos == 2 && bad_result.err_pos == ts.err_pos && ts.count == 1 && bad_result.count == ts.count);
 }
 
 public machine lex_empty(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_empty(ts));
+    require_true(|bounded_lexer|::lex_slice("", ts) && ts.ok && ts.count == 0);
 }
 
 public machine lex_basic(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_basic(ts));
+    require_true(|bounded_lexer|::lex_slice("public machine add(a: u32) -> u32 {a+1}", ts));
+    require_true(ts.count == 15 && ts.tokens[0].kind == |vocabulary|::TOK_EOF && ts.tokens[1].kind == |vocabulary|::TOK_PUBLIC && ts.tokens[2].kind == |vocabulary|::TOK_MACHINE
+        && ts.tokens[3].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].start == 15 && ts.tokens[3].len == 3 && ts.tokens[9].kind == |vocabulary|::TOK_ARROW
+        && ts.tokens[14].kind == |vocabulary|::TOK_INT && ts.tokens[15].kind == |vocabulary|::TOK_RBRACE);
 }
 
 public machine lex_contextual_move(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
     let source: @[u8] = "move (move x) move::item move $y";
-    require_true(|lex|::lex_slice(source, ts));
+    require_true(|bounded_lexer|::lex_slice(source, ts));
     require_true(ts.count == 11 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[1].len == 4 && ts.tokens[3].kind == |vocabulary|::TOK_MOVE
         && ts.tokens[6].kind == |vocabulary|::TOK_IDENT && ts.tokens[9].kind == |vocabulary|::TOK_MOVE);
-    mutable small: [|vocabulary|::Token; 128];
-    let small_res: |lex|::ScanResult = |lex|::lex_into(source, @mutable small[..]);
-    require_true(small_res.ok);
-    require_true(small_res.count == ts.count && small[1].kind == |vocabulary|::TOK_IDENT && small[3].kind == |vocabulary|::TOK_MOVE && small[6].kind == |vocabulary|::TOK_IDENT
-        && small[9].kind == |vocabulary|::TOK_MOVE);
-    require_true(|lex|::lex_slice("machine move // name\n (x: u64) {}", ts));
+    mutable small_tokens: [|vocabulary|::Token; 128];
+    let small_result: |bounded_lexer|::ScanResult = |bounded_lexer|::lex_into(source, @mutable small_tokens[..]);
+    require_true(small_result.ok && small_result.count == ts.count && small_tokens[1].kind == |vocabulary|::TOK_IDENT && small_tokens[3].kind == |vocabulary|::TOK_MOVE
+        && small_tokens[6].kind == |vocabulary|::TOK_IDENT && small_tokens[9].kind == |vocabulary|::TOK_MOVE);
+    require_true(|bounded_lexer|::lex_slice("machine move // name\n (x: u64) {}", ts));
     require_true(ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[2].start == 8 && ts.tokens[3].kind == |vocabulary|::TOK_LPAREN);
 }
 
 public machine lex_keyword_prefixes_and_retired(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_keyword_prefixes_and_retired(ts));
+    // Prefix collisions and retired `invariant` must all lex as TOK_IDENT.
+    require_true(|bounded_lexer|::lex_slice("machine1 let_x data_a invariant _", ts) && ts.count == 5);
+    require_true(ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].kind == |vocabulary|::TOK_IDENT
+        && ts.tokens[4].kind == |vocabulary|::TOK_IDENT && ts.tokens[5].kind == |vocabulary|::TOK_IDENT);
 }
 
 public machine lex_comments_and_ops(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_comments_and_ops(ts));
+    // Nested block comments, line comment at EOF, and multi-char ops.
+    require_true(|bounded_lexer|::lex_slice("/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof", ts) && ts.count == 15);
+    require_true(ts.tokens[1].kind == |vocabulary|::TOK_PIPE && ts.tokens[4].kind == |vocabulary|::TOK_COLON2 && ts.tokens[8].kind == |vocabulary|::TOK_DOT2EQ
+        && ts.tokens[11].kind == |vocabulary|::TOK_EQ2 && ts.tokens[12].kind == |vocabulary|::TOK_TRUE && ts.tokens[13].kind == |vocabulary|::TOK_AMP2
+        && ts.tokens[15].kind == |vocabulary|::TOK_SEMI);
 }
 
 public machine lex_eof_single_ops(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_eof_single_ops(ts));
+    assert_single_token("-", |vocabulary|::TOK_MINUS, ts);
+    assert_single_token(".", |vocabulary|::TOK_DOT, ts);
+    assert_single_token("/", |vocabulary|::TOK_SLASH, ts);
+    assert_single_token("..", |vocabulary|::TOK_DOT2, ts);
 }
 
 public machine lex_string_escapes(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_string_escapes(ts));
+    // All valid Omega escapes: \", \\, \n, \r, \t, \0, \x4A
+    assert_single_token("\"\\\"\\\\\\n\\r\\t\\0\\x4A\"", |vocabulary|::TOK_STRING, ts);
 }
 
 public machine lex_neg_bad_escapes(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(!|lex|::lex_slice("\"\\u0\"", stream) && !stream.ok && stream.err_pos == 1 && stream.err_len == 2);
-    require_true(!|lex|::lex_slice("\"\\x4\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 1);
-    require_true(!|lex|::lex_slice("\"\\x4", stream) && !stream.ok && stream.err_pos == 0 && stream.err_len == 4);
-    require_true(!|lex|::lex_slice("\"\\x4\xf0\x9f\x98\x80\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 4);
+    require_true(!|bounded_lexer|::lex_slice("\"\\u0\"", stream) && !stream.ok && stream.err_pos == 1 && stream.err_len == 2);
+    require_true(!|bounded_lexer|::lex_slice("\"\\x4\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 1);
+    require_true(!|bounded_lexer|::lex_slice("\"\\x4", stream) && !stream.ok && stream.err_pos == 0 && stream.err_len == 4);
+    require_true(!|bounded_lexer|::lex_slice("\"\\x4\xf0\x9f\x98\x80\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 4);
 }
 
 public machine lex_quoted_bytes_at_vector_boundaries(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    // Exercise the short tail, a full 16-byte window and its next lane.
-    require_true(|lex|::lex_slice("\"\0\"", stream) && stream.count == 1 && stream.tokens[1].len == 3);
-    require_true(|lex|::lex_slice("\"aaaaaaaaaaaaaaa\0\\r\\x00abcdefghijklmnop\"", stream));
+    require_true(|bounded_lexer|::lex_slice("\"\0\"", stream) && stream.count == 1 && stream.tokens[1].len == 3);
+    require_true(|bounded_lexer|::lex_slice("\"aaaaaaaaaaaaaaa\0\\r\\x00abcdefghijklmnop\"", stream));
     require_true(stream.count == 1 && stream.tokens[1].kind == |vocabulary|::TOK_STRING && stream.tokens[1].len == 40);
-    require_true(!|lex|::lex_slice("\"\r\"", stream) && stream.err_pos == 1 && stream.err_len == 1);
-    require_true(!|lex|::lex_slice("\"aaaaaaaaaaaaaaa\rabcdefghijklmnop\"", stream) && stream.err_pos == 16 && stream.err_len == 1);
-    require_true(!|lex|::lex_slice("\"aaaaaaaaaaaaaaaa\nabcdefghijklmnop\"", stream) && stream.err_pos == 17 && stream.err_len == 1);
+    require_true(!|bounded_lexer|::lex_slice("\"\r\"", stream) && stream.err_pos == 1 && stream.err_len == 1);
+    require_true(!|bounded_lexer|::lex_slice("\"aaaaaaaaaaaaaaa\rabcdefghijklmnop\"", stream) && stream.err_pos == 16 && stream.err_len == 1);
+    require_true(!|bounded_lexer|::lex_slice("\"aaaaaaaaaaaaaaaa\nabcdefghijklmnop\"", stream) && stream.err_pos == 17 && stream.err_len == 1);
 }
 
 public machine lex_mixed_whitespace_before_quoted_bytes(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    // The first space enters the whitespace loop, then one full vector
-    // and a partial vector precede the opening quote.
-    require_true(|lex|::lex_slice(" \t\r\n \t\r\n \t\r\n \t\r\n \t\"abcdefghijklmnop\"", stream));
-    require_true(stream.count == 1 && stream.tokens[1].kind == |vocabulary|::TOK_STRING);
-    require_true(stream.tokens[1].start == 18 && stream.tokens[1].len == 18);
+    require_true(|bounded_lexer|::lex_slice(" \t\r\n \t\r\n \t\r\n \t\r\n \t\"abcdefghijklmnop\"", stream));
+    require_true(stream.count == 1 && stream.tokens[1].kind == |vocabulary|::TOK_STRING && stream.tokens[1].start == 18 && stream.tokens[1].len == 18);
 }
 
 public machine lex_neg_whitespace_and_illegal(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_neg_whitespace_and_illegal(ts));
+    let vertical_tab: [u8; 3] = [97, 11, 98];
+    let high_mid: [u8; 5] = [65, 66, 128, 67, 68];
+    let high_tail: [u8; 2] = [97, 255];
+    assert_rejected_at(@vertical_tab[..], 1, ts);
+    assert_rejected_at("let x = `1;", 8, ts);
+    assert_rejected_at(@high_mid[..], 2, ts);
+    assert_rejected_at(@high_tail[..], 1, ts);
+
+    require_true(|bounded_lexer|::lex_slice("@'a write $r = move x;", ts) && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_AT && ts.tokens[2].kind == |vocabulary|::TOK_TICK_IDENT
+        && ts.tokens[3].kind == |vocabulary|::TOK_WRITE && ts.tokens[4].kind == |vocabulary|::TOK_DOLLAR && ts.tokens[7].kind == |vocabulary|::TOK_MOVE);
+    require_true(|bounded_lexer|::lex_slice("#1?", ts) && ts.count == 3 && ts.tokens[1].kind == |vocabulary|::TOK_HASH && ts.tokens[2].kind == |vocabulary|::TOK_INT
+        && ts.tokens[3].kind == |vocabulary|::TOK_QUESTION);
 }
 
 public machine lex_high_byte_after_ident(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_high_byte_after_ident(ts, 128));
+    check_high_bytes(ts, 128);
+
+    machine check_high_bytes(
+        stream: @mutable |bounded_lexer|::TokenStream,
+        byte_value: u64
+    )
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+        crashes? Trap
+    {
+        match byte_value == 256 {
+            true -> {},
+            false -> {
+                let source: [u8; 4] = [97, byte_value as u8, 97, 34];
+                require_true(!|bounded_lexer|::lex_slice(@source[..], stream) && !stream.ok && stream.err_pos == 1 && stream.count == 1 && stream.tokens[1].kind == |vocabulary|::TOK_IDENT
+                    && stream.tokens[1].start == 0 && stream.tokens[1].len == 1);
+                check_high_bytes(stream, byte_value + 1)
+            }
+        };
+    }
 }
 
 public machine lex_neg_unterminated(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_neg_unterminated(ts));
+    assert_rejected_at("let s = \"hello!!", 8, ts);
+    assert_rejected_at("data X /* /* hi */", 7, ts);
 }
 
 public machine lex_int_radix_and_suffixes(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_int_radix_and_suffixes(ts));
+    require_true(|bounded_lexer|::lex_slice("0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64", ts) && ts.count == 5 && ts.tokens[1].kind == |vocabulary|::TOK_INT
+        && ts.tokens[2].kind == |vocabulary|::TOK_INT && ts.tokens[3].kind == |vocabulary|::TOK_INT && ts.tokens[4].kind == |vocabulary|::TOK_INT
+        && ts.tokens[5].kind == |vocabulary|::TOK_INT);
+    let width_source: @[u8] = "0u1 1i1 17u13 42u12 50u -52i ";
+    require_true(|bounded_lexer|::lex_slice(width_source, ts) && ts.count == 7 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_INT
+        && ts.tokens[3].kind == |vocabulary|::TOK_INT && ts.tokens[4].kind == |vocabulary|::TOK_INT && ts.tokens[5].kind == |vocabulary|::TOK_INT
+        && ts.tokens[7].kind == |vocabulary|::TOK_INT);
+    assert_parsed_int(width_source, 0, 3, 0, |bounded_lexer|::INT_SUF_UW_BASE + 1);
+    assert_parsed_int(width_source, 4, 3, 1, |bounded_lexer|::INT_SUF_IW_BASE + 1);
+    assert_parsed_int(width_source, 8, 5, 17, |bounded_lexer|::INT_SUF_UW_BASE + 13);
+    assert_parsed_int(width_source, 20, 3, 50, |bounded_lexer|::INT_SUF_U);
+    assert_parsed_int(width_source, 25, 3, 52, |bounded_lexer|::INT_SUF_I);
+
+    machine assert_parsed_int(
+        source: @[u8],
+        start: u64,
+        length: u64,
+        expected_value: u64,
+        expected_suffix: u8
+    )
+        crashes? Trap
+    {
+        let parsed: |bounded_lexer|::ParsedInt = |bounded_lexer|::parse_int_span(source, start, length);
+        require_true(parsed.ok && parsed.val == expected_value && parsed.suf_kind == expected_suffix);
+    }
 }
 
 public machine lex_literal_carriers(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    compact("7u8", 7, |lex|::INT_SUF_U8, ts);
-    compact("0xffu32", 255, |lex|::INT_SUF_U32, ts);
-    compact("0b101i64", 5, |lex|::INT_SUF_I64, ts);
-    compact("0XDEADi32", 57005, |lex|::INT_SUF_I32, ts);
-    compact("0O77u", 63, |lex|::INT_SUF_U, ts);
-    compact("0B101i", 5, |lex|::INT_SUF_I, ts);
-    compact("7u", 7, |lex|::INT_SUF_U, ts);
-    compact("7i", 7, |lex|::INT_SUF_I, ts);
-    compact("7i63", 7, |lex|::INT_SUF_IW_BASE + 63, ts);
+    compact("7u8", 7, |bounded_lexer|::INT_SUF_U8, ts);
+    compact("0xffu32", 255, |bounded_lexer|::INT_SUF_U32, ts);
+    compact("0b101i64", 5, |bounded_lexer|::INT_SUF_I64, ts);
+    compact("0XDEADi32", 57005, |bounded_lexer|::INT_SUF_I32, ts);
+    compact("0O77u", 63, |bounded_lexer|::INT_SUF_U, ts);
+    compact("0B101i", 5, |bounded_lexer|::INT_SUF_I, ts);
+    compact("7u", 7, |bounded_lexer|::INT_SUF_U, ts);
+    compact("7i", 7, |bounded_lexer|::INT_SUF_I, ts);
+    compact("7i63", 7, |bounded_lexer|::INT_SUF_IW_BASE + 63, ts);
     wide("42u65", 2, 65, false, ts);
     wide("7u257", 1, 257, false, ts);
     wide("0x_01i18446744073709551615", 5, 18446744073709551615, true, ts);
-    require_true(!|lex|::lex_slice("7u18446744073709551616", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
-    require_true(!|lex|::lex_slice("7u0", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
-    require_true(!|lex|::lex_slice("7u08", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
-    require_true(!|lex|::lex_slice("7usize", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
-    require_true(!|lex|::lex_slice("7q8", ts) && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX);
-    require_true(|lex|::lex_slice("3.0 3.0f32 3.0f64", ts) && ts.count == 3);
+    require_true(!|bounded_lexer|::lex_slice("7u18446744073709551616", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(!|bounded_lexer|::lex_slice("7u0", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(!|bounded_lexer|::lex_slice("7u08", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(!|bounded_lexer|::lex_slice("7usize", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(!|bounded_lexer|::lex_slice("7q8", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(|bounded_lexer|::lex_slice("3.0 3.0f32 3.0f64", ts) && ts.count == 3);
 
     machine compact(
         source: @[u8],
         value: u64,
         tag: u8,
-        ts: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         crashes? Trap
     {
-        require_true(|lex|::lex_slice(source, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
-        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(source, 0, source.length);
+        assert_single_token(source, |vocabulary|::TOK_INT, stream);
+        let parsed: |bounded_lexer|::ParsedInt = |bounded_lexer|::parse_int_span(source, 0, source.length);
         require_true(parsed.ok && parsed.val == value && parsed.suf_kind == tag);
     }
 
@@ -471,124 +363,136 @@ public machine lex_literal_carriers(
         digits: u64,
         width: u64,
         negative_allowed: bool8,
-        ts: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         crashes? Trap
     {
-        require_true(|lex|::lex_slice(source, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
-        let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(source, ts.tokens[1]);
+        assert_single_token(source, |vocabulary|::TOK_INT, stream);
+        let suffix: |bounded_lexer|::IntegerSuffix = |bounded_lexer|::integer_suffix(source, stream.tokens[1]);
         require_true(suffix.length <= source.length && source.length - suffix.length == digits && suffix.width == width && suffix.is_signed == negative_allowed);
-        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(source, 0, source.length);
-        require_true(!parsed.ok && parsed.suf_kind == |lex|::INT_SUF_NONE);
+        let parsed: |bounded_lexer|::ParsedInt = |bounded_lexer|::parse_int_span(source, 0, source.length);
+        require_true(!parsed.ok && parsed.suf_kind == |bounded_lexer|::INT_SUF_NONE);
     }
 }
 
 public machine lex_neg_bad_int_literals(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_neg_bad_int_literals(ts));
+    assert_rejected_at("0x", 0, ts);
+    assert_rejected_at("0b2", 0, ts);
+    assert_rejected_at("0o8", 0, ts);
+    assert_rejected_at("42u09", 0, ts);
+    assert_rejected_at("0x_u8", 0, ts);
+    assert_rejected_at("0u0", 0, ts);
+    assert_rejected_at("0u08", 0, ts);
+    require_true(|bounded_lexer|::lex_slice("1.0f32 1e2f64", ts) && ts.count == 2 && ts.tokens[1].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT);
+    require_true(!|bounded_lexer|::lex_slice("x 1f32", ts) && ts.err_pos == 2 && ts.err_len == 4 && ts.err_kind == |bounded_lexer|::ERR_INTEGER_SUFFIX);
+    require_true(|bounded_lexer|::lex_slice("1u8", ts) && ts.err_len == 0 && ts.err_kind == 0);
+    require_true(!|bounded_lexer|::lex_slice("2f64", ts) && !|bounded_lexer|::lex_slice("1f32", ts));
 }
 
 public machine lex_numeric_boundaries(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(!|lex|::lex_slice("0x_", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 3);
-    require_true(!|lex|::lex_slice("1e+", ts) && ts.err_kind == |lex|::ERR_FLOAT && ts.err_len == 3);
-    require_true(!|lex|::lex_slice("a 0b2", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_pos == 2 && ts.err_len == 2);
-    require_true(!|lex|::lex_slice("0O_9", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 3);
-    require_true(!|lex|::lex_slice("0x_u8", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 5);
-    require_true(|lex|::lex_slice("0B0_2i8", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].start == 4 && ts.tokens[2].len == 3);
-    require_true(|lex|::lex_slice("0o179", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].len == 1);
-    require_true(|lex|::lex_slice("0xDEAD.5", ts) && ts.count == 2 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT
+    require_true(!|bounded_lexer|::lex_slice("0x_", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER && ts.err_len == 3);
+    require_true(!|bounded_lexer|::lex_slice("1e+", ts) && ts.err_kind == |bounded_lexer|::ERR_FLOAT && ts.err_len == 3);
+    require_true(!|bounded_lexer|::lex_slice("a 0b2", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER && ts.err_pos == 2 && ts.err_len == 2);
+    require_true(!|bounded_lexer|::lex_slice("0O_9", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER && ts.err_len == 3);
+    require_true(!|bounded_lexer|::lex_slice("0x_u8", ts) && ts.err_kind == |bounded_lexer|::ERR_INTEGER && ts.err_len == 5);
+    require_true(|bounded_lexer|::lex_slice("0B0_2i8", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].start == 4 && ts.tokens[2].len == 3);
+    require_true(|bounded_lexer|::lex_slice("0o179", ts) && ts.count == 2 && ts.tokens[1].len == 4 && ts.tokens[2].len == 1);
+    require_true(|bounded_lexer|::lex_slice("0xDEAD.5", ts) && ts.count == 2 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT
         && ts.tokens[2].start == 6 && ts.tokens[2].len == 2);
-    require_true(|lex|::lex_slice("1..2 1..=2", ts) && ts.count == 6 && ts.tokens[2].kind == |vocabulary|::TOK_DOT2 && ts.tokens[5].kind == |vocabulary|::TOK_DOT2EQ);
-    require_true(|lex|::lex_slice("1.field 1.0f32.foo 1e2..3", ts) && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_DOT
+    require_true(|bounded_lexer|::lex_slice("1..2 1..=2", ts) && ts.count == 6 && ts.tokens[2].kind == |vocabulary|::TOK_DOT2 && ts.tokens[5].kind == |vocabulary|::TOK_DOT2EQ);
+    require_true(|bounded_lexer|::lex_slice("1.field 1.0f32.foo 1e2..3", ts) && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_DOT
         && ts.tokens[4].kind == |vocabulary|::TOK_FLOAT && ts.tokens[5].kind == |vocabulary|::TOK_DOT && ts.tokens[8].kind == |vocabulary|::TOK_DOT2);
-    require_true(|lex|::lex_slice("1.0.0", ts) && ts.count == 2 && ts.tokens[1].len == 3 && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].len == 2);
-    require_true(!|lex|::lex_slice("1.0e+_", ts) && ts.err_kind == |lex|::ERR_FLOAT && ts.err_len == 6);
-    require_true(!|lex|::lex_slice("1.0real-1", ts) && ts.err_kind == |lex|::ERR_RETIRED_REAL && ts.err_len == 7);
-    require_true(!|lex|::lex_slice(".1f16.2", ts) && ts.err_kind == |lex|::ERR_FLOAT_SUFFIX && ts.err_len == 5);
-    require_true(|lex|::lex_slice(".5f32 1. .25e+1f32 2.", ts) && ts.count == 4 && ts.tokens[1].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].len == 2
+    require_true(|bounded_lexer|::lex_slice("1.0.0", ts) && ts.count == 2 && ts.tokens[1].len == 3 && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT
+        && ts.tokens[2].len == 2);
+    require_true(!|bounded_lexer|::lex_slice("1.0e+_", ts) && ts.err_kind == |bounded_lexer|::ERR_FLOAT && ts.err_len == 6);
+    require_true(!|bounded_lexer|::lex_slice("1.0real-1", ts) && ts.err_kind == |bounded_lexer|::ERR_RETIRED_REAL && ts.err_len == 7);
+    require_true(!|bounded_lexer|::lex_slice(".1f16.2", ts) && ts.err_kind == |bounded_lexer|::ERR_FLOAT_SUFFIX && ts.err_len == 5);
+    require_true(|bounded_lexer|::lex_slice(".5f32 1. .25e+1f32 2.", ts) && ts.count == 4 && ts.tokens[1].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].len == 2
         && ts.tokens[3].kind == |vocabulary|::TOK_FLOAT && ts.tokens[4].kind == |vocabulary|::TOK_FLOAT);
-    let half: |lex|::ParsedFloat = |lex|::parse_float_span(".5f32", 0, 5, false);
-    let one: |lex|::ParsedFloat = |lex|::parse_float_span("1.", 0, 2, true);
-    let scaled: |lex|::ParsedFloat = |lex|::parse_float_span(".25e+1f32", 0, 9, false);
-    let dot: |lex|::ParsedFloat = |lex|::parse_float_span(".", 0, 1, true);
+    let half: |bounded_lexer|::ParsedFloat = |bounded_lexer|::parse_float_span(".5f32", 0, 5, false);
+    let one: |bounded_lexer|::ParsedFloat = |bounded_lexer|::parse_float_span("1.", 0, 2, true);
+    let scaled: |bounded_lexer|::ParsedFloat = |bounded_lexer|::parse_float_span(".25e+1f32", 0, 9, false);
     require_true(half.ok && half.bits == 1056964608 && one.ok && one.bits == 4607182418800017408);
-    require_true(scaled.ok && scaled.bits == 1075838976 && !dot.ok);
+    require_true(scaled.ok && scaled.bits == 1075838976 && !|bounded_lexer|::parse_float_span(".", 0, 1, true).ok);
 }
 
 public machine lex_use_digit_components(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_use_digit_components(ts));
+    require_true(|bounded_lexer|::lex_slice("use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;", ts) && ts.ok && ts.tokens[1].kind == |vocabulary|::TOK_USE
+        && ts.tokens[4].kind == |vocabulary|::TOK_IDENT && ts.tokens[4].len == 8 && ts.tokens[6].kind == |vocabulary|::TOK_IDENT && ts.tokens[6].len == 10);
+    assert_rejected_at("let x = 03_check;", 8, ts);
 }
 
 public machine lex_use_digit_prefixed_segments(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    require_true(test_lex_use_digit_prefixed_segments(ts));
+    require_true(|bounded_lexer|::lex_slice("use {compiler_source_to_psi}/pipeline/03_check/06_lowered/check.omg as c; 1u8", ts) && ts.ok && ts.count > 0
+        && ts.count < 4096 && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[ts.count].kind == |vocabulary|::TOK_INT);
+    require_true(|bounded_lexer|::lex_slice("use 03/helper.omg as h;", ts) && ts.ok && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_USE
+        && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[8].kind == |vocabulary|::TOK_IDENT && ts.tokens[9].kind == |vocabulary|::TOK_SEMI);
+    require_true(|bounded_lexer|::lex_slice("use 03/helper.omg as 03; let x: u64 = 03;", ts) && ts.ok && ts.count == 16 && ts.tokens[2].kind == |vocabulary|::TOK_IDENT
+        && ts.tokens[8].kind == |vocabulary|::TOK_INT && ts.tokens[15].kind == |vocabulary|::TOK_INT);
+    assert_rejected_at("use pipeline/03_check/a.omg; let x = 0x;", 37, ts);
 }
 
 // Parity with #23053: nested block comment depth 64 succeeds while depth 65 fails closed.
 public machine lex_adversarial_block_comment_depth_bound(
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
 {
-    mutable nested_buf: [u8; 260];
-    fill_nested_comment(@mutable nested_buf[..], 64u64, 0u64);
-    require_true(|lex|::lex_slice(@nested_buf[0..256], ts) && ts.ok && ts.count == 0u64);
-
-    fill_nested_comment(@mutable nested_buf[..], 65u64, 0u64);
-    require_true(!|lex|::lex_slice(@nested_buf[0..260], ts) && !ts.ok);
+    mutable nested_buffer: [u8; 260];
+    fill_nested_comment(@mutable nested_buffer[..], 64u64, 0u64);
+    require_true(|bounded_lexer|::lex_slice(@nested_buffer[0..256], ts) && ts.ok && ts.count == 0u64);
+    fill_nested_comment(@mutable nested_buffer[..], 65u64, 0u64);
+    require_true(!|bounded_lexer|::lex_slice(@nested_buffer[0..260], ts) && !ts.ok);
 
     machine fill_nested_comment(
         buffer: @mutable [u8],
         depth: u64,
         level: u64
     )
-        requires depth <= 65u64
-        requires depth * 4u64 <= buffer.length
-        requires level <= depth
+        requires depth <= 65u64 && depth * 4u64 <= buffer.length && level <= depth
         terminates by depth - level
     {
-        match level < depth {
-            true -> {
-                let open_pos: u64 = level * 2u64;
-                let open_next: u64 = open_pos + 1u64;
-                let close_pos: u64 = (depth * 2u64) + (level * 2u64);
-                let close_next: u64 = close_pos + 1u64;
-                match open_pos < buffer.length && open_next < buffer.length && close_pos < buffer.length && close_next < buffer.length {
+        match level == depth {
+            true -> {},
+            false -> {
+                let open_offset: u64 = level * 2u64;
+                let close_offset: u64 = (depth * 2u64) + open_offset;
+                match open_offset < buffer.length && open_offset + 1u64 < buffer.length && close_offset < buffer.length && close_offset + 1u64 < buffer.length {
                     true -> {
-                        buffer[open_pos] = 47u8;
-                        buffer[open_next] = 42u8;
-                        buffer[close_pos] = 42u8;
-                        buffer[close_next] = 47u8;
+                        buffer[open_offset] = 47u8;
+                        buffer[open_offset + 1u64] = 42u8;
+                        buffer[close_offset] = 42u8;
+                        buffer[close_offset + 1u64] = 47u8;
                         fill_nested_comment(buffer, depth, level + 1u64)
                     },
                     false -> {}
                 }
-            },
-            false -> {}
+            }
         };
     }
 }
 
-// The one-byte-at-a-time definition that the word scan has to match.
 machine scalar_identifier_end(
     source: @[u8],
     position: u64
@@ -596,30 +500,15 @@ machine scalar_identifier_end(
     requires position <= source.length
     terminates by source.length - position
 {
-    let selected_branch: bool8 = position < source.length && |identifiers|::is_ident_cont(source[position]);
-    transition selected_branch {
+    let continues: bool8 = position < source.length && |identifiers|::is_ident_cont(source[position]);
+    transition continues {
         true -> scalar_identifier_end(source, position + 1),
         false -> position
     }
 }
 
-machine check_identifier_boundary(
-    source: @[u8],
-    expected: u64,
-    stream: @mutable |lex|::TokenStream
-)
-    requires source.length >= 1
-    crashes? Trap
-{
-    let scalar: u64 = scalar_identifier_end(source, 1);
-    require_true(scalar == expected);
-    require_true(|identifiers|::identifier_end(source, 1) == scalar);
-    require_true(|lex|::lex_slice(source, stream));
-    require_true(stream.tokens[1].kind == |vocabulary|::TOK_IDENT && stream.tokens[1].start == 0 && stream.tokens[1].len == scalar);
-}
-
 public machine lex_identifier_windows(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
@@ -633,64 +522,33 @@ public machine lex_identifier_windows(
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8+", 32, stream);
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8a", 33, stream);
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ+", 34, stream);
-    require_true(|identifiers|::identifier_end("!Z_1abcde23456xy+0123", 1) == 16);
-    require_true(|identifiers|::identifier_end("", 0) == 0);
-    // Zero-borrow SWAR edge checks: adjacent space+'!' (32,33), tab+non-ws, non-ASCII, quote/escape, and newline boundaries.
-    require_true(|windows|::whitespace_end(" !       ", 0) == 1);
-    require_true(|windows|::whitespace_end("        !       ", 0) == 8);
+    require_true(|identifiers|::identifier_end("!Z_1abcde23456xy+0123", 1) == 16 && |identifiers|::identifier_end("", 0) == 0);
+    require_true(|windows|::whitespace_end(" !       ", 0) == 1 && |windows|::whitespace_end("        !       ", 0) == 8);
     require_true(|windows|::whitespace_end("\t\n\r    x", 0) == 7);
-    require_true(|windows|::skip_quoted_chunks("abcdefgh\"ijklmno", 0) == 8);
-    require_true(|windows|::skip_quoted_chunks("abcdefg\\ijklmno", 0) == 7);
-    require_true(|windows|::skip_line_comment("01234567\nabcdef", 0) == 9);
-    require_true(|windows|::skip_line_comment_before_newline("01234567\nabcdef", 0) == 8);
+    require_true(|windows|::skip_quoted_chunks("abcdefgh\"ijklmno", 0) == 8 && |windows|::skip_quoted_chunks("abcdefg\\ijklmno", 0) == 7);
+    require_true(|windows|::skip_line_comment("01234567\nabcdef", 0) == 9 && |windows|::skip_line_comment_before_newline("01234567\nabcdef", 0) == 8);
     let non_ascii_ident: [u8; 10] = [
         97u8, 98u8, 99u8, 0xe1u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8
     ];
     require_true(|identifiers|::identifier_end(@non_ascii_ident[..], 0) == 3);
-}
 
-// Lexed at the end of input, before spaces, and with one more letter. These
-// reach the packed tail, the single word load, and the length check.
-machine check_keyword(
-    spelling: @[u8],
-    kind: u16,
-    stream: @mutable |lex|::TokenStream
-)
-    requires spelling.length <= 10
-    crashes? Trap
-{
-    let width: u64 = spelling.length;
-    require_true(|lex|::lex_slice(spelling, stream) && stream.count == 1);
-    require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == width);
-    mutable padded: [u8; 24] = "                        ";
-    copy_bytes(@mutable padded[..], 0, spelling, 0);
-    require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 1);
-    require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == width);
-    padded[width] = 120;
-    require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 1);
-    require_true(stream.tokens[1].kind == |vocabulary|::TOK_IDENT && stream.tokens[1].len == width + 1);
-}
-
-machine copy_bytes(
-    output: @mutable [u8],
-    offset: u64,
-    source: @[u8],
-    index: u64
-)
-    requires index <= source.length, offset <= output.length, source.length <= output.length - offset
-    terminates by source.length - index
-{
-    match index < source.length {
-        true -> {
-            output[offset + index] = source[index];
-            copy_bytes(output, offset, source, index + 1)
-        },
-        false -> {}
-    };
+    machine check_identifier_boundary(
+        source: @[u8],
+        expected: u64,
+        stream: @mutable |bounded_lexer|::TokenStream
+    )
+        requires source.length >= 1
+        crashes? Trap
+    {
+        let scalar: u64 = scalar_identifier_end(source, 1);
+        require_true(scalar == expected && |identifiers|::identifier_end(source, 1) == scalar);
+        require_true(|bounded_lexer|::lex_slice(source, stream) && stream.tokens[1].kind == |vocabulary|::TOK_IDENT && stream.tokens[1].start == 0
+            && stream.tokens[1].len == scalar);
+    }
 }
 
 public machine lex_every_keyword(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
@@ -729,12 +587,30 @@ public machine lex_every_keyword(
     check_keyword("some", |vocabulary|::TOK_SOME, stream);
     check_keyword("asm", |vocabulary|::TOK_ASM, stream);
     check_keyword("clobbers", |vocabulary|::TOK_CLOBBERS, stream);
+
+    machine check_keyword(
+        spelling: @[u8],
+        kind: u16,
+        stream: @mutable |bounded_lexer|::TokenStream
+    )
+        requires spelling.length <= 10
+        crashes? Trap
+    {
+        let width: u64 = spelling.length;
+        assert_single_token(spelling, kind, stream);
+        require_true(stream.tokens[1].len == width);
+        mutable padded: [u8; 24] = "                        ";
+        _ = |slice_ops|::copy_bytes_range(spelling, @mutable padded[..], 0, 0, width);
+        assert_single_token(@padded[..], kind, stream);
+        require_true(stream.tokens[1].len == width);
+        padded[width] = 120;
+        assert_single_token(@padded[..], |vocabulary|::TOK_IDENT, stream);
+        require_true(stream.tokens[1].len == width + 1);
+    }
 }
 
-// Every stop byte lands on every lane of a word, at every distance from the
-// start and the end of input.
 public machine lex_word_boundary_stops(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
@@ -743,31 +619,30 @@ public machine lex_word_boundary_stops(
 
     machine check_boundaries(
         case_index: u64,
-        stream: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         requires case_index <= 289
         crashes? Trap
         terminates by 289 - case_index
     {
-        match case_index < 289 {
-            true -> {
+        match case_index == 289 {
+            true -> {},
+            false -> {
                 check_boundary(case_index / 17, case_index % 17, stream);
                 check_boundaries(case_index + 1, stream)
-            },
-            false -> {}
+            }
         };
     }
 
     machine check_boundary(
         lead: u64,
         text: u64,
-        stream: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         requires lead <= 16, text <= 16
         crashes? Trap
     {
         mutable buffer: [u8; 64];
-        // Strings: a closing quote, end of input, a line break, and escapes.
         let quoted: u64 = write_case(@mutable buffer, lead, "\"", text, "\"");
         expect_token(@buffer[0..quoted], |vocabulary|::TOK_STRING, lead, text + 2, stream);
         expect_refusal(@buffer[0..quoted - 1], lead, text + 1, stream);
@@ -779,13 +654,11 @@ public machine lex_word_boundary_stops(
         expect_token(@buffer[0..escaped], |vocabulary|::TOK_STRING, lead, text + 6, stream);
         let unsupported: u64 = write_case(@mutable buffer, lead, "\"", text, "\\q\"");
         expect_refusal(@buffer[0..unsupported], lead + 1 + text, 2, stream);
-        // Words: non-ASCII text can't continue one.
         let word: u64 = write_case(@mutable buffer, lead, "_", text, " ");
         expect_token(@buffer[0..word], |vocabulary|::TOK_IDENT, lead, text + 1, stream);
         expect_token(@buffer[0..word - 1], |vocabulary|::TOK_IDENT, lead, text + 1, stream);
         let foreign: u64 = write_case(@mutable buffer, lead, "_", text, "\xc3\xa9");
         expect_refusal(@buffer[0..foreign], lead + 1 + text, 0, stream);
-        // Comments leave only the token after them.
         let line: u64 = write_case(@mutable buffer, lead, "//", text, "\nz");
         expect_token(@buffer[0..line], |vocabulary|::TOK_IDENT, lead + text + 3, 1, stream);
         let block: u64 = write_case(@mutable buffer, lead, "/*", text, "*/z");
@@ -804,10 +677,10 @@ public machine lex_word_boundary_stops(
         ensures result == lead + opening.length + text + closing.length
     {
         fill(@mutable buffer[0..lead], 32, 0);
-        copy_bytes(@mutable buffer[..], lead, opening, 0);
+        _ = |slice_ops|::copy_bytes_range(opening, @mutable buffer[..], 0, lead, opening.length);
         let text_start: u64 = lead + opening.length;
         fill(@mutable buffer[text_start..text_start + text], 97, 0);
-        copy_bytes(@mutable buffer[..], text_start + text, closing, 0);
+        _ = |slice_ops|::copy_bytes_range(closing, @mutable buffer[..], 0, text_start + text, closing.length);
         text_start + text + closing.length
     }
 
@@ -819,12 +692,12 @@ public machine lex_word_boundary_stops(
         requires index <= output.length
         terminates by output.length - index
     {
-        match index < output.length {
-            true -> {
+        match index == output.length {
+            true -> {},
+            false -> {
                 output[index] = byte;
                 fill(output, byte, index + 1)
-            },
-            false -> {}
+            }
         };
     }
 
@@ -833,30 +706,29 @@ public machine lex_word_boundary_stops(
         kind: u16,
         start: u64,
         length: u64,
-        stream: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         crashes? Trap
     {
-        require_true(|lex|::lex_slice(source, stream) && stream.count == 1);
-        require_true(stream.tokens[1].kind == kind && stream.tokens[1].start == start && stream.tokens[1].len == length);
+        assert_single_token(source, kind, stream);
+        require_true(stream.tokens[1].start == start && stream.tokens[1].len == length);
     }
 
     machine expect_refusal(
         source: @[u8],
         start: u64,
         length: u64,
-        stream: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         crashes? Trap
     {
-        require_true(!|lex|::lex_slice(source, stream) && !stream.ok);
-        require_true(stream.err_pos == start && stream.err_len == length);
+        assert_rejected_at(source, start, stream);
+        require_true(stream.err_len == length);
     }
 }
 
-// Each operator, longest match first, with and without room for a word load.
 public machine lex_operator_table(
-    stream: @mutable |lex|::TokenStream
+    stream: @mutable |bounded_lexer|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap
@@ -921,8 +793,7 @@ public machine lex_operator_table(
     check_operator("$", |vocabulary|::TOK_DOLLAR, stream);
     check_operator("#", |vocabulary|::TOK_HASH, stream);
     check_operator("?", |vocabulary|::TOK_QUESTION, stream);
-    // A third byte joins only the operators that take one.
-    require_true(|lex|::lex_slice("+%| ..= ... <<= >>>", stream) && stream.count == 9);
+    require_true(|bounded_lexer|::lex_slice("+%| ..= ... <<= >>>", stream) && stream.count == 9);
     require_true(stream.tokens[1].kind == |vocabulary|::TOK_PLUS_PCT && stream.tokens[2].kind == |vocabulary|::TOK_PIPE);
     require_true(stream.tokens[3].kind == |vocabulary|::TOK_DOT2EQ && stream.tokens[4].kind == |vocabulary|::TOK_DOT2);
     require_true(stream.tokens[5].kind == |vocabulary|::TOK_DOT && stream.tokens[6].kind == |vocabulary|::TOK_SHL);
@@ -931,16 +802,16 @@ public machine lex_operator_table(
     machine check_operator(
         spelling: @[u8],
         kind: u16,
-        stream: @mutable |lex|::TokenStream
+        stream: @mutable |bounded_lexer|::TokenStream
     )
         requires spelling.length <= 3
         crashes? Trap
     {
-        require_true(|lex|::lex_slice(spelling, stream) && stream.count == 1);
-        require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == spelling.length);
+        assert_single_token(spelling, kind, stream);
+        require_true(stream.tokens[1].len == spelling.length);
         mutable padded: [u8; 12] = "          a ";
-        copy_bytes(@mutable padded[..], 0, spelling, 0);
-        require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 2);
+        _ = |slice_ops|::copy_bytes_range(spelling, @mutable padded[..], 0, 0, spelling.length);
+        require_true(|bounded_lexer|::lex_slice(@padded[..], stream) && stream.count == 2);
         require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == spelling.length);
     }
 }

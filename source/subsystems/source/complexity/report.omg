@@ -1,9 +1,8 @@
-// 1:1 Omega port of `source-rust/subsystems/source/complexity/complexity.rs`:
-// single-control-cycle SCC detection, entry + partial-helper
-// fuel-metered complexity analysis, structured evidence comparison, and
-// Rust-parity text rendering over `{source_complexity}` path tables.
+// Single-control-cycle SCC detection, entry + partial-helper fuel-metered
+// complexity analysis, structured evidence comparison, and Rust-parity text
+// rendering over `{source_complexity}` path tables.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use work_algebra.omg;
 use lengths_and_summaries.omg;
 use inputs_and_estimate.omg;
@@ -77,33 +76,6 @@ public machine selection_text(
     }
 }
 
-machine find_local_block_slot(
-    blocks: @[|paths|::PathBlock],
-    blocks_start: u64,
-    blocks_count: u64,
-    target_block_id: u64,
-    slot_cursor: u64
-) -> u64
-    requires blocks_start <=
-    blocks.length
-    requires blocks_count <=
-    blocks.length - blocks_start
-    requires slot_cursor <= blocks_count
-    ensures result <= blocks_count
-    terminates by blocks_count - slot_cursor
-{
-    let outcome: u64 = match slot_cursor == blocks_count {
-        true -> blocks_count,
-        false -> {
-            match blocks[blocks_start + slot_cursor].block_id == target_block_id {
-                true -> slot_cursor,
-                false -> find_local_block_slot(blocks, blocks_start, blocks_count, target_block_id, slot_cursor + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 const TARJAN_FLAG_ON_STACK: u8 = 1u8;
 const TARJAN_FLAG_SELF_LOOP: u8 = 2u8;
 const TARJAN_FLAG_IN_CYCLE: u8 = 4u8;
@@ -119,6 +91,38 @@ data TarjanPopOutcome [copy] {
     new_tarjan_top: u64;
     scc_size: u64;
     has_self_loop: bool8;
+}
+
+data TarjanState [copy] {
+    status: u8;
+    done: bool8;
+    root_slot: u64;
+    dfs_top: u64;
+    tarjan_top: u64;
+    next_disc_id: u64;
+    found_cycle_scc: bool8;
+}
+
+machine find_local_block_slot(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    target_block_id: u64,
+    slot_cursor: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires slot_cursor <= blocks_count
+    ensures result <= blocks_count
+    terminates by blocks_count - slot_cursor
+{
+    transition {
+        slot_cursor == blocks_count -> blocks_count,
+        blocks[blocks_start + slot_cursor].block_id == target_block_id -> slot_cursor,
+        _ -> find_local_block_slot(blocks, blocks_start, blocks_count, target_block_id, slot_cursor + 1u64)
+    }
 }
 
 machine zero_tarjan_scratch_loop(
@@ -169,7 +173,7 @@ machine sum_valid_machine_edges_loop(
                 false -> 0u64
             };
             match valid_edges > MAX_U64_VALUE - accumulated_edges {
-                true -> EdgeSumOutcome { ok: false, total: 0u64 },
+                true -> EdgeSumOutcome { .. },
                 false -> sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges_length, slot_index + 1u64, accumulated_edges + valid_edges)
             }
         }
@@ -245,6 +249,45 @@ machine mark_tarjan_cycle_members_loop(
     };
 }
 
+machine tarjan_push_node(
+    node_slot: u64,
+    blocks_count: u64,
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    tarjan_stack_scratch: @mutable [u64],
+    dfs_node_scratch: @mutable [u64],
+    dfs_edge_cursor_scratch: @mutable [u64],
+    tarjan: @mutable TarjanState
+)
+    requires node_slot < blocks_count
+    requires blocks_count <= disc_index_scratch.length
+    requires blocks_count <= lowlink_scratch.length
+    requires blocks_count <= flags_scratch.length
+    requires blocks_count <= tarjan_stack_scratch.length
+    requires blocks_count <= dfs_node_scratch.length
+    requires blocks_count <= dfs_edge_cursor_scratch.length
+{
+    match tarjan.dfs_top >= blocks_count || tarjan.tarjan_top >= blocks_count {
+        true -> {
+            tarjan.status = CYCLE_CAPACITY;
+            tarjan.done = true;
+        },
+        false -> {
+            let assigned_disc: u64 = tarjan.next_disc_id +| 1u64;
+            disc_index_scratch[node_slot] = assigned_disc;
+            lowlink_scratch[node_slot] = assigned_disc;
+            flags_scratch[node_slot] = flags_scratch[node_slot] | TARJAN_FLAG_ON_STACK;
+            tarjan_stack_scratch[tarjan.tarjan_top] = node_slot;
+            dfs_node_scratch[tarjan.dfs_top] = node_slot;
+            dfs_edge_cursor_scratch[tarjan.dfs_top] = 0u64;
+            tarjan.dfs_top = tarjan.dfs_top + 1u64;
+            tarjan.tarjan_top = tarjan.tarjan_top + 1u64;
+            tarjan.next_disc_id = assigned_disc;
+        }
+    };
+}
+
 // Iterative O(V + E) Tarjan SCC traversal detecting whether the machine has 0, 1, or >1 distinct control cycles.
 machine tarjan_cycle_dfs_loop(
     blocks: @[|paths|::PathBlock],
@@ -257,13 +300,9 @@ machine tarjan_cycle_dfs_loop(
     tarjan_stack_scratch: @mutable [u64],
     dfs_node_scratch: @mutable [u64],
     dfs_edge_cursor_scratch: @mutable [u64],
-    root_slot: u64,
-    dfs_top: u64,
-    tarjan_top: u64,
-    next_disc_id: u64,
-    found_cycle_scc: bool8,
+    tarjan: @mutable TarjanState,
     remaining_steps: u64
-) -> u8
+)
     requires blocks_start <=
     blocks.length
     requires blocks_count <=
@@ -274,302 +313,171 @@ machine tarjan_cycle_dfs_loop(
     requires blocks_count <= tarjan_stack_scratch.length
     requires blocks_count <= dfs_node_scratch.length
     requires blocks_count <= dfs_edge_cursor_scratch.length
-    requires root_slot <= blocks_count
-    requires dfs_top <= blocks_count
-    requires tarjan_top <= blocks_count
     terminates by remaining_steps
 {
-    let outcome: u8 = match dfs_top == 0u64 && root_slot == blocks_count {
-        true -> CYCLE_OK,
-        false -> {
-            match remaining_steps == 0u64 {
-                true -> CYCLE_CAPACITY,
+    match {
+        tarjan.done -> {},
+        tarjan.dfs_top == 0u64 && tarjan.root_slot == blocks_count -> {
+            tarjan.done = true;
+        },
+        remaining_steps == 0u64 -> {
+            tarjan.status = CYCLE_CAPACITY;
+            tarjan.done = true;
+        },
+        tarjan.root_slot > blocks_count || tarjan.dfs_top > blocks_count || tarjan.tarjan_top > blocks_count -> {
+            tarjan.status = CYCLE_CAPACITY;
+            tarjan.done = true;
+        },
+        _ -> {
+            match tarjan.dfs_top == 0u64 {
+                true -> {
+                    let root_slot: u64 = tarjan.root_slot;
+                    tarjan.root_slot = root_slot + 1u64;
+                    match disc_index_scratch[root_slot] == 0u64 {
+                        true ->
+                            tarjan_push_node(
+                                root_slot,
+                                blocks_count,
+                                disc_index_scratch,
+                                lowlink_scratch,
+                                flags_scratch,
+                                tarjan_stack_scratch,
+                                dfs_node_scratch,
+                                dfs_edge_cursor_scratch,
+                                tarjan
+                            ),
+                        false -> {}
+                    };
+                },
                 false -> {
-                    match dfs_top == 0u64 {
+                    let frame_index: u64 = tarjan.dfs_top - 1u64;
+                    let current_node: u64 = dfs_node_scratch[frame_index];
+                    match current_node >= blocks_count {
                         true -> {
-                            match disc_index_scratch[root_slot] != 0u64 {
-                                true ->
-                                    tarjan_cycle_dfs_loop(
+                            tarjan.status = CYCLE_CAPACITY;
+                            tarjan.done = true;
+                        },
+                        false -> {
+                            let block: |paths|::PathBlock = blocks[blocks_start + current_node];
+                            let edge_offset: u64 = dfs_edge_cursor_scratch[frame_index];
+                            match block.edges_start <= edges.length && block.edges_count <= edges.length - block.edges_start && edge_offset < block.edges_count {
+                                true -> {
+                                    dfs_edge_cursor_scratch[frame_index] = edge_offset + 1u64;
+                                    let target_slot: u64 = find_local_block_slot(
                                         blocks,
                                         blocks_start,
                                         blocks_count,
-                                        edges,
-                                        disc_index_scratch,
-                                        lowlink_scratch,
-                                        flags_scratch,
-                                        tarjan_stack_scratch,
-                                        dfs_node_scratch,
-                                        dfs_edge_cursor_scratch,
-                                        root_slot + 1u64,
-                                        0u64,
-                                        tarjan_top,
-                                        next_disc_id,
-                                        found_cycle_scc,
-                                        remaining_steps - 1u64
-                                    ),
-                                false -> {
-                                    match tarjan_top >= blocks_count {
-                                        true -> CYCLE_CAPACITY,
-                                        false -> {
-                                            let assigned_disc: u64 = next_disc_id +| 1u64;
-                                            disc_index_scratch[root_slot] = assigned_disc;
-                                            lowlink_scratch[root_slot] = assigned_disc;
-                                            flags_scratch[root_slot] = flags_scratch[root_slot] | TARJAN_FLAG_ON_STACK;
-                                            tarjan_stack_scratch[tarjan_top] = root_slot;
-                                            dfs_node_scratch[0u64] = root_slot;
-                                            dfs_edge_cursor_scratch[0u64] = 0u64;
-                                            tarjan_cycle_dfs_loop(
-                                                blocks,
-                                                blocks_start,
-                                                blocks_count,
-                                                edges,
-                                                disc_index_scratch,
-                                                lowlink_scratch,
-                                                flags_scratch,
-                                                tarjan_stack_scratch,
-                                                dfs_node_scratch,
-                                                dfs_edge_cursor_scratch,
-                                                root_slot + 1u64,
-                                                1u64,
-                                                tarjan_top + 1u64,
-                                                assigned_disc,
-                                                found_cycle_scc,
-                                                remaining_steps - 1u64
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let frame_index: u64 = dfs_top - 1u64;
-                            let current_node: u64 = dfs_node_scratch[frame_index];
-                            match current_node >= blocks_count {
-                                true -> CYCLE_CAPACITY,
-                                false -> {
-                                    let block: |paths|::PathBlock = blocks[blocks_start + current_node];
-                                    let edge_offset: u64 = dfs_edge_cursor_scratch[frame_index];
-                                    match block.edges_start <= edges.length && block.edges_count <= edges.length - block.edges_start && edge_offset < block.edges_count {
+                                        edges[block.edges_start + edge_offset].target_block_id,
+                                        0u64
+                                    );
+                                    match target_slot < blocks_count {
                                         true -> {
-                                            dfs_edge_cursor_scratch[frame_index] = edge_offset + 1u64;
-                                            let edge_index: u64 = block.edges_start + edge_offset;
-                                            let target_slot: u64 = find_local_block_slot(
-                                                blocks,
-                                                blocks_start,
-                                                blocks_count,
-                                                edges[edge_index].target_block_id,
-                                                0u64
-                                            );
-                                            match target_slot >= blocks_count {
-                                                true ->
-                                                    tarjan_cycle_dfs_loop(
-                                                        blocks,
-                                                        blocks_start,
-                                                        blocks_count,
-                                                        edges,
-                                                        disc_index_scratch,
-                                                        lowlink_scratch,
-                                                        flags_scratch,
-                                                        tarjan_stack_scratch,
-                                                        dfs_node_scratch,
-                                                        dfs_edge_cursor_scratch,
-                                                        root_slot,
-                                                        dfs_top,
-                                                        tarjan_top,
-                                                        next_disc_id,
-                                                        found_cycle_scc,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> {
-                                                    match target_slot == current_node {
-                                                        true -> {
-                                                            flags_scratch[current_node] = flags_scratch[current_node] | TARJAN_FLAG_SELF_LOOP;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    match disc_index_scratch[target_slot] == 0u64 {
-                                                        true -> {
-                                                            match dfs_top >= blocks_count || tarjan_top >= blocks_count {
-                                                                true -> CYCLE_CAPACITY,
-                                                                false -> {
-                                                                    let assigned_disc: u64 = next_disc_id +| 1u64;
-                                                                    disc_index_scratch[target_slot] = assigned_disc;
-                                                                    lowlink_scratch[target_slot] = assigned_disc;
-                                                                    flags_scratch[target_slot] = flags_scratch[target_slot] | TARJAN_FLAG_ON_STACK;
-                                                                    tarjan_stack_scratch[tarjan_top] = target_slot;
-                                                                    dfs_node_scratch[dfs_top] = target_slot;
-                                                                    dfs_edge_cursor_scratch[dfs_top] = 0u64;
-                                                                    tarjan_cycle_dfs_loop(
-                                                                        blocks,
-                                                                        blocks_start,
-                                                                        blocks_count,
-                                                                        edges,
-                                                                        disc_index_scratch,
-                                                                        lowlink_scratch,
-                                                                        flags_scratch,
-                                                                        tarjan_stack_scratch,
-                                                                        dfs_node_scratch,
-                                                                        dfs_edge_cursor_scratch,
-                                                                        root_slot,
-                                                                        dfs_top + 1u64,
-                                                                        tarjan_top + 1u64,
-                                                                        assigned_disc,
-                                                                        found_cycle_scc,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            match (flags_scratch[target_slot] & TARJAN_FLAG_ON_STACK) != 0u8 && disc_index_scratch[target_slot] < lowlink_scratch[current_node] {
-                                                                true -> {
-                                                                    lowlink_scratch[current_node] = disc_index_scratch[target_slot];
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            tarjan_cycle_dfs_loop(
-                                                                blocks,
-                                                                blocks_start,
-                                                                blocks_count,
-                                                                edges,
-                                                                disc_index_scratch,
-                                                                lowlink_scratch,
-                                                                flags_scratch,
-                                                                tarjan_stack_scratch,
-                                                                dfs_node_scratch,
-                                                                dfs_edge_cursor_scratch,
-                                                                root_slot,
-                                                                dfs_top,
-                                                                tarjan_top,
-                                                                next_disc_id,
-                                                                found_cycle_scc,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            // All outgoing edges of `current_node` finished: pop DFS frame and propagate lowlink.
-                                            let next_dfs_top: u64 = frame_index;
-                                            match next_dfs_top > 0u64 {
+                                            match target_slot == current_node {
                                                 true -> {
-                                                    let parent_node: u64 = dfs_node_scratch[next_dfs_top - 1u64];
-                                                    match parent_node < blocks_count && lowlink_scratch[current_node] < lowlink_scratch[parent_node] {
-                                                        true -> {
-                                                            lowlink_scratch[parent_node] = lowlink_scratch[current_node];
-                                                        },
-                                                        false -> {}
-                                                    };
+                                                    flags_scratch[current_node] = flags_scratch[current_node] | TARJAN_FLAG_SELF_LOOP;
                                                 },
                                                 false -> {}
                                             };
-                                            match lowlink_scratch[current_node] == disc_index_scratch[current_node] {
-                                                false ->
-                                                    tarjan_cycle_dfs_loop(
-                                                        blocks,
-                                                        blocks_start,
+                                            match {
+                                                disc_index_scratch[target_slot] == 0u64 ->
+                                                    tarjan_push_node(
+                                                        target_slot,
                                                         blocks_count,
-                                                        edges,
                                                         disc_index_scratch,
                                                         lowlink_scratch,
                                                         flags_scratch,
                                                         tarjan_stack_scratch,
                                                         dfs_node_scratch,
                                                         dfs_edge_cursor_scratch,
-                                                        root_slot,
-                                                        next_dfs_top,
-                                                        tarjan_top,
-                                                        next_disc_id,
-                                                        found_cycle_scc,
-                                                        remaining_steps - 1u64
+                                                        tarjan
                                                     ),
+                                                (flags_scratch[target_slot] & TARJAN_FLAG_ON_STACK) != 0u8 && disc_index_scratch[target_slot] < lowlink_scratch[current_node] -> {
+                                                    lowlink_scratch[current_node] = disc_index_scratch[target_slot];
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {
+                                    // All outgoing edges of `current_node` finished: pop DFS frame and propagate lowlink.
+                                    tarjan.dfs_top = frame_index;
+                                    match frame_index > 0u64 {
+                                        true -> {
+                                            let parent_node: u64 = dfs_node_scratch[frame_index - 1u64];
+                                            match parent_node < blocks_count && lowlink_scratch[current_node] < lowlink_scratch[parent_node] {
                                                 true -> {
-                                                    let pop_res: TarjanPopOutcome = pop_tarjan_scc_loop(
+                                                    lowlink_scratch[parent_node] = lowlink_scratch[current_node];
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match lowlink_scratch[current_node] == disc_index_scratch[current_node] {
+                                        false -> {},
+                                        true -> {
+                                            let popped_scc: TarjanPopOutcome = pop_tarjan_scc_loop(
+                                                @tarjan_stack_scratch[..],
+                                                flags_scratch,
+                                                current_node,
+                                                tarjan.tarjan_top,
+                                                0u64,
+                                                false
+                                            );
+                                            let is_cycle_scc: bool8 = popped_scc.scc_size >= 2u64 || popped_scc.has_self_loop;
+                                            match {
+                                                is_cycle_scc && tarjan.found_cycle_scc -> {
+                                                    tarjan.status = CYCLE_MULTIPLE_CYCLES;
+                                                    tarjan.done = true;
+                                                },
+                                                is_cycle_scc && popped_scc.new_tarjan_top > tarjan.tarjan_top -> {
+                                                    tarjan.status = CYCLE_CAPACITY;
+                                                    tarjan.done = true;
+                                                },
+                                                is_cycle_scc -> {
+                                                    mark_tarjan_cycle_members_loop(
                                                         @tarjan_stack_scratch[..],
                                                         flags_scratch,
-                                                        current_node,
-                                                        tarjan_top,
-                                                        0u64,
-                                                        false
+                                                        popped_scc.new_tarjan_top,
+                                                        tarjan.tarjan_top
                                                     );
-                                                    let is_cycle_scc: bool8 = pop_res.scc_size >= 2u64 || pop_res.has_self_loop;
-                                                    match is_cycle_scc {
-                                                        true -> {
-                                                            match found_cycle_scc {
-                                                                true -> CYCLE_MULTIPLE_CYCLES,
-                                                                false -> {
-                                                                    match pop_res.new_tarjan_top <= tarjan_top {
-                                                                        false -> CYCLE_CAPACITY,
-                                                                        true -> {
-                                                                            mark_tarjan_cycle_members_loop(
-                                                                                @tarjan_stack_scratch[..],
-                                                                                flags_scratch,
-                                                                                pop_res.new_tarjan_top,
-                                                                                tarjan_top
-                                                                            );
-                                                                            tarjan_cycle_dfs_loop(
-                                                                                blocks,
-                                                                                blocks_start,
-                                                                                blocks_count,
-                                                                                edges,
-                                                                                disc_index_scratch,
-                                                                                lowlink_scratch,
-                                                                                flags_scratch,
-                                                                                tarjan_stack_scratch,
-                                                                                dfs_node_scratch,
-                                                                                dfs_edge_cursor_scratch,
-                                                                                root_slot,
-                                                                                next_dfs_top,
-                                                                                pop_res.new_tarjan_top,
-                                                                                next_disc_id,
-                                                                                true,
-                                                                                remaining_steps - 1u64
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            match pop_res.new_tarjan_top <= blocks_count {
-                                                                false -> CYCLE_CAPACITY,
-                                                                true ->
-                                                                    tarjan_cycle_dfs_loop(
-                                                                        blocks,
-                                                                        blocks_start,
-                                                                        blocks_count,
-                                                                        edges,
-                                                                        disc_index_scratch,
-                                                                        lowlink_scratch,
-                                                                        flags_scratch,
-                                                                        tarjan_stack_scratch,
-                                                                        dfs_node_scratch,
-                                                                        dfs_edge_cursor_scratch,
-                                                                        root_slot,
-                                                                        next_dfs_top,
-                                                                        pop_res.new_tarjan_top,
-                                                                        next_disc_id,
-                                                                        found_cycle_scc,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
+                                                    tarjan.tarjan_top = popped_scc.new_tarjan_top;
+                                                    tarjan.found_cycle_scc = true;
+                                                },
+                                                popped_scc.new_tarjan_top > blocks_count -> {
+                                                    tarjan.status = CYCLE_CAPACITY;
+                                                    tarjan.done = true;
+                                                },
+                                                _ -> {
+                                                    tarjan.tarjan_top = popped_scc.new_tarjan_top;
                                                 }
-                                            }
+                                            };
                                         }
-                                    }
+                                    };
                                 }
-                            }
+                            };
                         }
-                    }
+                    };
                 }
-            }
+            };
+            tarjan_cycle_dfs_loop(
+                blocks,
+                blocks_start,
+                blocks_count,
+                edges,
+                disc_index_scratch,
+                lowlink_scratch,
+                flags_scratch,
+                tarjan_stack_scratch,
+                dfs_node_scratch,
+                dfs_edge_cursor_scratch,
+                tarjan,
+                remaining_steps - 1u64
+            )
         }
     };
-    outcome
 }
 
 machine collect_marked_cycle_blocks_loop(
@@ -578,9 +486,9 @@ machine collect_marked_cycle_blocks_loop(
     blocks_count: u64,
     flags_scratch: @[u8],
     slot_index: u64,
-    out_cycle_blocks: @mutable [u64],
-    out_start: u64,
-    out_written: u64
+    destination_cycle_blocks: @mutable [u64],
+    destination_start: u64,
+    written_count: u64
 ) -> CycleDetectOutcome
     requires blocks_start <=
     blocks.length
@@ -588,43 +496,41 @@ machine collect_marked_cycle_blocks_loop(
     blocks.length - blocks_start
     requires blocks_count <= flags_scratch.length
     requires slot_index <= blocks_count
-    requires out_start <= out_cycle_blocks.length
-    requires out_written <= slot_index
+    requires destination_start <= destination_cycle_blocks.length
+    requires written_count <= slot_index
     terminates by blocks_count - slot_index
 {
     let outcome: CycleDetectOutcome = match slot_index == blocks_count {
-        true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: out_written },
+        true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: written_count },
         false -> {
-            match (flags_scratch[slot_index] & TARJAN_FLAG_IN_CYCLE) == 0u8 {
-                true ->
+            let is_marked: bool8 = (flags_scratch[slot_index] & TARJAN_FLAG_IN_CYCLE) != 0u8;
+            let destination_slot: u64 = destination_start +| written_count;
+            match {
+                !is_marked ->
                     collect_marked_cycle_blocks_loop(
                         blocks,
                         blocks_start,
                         blocks_count,
                         flags_scratch,
                         slot_index + 1u64,
-                        out_cycle_blocks,
-                        out_start,
-                        out_written
+                        destination_cycle_blocks,
+                        destination_start,
+                        written_count
                     ),
-                false -> {
-                    let out_slot: u64 = out_start +| out_written;
-                    match out_slot < out_cycle_blocks.length && out_slot >= out_start {
-                        false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
-                        true -> {
-                            out_cycle_blocks[out_slot] = blocks[blocks_start + slot_index].block_id;
-                            collect_marked_cycle_blocks_loop(
-                                blocks,
-                                blocks_start,
-                                blocks_count,
-                                flags_scratch,
-                                slot_index + 1u64,
-                                out_cycle_blocks,
-                                out_start,
-                                out_written + 1u64
-                            )
-                        }
-                    }
+                destination_slot >= destination_cycle_blocks.length || destination_slot < destination_start ->
+                    CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+                _ -> {
+                    destination_cycle_blocks[destination_slot] = blocks[blocks_start + slot_index].block_id;
+                    collect_marked_cycle_blocks_loop(
+                        blocks,
+                        blocks_start,
+                        blocks_count,
+                        flags_scratch,
+                        slot_index + 1u64,
+                        destination_cycle_blocks,
+                        destination_start,
+                        written_count + 1u64
+                    )
                 }
             }
         }
@@ -656,53 +562,36 @@ public machine detect_machine_control_cycle_slices(
     blocks.length - blocks_start
     requires out_start <= out_cycle_blocks.length
 {
-    let outcome: CycleDetectOutcome = match blocks_count == 0u64 {
-        true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: 0u64 },
-        false -> {
-            match blocks_count > MAX_U64_VALUE / 2u64 || blocks_count > disc_index_scratch.length || blocks_count > lowlink_scratch.length || blocks_count > flags_scratch.length
-                    || blocks_count > tarjan_stack_scratch.length || blocks_count > dfs_node_scratch.length || blocks_count > dfs_edge_cursor_scratch.length {
+    let outcome: CycleDetectOutcome = match {
+        blocks_count == 0u64 -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: 0u64 },
+        blocks_count > MAX_U64_VALUE / 2u64 || blocks_count > disc_index_scratch.length || blocks_count > lowlink_scratch.length || blocks_count > flags_scratch.length || blocks_count > tarjan_stack_scratch.length || blocks_count > dfs_node_scratch.length || blocks_count > dfs_edge_cursor_scratch.length ->
+            CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+        _ -> {
+            let edge_sum: EdgeSumOutcome = sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges.length, 0u64, 0u64);
+            let block_budget: u64 = blocks_count * 2u64;
+            match !edge_sum.ok || edge_sum.total > MAX_U64_VALUE - block_budget {
                 true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
                 false -> {
-                    let edge_sum: EdgeSumOutcome = sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges.length, 0u64, 0u64);
-                    let block_budget: u64 = blocks_count * 2u64;
-                    match !edge_sum.ok || edge_sum.total > MAX_U64_VALUE - block_budget {
-                        true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
-                        false -> {
-                            zero_tarjan_scratch_loop(disc_index_scratch, lowlink_scratch, flags_scratch, blocks_count, 0u64);
-                            let step_budget: u64 = block_budget + edge_sum.total;
-                            let dfs_status: u8 = tarjan_cycle_dfs_loop(
-                                blocks,
-                                blocks_start,
-                                blocks_count,
-                                edges,
-                                disc_index_scratch,
-                                lowlink_scratch,
-                                flags_scratch,
-                                tarjan_stack_scratch,
-                                dfs_node_scratch,
-                                dfs_edge_cursor_scratch,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                false,
-                                step_budget
-                            );
-                            match dfs_status != CYCLE_OK {
-                                true -> CycleDetectOutcome { status: dfs_status, cycle_count: 0u64 },
-                                false ->
-                                    collect_marked_cycle_blocks_loop(
-                                        blocks,
-                                        blocks_start,
-                                        blocks_count,
-                                        @flags_scratch[..],
-                                        0u64,
-                                        out_cycle_blocks,
-                                        out_start,
-                                        0u64
-                                    )
-                            }
-                        }
+                    zero_tarjan_scratch_loop(disc_index_scratch, lowlink_scratch, flags_scratch, blocks_count, 0u64);
+                    mutable tarjan: TarjanState = TarjanState { status: CYCLE_OK, .. };
+                    tarjan_cycle_dfs_loop(
+                        blocks,
+                        blocks_start,
+                        blocks_count,
+                        edges,
+                        disc_index_scratch,
+                        lowlink_scratch,
+                        flags_scratch,
+                        tarjan_stack_scratch,
+                        dfs_node_scratch,
+                        dfs_edge_cursor_scratch,
+                        @mutable tarjan,
+                        block_budget + edge_sum.total
+                    );
+                    match tarjan.status != CYCLE_OK {
+                        true -> CycleDetectOutcome { status: tarjan.status, cycle_count: 0u64 },
+                        false ->
+                            collect_marked_cycle_blocks_loop(blocks, blocks_start, blocks_count, @flags_scratch[..], 0u64, out_cycle_blocks, out_start, 0u64)
                     }
                 }
             }
@@ -727,9 +616,10 @@ machine clear_summary_table_loop(
     };
 }
 
-data PartialHelpersResult [copy] {
+data PartialHelpersState [copy] {
     count: u64;
     truncated: bool8;
+    remaining_helpers: u64;
     remaining_fuel: u64;
 }
 
@@ -752,27 +642,37 @@ machine run_partial_helpers_loop(
     active_loops: @mutable [|paths|::LoopEntry],
     config: |paths|::WalkConfig,
     machine_index: u64,
-    remaining_helpers: u64,
-    remaining_fuel: u64,
-    out_helpers: @mutable [PartialHelperEntry],
-    out_count: u64
-) -> PartialHelpersResult
+    destination_helpers: @mutable [PartialHelperEntry],
+    state: @mutable PartialHelpersState
+)
     requires machine_count <= machines.length
     requires machine_index <= machine_count
-    requires out_count <= out_helpers.length
     terminates by machine_count - machine_index
 {
-    let outcome: PartialHelpersResult = match machine_index == machine_count {
-        true -> PartialHelpersResult {
-                count: out_count,
-                truncated: false,
-                remaining_fuel: remaining_fuel
-            },
+    match machine_index == machine_count || state.truncated {
+        true -> {},
         false -> {
             let candidate_id: u64 = machines[machine_index].machine_id;
-            match candidate_id == entry_machine_id {
-                true ->
-                    run_partial_helpers_loop(
+            match {
+                candidate_id == entry_machine_id -> {},
+                state.remaining_fuel == 0u64 || state.count >= destination_helpers.length -> {
+                    state.truncated = true;
+                },
+                _ -> {
+                    let fuel_after_fee: u64 = state.remaining_fuel - 1u64;
+                    let divisor: u64 = match state.remaining_helpers > 0u64 {
+                        true -> state.remaining_helpers,
+                        false -> 1u64
+                    };
+                    let share: u64 = fuel_after_fee / divisor;
+                    state.remaining_helpers = match state.remaining_helpers > 0u64 {
+                        true -> state.remaining_helpers - 1u64,
+                        false -> 0u64
+                    };
+                    clear_summary_table_loop(summary_table, 0u64);
+                    mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
+                    mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
+                    let helper_walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
                         machines,
                         machine_count,
                         blocks,
@@ -784,139 +684,81 @@ machine run_partial_helpers_loop(
                         view_args,
                         cleanup_actions,
                         cycle_blocks,
-                        entry_machine_id,
+                        candidate_id,
+                        @empty_args[..],
+                        0u64,
+                        @empty_lengths[..],
+                        0u64,
                         summary_table,
+                        config,
+                        |work_algebra|::FuelState { remaining: share },
                         call_frames,
                         walk_frames,
-                        active_loops,
-                        config,
-                        machine_index + 1u64,
-                        remaining_helpers,
-                        remaining_fuel,
-                        out_helpers,
-                        out_count
-                    ),
-                false -> {
-                    match remaining_fuel == 0u64 || out_count >= out_helpers.length {
-                        true -> PartialHelpersResult {
-                                count: out_count,
-                                truncated: true,
-                                remaining_fuel: remaining_fuel
+                        active_loops
+                    );
+                    let spent_by_helper: u64 = match helper_walk.fuel.remaining <= share {
+                        true -> share - helper_walk.fuel.remaining,
+                        false -> share
+                    };
+                    state.remaining_fuel = match spent_by_helper <= fuel_after_fee {
+                        true -> fuel_after_fee - spent_by_helper,
+                        false -> 0u64
+                    };
+                    let total: |work_algebra|::BoundOutcome = match helper_walk.status == |work_algebra|::STATUS_OK {
+                        true -> |work_algebra|::channels_total(helper_walk.channels),
+                        false -> |work_algebra|::BoundOutcome {
+                                status: helper_walk.status,
+                                bound: |work_algebra|::bound_units(0u64)
+                            }
+                    };
+                    destination_helpers[state.count] = match total.status == |work_algebra|::STATUS_OK {
+                        false ->
+                            PartialHelperEntry {
+                                machine_index: machine_index,
+                                machine_id: candidate_id,
+                                outcome_kind: PARTIAL_OUTCOME_FAILED,
+                                failure_status: total.status,
+                                bound: |work_algebra|::bound_units(0u64)
                             },
-                        false -> {
-                            let fuel_after_fee: u64 = remaining_fuel - 1u64;
-                            let divisor: u64 = match remaining_helpers > 0u64 {
-                                true -> remaining_helpers,
-                                false -> 1u64
-                            };
-                            let share: u64 = fuel_after_fee / divisor;
-                            let next_remaining_helpers: u64 = match remaining_helpers > 0u64 {
-                                true -> remaining_helpers - 1u64,
-                                false -> 0u64
-                            };
-                            clear_summary_table_loop(summary_table, 0u64);
-                            mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
-                            mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
-                            let helper_walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
-                                machines,
-                                machine_count,
-                                blocks,
-                                header_params,
-                                structural_params,
-                                operations,
-                                edges,
-                                scalar_args,
-                                view_args,
-                                cleanup_actions,
-                                cycle_blocks,
-                                candidate_id,
-                                @empty_args[..],
-                                0u64,
-                                @empty_lengths[..],
-                                0u64,
-                                summary_table,
-                                config,
-                                |work_algebra|::FuelState { remaining: share },
-                                call_frames,
-                                walk_frames,
-                                active_loops
-                            );
-                            let spent_by_helper: u64 = match helper_walk.fuel.remaining <= share {
-                                true -> share - helper_walk.fuel.remaining,
-                                false -> share
-                            };
-                            let next_fuel: u64 = match spent_by_helper <= fuel_after_fee {
-                                true -> fuel_after_fee - spent_by_helper,
-                                false -> 0u64
-                            };
-                            let helper_entry: PartialHelperEntry = match helper_walk.status == |work_algebra|::STATUS_OK {
-                                false ->
-                                    PartialHelperEntry {
-                                        machine_index: machine_index,
-                                        machine_id: candidate_id,
-                                        outcome_kind: PARTIAL_OUTCOME_FAILED,
-                                        failure_status: helper_walk.status,
-                                        bound: |work_algebra|::bound_units(0u64)
-                                    },
-                                true -> {
-                                    let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(helper_walk.channels);
-                                    match total.status == |work_algebra|::STATUS_OK {
-                                        false ->
-                                            PartialHelperEntry {
-                                                machine_index: machine_index,
-                                                machine_id: candidate_id,
-                                                outcome_kind: PARTIAL_OUTCOME_FAILED,
-                                                failure_status: total.status,
-                                                bound: |work_algebra|::bound_units(0u64)
-                                            },
-                                        true -> {
-                                            let kind: u8 = match total.bound.has_maximum {
-                                                true -> PARTIAL_OUTCOME_NUMERIC,
-                                                false -> PARTIAL_OUTCOME_SYMBOLIC
-                                            };
-                                            PartialHelperEntry {
-                                                machine_index: machine_index,
-                                                machine_id: candidate_id,
-                                                outcome_kind: kind,
-                                                failure_status: |work_algebra|::STATUS_OK,
-                                                bound: total.bound
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            out_helpers[out_count] = helper_entry;
-                            run_partial_helpers_loop(
-                                machines,
-                                machine_count,
-                                blocks,
-                                header_params,
-                                structural_params,
-                                operations,
-                                edges,
-                                scalar_args,
-                                view_args,
-                                cleanup_actions,
-                                cycle_blocks,
-                                entry_machine_id,
-                                summary_table,
-                                call_frames,
-                                walk_frames,
-                                active_loops,
-                                config,
-                                machine_index + 1u64,
-                                next_remaining_helpers,
-                                next_fuel,
-                                out_helpers,
-                                out_count + 1u64
-                            )
-                        }
-                    }
+                        true ->
+                            PartialHelperEntry {
+                                machine_index: machine_index,
+                                machine_id: candidate_id,
+                                outcome_kind: match total.bound.has_maximum {
+                                    true -> PARTIAL_OUTCOME_NUMERIC,
+                                    false -> PARTIAL_OUTCOME_SYMBOLIC
+                                },
+                                failure_status: |work_algebra|::STATUS_OK,
+                                bound: total.bound
+                            }
+                    };
+                    state.count = state.count + 1u64;
                 }
-            }
+            };
+            run_partial_helpers_loop(
+                machines,
+                machine_count,
+                blocks,
+                header_params,
+                structural_params,
+                operations,
+                edges,
+                scalar_args,
+                view_args,
+                cleanup_actions,
+                cycle_blocks,
+                entry_machine_id,
+                summary_table,
+                call_frames,
+                walk_frames,
+                active_loops,
+                config,
+                machine_index + 1u64,
+                destination_helpers,
+                state
+            )
         }
     };
-    outcome
 }
 
 // Unbounded caller-slice port of `complexity.rs::analyze_entry`: uses caller-owned
@@ -951,26 +793,29 @@ public machine analyze_complexity_program_slices(
     requires machine_count <= machines.length
 {
     let zero_bound: |work_algebra|::WorkBound = |work_algebra|::bound_units(0u64);
-    let outcome: ComplexityReport = match !has_entry {
-        true ->
-            ComplexityReport {
-                schedule_marker: CURRENT_SCHEDULE_MARKER,
-                has_entry: false,
-                entry_machine_index: 0u64,
-                entry_machine_id: 0u64,
-                has_budget: has_budget,
-                budget: budget,
-                status: |work_algebra|::STATUS_UNSUPPORTED,
-                bound: zero_bound,
-                conclusion: |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_INCOMPLETE, maximum: 0u64 },
-                steps_used: 0u64,
-                step_limit: 0u64,
-                cleanup_call_notes: 0u64,
-                partial_helper_count: 0u64,
-                partial_helpers_truncated: false
-            },
-        false -> {
+    mutable report: ComplexityReport = ComplexityReport {
+        schedule_marker: CURRENT_SCHEDULE_MARKER,
+        has_entry: has_entry,
+        entry_machine_index: match has_entry {
+            true -> entry_machine_index,
+            false -> 0u64
+        },
+        entry_machine_id: match has_entry {
+            true -> entry_machine_id,
+            false -> 0u64
+        },
+        has_budget: has_budget,
+        budget: budget,
+        status: |work_algebra|::STATUS_UNSUPPORTED,
+        bound: zero_bound,
+        conclusion: |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_INCOMPLETE, maximum: 0u64 },
+        ..
+    };
+    match has_entry {
+        false -> {},
+        true -> {
             let step_limit: u64 = |work_algebra|::effective_analysis_limit(has_analysis_limit, analysis_limit);
+            report.step_limit = step_limit;
             clear_summary_table_loop(summary_table, 0u64);
             mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
             mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
@@ -998,43 +843,37 @@ public machine analyze_complexity_program_slices(
                 walk_frames,
                 active_loops
             );
+            report.cleanup_call_notes = walk.cleanup_call_notes;
             let total_outcome: |work_algebra|::BoundOutcome = match walk.status == |work_algebra|::STATUS_OK {
                 true -> |work_algebra|::channels_total(walk.channels),
                 false -> |work_algebra|::BoundOutcome { status: walk.status, bound: zero_bound }
             };
+            report.status = total_outcome.status;
             match total_outcome.status == |work_algebra|::STATUS_OK {
                 true -> {
-                    let used: u64 = match walk.fuel.remaining <= step_limit {
+                    report.bound = total_outcome.bound;
+                    report.conclusion = |work_algebra|::ReportConclusion {
+                        kind: match total_outcome.bound.has_maximum {
+                            true -> |work_algebra|::CONCLUSION_NUMERIC,
+                            false -> |work_algebra|::CONCLUSION_SYMBOLIC
+                        },
+                        maximum: total_outcome.bound.maximum
+                    };
+                    report.steps_used = match walk.fuel.remaining <= step_limit {
                         true -> step_limit - walk.fuel.remaining,
                         false -> step_limit
                     };
-                    let conclusion_kind: u8 = match total_outcome.bound.has_maximum {
-                        true -> |work_algebra|::CONCLUSION_NUMERIC,
-                        false -> |work_algebra|::CONCLUSION_SYMBOLIC
-                    };
-                    ComplexityReport {
-                        schedule_marker: CURRENT_SCHEDULE_MARKER,
-                        has_entry: true,
-                        entry_machine_index: entry_machine_index,
-                        entry_machine_id: entry_machine_id,
-                        has_budget: has_budget,
-                        budget: budget,
-                        status: |work_algebra|::STATUS_OK,
-                        bound: total_outcome.bound,
-                        conclusion: |work_algebra|::ReportConclusion { kind: conclusion_kind, maximum: total_outcome.bound.maximum },
-                        steps_used: used,
-                        step_limit: step_limit,
-                        cleanup_call_notes: walk.cleanup_call_notes,
-                        partial_helper_count: 0u64,
-                        partial_helpers_truncated: false
-                    }
                 },
                 false -> {
-                    let helper_target_count: u64 = match machine_count > 0u64 {
-                        true -> machine_count - 1u64,
-                        false -> 0u64
+                    mutable partial_state: PartialHelpersState = PartialHelpersState {
+                        remaining_helpers: match machine_count > 0u64 {
+                            true -> machine_count - 1u64,
+                            false -> 0u64
+                        },
+                        remaining_fuel: walk.fuel.remaining,
+                        ..
                     };
-                    let partials: PartialHelpersResult = run_partial_helpers_loop(
+                    run_partial_helpers_loop(
                         machines,
                         machine_count,
                         blocks,
@@ -1053,51 +892,31 @@ public machine analyze_complexity_program_slices(
                         active_loops,
                         config,
                         0u64,
-                        helper_target_count,
-                        walk.fuel.remaining,
                         partial_helpers_out,
-                        0u64
+                        @mutable partial_state
                     );
-                    let used: u64 = match partials.remaining_fuel <= step_limit {
-                        true -> step_limit - partials.remaining_fuel,
+                    report.steps_used = match partial_state.remaining_fuel <= step_limit {
+                        true -> step_limit - partial_state.remaining_fuel,
                         false -> step_limit
                     };
-                    ComplexityReport {
-                        schedule_marker: CURRENT_SCHEDULE_MARKER,
-                        has_entry: true,
-                        entry_machine_index: entry_machine_index,
-                        entry_machine_id: entry_machine_id,
-                        has_budget: has_budget,
-                        budget: budget,
-                        status: total_outcome.status,
-                        bound: zero_bound,
-                        conclusion: |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_INCOMPLETE, maximum: 0u64 },
-                        steps_used: used,
-                        step_limit: step_limit,
-                        cleanup_call_notes: walk.cleanup_call_notes,
-                        partial_helper_count: partials.count,
-                        partial_helpers_truncated: partials.truncated
-                    }
+                    report.partial_helper_count = partial_state.count;
+                    report.partial_helpers_truncated = partial_state.truncated;
                 }
-            }
+            };
         }
     };
-    outcome
+    report
 }
 
 machine report_is_complete_for_review(
     report: @ComplexityReport
 ) -> bool8 {
-    let outcome: bool8 = match !report.has_entry || report.status != |work_algebra|::STATUS_OK {
-        true -> false,
-        false -> {
-            match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
-                true -> report.bound.has_maximum && report.conclusion.maximum == report.bound.maximum,
-                false -> report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC && !report.bound.has_maximum
-            }
-        }
-    };
-    outcome
+    transition {
+        !report.has_entry || report.status != |work_algebra|::STATUS_OK -> false,
+        report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC -> report.bound.has_maximum && report.conclusion.maximum == report.bound.maximum,
+        report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC -> !report.bound.has_maximum,
+        _ -> false
+    }
 }
 
 // Mirrors `complexity.rs::Report::review_against` over structured evidence
@@ -1106,7 +925,8 @@ public machine review_complexity_reports(
     current: @ComplexityReport,
     baseline: @ComplexityReport
 ) -> u8 {
-    let outcome: u8 = match !report_is_complete_for_review(current) || !report_is_complete_for_review(baseline) {
+    let both_complete: bool8 = report_is_complete_for_review(current) && report_is_complete_for_review(baseline);
+    let outcome: u8 = match !both_complete {
         true -> |work_algebra|::REVIEW_INCOMPLETE,
         false -> {
             let budget_equal: bool8 = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
@@ -1144,60 +964,31 @@ public machine review_reason_text(
     }
 }
 
-data WriteCursor [copy] {
+data RenderCursor [copy] {
     ok: bool8;
     written: u64;
-}
-
-machine append_bytes_loop(
-    out: @mutable [u8],
-    written: u64,
-    text: @[u8],
-    text_index: u64
-) -> WriteCursor
-    requires written <= out.length
-    requires text_index <= text.length
-    ensures result.written <= out.length
-    terminates by text.length - text_index
-{
-    let outcome: WriteCursor = match {
-        text.length >= 8u64 && text_index <= text.length - 8u64 && out.length >= 8u64 && written <= out.length - 8u64 -> {
-            |byte_obs|::store_u64_le(out, written, |byte_obs|::load_u64_le(text, text_index));
-            append_bytes_loop(out, written + 8u64, text, text_index + 8u64)
-        },
-        text.length >= 4u64 && text_index <= text.length - 4u64 && out.length >= 4u64 && written <= out.length - 4u64 -> {
-            |byte_obs|::store_u32_le(out, written, |byte_obs|::load_u32_le(text, text_index));
-            append_bytes_loop(out, written + 4u64, text, text_index + 4u64)
-        },
-        text_index == text.length -> WriteCursor { ok: true, written: written },
-        written >= out.length -> WriteCursor { ok: false, written: written },
-        _ -> {
-            out[written] = text[text_index];
-            append_bytes_loop(out, written + 1u64, text, text_index + 1u64)
-        }
-    };
-    outcome
+    write_output: bool8;
 }
 
 machine append_bytes(
-    out: @mutable [u8],
-    cursor: WriteCursor,
-    text: @[u8],
-    write_output: bool8
-) -> WriteCursor
-    requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
-    let outcome: WriteCursor = match !cursor.ok || text.length > out.length - cursor.written {
-        true -> WriteCursor { ok: false, written: cursor.written },
+    destination: @mutable [u8],
+    cursor: @mutable RenderCursor,
+    text: @[u8]
+) {
+    match !cursor.ok || cursor.written > destination.length || text.length > destination.length - cursor.written {
+        true -> {
+            cursor.ok = false;
+        },
         false -> {
-            match write_output {
-                true -> append_bytes_loop(out, cursor.written, text, 0u64),
-                false -> WriteCursor { ok: true, written: cursor.written + text.length }
-            }
+            match cursor.write_output {
+                true -> {
+                    _ = |slice_ops|::copy_bytes_range(text, destination, 0u64, cursor.written, text.length);
+                },
+                false -> {}
+            };
+            cursor.written = cursor.written + text.length;
         }
     };
-    outcome
 }
 
 machine format_u64_digits_loop(
@@ -1220,166 +1011,137 @@ machine format_u64_digits_loop(
 }
 
 machine write_reversed_digits_loop(
-    out: @mutable [u8],
-    written: u64,
+    destination: @mutable [u8],
+    write_offset: u64,
     digits: @[u8; 20],
     remaining_digits: u64
-) -> WriteCursor
-    requires written <= out.length
+)
     requires remaining_digits <= 20u64
-    ensures result.written <= out.length
+    requires write_offset <= destination.length
     terminates by remaining_digits
 {
-    let outcome: WriteCursor = match remaining_digits == 0u64 {
-        true -> WriteCursor { ok: true, written: written },
+    match remaining_digits == 0u64 || write_offset >= destination.length {
+        true -> {},
         false -> {
-            match written < out.length {
-                false -> WriteCursor { ok: false, written: written },
-                true -> {
-                    out[written] = digits[remaining_digits - 1u64];
-                    write_reversed_digits_loop(out, written + 1u64, digits, remaining_digits - 1u64)
-                }
-            }
+            destination[write_offset] = digits[remaining_digits - 1u64];
+            write_reversed_digits_loop(destination, write_offset + 1u64, digits, remaining_digits - 1u64)
         }
     };
-    outcome
 }
 
 machine append_u64(
-    out: @mutable [u8],
-    cursor: WriteCursor,
-    value: u64,
-    write_output: bool8
-) -> WriteCursor
-    requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
-    let outcome: WriteCursor = match !cursor.ok {
-        true -> cursor,
-        false -> {
-            match value == 0u64 {
-                true -> append_bytes(out, cursor, "0", write_output),
+    destination: @mutable [u8],
+    cursor: @mutable RenderCursor,
+    value: u64
+) {
+    match {
+        !cursor.ok -> {},
+        value == 0u64 -> append_bytes(destination, cursor, "0"),
+        _ -> {
+            mutable digits: [u8; 20];
+            let digit_count: u64 = format_u64_digits_loop(value, @mutable digits, 0u64);
+            match cursor.written > destination.length || digit_count > destination.length - cursor.written {
+                true -> {
+                    cursor.ok = false;
+                },
                 false -> {
-                    mutable digits: [u8; 20];
-                    let count: u64 = format_u64_digits_loop(value, @mutable digits, 0u64);
-                    match count > out.length - cursor.written {
-                        true -> WriteCursor { ok: false, written: cursor.written },
-                        false -> {
-                            match write_output {
-                                true -> write_reversed_digits_loop(out, cursor.written, @digits, count),
-                                false -> WriteCursor { ok: true, written: cursor.written + count }
-                            }
-                        }
-                    }
+                    match cursor.write_output {
+                        true -> write_reversed_digits_loop(destination, cursor.written, @digits, digit_count),
+                        false -> {}
+                    };
+                    cursor.written = cursor.written + digit_count;
                 }
             }
         }
     };
-    outcome
 }
 
 machine append_entry_identity(
-    out: @mutable [u8],
-    cursor: WriteCursor,
+    destination: @mutable [u8],
+    cursor: @mutable RenderCursor,
     machine_index: u64,
     machine_id: u64,
     name_bytes: @[u8],
     name_starts: @[u64],
-    name_lengths: @[u64],
-    write_output: bool8
-) -> WriteCursor
-    requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
-    let after_name: WriteCursor = match machine_index < name_starts.length && machine_index < name_lengths.length {
+    name_lengths: @[u64]
+) {
+    match machine_index < name_starts.length && machine_index < name_lengths.length {
         true -> {
             let start_offset: u64 = name_starts[machine_index];
             let byte_length: u64 = name_lengths[machine_index];
             let end_offset: u64 = start_offset +| byte_length;
             match start_offset <= end_offset && end_offset <= name_bytes.length && end_offset - start_offset == byte_length {
-                true -> append_bytes(out, cursor, @name_bytes[start_offset..end_offset], write_output),
-                false -> cursor
-            }
+                true -> append_bytes(destination, cursor, @name_bytes[start_offset..end_offset]),
+                false -> {}
+            };
         },
-        false -> cursor
+        false -> {}
     };
-    let after_bracket: WriteCursor = append_bytes(out, after_name, "[m", write_output);
-    let after_id: WriteCursor = append_u64(out, after_bracket, machine_id, write_output);
-    append_bytes(out, after_id, "]", write_output)
+    append_bytes(destination, cursor, "[m");
+    append_u64(destination, cursor, machine_id);
+    append_bytes(destination, cursor, "]");
 }
 
 machine append_bound_expression(
-    out: @mutable [u8],
-    cursor: WriteCursor,
-    bound: |work_algebra|::WorkBound,
-    write_output: bool8
-) -> WriteCursor
-    requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
-    let outcome: WriteCursor = match |work_algebra|::bound_is_constant(bound) {
-        true -> append_u64(out, cursor, bound.offset, write_output),
+    destination: @mutable [u8],
+    cursor: @mutable RenderCursor,
+    bound: |work_algebra|::WorkBound
+) {
+    match |work_algebra|::bound_is_constant(bound) {
+        true -> append_u64(destination, cursor, bound.offset),
         false -> {
-            let after_sym: WriteCursor = append_bytes(out, cursor, "symbolic", write_output);
+            append_bytes(destination, cursor, "symbolic");
             match bound.offset > 0u64 {
                 true -> {
-                    let after_plus: WriteCursor = append_bytes(out, after_sym, " + ", write_output);
-                    append_u64(out, after_plus, bound.offset, write_output)
+                    append_bytes(destination, cursor, " + ");
+                    append_u64(destination, cursor, bound.offset);
                 },
-                false -> after_sym
-            }
+                false -> {}
+            };
         }
     };
-    outcome
 }
 
 machine append_partial_helpers_loop(
-    out: @mutable [u8],
-    cursor: WriteCursor,
+    destination: @mutable [u8],
+    cursor: @mutable RenderCursor,
     partial_helpers: @[PartialHelperEntry],
     helper_count: u64,
     helper_index: u64,
     name_bytes: @[u8],
     name_starts: @[u64],
-    name_lengths: @[u64],
-    write_output: bool8
-) -> WriteCursor
-    requires cursor.written <= out.length
+    name_lengths: @[u64]
+)
     requires helper_count <= partial_helpers.length
     requires helper_index <= helper_count
-    ensures result.written <= out.length
     terminates by helper_count - helper_index
 {
-    let outcome: WriteCursor = match helper_index == helper_count || !cursor.ok {
-        true -> cursor,
+    match helper_index == helper_count || !cursor.ok {
+        true -> {},
         false -> {
             let entry: PartialHelperEntry = partial_helpers[helper_index];
-            let c1: WriteCursor = append_bytes(out, cursor, "  ", write_output);
-            let c2: WriteCursor = append_entry_identity(out, c1, entry.machine_index, entry.machine_id, name_bytes, name_starts, name_lengths, write_output);
-            let c_done: WriteCursor = match entry.outcome_kind == PARTIAL_OUTCOME_NUMERIC {
-                true -> {
-                    let c3: WriteCursor = append_bytes(out, c2, " \xE2\x89\xA4 ", write_output);
-                    let c4: WriteCursor = append_u64(out, c3, entry.bound.maximum, write_output);
-                    append_bytes(out, c4, " units\n", write_output)
+            append_bytes(destination, cursor, "  ");
+            append_entry_identity(destination, cursor, entry.machine_index, entry.machine_id, name_bytes, name_starts, name_lengths);
+            match {
+                entry.outcome_kind == PARTIAL_OUTCOME_NUMERIC -> {
+                    append_bytes(destination, cursor, " \xE2\x89\xA4 ");
+                    append_u64(destination, cursor, entry.bound.maximum);
+                    append_bytes(destination, cursor, " units\n");
                 },
-                false ->
-                    match entry.outcome_kind == PARTIAL_OUTCOME_SYMBOLIC {
-                        true -> {
-                            let c3: WriteCursor = append_bytes(out, c2, " symbolic \xE2\x89\xA4 ", write_output);
-                            let c4: WriteCursor = append_bound_expression(out, c3, entry.bound, write_output);
-                            append_bytes(out, c4, " units (missing input bound)\n", write_output)
-                        },
-                        false -> {
-                            let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 ", write_output);
-                            let c4: WriteCursor = append_bytes(out, c3, failure_status_message(entry.failure_status), write_output);
-                            append_bytes(out, c4, "\n", write_output)
-                        }
-                    }
+                entry.outcome_kind == PARTIAL_OUTCOME_SYMBOLIC -> {
+                    append_bytes(destination, cursor, " symbolic \xE2\x89\xA4 ");
+                    append_bound_expression(destination, cursor, entry.bound);
+                    append_bytes(destination, cursor, " units (missing input bound)\n");
+                },
+                _ -> {
+                    append_bytes(destination, cursor, " \xC2\xB7 ");
+                    append_bytes(destination, cursor, failure_status_message(entry.failure_status));
+                    append_bytes(destination, cursor, "\n");
+                }
             };
-            append_partial_helpers_loop(out, c_done, partial_helpers, helper_count, helper_index + 1u64, name_bytes, name_starts, name_lengths, write_output)
+            append_partial_helpers_loop(destination, cursor, partial_helpers, helper_count, helper_index + 1u64, name_bytes, name_starts, name_lengths)
         }
     };
-    outcome
 }
 
 machine render_complexity_report_inner(
@@ -1388,147 +1150,109 @@ machine render_complexity_report_inner(
     name_starts: @[u64],
     name_lengths: @[u64],
     partial_helpers: @[PartialHelperEntry],
-    out: @mutable [u8],
+    destination: @mutable [u8],
     write_output: bool8
 ) -> RenderedReport
-    ensures result.written_length <= out.length
+    ensures result.written_length <= destination.length
 {
     let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
         true -> report.partial_helper_count,
         false -> partial_helpers.length
     };
-    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
-    let c1: WriteCursor = append_bytes(out, start_cursor, "Advisory Psi logical work \xC2\xB7 schedule ", write_output);
-    let c2: WriteCursor = append_u64(out, c1, report.schedule_marker, write_output);
-    let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 units per invocation under checked entry requirements\n", write_output);
-    let outcome: RenderedReport = match !report.has_entry {
-        true -> {
-            let final_cursor: WriteCursor = append_bytes(out, c3, "Unknown: no executable entry. Select --machine.\n", write_output);
-            match !final_cursor.ok {
-                true -> RenderedReport {
-                        ok: false,
-                        written_length: 0u64,
-                        selection_start: 0u64,
-                        selection_end: 0u64
-                    },
-                false -> RenderedReport {
-                        ok: true,
-                        written_length: final_cursor.written,
-                        selection_start: 0u64,
-                        selection_end: 0u64
-                    }
-            }
-        },
+    mutable cursor: RenderCursor = RenderCursor { ok: true, written: 0u64, write_output: write_output };
+    append_bytes(destination, @mutable cursor, "Advisory Psi logical work \xC2\xB7 schedule ");
+    append_u64(destination, @mutable cursor, report.schedule_marker);
+    append_bytes(destination, @mutable cursor, " \xC2\xB7 units per invocation under checked entry requirements\n");
+    mutable selection_start: u64 = 0u64;
+    mutable selection_end: u64 = 0u64;
+    match !report.has_entry {
+        true -> append_bytes(destination, @mutable cursor, "Unknown: no executable entry. Select --machine.\n"),
         false -> {
-            let entry_label: WriteCursor = append_bytes(out, c3, "Entry ", write_output);
-            let identity: WriteCursor = append_entry_identity(
-                out,
-                entry_label,
-                report.entry_machine_index,
-                report.entry_machine_id,
-                name_bytes,
-                name_starts,
-                name_lengths,
-                write_output
-            );
-            let c6: WriteCursor = append_bytes(out, identity, "\n", write_output);
-            let c_body: WriteCursor = match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
-                true -> {
-                    let cb1: WriteCursor = append_bytes(out, c6, "Work ceiling \xE2\x89\xA4 ", write_output);
-                    let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound, write_output);
-                    let cb3: WriteCursor = append_bytes(out, cb2, " units (at maxima: ", write_output);
-                    let cb4: WriteCursor = append_u64(out, cb3, report.bound.maximum, write_output);
-                    let cb5: WriteCursor = append_bytes(out, cb4, ")\n", write_output);
+            append_bytes(destination, @mutable cursor, "Entry ");
+            selection_start = cursor.written;
+            append_entry_identity(destination, @mutable cursor, report.entry_machine_index, report.entry_machine_id, name_bytes, name_starts, name_lengths);
+            selection_end = cursor.written;
+            append_bytes(destination, @mutable cursor, "\n");
+            match {
+                report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC -> {
+                    append_bytes(destination, @mutable cursor, "Work ceiling \xE2\x89\xA4 ");
+                    append_bound_expression(destination, @mutable cursor, report.bound);
+                    append_bytes(destination, @mutable cursor, " units (at maxima: ");
+                    append_u64(destination, @mutable cursor, report.bound.maximum);
+                    append_bytes(destination, @mutable cursor, ")\n");
                     match report.has_budget {
-                        false -> cb5,
+                        false -> {},
                         true -> {
-                            let cb6: WriteCursor = append_bytes(out, cb5, "Budget ", write_output);
-                            let cb7: WriteCursor = append_u64(out, cb6, report.budget, write_output);
+                            append_bytes(destination, @mutable cursor, "Budget ");
+                            append_u64(destination, @mutable cursor, report.budget);
                             let verdict_text: @[u8] = match |work_algebra|::compare_budget(report.bound.maximum, report.budget) == |work_algebra|::BUDGET_COVERED {
                                 true -> " units \xC2\xB7 covered by ceiling\n",
                                 false -> " units \xC2\xB7 ceiling above budget, overrun not established\n"
                             };
-                            append_bytes(out, cb7, verdict_text, write_output)
+                            append_bytes(destination, @mutable cursor, verdict_text);
                         }
-                    }
+                    };
                 },
-                false ->
-                    match report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC {
+                report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC -> {
+                    append_bytes(destination, @mutable cursor, "Unknown maximum: missing input bound or capacity. Symbolic work \xE2\x89\xA4 ");
+                    append_bound_expression(destination, @mutable cursor, report.bound);
+                    append_bytes(destination, @mutable cursor, " units\n");
+                },
+                _ -> {
+                    append_bytes(destination, @mutable cursor, failure_status_message(report.status));
+                    append_bytes(destination, @mutable cursor, " at ");
+                    append_entry_identity(
+                        destination,
+                        @mutable cursor,
+                        report.entry_machine_index,
+                        report.entry_machine_id,
+                        name_bytes,
+                        name_starts,
+                        name_lengths
+                    );
+                    append_bytes(destination, @mutable cursor, "\n");
+                    match bounded_helper_count > 0u64 || report.partial_helpers_truncated {
+                        false -> {},
                         true -> {
-                            let cb1: WriteCursor = append_bytes(
-                                out,
-                                c6,
-                                "Unknown maximum: missing input bound or capacity. Symbolic work \xE2\x89\xA4 ",
-                                write_output
+                            append_bytes(
+                                destination,
+                                @mutable cursor,
+                                "Partial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n"
                             );
-                            let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound, write_output);
-                            append_bytes(out, cb2, " units\n", write_output)
-                        },
-                        false -> {
-                            let cf1: WriteCursor = append_bytes(out, c6, failure_status_message(report.status), write_output);
-                            let cf2: WriteCursor = append_bytes(out, cf1, " at ", write_output);
-                            let cf3: WriteCursor = append_entry_identity(
-                                out,
-                                cf2,
-                                report.entry_machine_index,
-                                report.entry_machine_id,
+                            append_partial_helpers_loop(
+                                destination,
+                                @mutable cursor,
+                                partial_helpers,
+                                bounded_helper_count,
+                                0u64,
                                 name_bytes,
                                 name_starts,
-                                name_lengths,
-                                write_output
+                                name_lengths
                             );
-                            let cf4: WriteCursor = append_bytes(out, cf3, "\n", write_output);
-                            match bounded_helper_count > 0u64 || report.partial_helpers_truncated {
-                                false -> cf4,
-                                true -> {
-                                    let cf5: WriteCursor = append_bytes(
-                                        out,
-                                        cf4,
-                                        "Partial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n",
-                                        write_output
-                                    );
-                                    let cf6: WriteCursor = append_partial_helpers_loop(
-                                        out,
-                                        cf5,
-                                        partial_helpers,
-                                        bounded_helper_count,
-                                        0u64,
-                                        name_bytes,
-                                        name_starts,
-                                        name_lengths,
-                                        write_output
-                                    );
-                                    match report.partial_helpers_truncated || bounded_helper_count < report.partial_helper_count {
-                                        true -> append_bytes(out, cf6, "  further helpers omitted\n", write_output),
-                                        false -> cf6
-                                    }
-                                }
-                            }
+                            match report.partial_helpers_truncated || bounded_helper_count < report.partial_helper_count {
+                                true -> append_bytes(destination, @mutable cursor, "  further helpers omitted\n"),
+                                false -> {}
+                            };
                         }
-                    }
+                    };
+                }
             };
-            let cs1: WriteCursor = append_bytes(out, c_body, "Analysis steps ", write_output);
-            let cs2: WriteCursor = append_u64(out, cs1, report.steps_used, write_output);
-            let cs3: WriteCursor = append_bytes(out, cs2, " of ", write_output);
-            let cs4: WriteCursor = append_u64(out, cs3, report.step_limit, write_output);
-            let cs5: WriteCursor = append_bytes(out, cs4, "\n", write_output);
-            match !cs5.ok {
-                true -> RenderedReport {
-                        ok: false,
-                        written_length: 0u64,
-                        selection_start: 0u64,
-                        selection_end: 0u64
-                    },
-                false -> RenderedReport {
-                        ok: true,
-                        written_length: cs5.written,
-                        selection_start: entry_label.written,
-                        selection_end: identity.written
-                    }
-            }
+            append_bytes(destination, @mutable cursor, "Analysis steps ");
+            append_u64(destination, @mutable cursor, report.steps_used);
+            append_bytes(destination, @mutable cursor, " of ");
+            append_u64(destination, @mutable cursor, report.step_limit);
+            append_bytes(destination, @mutable cursor, "\n");
         }
     };
-    outcome
+    transition cursor.ok && cursor.written <= destination.length {
+        true -> RenderedReport {
+                ok: true,
+                written_length: cursor.written,
+                selection_start: selection_start,
+                selection_end: selection_end
+            },
+        false -> RenderedReport { .. }
+    }
 }
 
 // Mirrors `complexity.rs::render` formatting byte-for-byte.
@@ -1544,38 +1268,33 @@ public machine render_complexity_report(
 {
     let preflight: RenderedReport = render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, false);
     transition !preflight.ok {
-        true -> RenderedReport {
-                ok: false,
-                written_length: 0u64,
-                selection_start: 0u64,
-                selection_end: 0u64
-            },
+        true -> RenderedReport { .. },
         false -> render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, true)
     }
 }
 
 machine render_complexity_review_line_inner(
     review_code: u8,
-    out: @mutable [u8],
+    destination: @mutable [u8],
     write_output: bool8
 ) -> RenderOutcome
-    ensures result.written_length <= out.length
+    ensures result.written_length <= destination.length
 {
     let outcome: RenderOutcome = match review_code > |work_algebra|::REVIEW_EVIDENCE_CHANGED {
-        true -> RenderOutcome { ok: false, written_length: 0u64 },
+        true -> RenderOutcome { .. },
         false -> {
-            let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
-            let final_cursor: WriteCursor = match review_code == |work_algebra|::REVIEW_UNCHANGED {
-                true -> append_bytes(out, start_cursor, "Unchanged advisory evidence\n", write_output),
+            mutable cursor: RenderCursor = RenderCursor { ok: true, written: 0u64, write_output: write_output };
+            match review_code == |work_algebra|::REVIEW_UNCHANGED {
+                true -> append_bytes(destination, @mutable cursor, "Unchanged advisory evidence\n"),
                 false -> {
-                    let c1: WriteCursor = append_bytes(out, start_cursor, "Review required \xC2\xB7 ", write_output);
-                    let c2: WriteCursor = append_bytes(out, c1, review_reason_text(review_code), write_output);
-                    append_bytes(out, c2, "\n", write_output)
+                    append_bytes(destination, @mutable cursor, "Review required \xC2\xB7 ");
+                    append_bytes(destination, @mutable cursor, review_reason_text(review_code));
+                    append_bytes(destination, @mutable cursor, "\n");
                 }
             };
-            match !final_cursor.ok {
-                true -> RenderOutcome { ok: false, written_length: 0u64 },
-                false -> RenderOutcome { ok: true, written_length: final_cursor.written }
+            match cursor.ok && cursor.written <= destination.length {
+                true -> RenderOutcome { ok: true, written_length: cursor.written },
+                false -> RenderOutcome { .. }
             }
         }
     };
@@ -1590,7 +1309,7 @@ public machine render_complexity_review_line(
 {
     let preflight: RenderOutcome = render_complexity_review_line_inner(review_code, out, false);
     transition !preflight.ok {
-        true -> RenderOutcome { ok: false, written_length: 0u64 },
+        true -> RenderOutcome { .. },
         false -> render_complexity_review_line_inner(review_code, out, true)
     }
 }
