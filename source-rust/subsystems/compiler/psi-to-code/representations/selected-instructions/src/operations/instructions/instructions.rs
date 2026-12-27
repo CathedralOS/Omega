@@ -35,7 +35,7 @@ pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSl
 pub use vector_metadata::{VectorMemoryRole, VectorOpMetadata, VectorWidthBits};
 
 use crate::SaturatingCarrier;
-use crate::{MachineAlternativeFamily, MachineAlternativeKey};
+use crate::{MachineAlternativeFamily, MachineAlternativeKey, MachineSemanticKind};
 use crate::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
 use optimization_core::AcceptedObligationFactIdentity;
 use register_model::RegisterConstraintKey;
@@ -1462,198 +1462,360 @@ macro_rules! __selected_kind_or {
     };
 }
 
-#[macro_export]
-#[rustfmt::skip]
-macro_rules! dedicated_selected_forms {
-    () => {
-        $crate::__selected_kind_or!(
-            AccessorScalarAccess { .. }, Float32ToBits, Float64ToBits, BitsToFloat32,
-            BitsToFloat64, PackedAddI16x8, PackedSubI16x8, PackedShuffleI16x8 { .. },
-            PackedShuffleGeneralI16x8 { .. }, PackedShiftRightArithmeticI16x8 { .. },
-            PackedWidenU8x8ToI16x8, PackedNarrowI16x8ToU8x8Saturating, PackedLoadI16x4ZeroExtend,
-            PackedWidenU8x4ToI16x8, PackedNarrowI16x8ToU8x4Saturating, PackedAddU8x16,
-            PackedMinI16x8, PackedCmpGtI16x8, PackedBitAndI16x8, PackedBitAndNotI16x8,
-            PackedAddU32x4, PackedUdotU8x16ToU32x4, PackedBitXorU64x2, PackedClmulStepU64x2,
-            PackedAesEncryptRound, PackedAesEncryptLastRound, PackedAesDecryptRound,
-            PackedAesDecryptLastRound, PackedSha256Message1, PackedSha256Message2, PackedAddF32x4,
-            PackedIntegerBinary512 { .. }, PackedIntegerUnary512 { .. },
-            PackedInsertHigh256Of512Reg, PackedExtract256Of512Reg { .. },
-            PackedWidenU8x32ToI16x32Reg, PackedBroadcastGpr512 { .. }, PackedAddF32x16,
-            PackedSubF32x4, PackedMulF32x4, PackedMulF32x16, PackedFmaF32x4,
-            PackedUsdotAddU8I8x64ToI32x16, Vpternlogd128 { .. }, Vpternlogd256 { .. },
-            Vpternlogd512 { .. }, PackedFmaF32x16, PackedSha256Rounds2, PackedFmaF64x2,
-            PackedTableLookup2U8x16, PackedAbsDiffI16x8, PackedMulI16x8, PackedTblU8x16,
-            PackedBitOrU8x16, PackedCmpEqU8x16, PackedCmpGtI8x16, PackedBitAndU8x16,
-            PackedMovemaskU8x16, PackedMovemaskU32x4, PackedMovemaskU64x2,
-            PackedShiftLeftU32x4 { .. }, PackedShiftRightLogicalU32x4 { .. },
-            PackedShiftLeftI16x8 { .. }, PackedShiftRightLogicalI16x8 { .. },
-            PackedShiftLeftU64x2 { .. }, PackedShiftRightLogicalU64x2 { .. },
-            PackedShiftLeftBytesU8x16 { .. }, PackedShiftRightBytesU8x16 { .. },
-            PackedShuffleU32x4 { .. }, PackedAlignRightBytesU8x16 { .. }, PackedBitAndU32x4,
-            PackedBitAndNotU32x4, PackedBitXorU32x4, PackedBitOrU32x4, PackedSubU8x16,
-            PackedMinU8x16, PackedMaxU8x16, PackedCmpEqU32x4, PackedCmpGtI32x4, PackedDivF32x4,
-            PackedAddF64x2, PackedSubF64x2, PackedMulF64x2, PackedDivF64x2, PackedMinF32x4,
-            PackedMaxF32x4, PackedMinF64x2, PackedMaxF64x2, PackedNegF32x4, PackedBitSelectF32x4,
-            PackedCmpEqF32x4, PackedCmpLtF32x4, PackedCmpLeF32x4, PackedCmpEqF64x2,
-            PackedCmpLtF64x2, PackedCmpLeF64x2, PackedMulHighI16x8, PackedMulHighRoundScaleI16x8,
-            PackedAddU64x2, PackedSubU64x2, PackedMaxI16x8, PackedCmpEqI16x8,
-            PackedSaturatingAddU8x16, PackedSaturatingSubU8x16, PackedSaturatingAddI8x16,
-            PackedSaturatingSubI8x16, PackedSaturatingAddI16x8, PackedSaturatingSubI16x8,
-            PackedSaturatingAddU16x8, PackedSaturatingSubU16x8, PackedMinI8x16, PackedMaxI8x16,
-            PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4, PackedMaxI32x4, PackedMinU32x4,
-            PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8, PackedMulHighU16x8,
-            PackedMulAddWordsToI32x4, PackedMulAddBytesU8I8SatToI16x8, PackedCmpEqU64x2,
-            PackedCmpGtI64x2, PackedMulI32x4, PackedShiftRightArithmeticI32x4 { .. },
-            PackedWidenI16x4ToI32x4, PackedNarrowI32x4ToI16x4Saturating, PackedSubI32x4,
-            PackedPackI32x4PairToI16x8Saturating, PackedDeinterleave3U8x16,
-            PackedInterleave3U8x16, PackedDeinterleave4U8x16, PackedInterleave4U8x16,
-            PackedInterleave4U8x8, PackedConcatU8x8, PackedWidenAddU8x8ToI16x8,
-            PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8,
-            PackedNarrowPairI16x8ToU8x16Saturating, PackedWidenDupU8x4ToI16x8,
-            PackedRoundingShiftRightArithmeticI32x4 { .. }, PackedWidenLowI16x8ToI32x4,
-            PackedWidenHighI16x8ToI32x4, PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4,
-            PackedSqrtF32x4, PackedSqrtF64x2, PackedConvertI32x4ToF32x4,
-            PackedConvertF32x4ToI32x4Saturating, PackedLoad128 { .. }, PackedStore128 { .. },
-            PackedStore128Streaming { .. }, PackedUdotAddU8x16ToU32x4, PackedSdotAddI8x16ToI32x4,
-            PackedUsdotAddU8I8x16ToI32x4, PackedLoad64ZeroExtend { .. }, PackedStore64 { .. },
-            PackedLoad32ZeroExtend { .. }, PackedStore32 { .. }, PackedLoad32ZeroExtendIndexed,
-            PackedLoad32ScaledIndexed { .. }, PackedStore32Indexed,
-            PackedLoad64ZeroExtendIndexed { .. }, PackedLoad128Indexed { .. },
-            PackedStore128Indexed { .. }, PackedLoad256Indexed { .. },
-            PackedStore256Indexed { .. }, PackedStore64Indexed { .. }, PackedLoad128Pair { .. },
-            PackedStore128Pair { .. }, PackedMaterializeZero, PackedFromGpr64ZeroExtend,
-            PackedBroadcastGpr { .. }, PackedToGpr64, PackedHighToGpr64, PackedLaneToGpr { .. },
-            PackedMovemaskU8x16Reg, PackedMovemaskU8x32Reg, PackedMovemaskU32x4Reg,
-            PackedMovemaskU64x2Reg, PackedFromGpr64Pair, PackedAddI16x8Reg, PackedSubI16x8Reg,
-            PackedShiftRightArithmeticI16x8Reg { .. }, PackedShuffleI16x8Reg { .. },
-            PackedWidenU8x8ToI16x8Reg, PackedWidenHighU8x16ToI16x8Reg,
-            PackedNarrowI16x8ToU8x8SaturatingReg, PackedAddU8x16Reg, PackedMinI16x8Reg,
-            PackedCmpGtI16x8Reg, PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg, PackedAddU32x4Reg,
-            PackedUdotU8x16ToU32x4Reg, PackedBitXorU64x2Reg, PackedClmulStepU64x2Reg,
-            PackedClmulXorU64x2Reg, PackedAddF32x4Reg, ScalarFloatBinaryReg { .. },
-            ScalarFloatUnaryReg { .. }, ScalarFloatCompareReg { .. }, CopyFloat64,
-            ScalarFloatCompareFlags { .. }, SelectTransformedI64 { .. }, SelectI64 { .. },
-            PackedSubF32x4Reg, PackedMulF32x4Reg, PackedFmaF32x4Reg, PackedFmaF64x2Reg,
-            PackedTableLookup2U8x16Reg, PackedAbsDiffI16x8Reg, PackedDifferenceReg { .. },
-            PackedBitSelectI16x8Reg, PackedMulI16x8Reg, PackedTblU8x16Reg,
-            PackedSanitizeTblIndicesU8x16Reg, PackedTblU8x16RawReg, PackedBitOrU8x16Reg,
-            PackedCmpEqU8x16Reg, PackedCmpGtI8x16Reg, PackedBitAndU8x16Reg,
-            PackedShiftLeftU32x4Reg { .. }, PackedVexShiftLeftU32x4Reg { .. },
-            PackedShiftRightLogicalU32x4Reg { .. }, PackedShiftLeftI16x8Reg { .. },
-            PackedShiftRightLogicalI16x8Reg { .. }, PackedShiftLeftU64x2Reg { .. },
-            PackedShiftRightLogicalU64x2Reg { .. }, PackedShiftLeftBytesU8x16Reg { .. },
-            PackedShiftRightBytesU8x16Reg { .. }, PackedShuffleU32x4Reg { .. },
-            PackedAlignRightBytesU8x16Reg { .. }, PackedBitAndU32x4Reg, PackedBitAndNotU32x4Reg,
-            PackedBitXorU32x4Reg, PackedBitOrU32x4Reg, PackedSubU8x16Reg, PackedMinU8x16Reg,
-            PackedMaxU8x16Reg, PackedCmpEqU32x4Reg, PackedCmpGtI32x4Reg, PackedDivF32x4Reg,
-            PackedAddF64x2Reg, PackedSubF64x2Reg, PackedMulF64x2Reg, PackedDivF64x2Reg,
-            PackedMinF32x4Reg, PackedMaxF32x4Reg, PackedMinF64x2Reg, PackedMaxF64x2Reg,
-            PackedNegF32x4Reg, PackedBitSelectF32x4Reg, PackedCmpEqF32x4Reg, PackedCmpLtF32x4Reg,
-            PackedCmpLeF32x4Reg, PackedCmpEqF64x2Reg, PackedCmpLtF64x2Reg, PackedCmpLeF64x2Reg,
-            PackedMulHighI16x8Reg, PackedMulHighRoundScaleI16x8Reg,
-            PackedMulHighRoundScaleI16x8RawReg, PackedAddU64x2Reg, PackedSubU64x2Reg,
-            PackedMaxI16x8Reg, PackedCmpEqI16x8Reg, PackedSaturatingAddU8x16Reg,
-            PackedSaturatingSubU8x16Reg, PackedSaturatingAddI8x16Reg, PackedSaturatingSubI8x16Reg,
-            PackedSaturatingAddI16x8Reg, PackedSaturatingSubI16x8Reg, PackedSaturatingAddU16x8Reg,
-            PackedSaturatingSubU16x8Reg, PackedMinI8x16Reg, PackedMaxI8x16Reg, PackedMinU16x8Reg,
-            PackedMaxU16x8Reg, PackedMinI32x4Reg, PackedMaxI32x4Reg, PackedMinU32x4Reg,
-            PackedMaxU32x4Reg, PackedAvgU8x16Reg, PackedAvgU16x8Reg, PackedMulHighU16x8Reg,
-            PackedMulAddWordsToI32x4Reg, PackedMulAddBytesU8I8SatToI16x8Reg, PackedCmpEqU64x2Reg,
-            PackedCmpGtI64x2Reg, PackedMulI32x4Reg, PackedShiftRightArithmeticI32x4Reg { .. },
-            PackedVexShiftRightArithmeticI32x4Reg { .. }, PackedWidenI16x4ToI32x4Reg,
-            PackedNarrowI32x4ToI16x4SaturatingReg, PackedNarrowI32x4ToI16x4WrappingReg,
-            PackedSubI32x4Reg, PackedPackI32x4PairToI16x8SaturatingReg,
-            PackedNarrowPairI16x8ToU8x16SaturatingReg, PackedWidenDupU8x4ToI16x8Reg,
-            PackedRoundingShiftRightArithmeticI32x4Reg { .. }, PackedWidenLowI16x8ToI32x4Reg,
-            PackedWidenHighI16x8ToI32x4Reg, PackedAbsI16x8Reg, PackedAbsI8x16Reg,
-            PackedAbsI32x4Reg, PackedSqrtF32x4Reg, PackedSqrtF64x2Reg,
-            PackedConvertI32x4ToF32x4Reg, PackedConvertF16x4ToF32x4Reg,
-            PackedConvertF32x4ToF16x4Reg, PackedConvertF32x4ToI32x4SaturatingReg,
-            PackedMulAddI32x4Reg, PackedMulSubI32x4Reg, PackedMulAddI16x8Reg,
-            PackedMulSubI16x8Reg, PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. },
-            PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. },
-            PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. },
-            PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }, PackedCopy128Reg,
-            Float64ToVector128, Vector128ToFloat64, MaterializeScalarFloatImmediate { .. },
-            VZeroUpper, PackedLoad512 { .. }, PackedLoadInteger512 { .. }, PackedLoad256 { .. },
-            PackedStore512 { .. }, PackedStoreInteger512 { .. }, PackedStore256 { .. },
-            PackedMaterializeZero256, PackedMaterializeZero512, PackedBroadcastGpr256 { .. },
-            PackedBroadcastLoad64To256 { .. }, PackedBroadcastLoad128To256 { .. },
-            PackedCopy512Reg, PackedCopy256Reg, PackedSplatF32x8Reg, PackedAddF32x8Reg,
-            PackedSubF32x8Reg, PackedMulF32x8Reg, PackedFmaF32x8Reg,
-            PackedSdotAddI8x32ToI32x8Reg { .. }, PackedUsdotAddU8I8x32ToI32x8Reg,
-            PackedAvxVnniDotAddU8I8x32Reg { .. }, PackedConvertF16x8ToF32x8Reg,
-            PackedConvertF32x8ToF16x8Reg, PackedHsumF32x8ToF32Reg, PackedAddI16x16Reg,
-            PackedSubI16x16Reg, PackedMaddI16x16ToI32x8Reg, PackedAddI32x8Reg, PackedSubI32x8Reg,
-            PackedMulI32x8Reg, PackedPackI32x8ToI16x16Reg, PackedNarrowI16x16ToU8x32Reg,
-            PackedSraI16x16Reg { .. }, PackedSraI32x8Reg { .. }, PackedSllI32x8Reg { .. },
-            PackedMinI32x8Reg, PackedMaxI32x8Reg, PackedSrlI32x8Reg { .. },
-            PackedPermuteVarI32x8Reg, PackedMinI16x16Reg, PackedMaxI16x16Reg,
-            PackedSllI16x16Reg { .. }, PackedSrlI16x16Reg { .. }, PackedMinF32x8Reg,
-            PackedMaxF32x8Reg, PackedConvertF32x8ToI32x8SaturatingReg,
-            PackedConvertI32x8ToF32x8Reg, PackedCmpGtI16x16Reg, PackedCmpF32x8Reg { .. },
-            PackedAndNotU8x32Reg, PackedAbsDiffI16x16Reg, PackedWidenU8x16ToI16x16Reg,
-            PackedWidenI16x8ToI32x8Reg, PackedAddU8x32Reg, PackedSubU8x32Reg,
-            PackedSaturatingAddU8x32Reg, PackedSaturatingSubU8x32Reg,
-            PackedSaturatingAddI16x16Reg, PackedSaturatingSubI16x16Reg, PackedXorU8x32Reg,
-            PackedAndU8x32Reg, PackedOrU8x32Reg, PackedSaturatingAddI8x32Reg,
-            PackedSaturatingAddU16x16Reg, PackedSaturatingSubU16x16Reg, PackedCmpEqI16x16Reg,
-            PackedAddI64x4Reg, PackedSubI64x4Reg, PackedCmpEqI64x4Reg, PackedCmpGtI64x4Reg,
-            PackedSaturatingSubI8x32Reg, PackedMinI8x32Reg, PackedMaxI8x32Reg,
-            PackedCmpGtI8x32Reg, PackedMinU8x32Reg, PackedShuffleBytesU8x32Reg, PackedMaxU8x32Reg,
-            PackedEqualU8x32Reg, PackedUnpackLowWordsI16x16Reg, PackedUnpackHighWordsI16x16Reg,
-            PackedPackInLanesI32x8ToI16x16Reg, PackedUnpackLowDoublewordsI16x16Reg,
-            PackedUnpackHighDoublewordsI16x16Reg, PackedUnpackLowQuadwordsI16x16Reg,
-            PackedUnpackHighQuadwordsI16x16Reg, PackedNarrowPairInLanesI16x16ToU8x32Reg,
-            PackedBlendHalvesI256Reg, PackedInsertHigh128Of256Reg, PackedExtractLow128Of256Reg,
-            PackedExtractHigh128Of256Reg, PackedWidenLowInLanesU8x32Reg,
-            PackedWidenHighInLanesU8x32Reg, PackedMulI16x16Reg, PackedMulHighI16x16Reg,
-            PackedMulHighRoundScaleI16x16Reg, PackedMulHighRoundScaleI16x16RawReg,
-            PackedMulAddBytesU8I8SatToI16x16Reg, PackedAlignRightBytesU8x32Reg { .. },
-            PackedPermute2x128I16x16Reg { .. }, PackedWidenU8x8ToI32x8Reg,
-            PackedUnpackLowBytesU8x32Reg, PackedUnpackHighBytesU8x32Reg,
-            PackedUnpackLowBytesU8x16Reg, PackedUnpackHighBytesU8x16Reg, PackedConcatU8x8Reg,
-            PackedWidenAddU8x8ToI16x8Reg, PackedWidenAddHighU8x16ToI16x8Reg,
-            PackedWidenMulU8x8ToU16x8Reg, PackedWidenMulHighU8x16ToU16x8Reg,
-            PackedWidenMulAddU8x8ToU16x8Reg, PackedWidenMulAddHighU8x16ToU16x8Reg,
-            PackedWidenMulI16x4ToI32x4Reg, PackedWidenMulHighI16x8ToI32x4Reg,
-            PackedWidenMulAddI16x4ToI32x4Reg, PackedWidenMulAddHighI16x8ToI32x4Reg,
-            PackedWidenMulI32x2ToI64x2Reg, PackedWidenMulHighI32x4ToI64x2Reg,
-            PackedWidenMulU32x2ToU64x2Reg, PackedWidenMulHighU32x4ToU64x2Reg,
-            PackedWidenMulAddI32x2ToI64x2Reg, PackedWidenMulAddHighI32x4ToI64x2Reg,
-            PackedWidenMulAddU32x2ToU64x2Reg, PackedWidenMulAddHighU32x4ToU64x2Reg,
-            PackedUdotAddU8x16ToU32x4Reg, PackedSdotAddI8x16ToI32x4Reg,
-            PackedUsdotAddU8I8x16ToI32x4Reg,
-            PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. },
-            PackedCmpGeU16x8Reg, PackedCmpGtU16x8Reg, PackedSubHalvingU16x8Reg,
-            PackedShiftLanesI16x8Reg, PackedShiftLanesU16x8Reg, PackedShiftLeftUniformI16x8Reg,
-            PackedVexShiftLeftUniformI16x8Reg, PackedSseBinary128Reg { .. },
-            PackedSseUnary128Reg { .. }, PackedSseMaterializeZero, PackedSadU8x32Reg,
-            PackedAbsI8x32Reg, PackedAbsI16x16Reg, PackedAbsI32x8Reg, PackedMinU16x16Reg,
-            PackedMaxU16x16Reg, PackedMinU32x8Reg, PackedMaxU32x8Reg,
-            PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. },
-            PackedAbsF32x4Reg, PackedAbsF64x2Reg, PackedNegF64x2Reg, PackedReduceIntReg { .. },
-            PackedReduceFloatReg { .. }, PackedShuffleGeneralI16x8Reg { .. },
-            PackedDeinterleave3U8x16MemToRegs, PackedInterleave3U8x16RegsToMem,
-            PackedDeinterleave4U8x16MemToRegs, PackedInterleave4U8x16RegsToMem,
-            PackedInterleave4U8x8RegsToMem, CopyBytes, VectorCopyBytes, StreamingCopy, ZeroBytes,
-            VectorZeroBytes, ScanByteSequence { .. }, LoadEncodedScalar, StoreEncodedScalar,
-            CompareByteSequences, Load8Indexed, Load16Indexed, Load32Indexed, Load64Indexed,
-            LoadIndexed { .. }, StoreIndexed { .. }, CompareMemI64 { .. },
-            CompareMemI64Immediate { .. }, AddMemI64 { .. }, Load8 { .. }, Load16 { .. },
-            Load32 { .. }, Load64 { .. }, Load64Pair { .. }, Store64Pair { .. },
-            LoadPacked { .. }, StorePacked { .. }, Store { .. }, AddressOffset { .. },
-            Store64 { .. }, Load8Frame { .. }, Load16Frame { .. }, Load32Frame { .. },
-            Load64Frame { .. }, Store8Frame { .. }, Store16Frame { .. }, Store32Frame { .. },
-            PackedLoad256Frame { .. }, PackedLoad512Frame { .. }, PackedLoad128Frame { .. },
-            PackedStore256Frame { .. }, PackedStore512Frame { .. }, PackedStore128Frame { .. },
-            PackedLoad128FramePair { .. }, PackedStore128FramePair { .. },
-            LoadFloat64Frame { .. }, StoreFloat64Frame { .. }, HostedExitProcessI32,
-            SaveFloatingControl { .. }, RestoreFloatingControl { .. }, HostedWriteByteI32 { .. },
-            FrameAddress { .. }, InvokeNoNormal { .. }, TailCall { .. }, CallUnit { .. },
-            CallAggregate { .. }, NormalizedForeignCall { .. }, CallScalar { .. },
-        )
+// An instruction's encoding path and machine semantics are separate choices.
+// List each instruction once. Plain rows name the matching semantic variant.
+// Projected rows spell out aliases, payloads and width-dependent semantics.
+// The generated match is exhaustive, and the encoder pattern ignores payloads.
+macro_rules! define_instruction_forms {
+    (
+        dedicated [ $( $dedicated:ident $({ $rest:tt })? ),+ $(,)? ]
+        dedicated_projections [ $( $projected:ident { $($fields:tt)* } => $projection:expr, )+ ]
+        general [ $( $general:ident $({ $other:tt })? $(($tuple:tt))? ),+ $(,)? ]
+        general_projections [ $( $special:ident { $($operands:tt)* } => $semantic:expr, )+ ]
+    ) => {
+        /// Selected forms that require a dedicated encoder.
+        #[macro_export]
+        macro_rules! dedicated_selected_forms {
+            () => {
+                $crate::__selected_kind_or!(
+                    $( $dedicated $({ $rest })?, )+
+                    $( $projected { .. }, )+
+                )
+            };
+        }
+
+        /// The semantic key used alongside the instruction's register constraint
+        /// to look up its machine-effect declaration.
+        pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKind {
+            match kind {
+                $( SelectedInstructionKind::$dedicated $({ $rest })? => MachineSemanticKind::$dedicated, )+
+                $( SelectedInstructionKind::$projected { $($fields)* } => $projection, )+
+                $( SelectedInstructionKind::$general $({ $other })? $(($tuple))? => MachineSemanticKind::$general, )+
+                $( SelectedInstructionKind::$special { $($operands)* } => $semantic, )+
+            }
+        }
     };
+}
+
+define_instruction_forms! {
+    dedicated [
+        Float32ToBits, Float64ToBits, BitsToFloat32, BitsToFloat64, PackedAddI16x8,
+        PackedSubI16x8, PackedShuffleI16x8 { .. }, PackedShuffleGeneralI16x8 { .. },
+        PackedShiftRightArithmeticI16x8 { .. }, PackedWidenU8x8ToI16x8,
+        PackedNarrowI16x8ToU8x8Saturating, PackedLoadI16x4ZeroExtend, PackedWidenU8x4ToI16x8,
+        PackedNarrowI16x8ToU8x4Saturating, PackedAddU8x16, PackedMinI16x8, PackedCmpGtI16x8,
+        PackedBitAndI16x8, PackedBitAndNotI16x8, PackedAddU32x4, PackedUdotU8x16ToU32x4,
+        PackedBitXorU64x2, PackedClmulStepU64x2, PackedAesEncryptRound, PackedAesEncryptLastRound,
+        PackedAesDecryptRound, PackedAesDecryptLastRound, PackedSha256Message1,
+        PackedSha256Message2, PackedAddF32x4, PackedIntegerBinary512 { .. },
+        PackedIntegerUnary512 { .. }, PackedInsertHigh256Of512Reg,
+        PackedExtract256Of512Reg { .. }, PackedWidenU8x32ToI16x32Reg,
+        PackedBroadcastGpr512 { .. }, PackedAddF32x16, PackedSubF32x4, PackedMulF32x4,
+        PackedMulF32x16, PackedFmaF32x4, PackedUsdotAddU8I8x64ToI32x16, Vpternlogd128 { .. },
+        Vpternlogd256 { .. }, Vpternlogd512 { .. }, PackedFmaF32x16, PackedSha256Rounds2,
+        PackedFmaF64x2, PackedTableLookup2U8x16, PackedAbsDiffI16x8, PackedMulI16x8,
+        PackedTblU8x16, PackedBitOrU8x16, PackedCmpEqU8x16, PackedCmpGtI8x16, PackedBitAndU8x16,
+        PackedMovemaskU8x16, PackedMovemaskU32x4, PackedMovemaskU64x2,
+        PackedShiftLeftU32x4 { .. }, PackedShiftRightLogicalU32x4 { .. },
+        PackedShiftLeftI16x8 { .. }, PackedShiftRightLogicalI16x8 { .. },
+        PackedShiftLeftU64x2 { .. }, PackedShiftRightLogicalU64x2 { .. },
+        PackedShiftLeftBytesU8x16 { .. }, PackedShiftRightBytesU8x16 { .. },
+        PackedShuffleU32x4 { .. }, PackedAlignRightBytesU8x16 { .. }, PackedBitAndU32x4,
+        PackedBitAndNotU32x4, PackedBitXorU32x4, PackedBitOrU32x4, PackedSubU8x16, PackedMinU8x16,
+        PackedMaxU8x16, PackedCmpEqU32x4, PackedCmpGtI32x4, PackedDivF32x4, PackedAddF64x2,
+        PackedSubF64x2, PackedMulF64x2, PackedDivF64x2, PackedMinF32x4, PackedMaxF32x4,
+        PackedMinF64x2, PackedMaxF64x2, PackedNegF32x4, PackedBitSelectF32x4, PackedCmpEqF32x4,
+        PackedCmpLtF32x4, PackedCmpLeF32x4, PackedCmpEqF64x2, PackedCmpLtF64x2, PackedCmpLeF64x2,
+        PackedMulHighI16x8, PackedMulHighRoundScaleI16x8, PackedAddU64x2, PackedSubU64x2,
+        PackedMaxI16x8, PackedCmpEqI16x8, PackedSaturatingAddU8x16, PackedSaturatingSubU8x16,
+        PackedSaturatingAddI8x16, PackedSaturatingSubI8x16, PackedSaturatingAddI16x8,
+        PackedSaturatingSubI16x8, PackedSaturatingAddU16x8, PackedSaturatingSubU16x8,
+        PackedMinI8x16, PackedMaxI8x16, PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4,
+        PackedMaxI32x4, PackedMinU32x4, PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8,
+        PackedMulHighU16x8, PackedMulAddWordsToI32x4, PackedMulAddBytesU8I8SatToI16x8,
+        PackedCmpEqU64x2, PackedCmpGtI64x2, PackedMulI32x4,
+        PackedShiftRightArithmeticI32x4 { .. }, PackedWidenI16x4ToI32x4,
+        PackedNarrowI32x4ToI16x4Saturating, PackedSubI32x4, PackedPackI32x4PairToI16x8Saturating,
+        PackedDeinterleave3U8x16, PackedInterleave3U8x16, PackedDeinterleave4U8x16,
+        PackedInterleave4U8x16, PackedInterleave4U8x8, PackedConcatU8x8,
+        PackedWidenAddU8x8ToI16x8, PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8,
+        PackedNarrowPairI16x8ToU8x16Saturating, PackedWidenDupU8x4ToI16x8,
+        PackedRoundingShiftRightArithmeticI32x4 { .. }, PackedWidenLowI16x8ToI32x4,
+        PackedWidenHighI16x8ToI32x4, PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4,
+        PackedSqrtF32x4, PackedSqrtF64x2, PackedConvertI32x4ToF32x4,
+        PackedConvertF32x4ToI32x4Saturating, PackedLoad128 { .. }, PackedStore128 { .. },
+        PackedStore128Streaming { .. }, PackedUdotAddU8x16ToU32x4, PackedSdotAddI8x16ToI32x4,
+        PackedUsdotAddU8I8x16ToI32x4, PackedLoad64ZeroExtend { .. }, PackedStore64 { .. },
+        PackedLoad32ZeroExtend { .. }, PackedStore32 { .. }, PackedLoad32ZeroExtendIndexed,
+        PackedLoad32ScaledIndexed { .. }, PackedStore32Indexed,
+        PackedLoad64ZeroExtendIndexed { .. }, PackedLoad128Indexed { .. },
+        PackedStore128Indexed { .. }, PackedLoad256Indexed { .. }, PackedStore256Indexed { .. },
+        PackedStore64Indexed { .. }, PackedLoad128Pair { .. }, PackedStore128Pair { .. },
+        PackedMaterializeZero, PackedFromGpr64ZeroExtend, PackedBroadcastGpr { .. },
+        PackedToGpr64, PackedHighToGpr64, PackedLaneToGpr { .. }, PackedMovemaskU8x16Reg,
+        PackedMovemaskU8x32Reg, PackedMovemaskU32x4Reg, PackedMovemaskU64x2Reg,
+        PackedFromGpr64Pair, PackedAddI16x8Reg, PackedSubI16x8Reg,
+        PackedShiftRightArithmeticI16x8Reg { .. }, PackedShuffleI16x8Reg { .. },
+        PackedWidenU8x8ToI16x8Reg, PackedWidenHighU8x16ToI16x8Reg,
+        PackedNarrowI16x8ToU8x8SaturatingReg, PackedAddU8x16Reg, PackedMinI16x8Reg,
+        PackedCmpGtI16x8Reg, PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg, PackedAddU32x4Reg,
+        PackedUdotU8x16ToU32x4Reg, PackedBitXorU64x2Reg, PackedClmulStepU64x2Reg,
+        PackedClmulXorU64x2Reg, PackedAddF32x4Reg, ScalarFloatBinaryReg { .. },
+        ScalarFloatUnaryReg { .. }, ScalarFloatCompareReg { .. }, CopyFloat64,
+        ScalarFloatCompareFlags { .. }, SelectI64 { .. }, PackedSubF32x4Reg, PackedMulF32x4Reg,
+        PackedFmaF32x4Reg, PackedFmaF64x2Reg, PackedTableLookup2U8x16Reg, PackedAbsDiffI16x8Reg,
+        PackedDifferenceReg { .. }, PackedBitSelectI16x8Reg, PackedMulI16x8Reg, PackedTblU8x16Reg,
+        PackedSanitizeTblIndicesU8x16Reg, PackedTblU8x16RawReg, PackedBitOrU8x16Reg,
+        PackedCmpEqU8x16Reg, PackedCmpGtI8x16Reg, PackedBitAndU8x16Reg,
+        PackedShiftLeftU32x4Reg { .. }, PackedShiftRightLogicalU32x4Reg { .. },
+        PackedShiftLeftI16x8Reg { .. }, PackedShiftRightLogicalI16x8Reg { .. },
+        PackedShiftLeftU64x2Reg { .. }, PackedShiftRightLogicalU64x2Reg { .. },
+        PackedShiftLeftBytesU8x16Reg { .. }, PackedShiftRightBytesU8x16Reg { .. },
+        PackedShuffleU32x4Reg { .. }, PackedAlignRightBytesU8x16Reg { .. }, PackedBitAndU32x4Reg,
+        PackedBitAndNotU32x4Reg, PackedBitXorU32x4Reg, PackedBitOrU32x4Reg, PackedSubU8x16Reg,
+        PackedMinU8x16Reg, PackedMaxU8x16Reg, PackedCmpEqU32x4Reg, PackedCmpGtI32x4Reg,
+        PackedDivF32x4Reg, PackedAddF64x2Reg, PackedSubF64x2Reg, PackedMulF64x2Reg,
+        PackedDivF64x2Reg, PackedMinF32x4Reg, PackedMaxF32x4Reg, PackedMinF64x2Reg,
+        PackedMaxF64x2Reg, PackedNegF32x4Reg, PackedBitSelectF32x4Reg, PackedCmpEqF32x4Reg,
+        PackedCmpLtF32x4Reg, PackedCmpLeF32x4Reg, PackedCmpEqF64x2Reg, PackedCmpLtF64x2Reg,
+        PackedCmpLeF64x2Reg, PackedMulHighI16x8Reg, PackedMulHighRoundScaleI16x8Reg,
+        PackedMulHighRoundScaleI16x8RawReg, PackedAddU64x2Reg, PackedSubU64x2Reg,
+        PackedMaxI16x8Reg, PackedCmpEqI16x8Reg, PackedSaturatingAddU8x16Reg,
+        PackedSaturatingSubU8x16Reg, PackedSaturatingAddI8x16Reg, PackedSaturatingSubI8x16Reg,
+        PackedSaturatingAddI16x8Reg, PackedSaturatingSubI16x8Reg, PackedSaturatingAddU16x8Reg,
+        PackedSaturatingSubU16x8Reg, PackedMinI8x16Reg, PackedMaxI8x16Reg, PackedMinU16x8Reg,
+        PackedMaxU16x8Reg, PackedMinI32x4Reg, PackedMaxI32x4Reg, PackedMinU32x4Reg,
+        PackedMaxU32x4Reg, PackedAvgU8x16Reg, PackedAvgU16x8Reg, PackedMulHighU16x8Reg,
+        PackedMulAddWordsToI32x4Reg, PackedMulAddBytesU8I8SatToI16x8Reg, PackedCmpEqU64x2Reg,
+        PackedCmpGtI64x2Reg, PackedMulI32x4Reg, PackedShiftRightArithmeticI32x4Reg { .. },
+        PackedWidenI16x4ToI32x4Reg, PackedNarrowI32x4ToI16x4SaturatingReg,
+        PackedNarrowI32x4ToI16x4WrappingReg, PackedSubI32x4Reg,
+        PackedPackI32x4PairToI16x8SaturatingReg, PackedNarrowPairI16x8ToU8x16SaturatingReg,
+        PackedWidenDupU8x4ToI16x8Reg, PackedRoundingShiftRightArithmeticI32x4Reg { .. },
+        PackedWidenLowI16x8ToI32x4Reg, PackedWidenHighI16x8ToI32x4Reg, PackedAbsI16x8Reg,
+        PackedAbsI8x16Reg, PackedAbsI32x4Reg, PackedSqrtF32x4Reg, PackedSqrtF64x2Reg,
+        PackedConvertI32x4ToF32x4Reg, PackedConvertF16x4ToF32x4Reg, PackedConvertF32x4ToF16x4Reg,
+        PackedConvertF32x4ToI32x4SaturatingReg, PackedMulAddI32x4Reg, PackedMulSubI32x4Reg,
+        PackedMulAddI16x8Reg, PackedMulSubI16x8Reg,
+        PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. },
+        PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. },
+        PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. },
+        PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }, PackedCopy128Reg,
+        Float64ToVector128, Vector128ToFloat64, MaterializeScalarFloatImmediate { .. },
+        VZeroUpper, PackedLoad512 { .. }, PackedLoad256 { .. }, PackedStore512 { .. },
+        PackedStore256 { .. }, PackedMaterializeZero256, PackedMaterializeZero512,
+        PackedBroadcastGpr256 { .. }, PackedBroadcastLoad64To256 { .. },
+        PackedBroadcastLoad128To256 { .. }, PackedCopy512Reg, PackedCopy256Reg,
+        PackedSplatF32x8Reg, PackedAddF32x8Reg, PackedSubF32x8Reg, PackedMulF32x8Reg,
+        PackedFmaF32x8Reg, PackedSdotAddI8x32ToI32x8Reg { .. }, PackedUsdotAddU8I8x32ToI32x8Reg,
+        PackedAvxVnniDotAddU8I8x32Reg { .. }, PackedConvertF16x8ToF32x8Reg,
+        PackedConvertF32x8ToF16x8Reg, PackedHsumF32x8ToF32Reg, PackedAddI16x16Reg,
+        PackedSubI16x16Reg, PackedMaddI16x16ToI32x8Reg, PackedAddI32x8Reg, PackedSubI32x8Reg,
+        PackedMulI32x8Reg, PackedPackI32x8ToI16x16Reg, PackedNarrowI16x16ToU8x32Reg,
+        PackedSraI16x16Reg { .. }, PackedSraI32x8Reg { .. }, PackedSllI32x8Reg { .. },
+        PackedMinI32x8Reg, PackedMaxI32x8Reg, PackedSrlI32x8Reg { .. }, PackedPermuteVarI32x8Reg,
+        PackedMinI16x16Reg, PackedMaxI16x16Reg, PackedSllI16x16Reg { .. },
+        PackedSrlI16x16Reg { .. }, PackedMinF32x8Reg, PackedMaxF32x8Reg,
+        PackedConvertF32x8ToI32x8SaturatingReg, PackedConvertI32x8ToF32x8Reg,
+        PackedCmpGtI16x16Reg, PackedCmpF32x8Reg { .. }, PackedAndNotU8x32Reg,
+        PackedAbsDiffI16x16Reg, PackedWidenU8x16ToI16x16Reg, PackedWidenI16x8ToI32x8Reg,
+        PackedAddU8x32Reg, PackedSubU8x32Reg, PackedSaturatingAddU8x32Reg,
+        PackedSaturatingSubU8x32Reg, PackedSaturatingAddI16x16Reg, PackedSaturatingSubI16x16Reg,
+        PackedXorU8x32Reg, PackedAndU8x32Reg, PackedOrU8x32Reg, PackedSaturatingAddI8x32Reg,
+        PackedSaturatingAddU16x16Reg, PackedSaturatingSubU16x16Reg, PackedCmpEqI16x16Reg,
+        PackedAddI64x4Reg, PackedSubI64x4Reg, PackedCmpEqI64x4Reg, PackedCmpGtI64x4Reg,
+        PackedSaturatingSubI8x32Reg, PackedMinI8x32Reg, PackedMaxI8x32Reg, PackedCmpGtI8x32Reg,
+        PackedMinU8x32Reg, PackedShuffleBytesU8x32Reg, PackedMaxU8x32Reg, PackedEqualU8x32Reg,
+        PackedUnpackLowWordsI16x16Reg, PackedUnpackHighWordsI16x16Reg,
+        PackedPackInLanesI32x8ToI16x16Reg, PackedUnpackLowDoublewordsI16x16Reg,
+        PackedUnpackHighDoublewordsI16x16Reg, PackedUnpackLowQuadwordsI16x16Reg,
+        PackedUnpackHighQuadwordsI16x16Reg, PackedNarrowPairInLanesI16x16ToU8x32Reg,
+        PackedBlendHalvesI256Reg, PackedInsertHigh128Of256Reg, PackedExtractLow128Of256Reg,
+        PackedExtractHigh128Of256Reg, PackedWidenLowInLanesU8x32Reg,
+        PackedWidenHighInLanesU8x32Reg, PackedMulI16x16Reg, PackedMulHighI16x16Reg,
+        PackedMulHighRoundScaleI16x16Reg, PackedMulHighRoundScaleI16x16RawReg,
+        PackedMulAddBytesU8I8SatToI16x16Reg, PackedAlignRightBytesU8x32Reg { .. },
+        PackedPermute2x128I16x16Reg { .. }, PackedWidenU8x8ToI32x8Reg,
+        PackedUnpackLowBytesU8x32Reg, PackedUnpackHighBytesU8x32Reg, PackedUnpackLowBytesU8x16Reg,
+        PackedUnpackHighBytesU8x16Reg, PackedConcatU8x8Reg, PackedWidenAddU8x8ToI16x8Reg,
+        PackedWidenAddHighU8x16ToI16x8Reg, PackedWidenMulU8x8ToU16x8Reg,
+        PackedWidenMulHighU8x16ToU16x8Reg, PackedWidenMulAddU8x8ToU16x8Reg,
+        PackedWidenMulAddHighU8x16ToU16x8Reg, PackedWidenMulI16x4ToI32x4Reg,
+        PackedWidenMulHighI16x8ToI32x4Reg, PackedWidenMulAddI16x4ToI32x4Reg,
+        PackedWidenMulAddHighI16x8ToI32x4Reg, PackedWidenMulI32x2ToI64x2Reg,
+        PackedWidenMulHighI32x4ToI64x2Reg, PackedWidenMulU32x2ToU64x2Reg,
+        PackedWidenMulHighU32x4ToU64x2Reg, PackedWidenMulAddI32x2ToI64x2Reg,
+        PackedWidenMulAddHighI32x4ToI64x2Reg, PackedWidenMulAddU32x2ToU64x2Reg,
+        PackedWidenMulAddHighU32x4ToU64x2Reg, PackedUdotAddU8x16ToU32x4Reg,
+        PackedSdotAddI8x16ToI32x4Reg, PackedUsdotAddU8I8x16ToI32x4Reg,
+        PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. },
+        PackedCmpGeU16x8Reg, PackedCmpGtU16x8Reg, PackedSubHalvingU16x8Reg,
+        PackedShiftLanesI16x8Reg, PackedShiftLanesU16x8Reg, PackedShiftLeftUniformI16x8Reg,
+        PackedVexShiftLeftUniformI16x8Reg, PackedSseBinary128Reg { .. },
+        PackedSseUnary128Reg { .. }, PackedSseMaterializeZero, PackedSadU8x32Reg,
+        PackedAbsI8x32Reg, PackedAbsI16x16Reg, PackedAbsI32x8Reg, PackedMinU16x16Reg,
+        PackedMaxU16x16Reg, PackedMinU32x8Reg, PackedMaxU32x8Reg,
+        PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }, PackedAbsF32x4Reg,
+        PackedAbsF64x2Reg, PackedNegF64x2Reg, PackedReduceIntReg { .. },
+        PackedReduceFloatReg { .. }, PackedShuffleGeneralI16x8Reg { .. },
+        PackedDeinterleave3U8x16MemToRegs, PackedInterleave3U8x16RegsToMem,
+        PackedDeinterleave4U8x16MemToRegs, PackedInterleave4U8x16RegsToMem,
+        PackedInterleave4U8x8RegsToMem, CopyBytes, VectorCopyBytes, StreamingCopy, ZeroBytes,
+        VectorZeroBytes, ScanByteSequence { .. }, LoadEncodedScalar, StoreEncodedScalar,
+        CompareByteSequences, Load8Indexed, Load16Indexed, Load32Indexed, Load64Indexed,
+        StoreIndexed { .. }, CompareMemI64 { .. }, AddMemI64 { .. }, Load8 { .. }, Load16 { .. },
+        Load32 { .. }, Load64 { .. }, Load64Pair { .. }, Store64Pair { .. }, StorePacked { .. },
+        Store { .. }, AddressOffset { .. }, Store64 { .. }, Load8Frame { .. }, Load16Frame { .. },
+        Load32Frame { .. }, Load64Frame { .. }, Store8Frame { .. }, Store16Frame { .. },
+        Store32Frame { .. }, PackedLoad256Frame { .. }, PackedLoad512Frame { .. },
+        PackedLoad128Frame { .. }, PackedStore256Frame { .. }, PackedStore512Frame { .. },
+        PackedStore128Frame { .. }, PackedLoad128FramePair { .. }, PackedStore128FramePair { .. },
+        LoadFloat64Frame { .. }, StoreFloat64Frame { .. }, HostedExitProcessI32,
+        SaveFloatingControl { .. }, RestoreFloatingControl { .. }, HostedWriteByteI32 { .. },
+        FrameAddress { .. }, InvokeNoNormal { .. }, TailCall { .. }, CallUnit { .. },
+        CallAggregate { .. }, NormalizedForeignCall { .. }, CallScalar { .. },
+    ]
+    dedicated_projections [
+        AccessorScalarAccess { form, .. } => MachineSemanticKind::AccessorScalarAccess(form),
+        SelectTransformedI64 { .. } => MachineSemanticKind::SelectI64,
+        PackedVexShiftLeftU32x4Reg { .. } => MachineSemanticKind::PackedShiftLeftU32x4Reg,
+        PackedVexShiftRightArithmeticI32x4Reg { .. } => MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg,
+        PackedLoadInteger512 { .. } => MachineSemanticKind::PackedLoad512,
+        PackedStoreInteger512 { .. } => MachineSemanticKind::PackedStore512,
+        LoadPacked { width, .. } => match width {
+            PackedByteWidth::Three => MachineSemanticKind::LoadPacked3,
+            PackedByteWidth::Five => MachineSemanticKind::LoadPacked5,
+            PackedByteWidth::Six => MachineSemanticKind::LoadPacked6,
+            PackedByteWidth::Seven => MachineSemanticKind::LoadPacked7,
+        },
+        LoadIndexed { byte_size, .. } => match byte_size {
+            1 => MachineSemanticKind::LoadIndexed8,
+            2 => MachineSemanticKind::LoadIndexed16,
+            4 => MachineSemanticKind::LoadIndexed32,
+            _ => MachineSemanticKind::LoadIndexed64,
+        },
+        CompareMemI64Immediate { byte_size, .. } => {
+            if byte_size == 1 {
+                MachineSemanticKind::CompareMemByteImmediate
+            } else {
+                MachineSemanticKind::CompareMemI64Immediate
+            }
+        },
+    ]
+    general [
+        InstalledInterruptCpuCheck { .. }, InstalledInterruptTaskCommit { .. },
+        InstalledInterruptTablePublication { .. }, PortWrite { .. }, AtomicFence, Crash,
+        PrivilegedCrash, ByteViewAddress, AddShiftedLeftI64 { .. }, MultiplyAddI64,
+        ShiftedAluI64 { .. }, ShiftedAluI32 { .. }, ImageAddress { .. }, CompareI64Zero,
+        CompareI64, CompareShiftedI64 { .. }, CompareShiftedI32 { .. }, TestShiftedI64 { .. },
+        TestShiftedI32 { .. }, CompareI64Immediate { .. }, ConditionalCompareI64 { .. },
+        ConditionalCompareI64Immediate { .. }, MaterializeI64 { .. }, ExactDivideU64 { .. },
+        ExactRemainderU64 { .. }, WrappingRemainderI64 { .. }, WrappingDivideI64 { .. },
+        ExactDivideI64 { .. }, ExactRemainderI64 { .. }, MultiplyHighU64, MultiplyHighI64,
+        WrappingAddI64, WrappingSubtractI64, WrappingMultiplyI64, CopyI64, Bmi1AndnI64,
+        Bmi1BlsrI64, Bmi2BzhiU64, BitwiseAndI64, BitwiseOrI64, BitwiseXorI64, BitwiseNotI64,
+        Bmi1TrailingZerosU64, Bmi1TrailingZerosU32, TrailingZerosU64, TrailingZerosU32,
+        LeadingZerosU64, LeadingZerosU32, SwapBytesU64, SwapBytesU32, CountOnesU64, CountOnesU32,
+        Sse42CountOnesU64, Sse42CountOnesU32, WrappingShiftLeftI64, WrappingShiftRightI64,
+        WrappingShiftRightU64, Bmi2WrappingShiftI64 { .. }, Bmi2ExactShiftI64 { .. },
+        ExactShiftLeftI64 { .. }, ExactShiftRightI64 { .. }, ExactShiftRightU64 { .. },
+        ZeroExtendU8, ZeroExtendU32, ZeroExtendU16, ExtendIntegerWord(_), SignExtendI8,
+        SignExtendI16, SignExtendI32, ExactAddI64 { .. }, ExactSubtractI64 { .. },
+        ExactMultiplyI64 { .. }, ExactAddI64Immediate { .. }, ExactMultiplyI64Immediate { .. },
+        WrappingMultiplyI64Immediate { .. }, ExactSubtractI64Immediate { .. },
+        WrappingSubtractI64Immediate { .. }, ShiftLeftI64Immediate { .. },
+        ShiftRightU64Immediate { .. }, ShiftRightI64Immediate { .. },
+        RotateRightI64Immediate { .. }, RotateRightI32Immediate { .. }, BitwiseAndI64Mask { .. },
+        ExtractBitsU64 { .. }, WrappingAddI64Immediate { .. }, BitwiseAndI64Immediate { .. },
+        BitwiseOrI64Immediate { .. }, BitwiseXorI64Immediate { .. }, ConditionalBranchNonZero,
+        ConditionalBranchZero, BranchIfNonZeroI64, BranchIfZeroI64, ConditionalBranchU64LessThan,
+        ConditionalBranchI64LessThan, ConditionalBranchU64GreaterOrEqual,
+        ConditionalBranchI64GreaterOrEqual, ConditionalBranchU64LessOrEqual,
+        ConditionalBranchU64GreaterThan, Jump, ReturnScalar, ReturnAggregate { .. }, ReturnUnit,
+        MaterializeBooleanEqual, MaterializeBooleanNotEqual, MaterializeBooleanU64LessThan,
+        MaterializeBooleanI64LessThan, MaterializeBooleanU64LessOrEqual,
+        MaterializeBooleanI64LessOrEqual,
+    ]
+    general_projections [
+        RegisterAccess { operation } => register_semantic_kind(operation),
+        AtomicAccess { form } => MachineSemanticKind::AtomicAccess(form),
+        NearestIeeeFloatArithmetic { form } => MachineSemanticKind::NearestIeeeFloatArithmetic(form),
+        FloatResultPolicy { form } => MachineSemanticKind::FloatResultPolicy(form),
+        SaturatingAdd { carrier } => MachineSemanticKind::SaturatingAdd(carrier),
+        SaturatingSubtract { carrier } => MachineSemanticKind::SaturatingSubtract(carrier),
+        SaturatingDivide { carrier, .. } => MachineSemanticKind::SaturatingDivide(carrier),
+        SaturatingRemainder { carrier, .. } => MachineSemanticKind::SaturatingRemainder(carrier),
+        SaturatingMultiply { carrier } => MachineSemanticKind::SaturatingMultiply(carrier),
+        TrappingInteger { form } => MachineSemanticKind::TrappingInteger(form),
+    ]
+}
+
+fn register_semantic_kind(operation: crate::RegisterOperation) -> MachineSemanticKind {
+    use crate::{
+        FxStateOperation, GlobalDescriptorTableOperation, PrivilegeExitKind, RegisterOperation,
+        SegmentReload, SystemRegister,
+    };
+
+    match operation {
+        RegisterOperation::TaskRegisterActivate => MachineSemanticKind::TaskRegisterActivate,
+        RegisterOperation::SegmentReload(SegmentReload::Code) => {
+            MachineSemanticKind::CodeSegmentReload
+        }
+        RegisterOperation::SegmentReload(SegmentReload::Data) => {
+            MachineSemanticKind::DataSegmentReload
+        }
+        RegisterOperation::SegmentRead(_) => MachineSemanticKind::SegmentSelectorRead,
+        RegisterOperation::TaskRegisterRead => MachineSemanticKind::TaskRegisterRead,
+        RegisterOperation::GlobalDescriptorTable(GlobalDescriptorTableOperation::Store) => {
+            MachineSemanticKind::GlobalDescriptorTableStore
+        }
+        RegisterOperation::GlobalDescriptorTable(GlobalDescriptorTableOperation::Load) => {
+            MachineSemanticKind::GlobalDescriptorTableLoad
+        }
+        RegisterOperation::FxState(FxStateOperation::Save) => MachineSemanticKind::FxStateSave,
+        RegisterOperation::FxState(FxStateOperation::Restore) => {
+            MachineSemanticKind::FxStateRestore
+        }
+        RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
+            MachineSemanticKind::PrivilegeInterruptReturn
+        }
+        RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext
+        }
+        RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
+            MachineSemanticKind::PrivilegeSystemReturn
+        }
+        RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
+            MachineSemanticKind::PrivilegeSystemReturnFullContext
+        }
+        RegisterOperation::SystemRead(SystemRegister::Control(_)) => {
+            MachineSemanticKind::ControlRegisterRead
+        }
+        RegisterOperation::SystemWrite(SystemRegister::Control(_)) => {
+            MachineSemanticKind::ControlRegisterWrite
+        }
+        RegisterOperation::SystemRead(_) => MachineSemanticKind::SystemRegisterRead,
+        RegisterOperation::SystemWrite(_) => MachineSemanticKind::SystemRegisterWrite,
+        RegisterOperation::PortRead
+        | RegisterOperation::PortRead16
+        | RegisterOperation::PortRead32 => MachineSemanticKind::PortRegisterRead,
+        RegisterOperation::PortWrite
+        | RegisterOperation::PortWrite16
+        | RegisterOperation::PortWrite32 => MachineSemanticKind::PortRegisterWrite,
+        RegisterOperation::ModelSpecificRead => MachineSemanticKind::ModelSpecificRead,
+        RegisterOperation::ModelSpecificWrite | RegisterOperation::ModelSpecificEntryWrite => {
+            MachineSemanticKind::ModelSpecificWrite
+        }
+        RegisterOperation::CpuFeatureProbe(_) => MachineSemanticKind::CpuFeatureProbe,
+        RegisterOperation::TimeStampCounterRead => MachineSemanticKind::TimeStampCounterRead,
+        RegisterOperation::PrefetchRead { .. } => MachineSemanticKind::PrefetchRead,
+        RegisterOperation::CpuPause => MachineSemanticKind::CpuPause,
+        RegisterOperation::ProcessorHalt => MachineSemanticKind::ProcessorHalt,
+        RegisterOperation::SwapGsBase => MachineSemanticKind::SwapGsBase,
+        RegisterOperation::SoftwareInterrupt(_) => MachineSemanticKind::SoftwareInterrupt,
+        RegisterOperation::MemoryFence(_) => MachineSemanticKind::MemoryFence,
+        RegisterOperation::InterruptControl(_) => MachineSemanticKind::InterruptControl,
+    }
 }
 
 #[macro_export]

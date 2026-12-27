@@ -7,7 +7,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // results, so it cannot stand in for entry-contract admission here.
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use page_slab.omg;
+use {omega_page_slab}/page_slab.omg;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;

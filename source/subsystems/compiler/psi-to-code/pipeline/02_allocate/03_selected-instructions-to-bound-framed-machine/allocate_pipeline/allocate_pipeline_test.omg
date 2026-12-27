@@ -132,23 +132,57 @@ machine build_two_param_add_and_call(
     };
 }
 
+machine seed_add_and_call(
+    buffers: @mutable AllocateTestBuffers,
+    architecture: u8
+) {
+    build_two_param_add_and_call(
+        architecture,
+        @mutable buffers.selected,
+        @mutable buffers.si_functions[..],
+        @mutable buffers.si_blocks[..],
+        @mutable buffers.si_instructions[..],
+        @mutable buffers.si_terminators[..],
+        @mutable buffers.si_trapping[..],
+        @mutable buffers.si_arg_vregs[..],
+        @mutable buffers.si_arg_param_bits[..]
+    );
+}
+
+machine allocate_program(
+    buffers: @mutable AllocateTestBuffers,
+    abi: u8
+) -> u32
+    reaches |vm|::OsPageMemory {
+    |allocator|::allocate_selected_instructions(
+        @buffers.carriers[..],
+        @buffers.selected,
+        @buffers.si_functions[..],
+        @buffers.si_blocks[..],
+        @buffers.si_instructions[..],
+        @buffers.si_terminators[..],
+        @buffers.si_trapping[..],
+        @buffers.si_arg_vregs[..],
+        @buffers.si_arg_param_bits[..],
+        abi,
+        @mutable buffers.bound,
+        @mutable buffers.bf_functions[..],
+        @mutable buffers.bf_parameter_moves[..],
+        @mutable buffers.bf_blocks[..],
+        @mutable buffers.bf_instructions[..],
+        @mutable buffers.bf_terminators[..],
+        @mutable buffers.bf_trapping[..],
+        @mutable buffers.bf_arg_rows[..]
+    )
+}
+
 public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_instructions[1].source_left_vreg = 0u16;
     bufs.si_instructions[1].arguments = |selected_ir|::CallArgumentSpan { start: 1, count: 8 };
     bufs.selected.arguments.count = 9;
@@ -160,26 +194,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     bufs.si_arg_vregs[6] = 2;
     bufs.si_arg_vregs[7] = 3;
     bufs.si_arg_vregs[8] = 2;
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(valid == |bound_ir|::ALLOC_OK);
     let add: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
     let call: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
@@ -187,49 +202,11 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     require_ok(bufs.bf_arg_rows[4].preg == add.source_left_preg && bufs.bf_arg_rows[6].preg == add.destination_preg);
     require_ok(bufs.bf_arg_rows[7].preg == add.source_right_preg && bufs.bf_arg_rows[7].spill_slot == add.source_right_spill_slot);
     bufs.selected.arguments.count = 8;
-    let truncated: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let truncated: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(truncated != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
     bufs.selected.arguments.count = 9;
     bufs.si_arg_vregs[8] = 5;
-    let invalid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let invalid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(invalid == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
 
@@ -239,39 +216,10 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
 
     // 1. SysV AMD64: params in rdi(7), rsi(6); caller-stack-slot custody; 16-byte aligned frame.
-    let sysv_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let sysv_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(sysv_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.scalar_calls.register_count == 6 && bufs.bound.scalar_calls.shadow_bytes == 0);
     require_ok(bufs.bound.scalar_calls.registers[0] == 7 && bufs.bound.scalar_calls.registers[5] == 9);
@@ -286,26 +234,7 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
     // 2. Microsoft x64: params in rcx(1), rdx(2); shadow space >= 32 bytes for calls.
-    let win_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let win_status: u32 = allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64);
     require_ok(win_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.scalar_calls.register_count == 4 && bufs.bound.scalar_calls.shadow_bytes == 32);
     require_ok(bufs.bound.scalar_calls.registers[0] == 1 && bufs.bound.scalar_calls.registers[3] == 9);
@@ -321,17 +250,7 @@ public machine test_frame_homes_keep_their_full_extents(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -346,50 +265,12 @@ public machine test_frame_homes_keep_their_full_extents(
         local_storage_bytes: 16,
         ..
     };
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 8200);
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
     bufs.si_instructions[1].local_storage_bytes = (|bound_ir|::MAX_FRAME_BYTES - 8192u64) as u32;
-    let overflow: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let overflow: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(overflow != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 }
 
@@ -458,26 +339,7 @@ public machine test_allocate_branch_with_crash_terminator(
     };
     bufs.si_terminators[2] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
 
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_terminators[2].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
 }
@@ -488,37 +350,8 @@ public machine test_allocate_aarch64_darwin_registers_calls_and_custody(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
-    let arm_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_DARWIN_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    let arm_status: u32 = allocate_program(bufs, |frame_proto|::ABI_DARWIN_AAPCS64);
     require_ok(arm_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.frame_protocol_codec == |frame_proto|::CODEC_AARCH64);
     require_ok(bufs.bf_instructions[0].source_left_preg == 0u8); // x0
@@ -535,88 +368,21 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
 
     // 1. Unadmitted input fails closed.
     bufs.selected.admitted = false;
-    let s1: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let s1: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(s1 == |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED && !bufs.bound.admitted);
 
     // 2. Arch/ABI mismatch (x86-64 with AAPCS64) fails closed.
     bufs.selected.admitted = true;
-    let s2: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let s2: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(s2 == |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI && !bufs.bound.admitted);
 
     // 3. Undefined operand vreg fails closed.
     bufs.si_instructions[0].source_right_vreg = 55u16;
-    let s3: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let s3: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(s3 == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
 
@@ -626,17 +392,7 @@ public machine test_copy_coalescing_respects_live_input(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_COPY_I64;
     bufs.si_instructions[0].source_right_vreg = 0u16;
     bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
@@ -647,49 +403,11 @@ public machine test_copy_coalescing_respects_live_input(
         source_right_vreg: 2u16,
         ..
     };
-    let dying: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let dying: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(dying == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[0].destination_preg == 7u8 && bufs.bf_instructions[1].source_left_preg == 7u8);
     bufs.si_instructions[1].source_right_vreg = 1u16;
-    let live: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let live: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(live == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].source_right_preg == 7u8 && bufs.bf_instructions[1].source_left_preg != 7u8);
 }
@@ -700,38 +418,9 @@ public machine test_preserve_live_value_across_call(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_terminators[0].condition_vreg = 3u64;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     let saved: u8 = bufs.bf_instructions[0].destination_preg;
     require_ok(saved >= 19u8 && saved <= 22u8 && bufs.bf_terminators[0].condition_preg == saved);
@@ -744,38 +433,9 @@ public machine test_alpha_parameters_and_value_live_across_call(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_ALPHA,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
     bufs.si_terminators[0].condition_vreg = 3;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_ALPHA,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[0].source_left_preg == 16 && bufs.bf_instructions[0].source_right_preg == 17);
     let saved: u8 = bufs.bf_instructions[0].destination_preg;
@@ -789,43 +449,14 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].parameter_count = 1u64;
     bufs.si_blocks[0].instructions_len = 40u64;
     bufs.selected.instruction_count = 40u64;
     bufs.selected.vreg_count = 41u64;
     bufs.si_terminators[0].condition_vreg = 41u64;
     chain(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.allocated_vreg_count == 41u64 && bufs.bound.spilled_vreg_count == 0u64);
     require_ok(bufs.bf_terminators[0].condition_preg == 7u8);
@@ -859,17 +490,7 @@ public machine test_unpinned_volatile_result_uses_return_register(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].parameter_count = 0u64;
     bufs.selected.vreg_count = 2u64;
     bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
@@ -887,26 +508,7 @@ public machine test_unpinned_volatile_result_uses_return_register(
         ..
     };
     bufs.si_terminators[0].condition_vreg = 2u64;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_terminators[0].condition_preg == 0u8 && bufs.bf_instructions[1].destination_preg == 0u8);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
@@ -920,17 +522,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].blocks_len = 3u64;
     bufs.selected.block_count = 3u64;
     bufs.si_blocks[0].instructions_len = 1u64;
@@ -961,71 +553,14 @@ public machine test_backedge_call_preserves_the_loop_input(
     };
     bufs.si_arg_vregs[0] = 3u64;
     bufs.si_instructions[1].source_left_vreg = 0u16;
-    let loop_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let loop_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(loop_status == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 1u64);
     require_ok(bufs.bf_arg_rows[0].preg == bufs.bf_instructions[0].destination_preg);
     bufs.si_terminators[1].fallthrough_target_block = 99u64;
-    let once: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let once: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(once == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 0u64);
     bufs.si_terminators[1].fallthrough_target_block = 100u64;
-    let missing: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let missing: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(missing == |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN && !bufs.bound.admitted);
 }
 
@@ -1037,17 +572,7 @@ public machine test_liveness_through_a_loop_with_an_exit(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].blocks_len = 3;
     bufs.selected.block_count = 3;
     bufs.si_blocks[0].instructions_len = 1;
@@ -1066,48 +591,10 @@ public machine test_liveness_through_a_loop_with_an_exit(
         fallthrough_target_block: 3,
         ..
     };
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     bufs.si_functions[0].entry_block_id = 2;
-    let bypass: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let bypass: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(bypass == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
 
@@ -1117,17 +604,7 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].blocks_len = 3u64;
     bufs.selected.block_count = 3u64;
     bufs.si_blocks[0].instructions_len = 0u64;
@@ -1154,74 +631,17 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
         taken_target_block: 7u64,
         ..
     };
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     bufs.si_functions[0].entry_block_id = 9u64;
-    let reordered: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let reordered: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(reordered == |bound_ir|::ALLOC_OK && bufs.bf_blocks[0].block_id == 9u64 && bufs.bf_terminators[0].taken_target_block == 7u64);
     require_ok(bufs.bf_blocks[2].block_id == 1u64 && bufs.bf_terminators[2].taken_target_block == 9u64);
     bufs.si_functions[0].entry_block_id = 1u64;
     bufs.si_terminators[0].terminator_kind = |selected_ir|::SEL_TERM_COND_BRANCH;
     bufs.si_terminators[0].condition_vreg = 1u64;
     bufs.si_terminators[0].fallthrough_target_block = 7u64;
-    let invalid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let invalid: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(invalid == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
 
@@ -1233,17 +653,7 @@ public machine test_reverse_layout_keeps_add_operands_distinct(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].blocks_len = 2u64;
     bufs.si_functions[0].entry_block_id = 2u64;
     bufs.selected.block_count = 2u64;
@@ -1263,26 +673,7 @@ public machine test_reverse_layout_keeps_add_operands_distinct(
         source_right_vreg: 1u16,
         ..
     };
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.callee_saved_count == 0u64);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
@@ -1296,64 +687,16 @@ public machine test_parameter_survives_a_call(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_terminators[0].condition_vreg = 1u64;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 1);
     let saved: u8 = bufs.bf_terminators[0].condition_preg;
     require_ok(saved == 3u8 || (saved >= 12u8 && saved <= 15u8));
     require_ok(bufs.bf_parameter_moves[0].source == 7u8 && bufs.bf_parameter_moves[0].destination == saved);
     require_ok(bufs.bf_instructions[0].source_left_preg == saved && bufs.bf_instructions[0].source_right_preg == 6u8);
     bufs.si_terminators[0].condition_vreg = 4u64;
-    let dead: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let dead: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 0);
 }
 
@@ -1366,43 +709,14 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].parameter_count = 0u64;
     bufs.si_blocks[0].instructions_len = 18u64;
     bufs.selected.instruction_count = 18u64;
     bufs.selected.vreg_count = 18u64;
     bufs.si_terminators[0].condition_vreg = 18u64;
     fill_calls(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.callee_saved_count == 1u64);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[15].destination_preg);
@@ -1453,17 +767,7 @@ public machine test_third_liveness_word_and_call_result(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_blocks[0].instructions_len = 128u64;
     bufs.selected.instruction_count = 128u64;
     bufs.selected.vreg_count = 130u64;
@@ -1473,49 +777,11 @@ public machine test_third_liveness_word_and_call_result(
     bufs.si_arg_vregs[0] = 129u64;
     fill(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     bufs.si_terminators[0].condition_vreg = 129u64;
-    let through: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let through: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(through == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 1u64);
     require_ok(bufs.bf_instructions[126].destination_preg == bufs.bf_terminators[0].condition_preg);
     bufs.si_terminators[0].condition_vreg = 130u64;
-    let result: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let result: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(result == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 0u64);
 
     machine fill(
@@ -1546,17 +812,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_functions[0].parameter_count = 8u64;
     bufs.carriers[4].bits = 16;
     bufs.selected.instruction_count = 9u64;
@@ -1571,26 +827,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     };
     accumulate(@mutable bufs.selected, @mutable bufs.si_instructions[..], 1u64);
     bufs.si_terminators[0].condition_vreg = 17u64;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 255);
     require_ok(bufs.bf_parameter_moves[4].carrier.bits == 16);
     require_ok(bufs.bound.spilled_vreg_count == 4u64 && bufs.bound.callee_saved_count == 4u64);
@@ -1604,26 +841,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         operation: |arithmetic|::SAT_OP_ADD,
         carrier: |arithmetic|::SAT_U64
     };
-    let fixed: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let fixed: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(fixed == |bound_ir|::ALLOC_OK && bufs.bf_parameter_moves[4].spill_slot != 0);
     require_ok(bufs.bf_instructions[5].source_right_spill_slot == bufs.bf_parameter_moves[4].spill_slot);
 
@@ -1667,17 +885,7 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
     )
         reaches |vm|::OsPageMemory
         crashes? Trap {
-        build_two_param_add_and_call(
-            arch,
-            @mutable bufs.selected,
-            @mutable bufs.si_functions[..],
-            @mutable bufs.si_blocks[..],
-            @mutable bufs.si_instructions[..],
-            @mutable bufs.si_terminators[..],
-            @mutable bufs.si_trapping[..],
-            @mutable bufs.si_arg_vregs[..],
-            @mutable bufs.si_arg_param_bits[..]
-        );
+        seed_add_and_call(bufs, arch);
         bufs.selected.arguments.count = 0;
         bufs.selected.vreg_count = 3;
         bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
@@ -1699,26 +907,7 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
             ..
         };
         bufs.si_terminators[0].condition_vreg = 3;
-        let status: u32 = |allocator|::allocate_selected_instructions(
-            @bufs.carriers[..],
-            @bufs.selected,
-            @bufs.si_functions[..],
-            @bufs.si_blocks[..],
-            @bufs.si_instructions[..],
-            @bufs.si_terminators[..],
-            @bufs.si_trapping[..],
-            @bufs.si_arg_vregs[..],
-            @bufs.si_arg_param_bits[..],
-            abi,
-            @mutable bufs.bound,
-            @mutable bufs.bf_functions[..],
-            @mutable bufs.bf_parameter_moves[..],
-            @mutable bufs.bf_blocks[..],
-            @mutable bufs.bf_instructions[..],
-            @mutable bufs.bf_terminators[..],
-            @mutable bufs.bf_trapping[..],
-            @mutable bufs.bf_arg_rows[..]
-        );
+        let status: u32 = allocate_program(bufs, abi);
         require_ok(status == |bound_ir|::ALLOC_OK);
         let registers: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
         let store: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
@@ -1737,17 +926,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     crashes? Trap {
     // Windows passes the divisor in RDX. Division stages it before CQO
     // overwrites the high half. Reusing the divisor later needs an entry move.
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
     bufs.si_instructions[0].writes_flags = true;
     bufs.selected.trapping_count = 0u64;
@@ -1771,26 +950,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         source_right_vreg: 2u16,
         ..
     };
-    let live: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let live: u32 = allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64);
     require_ok(live == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 2);
     let home: u8 = bufs.bf_instructions[1].source_right_preg;
     require_ok(bufs.bf_parameter_moves[1].source == 2 && bufs.bf_parameter_moves[1].destination == home);
@@ -1807,74 +967,17 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         operation: |arithmetic|::SAT_OP_MULTIPLY,
         carrier: |arithmetic|::SAT_U64
     };
-    let product: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let product: u32 = allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64);
     require_ok(product == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 2);
     let live_right: u8 = bufs.bf_instructions[1].source_right_preg;
     require_ok(live_right != 0 && live_right != 2 && live_right != 11 && bufs.bf_instructions[0].source_right_preg == live_right);
     require_ok(bufs.bf_instructions[0].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.bf_instructions[0].saturating.carrier == |arithmetic|::SAT_U64);
     bufs.si_instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64) == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bf_functions[0].parameter_move_mask == 2 && bufs.bf_instructions[1].source_right_preg == live_right);
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_DIV_RR;
     bufs.si_instructions[0].saturating = |arithmetic|::SaturatingForm { .. };
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64) == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bf_functions[0].parameter_move_mask == 2 && bufs.bf_instructions[1].source_right_preg == live_right);
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
     bufs.si_instructions[0].saturating = |arithmetic|::SaturatingForm {
@@ -1882,26 +985,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         carrier: |arithmetic|::SAT_U64
     };
     bufs.si_instructions[1].source_right_vreg = 1u16;
-    let dead: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let dead: u32 = allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64);
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 0);
     require_ok(bufs.bf_instructions[0].source_right_preg == 2 && bufs.bf_instructions[1].source_right_preg == 1);
 }
@@ -1912,17 +996,7 @@ public machine test_allocate_preserves_integer_word_extension(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected.instruction_count = 1;
     bufs.si_blocks[0].instructions_len = 1;
     bufs.si_terminators[0].condition_vreg = 3;
@@ -1933,26 +1007,7 @@ public machine test_allocate_preserves_integer_word_extension(
         source_left_vreg: 1u16,
         ..
     };
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     let bound: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
     require_ok(bound.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD && bound.word_extension.bits == 33 && bound.word_extension.signed);
@@ -1979,17 +1034,7 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
     )
         reaches |vm|::OsPageMemory
         crashes? Trap {
-        build_two_param_add_and_call(
-            architecture,
-            @mutable bufs.selected,
-            @mutable bufs.si_functions[..],
-            @mutable bufs.si_blocks[..],
-            @mutable bufs.si_instructions[..],
-            @mutable bufs.si_terminators[..],
-            @mutable bufs.si_trapping[..],
-            @mutable bufs.si_arg_vregs[..],
-            @mutable bufs.si_arg_param_bits[..]
-        );
+        seed_add_and_call(bufs, architecture);
         bufs.selected.instruction_count = 1;
         bufs.si_blocks[0].instructions_len = 1;
         bufs.si_terminators[0].condition_vreg = 3;
@@ -2008,26 +1053,7 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
                 operand_carrier: |arithmetic|::SAT_U8
             }
         );
-        let status: u32 = |allocator|::allocate_selected_instructions(
-            @bufs.carriers[..],
-            @bufs.selected,
-            @bufs.si_functions[..],
-            @bufs.si_blocks[..],
-            @bufs.si_instructions[..],
-            @bufs.si_terminators[..],
-            @bufs.si_trapping[..],
-            @bufs.si_arg_vregs[..],
-            @bufs.si_arg_param_bits[..],
-            abi,
-            @mutable bufs.bound,
-            @mutable bufs.bf_functions[..],
-            @mutable bufs.bf_parameter_moves[..],
-            @mutable bufs.bf_blocks[..],
-            @mutable bufs.bf_instructions[..],
-            @mutable bufs.bf_terminators[..],
-            @mutable bufs.bf_trapping[..],
-            @mutable bufs.bf_arg_rows[..]
-        );
+        let status: u32 = allocate_program(bufs, abi);
         require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
         let shift: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
         let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bf_trapping[..], shift);
@@ -2047,17 +1073,7 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_functions[0].parameter_count = 17;
     bufs.selected.instruction_count = 1;
     bufs.si_blocks[0].instructions_len = 1;
@@ -2073,52 +1089,14 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     bufs.selected.arguments.count = 18;
     forward(@mutable bufs.selected, @mutable bufs.carriers[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 18;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_DARWIN_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_DARWIN_AAPCS64);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].outgoing_bytes == 16);
     require_ok(bufs.bf_arg_rows[8].target.register == 9 && bufs.bf_arg_rows[14].target.register == 15);
     require_ok(bufs.bf_parameter_moves[14].source == 15 && bufs.bf_parameter_moves[15].source == |bound_ir|::PHYS_REG_NONE);
     require_ok(bufs.bf_parameter_moves[16].stack_bytes == 2 && bufs.bf_parameter_moves[16].stack_offset == 2);
     require_ok(bufs.bf_arg_rows[16].target.offset == 2 && bufs.bf_arg_rows[16].target.bytes == 2);
     bufs.si_arg_param_bits[17] = 0;
-    let missing: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_DARWIN_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let missing: u32 = allocate_program(bufs, |frame_proto|::ABI_DARWIN_AAPCS64);
     require_ok(missing != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     machine forward(
@@ -2156,17 +1134,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_ALPHA,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
     bufs.si_functions[0].parameter_count = 10;
     bufs.selected.instruction_count = 1;
     bufs.si_blocks[0].instructions_len = 1;
@@ -2182,26 +1150,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     bufs.selected.arguments.count = 11;
     forward(@mutable bufs.selected, @mutable bufs.carriers[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 11;
-    let status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_ALPHA,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let status: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bf_instructions[0].outgoing_bytes == 16);
     require_ok(bufs.bf_arg_rows[0].target.register == 16 && bufs.bf_arg_rows[7].target.register == 23);
     require_ok(bufs.bf_arg_rows[8].target.register == |bound_ir|::PHYS_REG_NONE && bufs.bf_arg_rows[8].target.offset == 0);
@@ -2209,26 +1158,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     require_ok(bufs.bf_parameter_moves[8].source == |bound_ir|::PHYS_REG_NONE && bufs.bf_parameter_moves[8].stack_offset == 0);
     require_ok(bufs.bf_parameter_moves[9].source == |bound_ir|::PHYS_REG_NONE && bufs.bf_parameter_moves[9].stack_offset == 8);
     bufs.si_arg_param_bits[10] = 0;
-    let missing: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_ALPHA,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let missing: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(missing != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     machine forward(
@@ -2261,40 +1191,11 @@ public machine test_call_result_words_interfere_and_reach_return(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected.vreg_count = 6;
     bufs.si_instructions[1].high_result_vreg = 5u16;
     bufs.si_terminators[0].high_result_vreg = 5;
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(valid == |bound_ir|::ALLOC_OK);
     let call: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
     let term: |bound_ir|::BoundTerminatorEntry = bufs.bf_terminators[0];
@@ -2303,26 +1204,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     require_ok(term.condition_preg == call.destination_preg && term.high_result.preg == call.high_result.preg);
     bufs.si_instructions[1].high_result_vreg = 4u16;
     bufs.si_terminators[0].high_result_vreg = 4;
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) != |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_AAPCS64) != |bound_ir|::ALLOC_OK);
 }
 
 public machine test_function_boundaries_retire_parameters_and_sparse_results(
@@ -2331,17 +1213,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     let last: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1;
     bufs.selected.vreg_count = last;
     bufs.si_instructions[1].high_result_vreg = (last) as u16;
@@ -2371,74 +1243,17 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
         condition_vreg: last,
         ..
     };
-    let valid: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.allocated_vreg_count == 6);
     require_ok(bufs.bf_terminators[1].condition_preg == bufs.bf_instructions[2].destination_preg);
 
     // Neither the previous parameter nor the old upper result is in scope.
     bufs.si_terminators[1].condition_vreg = 1;
-    let parameter: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let parameter: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(parameter == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
     bufs.si_terminators[1].condition_vreg = last;
     bufs.si_instructions[2].destination_vreg = 1u16;
-    let upper: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let upper: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(upper == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
 }
 
@@ -2448,132 +1263,27 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.si_functions[0].indirect_result = true;
     bufs.si_instructions[1].result_storage_bytes = 24;
-    let sysv: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let sysv: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(sysv == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bf_functions[0].indirect_result && bufs.bf_functions[0].frame_size_bytes >= 24);
     require_ok(bufs.bf_instructions[0].source_left_preg == 6 && bufs.bf_arg_rows[0].target.register == 6);
-    let microsoft: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_MICROSOFT_X64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let microsoft: u32 = allocate_program(bufs, |frame_proto|::ABI_MICROSOFT_X64);
     require_ok(microsoft == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].frame_size_bytes >= 56);
     require_ok(bufs.bf_instructions[0].source_left_preg == 2 && bufs.bf_arg_rows[0].target.register == 2);
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
-    let arm: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let arm: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(arm == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].frame_size_bytes >= 40);
     require_ok(bufs.bf_instructions[0].source_left_preg == 0 && bufs.bf_arg_rows[0].target.register == 0);
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_RESULT_POINTER;
     bufs.si_instructions[0].source_left_vreg = 0u16;
     bufs.si_instructions[0].source_right_vreg = 0u16;
-    let capture: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let capture: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(capture == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].source_left_preg == 8);
     bufs.si_functions[0].indirect_result = false;
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) != |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_AAPCS64) != |bound_ir|::ALLOC_OK);
 }
 
 public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
@@ -2626,26 +1336,7 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
         condition_vreg: 2u64,
         ..
     };
-    let alpha_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_ALPHA,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let alpha_status: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(alpha_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     let i0: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
     let i1: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
@@ -2656,26 +1347,7 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
     require_ok(term.condition_preg == i1.destination_preg && term.condition_preg != 0u8);
     // Contrast twin: SysV AMD64 keeps RAX (0) in slot 0 and still renames the return value to RAX.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
-    let sysv_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let sysv_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(sysv_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].destination_preg == 0u8 && bufs.bf_terminators[0].condition_preg == 0u8);
     require_ok(bufs.bf_instructions[0].destination_preg != 0u8);
@@ -2737,75 +1409,18 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
         condition_vreg: 1u64,
         ..
     };
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bound.admitted && bufs.bf_terminators[0].taken_target_block == 151u64);
 
     // Negative twin 1: out-of-range jump target (152) fails closed.
     bufs.si_terminators[0].taken_target_block = 152u64;
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) != |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) != |bound_ir|::ALLOC_OK);
     require_ok(!bufs.bound.admitted);
 
     // Negative twin 2: duplicate block ID (150, 150) falls back to scan_block and fails closed.
     bufs.si_terminators[0].taken_target_block = 150u64;
     bufs.si_blocks[1].block_id = 150u64;
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) != |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) != |bound_ir|::ALLOC_OK);
     require_ok(!bufs.bound.admitted);
 }
 
@@ -2899,37 +1514,8 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     mutable reused_bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     dirty_bound_instruction(@mutable reused_bf_instructions[0]);
     dirty_bound_instruction(@mutable reused_bf_instructions[1]);
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_AAPCS64) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_with_state(
         @bufs.carriers[..],
         @bufs.selected,
@@ -2982,17 +1568,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
 
     // Too many arguments invalidate the register list itself. The next batch
     // still starts clean, on another target with a different register pool.
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_AARCH64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.si_instructions[1].arguments.count = (|bound_ir|::MAX_PARAMETERS + 1) as u16;
     require_ok(|allocator|::allocate_with_state(
         @bufs.carriers[..],
@@ -3015,37 +1591,8 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable reused_bf_arg_rows[..],
         @mutable state
     ) != |bound_ir|::ALLOC_OK);
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_X86_64,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_with_state(
         @bufs.carriers[..],
         @bufs.selected,
@@ -3232,26 +1779,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable reused_bf_arg_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
     require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
     require_ok(reused.spilled_vreg_count == 0 && reused_bf_functions[0].callee_saved_mask == bufs.bf_functions[0].callee_saved_mask);
     // A longer function makes words active that the previous one skipped.
@@ -3288,26 +1816,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable reused_bf_arg_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
-    require_ok(|allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    ) == |bound_ir|::ALLOC_OK);
+    require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
     require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
 }
 
@@ -3376,50 +1885,12 @@ public machine test_byte_sequence_equal_extra_args_and_invalid_vreg_refusal(
         condition_vreg: 5,
         ..
     };
-    let ok_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let ok_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(ok_status == |bound_ir|::ALLOC_OK && bufs.bf_instructions[4].call_arg_count == 2u16);
 
     // Negative twin: undefined vreg in SEL_OP_BYTE_SEQUENCE_EQUAL extra args fails closed.
     bufs.si_arg_vregs[1] = 99u64;
-    let bad_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let bad_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(bad_status == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
 }
 
@@ -3480,26 +1951,7 @@ public machine test_linear_fast_path_aarch64_single_block_and_custody(
         condition_vreg: 5u64,
         ..
     };
-    let darwin_st: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_DARWIN_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let darwin_st: u32 = allocate_program(bufs, |frame_proto|::ABI_DARWIN_AAPCS64);
     require_ok(darwin_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.allocated_vreg_count == 5u64);
     require_ok(bufs.bf_instructions[0].source_left_preg == 0u8 && bufs.bf_instructions[0].source_right_preg == 1u8);
@@ -3510,26 +1962,7 @@ public machine test_linear_fast_path_aarch64_single_block_and_custody(
     require_ok(!bufs.bf_functions[0].has_calls && bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
     require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
-    let linux_st: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let linux_st: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(linux_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_terminators[0].condition_preg == bufs.bf_instructions[2].destination_preg && bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
 }
@@ -3617,26 +2050,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
         condition_vreg: 5u64,
         ..
     };
-    let x64_st: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let x64_st: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(x64_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.spilled_vreg_count == 0u64);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[2].source_left_preg);
@@ -3645,26 +2059,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
     require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_CALLER_STACK_SLOT);
 
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
-    let arm_st: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_DARWIN_AAPCS64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let arm_st: u32 = allocate_program(bufs, |frame_proto|::ABI_DARWIN_AAPCS64);
     require_ok(arm_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.spilled_vreg_count == 0u64);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
     require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[2].source_left_preg);
@@ -3678,17 +2073,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
     satisfies AllocatePipelineTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    build_two_param_add_and_call(
-        |selected_ir|::SEL_ARCH_ALPHA,
-        @mutable bufs.selected,
-        @mutable bufs.si_functions[..],
-        @mutable bufs.si_blocks[..],
-        @mutable bufs.si_instructions[..],
-        @mutable bufs.si_terminators[..],
-        @mutable bufs.si_trapping[..],
-        @mutable bufs.si_arg_vregs[..],
-        @mutable bufs.si_arg_param_bits[..]
-    );
+    seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
     bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -3703,52 +2088,14 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
         local_storage_bytes: 16u32,
         ..
     };
-    let alpha_ok: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_ALPHA,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let alpha_ok: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(alpha_ok == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 655360u32);
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 655376u64 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
     // Negative twin: hosted x86-64 preserves the MAX_FRAME_BYTES (523,264 B) per-frame ceiling.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
-    let hosted_overflow: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let hosted_overflow: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(hosted_overflow != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 }
 
@@ -3822,97 +2169,21 @@ public machine test_byte_sequence_equal_requires_exactly_two_valid_extra_args(
         arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 0u16 },
         ..
     };
-    let zero_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let zero_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(zero_status != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     // 2. Negative twin: count == 1 must fail closed.
     bufs.si_instructions[4].arguments = |selected_ir|::CallArgumentSpan { start: 0u16, count: 1u16 };
-    let one_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let one_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(one_status != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     // 3. Negative twin: out-of-bounds span (start 1, count 2 past arguments.count == 2) must fail closed.
     bufs.si_instructions[4].arguments = |selected_ir|::CallArgumentSpan { start: 1u16, count: 2u16 };
-    let oob_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let oob_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(oob_status != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
 
     // 4. Positive twin: start 0, count 2 with valid vregs allocates cleanly.
     bufs.si_instructions[4].arguments = |selected_ir|::CallArgumentSpan { start: 0u16, count: 2u16 };
-    let ok_status: u32 = |allocator|::allocate_selected_instructions(
-        @bufs.carriers[..],
-        @bufs.selected,
-        @bufs.si_functions[..],
-        @bufs.si_blocks[..],
-        @bufs.si_instructions[..],
-        @bufs.si_terminators[..],
-        @bufs.si_trapping[..],
-        @bufs.si_arg_vregs[..],
-        @bufs.si_arg_param_bits[..],
-        |frame_proto|::ABI_SYSV_AMD64,
-        @mutable bufs.bound,
-        @mutable bufs.bf_functions[..],
-        @mutable bufs.bf_parameter_moves[..],
-        @mutable bufs.bf_blocks[..],
-        @mutable bufs.bf_instructions[..],
-        @mutable bufs.bf_terminators[..],
-        @mutable bufs.bf_trapping[..],
-        @mutable bufs.bf_arg_rows[..]
-    );
+    let ok_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
     require_ok(ok_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bf_instructions[4].call_arg_count == 2u16);
 }

@@ -165,138 +165,14 @@ pub(super) fn validate_declaration_header(
                 crate::MachineMemoryEffect::ReadPointerV1
             }
         }
-        MachineSemanticKind::PackedAddI16x8
-        | MachineSemanticKind::PackedSubI16x8
-        | MachineSemanticKind::PackedShuffleI16x8
-        | MachineSemanticKind::PackedShuffleGeneralI16x8
-        | MachineSemanticKind::PackedAddU8x16
-        | MachineSemanticKind::PackedMinI16x8
-        | MachineSemanticKind::PackedCmpGtI16x8
-        | MachineSemanticKind::PackedBitAndI16x8
-        | MachineSemanticKind::PackedBitAndNotI16x8
-        | MachineSemanticKind::PackedAddU32x4
-        | MachineSemanticKind::PackedUdotU8x16ToU32x4
-        | MachineSemanticKind::PackedBitXorU64x2
-        | MachineSemanticKind::PackedClmulStepU64x2
-        | MachineSemanticKind::PackedAesEncryptRound
-        | MachineSemanticKind::PackedAesEncryptLastRound
-        | MachineSemanticKind::PackedAesDecryptRound
-        | MachineSemanticKind::PackedAesDecryptLastRound
-        | MachineSemanticKind::PackedSha256Message1
-        | MachineSemanticKind::PackedSha256Message2
-        | MachineSemanticKind::PackedAddF32x4
-        | MachineSemanticKind::PackedSubF32x4
-        | MachineSemanticKind::PackedMulF32x4
-        | MachineSemanticKind::PackedAbsDiffI16x8
-        | MachineSemanticKind::PackedMulI16x8
-        | MachineSemanticKind::PackedTblU8x16
-        | MachineSemanticKind::PackedAlignRightBytesU8x16
-        | MachineSemanticKind::PackedBitOrU8x16
-        | MachineSemanticKind::PackedCmpEqU8x16
-        | MachineSemanticKind::PackedCmpGtI8x16
-        | MachineSemanticKind::PackedBitAndU8x16
-        | MachineSemanticKind::PackedBitAndU32x4
-        | MachineSemanticKind::PackedBitAndNotU32x4
-        | MachineSemanticKind::PackedBitXorU32x4
-        | MachineSemanticKind::PackedBitOrU32x4
-        | MachineSemanticKind::PackedSubU8x16
-        | MachineSemanticKind::PackedMinU8x16
-        | MachineSemanticKind::PackedMaxU8x16
-        | MachineSemanticKind::PackedCmpEqU32x4
-        | MachineSemanticKind::PackedCmpGtI32x4
-        | MachineSemanticKind::PackedDivF32x4
-        | MachineSemanticKind::PackedAddF64x2
-        | MachineSemanticKind::PackedSubF64x2
-        | MachineSemanticKind::PackedMulF64x2
-        | MachineSemanticKind::PackedDivF64x2
-        | MachineSemanticKind::PackedMinF32x4
-        | MachineSemanticKind::PackedMaxF32x4
-        | MachineSemanticKind::PackedMinF64x2
-        | MachineSemanticKind::PackedMaxF64x2
-        | MachineSemanticKind::PackedCmpEqF32x4
-        | MachineSemanticKind::PackedCmpLtF32x4
-        | MachineSemanticKind::PackedCmpLeF32x4
-        | MachineSemanticKind::PackedCmpEqF64x2
-        | MachineSemanticKind::PackedCmpLtF64x2
-        | MachineSemanticKind::PackedCmpLeF64x2
-        | MachineSemanticKind::PackedMulHighI16x8
-        | MachineSemanticKind::PackedMulHighRoundScaleI16x8
-        | MachineSemanticKind::PackedAddU64x2
-        | MachineSemanticKind::PackedSubU64x2
-        | MachineSemanticKind::PackedMaxI16x8
-        | MachineSemanticKind::PackedCmpEqI16x8
-        | MachineSemanticKind::PackedSaturatingAddU8x16
-        | MachineSemanticKind::PackedSaturatingSubU8x16
-        | MachineSemanticKind::PackedSaturatingAddI8x16
-        | MachineSemanticKind::PackedSaturatingSubI8x16
-        | MachineSemanticKind::PackedSaturatingAddI16x8
-        | MachineSemanticKind::PackedSaturatingSubI16x8
-        | MachineSemanticKind::PackedSaturatingAddU16x8
-        | MachineSemanticKind::PackedSaturatingSubU16x8
-        | MachineSemanticKind::PackedMinI8x16
-        | MachineSemanticKind::PackedMaxI8x16
-        | MachineSemanticKind::PackedMinU16x8
-        | MachineSemanticKind::PackedMaxU16x8
-        | MachineSemanticKind::PackedMinI32x4
-        | MachineSemanticKind::PackedMaxI32x4
-        | MachineSemanticKind::PackedMinU32x4
-        | MachineSemanticKind::PackedMaxU32x4
-        | MachineSemanticKind::PackedAvgU8x16
-        | MachineSemanticKind::PackedAvgU16x8
-        | MachineSemanticKind::PackedMulHighU16x8
-        | MachineSemanticKind::PackedMulAddWordsToI32x4
-        | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
-        | MachineSemanticKind::PackedCmpEqU64x2
-        | MachineSemanticKind::PackedCmpGtI64x2
-        | MachineSemanticKind::PackedMulI32x4
-        | MachineSemanticKind::PackedSubI32x4
-        | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
-        | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
-        | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
-        | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
-        | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
+        packed_binary_without_register_write!()
+        | MachineSemanticKind::PackedShuffleGeneralI16x8 => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
-        MachineSemanticKind::PackedFmaF32x4
-        | MachineSemanticKind::PackedSha256Rounds2
-        | MachineSemanticKind::PackedFmaF64x2
-        | MachineSemanticKind::PackedBitSelectF32x4
-        | MachineSemanticKind::PackedTableLookup2U8x16
-        | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
-        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
-        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => {
+        packed_ternary_without_dot_product!() | packed_dot_product!() => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
-        MachineSemanticKind::PackedShiftRightArithmeticI16x8
-        | MachineSemanticKind::PackedShiftRightArithmeticI32x4
-        | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
-        | MachineSemanticKind::PackedShiftLeftU32x4
-        | MachineSemanticKind::PackedShiftRightLogicalU32x4
-        | MachineSemanticKind::PackedShiftLeftI16x8
-        | MachineSemanticKind::PackedShiftRightLogicalI16x8
-        | MachineSemanticKind::PackedShiftLeftU64x2
-        | MachineSemanticKind::PackedShiftRightLogicalU64x2
-        | MachineSemanticKind::PackedShiftLeftBytesU8x16
-        | MachineSemanticKind::PackedShiftRightBytesU8x16
-        | MachineSemanticKind::PackedShuffleU32x4
-        | MachineSemanticKind::PackedAbsI16x8
-        | MachineSemanticKind::PackedAbsI8x16
-        | MachineSemanticKind::PackedAbsI32x4
-        | MachineSemanticKind::PackedSqrtF32x4
-        | MachineSemanticKind::PackedNegF32x4
-        | MachineSemanticKind::PackedSqrtF64x2
-        | MachineSemanticKind::PackedConvertI32x4ToF32x4
-        | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
-        | MachineSemanticKind::PackedDeinterleave3U8x16
-        | MachineSemanticKind::PackedInterleave3U8x16
-        | MachineSemanticKind::PackedDeinterleave4U8x16
-        | MachineSemanticKind::PackedInterleave4U8x16
-        | MachineSemanticKind::PackedInterleave4U8x8
-        | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
-        | MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => {
-            crate::MachineMemoryEffect::PackedUnary16To16BytesV1
-        }
+        packed_unary_16_to_16!() => crate::MachineMemoryEffect::PackedUnary16To16BytesV1,
         MachineSemanticKind::PackedWidenU8x8ToI16x8
         | MachineSemanticKind::PackedLoadI16x4ZeroExtend
         | MachineSemanticKind::PackedWidenI16x4ToI32x4 => {
@@ -316,39 +192,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedMovemaskU64x2 => {
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1
         }
-        MachineSemanticKind::PackedLoad128
-        | MachineSemanticKind::PackedLoad512
-        | MachineSemanticKind::PackedLoad256
-        | MachineSemanticKind::PackedBroadcastLoad64To256
-        | MachineSemanticKind::PackedBroadcastLoad128To256
-        | MachineSemanticKind::PackedLoad64ZeroExtend
-        | MachineSemanticKind::PackedLoad32ZeroExtend
-        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
-        | MachineSemanticKind::PackedLoad32ScaledIndexed
-        | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
-        | MachineSemanticKind::PackedLoad128Indexed
-        | MachineSemanticKind::PackedLoad256Indexed
-        | MachineSemanticKind::PackedLoad128Pair
-        | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
-        | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
-            crate::MachineMemoryEffect::PackedVectorLoadBytesV1
-        }
-        MachineSemanticKind::PackedStore128
-        | MachineSemanticKind::PackedStore128Streaming
-        | MachineSemanticKind::PackedStore512
-        | MachineSemanticKind::PackedStore256
-        | MachineSemanticKind::PackedStore64
-        | MachineSemanticKind::PackedStore32
-        | MachineSemanticKind::PackedStore32Indexed
-        | MachineSemanticKind::PackedStore128Indexed
-        | MachineSemanticKind::PackedStore256Indexed
-        | MachineSemanticKind::PackedStore64Indexed
-        | MachineSemanticKind::PackedStore128Pair
-        | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
-        | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
-        | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
-            crate::MachineMemoryEffect::PackedVectorStoreBytesV1
-        }
+        packed_vector_load!() => crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+        packed_vector_store!() => crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
         MachineSemanticKind::CopyBytes
         | MachineSemanticKind::VectorCopyBytes
         | MachineSemanticKind::StreamingCopy => crate::MachineMemoryEffect::CopyBytesV1,
@@ -360,49 +205,9 @@ pub(super) fn validate_declaration_header(
         MachineSemanticKind::StoreEncodedScalar => crate::MachineMemoryEffect::WriteEncodedScalarV1,
         MachineSemanticKind::CompareByteSequences => CompareByteSequencesV1,
         MachineSemanticKind::HostedWriteByteI32 => crate::MachineMemoryEffect::HostedWriteByteV1,
-        MachineSemanticKind::Load8
-        | MachineSemanticKind::Load16
-        | MachineSemanticKind::Load32
-        | MachineSemanticKind::Load64
-        | MachineSemanticKind::Load64Pair
-        | MachineSemanticKind::Load8Indexed
-        | MachineSemanticKind::Load16Indexed
-        | MachineSemanticKind::Load32Indexed
-        | MachineSemanticKind::Load64Indexed
-        | MachineSemanticKind::LoadIndexed8
-        | MachineSemanticKind::LoadIndexed16
-        | MachineSemanticKind::LoadIndexed32
-        | MachineSemanticKind::LoadIndexed64
-        | MachineSemanticKind::CompareMemI64
-        | MachineSemanticKind::CompareMemByteImmediate
-        | MachineSemanticKind::CompareMemI64Immediate
-        | MachineSemanticKind::AddMemI64
-        | MachineSemanticKind::LoadPacked3
-        | MachineSemanticKind::LoadPacked5
-        | MachineSemanticKind::LoadPacked6
-        | MachineSemanticKind::LoadPacked7 => crate::MachineMemoryEffect::ReadPointerV1,
-        MachineSemanticKind::Store64
-        | MachineSemanticKind::Store8Frame
-        | MachineSemanticKind::Store16Frame
-        | MachineSemanticKind::Store32Frame
-        | MachineSemanticKind::PackedStore256Frame
-        | MachineSemanticKind::PackedStore512Frame
-        | MachineSemanticKind::PackedStore128Frame
-        | MachineSemanticKind::PackedStore128FramePair
-        | MachineSemanticKind::StoreFloat64Frame
-        | MachineSemanticKind::SaveFloatingControl => {
-            crate::MachineMemoryEffect::WriteFrameStorageV1
-        }
-        MachineSemanticKind::Load8Frame
-        | MachineSemanticKind::Load16Frame
-        | MachineSemanticKind::Load32Frame
-        | MachineSemanticKind::Load64Frame
-        | MachineSemanticKind::PackedLoad256Frame
-        | MachineSemanticKind::PackedLoad512Frame
-        | MachineSemanticKind::PackedLoad128Frame
-        | MachineSemanticKind::PackedLoad128FramePair
-        | MachineSemanticKind::LoadFloat64Frame
-        | MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
+        pointer_load_forms!() => crate::MachineMemoryEffect::ReadPointerV1,
+        frame_store_forms!() => crate::MachineMemoryEffect::WriteFrameStorageV1,
+        frame_load_forms!() => ReadFrameStorageV1,
         MachineSemanticKind::Store
         | MachineSemanticKind::Store64Pair
         | MachineSemanticKind::StoreIndexed
@@ -458,11 +263,16 @@ pub(super) fn validate_declaration_header(
         semantic if has_policy_trap(semantic) => crate::MachineTrapBehavior::TrappingIntegerV1,
         MachineSemanticKind::HostedExitProcessI32 => HostedExitReturnedV1,
         MachineSemanticKind::HostedWriteByteI32 => crate::MachineTrapBehavior::HostedWriteFailureV1,
-        MachineSemanticKind::PackedAddI16x8
-        | MachineSemanticKind::PackedSubI16x8
-        | MachineSemanticKind::PackedShuffleI16x8
+        packed_binary_without_register_write!()
+        | packed_ternary_without_dot_product!()
+        | packed_dot_product!()
+        | packed_unary_16_to_16!()
+        | packed_vector_load!()
+        | packed_vector_store!()
+        | pointer_load_forms!()
+        | frame_store_forms!()
+        | frame_load_forms!()
         | MachineSemanticKind::PackedShuffleGeneralI16x8
-        | MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedWidenU8x8ToI16x8
         | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
         | MachineSemanticKind::PackedLoadI16x4ZeroExtend
@@ -471,159 +281,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedMovemaskU8x16
         | MachineSemanticKind::PackedMovemaskU32x4
         | MachineSemanticKind::PackedMovemaskU64x2
-        | MachineSemanticKind::PackedAddU8x16
-        | MachineSemanticKind::PackedMinI16x8
-        | MachineSemanticKind::PackedCmpGtI16x8
-        | MachineSemanticKind::PackedBitAndI16x8
-        | MachineSemanticKind::PackedBitAndNotI16x8
-        | MachineSemanticKind::PackedAddU32x4
-        | MachineSemanticKind::PackedUdotU8x16ToU32x4
-        | MachineSemanticKind::PackedBitXorU64x2
-        | MachineSemanticKind::PackedClmulStepU64x2
-        | MachineSemanticKind::PackedAesEncryptRound
-        | MachineSemanticKind::PackedAesEncryptLastRound
-        | MachineSemanticKind::PackedAesDecryptRound
-        | MachineSemanticKind::PackedAesDecryptLastRound
-        | MachineSemanticKind::PackedSha256Message1
-        | MachineSemanticKind::PackedSha256Message2
-        | MachineSemanticKind::PackedAddF32x4
-        | MachineSemanticKind::PackedSubF32x4
-        | MachineSemanticKind::PackedMulF32x4
-        | MachineSemanticKind::PackedFmaF32x4
-        | MachineSemanticKind::PackedSha256Rounds2
-        | MachineSemanticKind::PackedFmaF64x2
-        | MachineSemanticKind::PackedBitSelectF32x4
-        | MachineSemanticKind::PackedTableLookup2U8x16
-        | MachineSemanticKind::PackedAbsDiffI16x8
-        | MachineSemanticKind::PackedMulI16x8
-        | MachineSemanticKind::PackedTblU8x16
-        | MachineSemanticKind::PackedAlignRightBytesU8x16
-        | MachineSemanticKind::PackedBitOrU8x16
-        | MachineSemanticKind::PackedCmpEqU8x16
-        | MachineSemanticKind::PackedCmpGtI8x16
-        | MachineSemanticKind::PackedBitAndU8x16
-        | MachineSemanticKind::PackedBitAndU32x4
-        | MachineSemanticKind::PackedBitAndNotU32x4
-        | MachineSemanticKind::PackedBitXorU32x4
-        | MachineSemanticKind::PackedBitOrU32x4
-        | MachineSemanticKind::PackedSubU8x16
-        | MachineSemanticKind::PackedMinU8x16
-        | MachineSemanticKind::PackedMaxU8x16
-        | MachineSemanticKind::PackedCmpEqU32x4
-        | MachineSemanticKind::PackedCmpGtI32x4
-        | MachineSemanticKind::PackedDivF32x4
-        | MachineSemanticKind::PackedAddF64x2
-        | MachineSemanticKind::PackedSubF64x2
-        | MachineSemanticKind::PackedMulF64x2
-        | MachineSemanticKind::PackedDivF64x2
-        | MachineSemanticKind::PackedMinF32x4
-        | MachineSemanticKind::PackedMaxF32x4
-        | MachineSemanticKind::PackedMinF64x2
-        | MachineSemanticKind::PackedMaxF64x2
-        | MachineSemanticKind::PackedCmpEqF32x4
-        | MachineSemanticKind::PackedCmpLtF32x4
-        | MachineSemanticKind::PackedCmpLeF32x4
-        | MachineSemanticKind::PackedCmpEqF64x2
-        | MachineSemanticKind::PackedCmpLtF64x2
-        | MachineSemanticKind::PackedCmpLeF64x2
-        | MachineSemanticKind::PackedMulHighI16x8
-        | MachineSemanticKind::PackedMulHighRoundScaleI16x8
-        | MachineSemanticKind::PackedAddU64x2
-        | MachineSemanticKind::PackedSubU64x2
-        | MachineSemanticKind::PackedMaxI16x8
-        | MachineSemanticKind::PackedCmpEqI16x8
-        | MachineSemanticKind::PackedSaturatingAddU8x16
-        | MachineSemanticKind::PackedSaturatingSubU8x16
-        | MachineSemanticKind::PackedSaturatingAddI8x16
-        | MachineSemanticKind::PackedSaturatingSubI8x16
-        | MachineSemanticKind::PackedSaturatingAddI16x8
-        | MachineSemanticKind::PackedSaturatingSubI16x8
-        | MachineSemanticKind::PackedSaturatingAddU16x8
-        | MachineSemanticKind::PackedSaturatingSubU16x8
-        | MachineSemanticKind::PackedMinI8x16
-        | MachineSemanticKind::PackedMaxI8x16
-        | MachineSemanticKind::PackedMinU16x8
-        | MachineSemanticKind::PackedMaxU16x8
-        | MachineSemanticKind::PackedMinI32x4
-        | MachineSemanticKind::PackedMaxI32x4
-        | MachineSemanticKind::PackedMinU32x4
-        | MachineSemanticKind::PackedMaxU32x4
-        | MachineSemanticKind::PackedAvgU8x16
-        | MachineSemanticKind::PackedAvgU16x8
-        | MachineSemanticKind::PackedMulHighU16x8
-        | MachineSemanticKind::PackedMulAddWordsToI32x4
-        | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
-        | MachineSemanticKind::PackedCmpEqU64x2
-        | MachineSemanticKind::PackedCmpGtI64x2
-        | MachineSemanticKind::PackedMulI32x4
-        | MachineSemanticKind::PackedShiftRightArithmeticI32x4
-        | MachineSemanticKind::PackedShiftLeftU32x4
-        | MachineSemanticKind::PackedShiftRightLogicalU32x4
-        | MachineSemanticKind::PackedShiftLeftI16x8
-        | MachineSemanticKind::PackedShiftRightLogicalI16x8
-        | MachineSemanticKind::PackedShiftLeftU64x2
-        | MachineSemanticKind::PackedShiftRightLogicalU64x2
-        | MachineSemanticKind::PackedShiftLeftBytesU8x16
-        | MachineSemanticKind::PackedShiftRightBytesU8x16
-        | MachineSemanticKind::PackedShuffleU32x4
         | MachineSemanticKind::PackedWidenI16x4ToI32x4
         | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
-        | MachineSemanticKind::PackedSubI32x4
-        | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
-        | MachineSemanticKind::PackedDeinterleave3U8x16
-        | MachineSemanticKind::PackedInterleave3U8x16
-        | MachineSemanticKind::PackedDeinterleave4U8x16
-        | MachineSemanticKind::PackedInterleave4U8x16
-        | MachineSemanticKind::PackedInterleave4U8x8
-        | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedWidenAddU8x8ToI16x8
-        | MachineSemanticKind::PackedWidenAddLowU8x16ToI16x8
-        | MachineSemanticKind::PackedWidenAddHighU8x16ToI16x8
-        | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
-        | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
-        | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
-        | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
-        | MachineSemanticKind::PackedAbsI16x8
-        | MachineSemanticKind::PackedAbsI8x16
-        | MachineSemanticKind::PackedAbsI32x4
-        | MachineSemanticKind::PackedSqrtF32x4
-        | MachineSemanticKind::PackedNegF32x4
-        | MachineSemanticKind::PackedSqrtF64x2
-        | MachineSemanticKind::PackedConvertI32x4ToF32x4
-        | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
-        | MachineSemanticKind::PackedLoad128
-        | MachineSemanticKind::PackedStore128
-        | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
-        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
-        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
-        | MachineSemanticKind::PackedLoad512
-        | MachineSemanticKind::PackedLoad256
-        | MachineSemanticKind::PackedStore512
-        | MachineSemanticKind::PackedStore256
-        | MachineSemanticKind::PackedBroadcastLoad64To256
-        | MachineSemanticKind::PackedBroadcastLoad128To256
-        | MachineSemanticKind::PackedLoad64ZeroExtend
-        | MachineSemanticKind::PackedStore64
-        | MachineSemanticKind::PackedLoad32ZeroExtend
-        | MachineSemanticKind::PackedStore32
-        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
-        | MachineSemanticKind::PackedLoad32ScaledIndexed
-        | MachineSemanticKind::PackedLoad64ZeroExtendIndexed
-        | MachineSemanticKind::PackedLoad128Indexed
-        | MachineSemanticKind::PackedLoad256Indexed
-        | MachineSemanticKind::PackedLoad128Pair
-        | MachineSemanticKind::PackedStore32Indexed
-        | MachineSemanticKind::PackedStore128Indexed
-        | MachineSemanticKind::PackedStore256Indexed
-        | MachineSemanticKind::PackedStore64Indexed
-        | MachineSemanticKind::PackedStore128Pair
-        | MachineSemanticKind::PackedStore128Streaming
-        | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
-        | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
-        | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
-        | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
-        | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         | MachineSemanticKind::CopyBytes
         | MachineSemanticKind::VectorCopyBytes
         | MachineSemanticKind::StreamingCopy
@@ -633,51 +293,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::LoadEncodedScalar
         | MachineSemanticKind::StoreEncodedScalar
         | MachineSemanticKind::CompareByteSequences
-        | MachineSemanticKind::Load8
-        | MachineSemanticKind::Load16
-        | MachineSemanticKind::Load32
-        | MachineSemanticKind::Load64
-        | MachineSemanticKind::Load64Pair
-        | MachineSemanticKind::Load8Indexed
-        | MachineSemanticKind::Load16Indexed
-        | MachineSemanticKind::Load32Indexed
-        | MachineSemanticKind::Load64Indexed
-        | MachineSemanticKind::LoadIndexed8
-        | MachineSemanticKind::LoadIndexed16
-        | MachineSemanticKind::LoadIndexed32
-        | MachineSemanticKind::LoadIndexed64
-        | MachineSemanticKind::CompareMemI64
-        | MachineSemanticKind::CompareMemByteImmediate
-        | MachineSemanticKind::CompareMemI64Immediate
-        | MachineSemanticKind::AddMemI64
-        | MachineSemanticKind::LoadPacked3
-        | MachineSemanticKind::LoadPacked5
-        | MachineSemanticKind::LoadPacked6
-        | MachineSemanticKind::LoadPacked7
         | MachineSemanticKind::Store
         | MachineSemanticKind::Store64Pair
         | MachineSemanticKind::StoreIndexed
-        | MachineSemanticKind::StorePacked
-        | MachineSemanticKind::Store64
-        | MachineSemanticKind::Load8Frame
-        | MachineSemanticKind::Load16Frame
-        | MachineSemanticKind::Load32Frame
-        | MachineSemanticKind::Load64Frame
-        | MachineSemanticKind::Store8Frame
-        | MachineSemanticKind::Store16Frame
-        | MachineSemanticKind::Store32Frame
-        | MachineSemanticKind::PackedLoad256Frame
-        | MachineSemanticKind::PackedLoad512Frame
-        | MachineSemanticKind::PackedLoad128Frame
-        | MachineSemanticKind::PackedStore256Frame
-        | MachineSemanticKind::PackedStore512Frame
-        | MachineSemanticKind::PackedStore128Frame
-        | MachineSemanticKind::PackedLoad128FramePair
-        | MachineSemanticKind::PackedStore128FramePair
-        | MachineSemanticKind::LoadFloat64Frame
-        | MachineSemanticKind::StoreFloat64Frame
-        | MachineSemanticKind::SaveFloatingControl
-        | MachineSemanticKind::RestoreFloatingControl => MayArchitecturalFaultV1,
+        | MachineSemanticKind::StorePacked => MayArchitecturalFaultV1,
         _ => crate::MachineTrapBehavior::NeverV1,
     };
     if declaration.trap != expected_trap {

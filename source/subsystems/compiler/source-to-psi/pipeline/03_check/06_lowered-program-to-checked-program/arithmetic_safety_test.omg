@@ -1,5 +1,6 @@
 use proofs/bounds/arithmetic/guard_facts.omg;
 use fixture_types.omg;
+use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -87,20 +88,7 @@ public machine test_signed_case_payload_requires_the_whole_converted_range()
     require_ok(|ir|::append_arg(@mutable program, sum));
     let constructed: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CASE_INIT, parcel, 0, 1, 7);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, constructed, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: parcel,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, parcel, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 1)));
     program.machine_count = 1;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -138,20 +126,7 @@ public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     |ir|::set_block_terminator(@mutable program, normal, |ir|::TERM_RETURN, 0, 0, 0, 0);
     |ir|::begin_block_insts(@mutable program, failed);
     |ir|::set_block_terminator(@mutable program, failed, |ir|::TERM_CRASH, |ir|::CRASH_TRAP, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: entry,
-            block_count: 3,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_UNIT, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 3)));
     program.machine_count = 1;
     require_ok(|ir|::append_crash_route(@mutable program, |ir|::LoweredCrashRoute { machine_id: 1, cause: |ir|::CRASH_TRAP,.. }, 1));
     _ = |ir|::set_crash_conditions_at(@mutable program, 0, |ir|::CrashCondition::Word { parameter: 0, literal: 0 });
@@ -160,21 +135,7 @@ public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     require_ok(|ir|::append_arg(@mutable program, actual));
     let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
     |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, 0, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 1,
-            local_start: 1,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: caller,
-            block_start: 3,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 1, |fixture|::row(2, |types|::TYPE_UNIT, |fixture|::parameters(1, 0), |fixture|::block_range(3, caller, 1)));
     program.machine_count = 2;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -216,35 +177,8 @@ public machine test_shared_path_cannot_supply_mutable_access()
     require_ok(|ir|::append_arg(@mutable program, path));
     let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
     |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, 0, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        1,
-        |ir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 1,
-            local_start: 1,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: caller,
-            block_start: 1,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_UNIT, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 1)));
+    _ = |ir|::set_machines_at(@mutable program, 1, |fixture|::row(2, |types|::TYPE_UNIT, |fixture|::parameters(1, 0), |fixture|::block_range(1, caller, 1)));
     program.machine_count = 2;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -273,20 +207,7 @@ public machine test_subtraction_guard_must_order_the_same_fields()
     let used: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_FIELD_READ, |types|::TYPE_U32, root, 1, 0);
     let difference: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_SUB, |types|::TYPE_U32, count, used, 0);
     |ir|::set_block_terminator(@mutable program, block, |ir|::TERM_RETURN, difference, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |types|::TYPE_U32,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_U32, |fixture|::parameters(0, 1), |fixture|::block_range(0, block, 1)));
     program.machine_count = 1;
     _ = |ir|::set_guards_at(
         @mutable program,
@@ -332,20 +253,7 @@ public machine test_nonzero_entry_guard_proves_only_the_guarded_divisor()
     let right: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_I32, denominator, 0, 0);
     let quotient: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_DIV, |types|::TYPE_I32, left, right, 1);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, quotient, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 2,
-            return_type: |types|::TYPE_I32,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_I32, |fixture|::parameters(0, 2), |fixture|::block_range(0, entry, 1)));
     program.machine_count = 1;
     require_ok(|ir|::append_guard(
         @mutable program,
@@ -399,18 +307,7 @@ public machine test_numeric_operations_require_the_catalog_signature_and_prior_v
     require_ok(|ir|::append_arg(@mutable program, divided));
     let fused: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FLOAT_OPERATION, |types|::TYPE_F32, 14, 1, 3);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, fused, 0, 0, 0);
-    _ = |ir|::set_machines_at(
-        @mutable program,
-        0,
-        |ir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: |types|::TYPE_F32,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |ir|::set_machines_at(@mutable program, 0, |fixture|::row(1, |types|::TYPE_F32, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1)));
     program.machine_count = 1;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -501,16 +398,7 @@ public machine test_float_operation_conversion_and_classify_twins()
     _ = |ir|::set_machines_at(
         @mutable program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_I32,
-            entry_block: entry,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |types|::TYPE_I32, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, entry, 1u32))
     );
     program.machine_count = 1u32;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -579,16 +467,7 @@ public machine test_byte_predicate_bool_and_mutable_slice_twins()
         _ = |ir|::set_machines_at(
             @mutable program,
             0,
-            |ir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_count: 1u32,
-                local_count: 1u32,
-                return_type: |types|::TYPE_BOOL,
-                entry_block: entry,
-                block_count: 1u32,
-                ..
-            }
+            |fixture|::row(1u32, |types|::TYPE_BOOL, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, entry, 1u32))
         );
         program.machine_count = 1u32;
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();

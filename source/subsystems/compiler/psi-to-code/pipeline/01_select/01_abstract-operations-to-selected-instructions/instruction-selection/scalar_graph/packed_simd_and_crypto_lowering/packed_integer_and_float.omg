@@ -1308,42 +1308,6 @@ public machine check_packed_target_features(
 // Section 2: 1:1 port of `packed_integer.rs` (128-bit integer/float + crypto)
 // ============================================================================
 
-machine make_packed_spec(
-    input_count: u8,
-    input_0_bytes: u32,
-    input_1_bytes: u32,
-    input_2_bytes: u32,
-    result_bytes: u32,
-    force_register_path: bool8,
-    forbid_memory_fallback: bool8,
-    is_int_reduction: bool8,
-    is_float_reduction: bool8,
-    is_float_op: bool8,
-    duplicates_unary_input: bool8,
-    memory_scratch_count: u8,
-    feature_requirement: PackedFeatureRequirement,
-    x86_baseline_register_path: bool8,
-    sub_opcode: u32
-) -> PackedOpLoweringSpec {
-    PackedOpLoweringSpec {
-        input_count: input_count,
-        input_0_bytes: input_0_bytes,
-        input_1_bytes: input_1_bytes,
-        input_2_bytes: input_2_bytes,
-        result_bytes: result_bytes,
-        force_register_path: force_register_path,
-        forbid_memory_fallback: forbid_memory_fallback,
-        is_int_reduction: is_int_reduction,
-        is_float_reduction: is_float_reduction,
-        is_float_op: is_float_op,
-        duplicates_unary_input: duplicates_unary_input,
-        memory_scratch_count: memory_scratch_count,
-        feature_requirement: feature_requirement,
-        x86_baseline_register_path: x86_baseline_register_path,
-        sub_opcode: sub_opcode
-    }
-}
-
 public machine packed_register_path_supported_for_target(
     capabilities: TargetSimdCapabilities,
     spec: PackedOpLoweringSpec

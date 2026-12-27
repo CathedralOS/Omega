@@ -107,7 +107,7 @@ fn collect_test_group_requests(
             author_source.text_at(author.span),
             group.disabled
         );
-        for operand in &event.request.operands {
+        for operand in event.request.operands.iter() {
             let file = files
                 .file_at(operand.source_span)
                 .ok_or("test operand has no Build source")?;

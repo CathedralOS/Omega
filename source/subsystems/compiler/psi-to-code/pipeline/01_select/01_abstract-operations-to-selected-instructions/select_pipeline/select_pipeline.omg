@@ -8,7 +8,7 @@
 
 use lowering/saturation.omg;
 use hosted_storage.omg as storage;
-use page_slab.omg;
+use {omega_page_slab}/page_slab.omg;
 use lowering/record_results.omg as record;
 use lowering/indirect_results.omg as indirect;
 use lowering/acyclic_inlining.omg as acyclic_inline;

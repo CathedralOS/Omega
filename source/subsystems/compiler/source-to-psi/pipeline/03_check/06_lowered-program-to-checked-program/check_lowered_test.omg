@@ -1,5 +1,6 @@
 use engine/dominance.omg;
 use fixture_types.omg;
+use machine_fixture.omg as fixture;
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/projection_bounds.omg as projections;
 use dataflow/bitmask_set.omg as bitmasks;
@@ -155,18 +156,7 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared, source, 0, 3);
     require_ok(source == 1 && result == 2);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: shared,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, shared, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1)));
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2, test_type_u16(slice));
@@ -257,18 +247,7 @@ public machine test_record_construction_proves_each_declared_field_bound()
     require_ok(|lpir|::append_arg(@mutable program, child));
     let parent: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STRUCT_INIT, outer, 1, 2, 0);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, parent, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: outer,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, outer, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1)));
     program.machine_count = 1;
     // Inner.value > 10 and Outer.inner.value <= 12. The tag has
     // the same type as the constrained field, with a different range.
@@ -368,16 +347,7 @@ public machine test_quotient_and_remainder_share_the_operand_ranges()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 2), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -422,16 +392,7 @@ public machine test_subtraction_needs_operand_order()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U32, |fixture|::parameters(0, 2), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -476,14 +437,7 @@ public machine test_unknown_words_keep_their_carrier_width()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U32, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -577,15 +531,7 @@ public machine test_refuses_missing_terminator_ssa_use_immutable_store_and_div_z
     _ = |lpir|::set_machines_at(
         @mutable prog_term,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, b0, 1u32))
     );
     prog_term.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_term, @mutable verdict);
@@ -603,15 +549,7 @@ public machine test_refuses_missing_terminator_ssa_use_immutable_store_and_div_z
     _ = |lpir|::set_machines_at(
         @mutable prog_div,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, b1, 1u32))
     );
     prog_div.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_div, @mutable verdict);
@@ -680,19 +618,7 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     _ = |lpir|::set_machines_at(
         @mutable prog_ok,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     prog_ok.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_ok, @mutable verdict);
@@ -740,15 +666,7 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     _ = |lpir|::set_machines_at(
         @mutable prog_bad_cond,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: bc0,
-            block_start: 0u32,
-            block_count: 2u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, bc0, 2u32))
     );
     prog_bad_cond.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_bad_cond, @mutable verdict);
@@ -782,15 +700,7 @@ public machine test_wide_locals_reach_the_last_exit_row()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry,
-            block_count: program.block_count,
-            local_count: program.local_count,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::frame(0, 0, program.local_count), |fixture|::block_range(0, entry, program.block_count))
     );
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 1024);
@@ -1053,18 +963,7 @@ public machine test_refuses_uninitialized_read_at_join()
     _ = |lpir|::set_machines_at(
         @mutable prog_uninit,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     prog_uninit.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_uninit, @mutable verdict);
@@ -1414,18 +1313,7 @@ machine finish_write_test(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_start: 0,
-            param_count: 1,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_start: 0,
-            block_count: 1,
-            local_start: 0,
-            local_count: program.local_count
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::frame(0, 1, program.local_count), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
 }
@@ -1562,16 +1450,7 @@ public machine test_length_guard_is_retained_at_the_index_read()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: entry,
-            block_count: 3,
-            local_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 3))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -1975,16 +1854,7 @@ public machine test_returned_reference_invalidates_only_the_selected_index()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 3,
-            entry_block: entry,
-            block_count: 1,
-            return_type: |lowered_types|::TYPE_U8,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U8, |fixture|::frame(0, 1, 3), |fixture|::block_range(0, entry, 1))
     );
     let chosen: u32 = |lpir|::append_local(@mutable program, 6, exclusive, true, false);
     let other: u32 = |lpir|::append_local(@mutable program, 7, exclusive, true, false);
@@ -1998,23 +1868,7 @@ public machine test_returned_reference_invalidates_only_the_selected_index()
     |lpir|::set_block_terminator(@mutable program, select, |lpir|::TERM_BRANCH, condition, 0, yes, no);
     |lpir|::set_block_terminator(@mutable program, yes, |lpir|::TERM_RETURN, selected, 0, 0, 0);
     |lpir|::set_block_terminator(@mutable program, no, |lpir|::TERM_RETURN, alternate, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 3,
-            param_count: 3,
-            local_start: 3,
-            local_count: 3,
-            entry_block: select,
-            block_start: 1,
-            block_count: 3,
-            return_type: exclusive,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 1, |fixture|::row(2, exclusive, |fixture|::parameters(3, 3), |fixture|::block_range(1, select, 3)));
     let slot: u32 = |lpir|::append_local(@mutable program, 9, exclusive, true, false);
     let overwrite: u32 = |lpir|::append_block(@mutable program);
     let nine: u32 = |lpir|::append_inst(@mutable program, overwrite, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 9);
@@ -2080,30 +1934,12 @@ public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            local_count: 1,
-            entry_block: entry,
-            block_count: 1,
-            return_type: |lowered_types|::TYPE_UNIT,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::frame(0, 0, 1), |fixture|::block_range(0, entry, 1))
     );
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 1,
-            local_start: 1,
-            block_start: 1,
-            entry_block: body,
-            block_count: 1,
-            return_type: |lowered_types|::TYPE_UNIT,
-            ..
-        }
+        |fixture|::row(2, |lowered_types|::TYPE_UNIT, |fixture|::parameters(1, 0), |fixture|::block_range(1, body, 1))
     );
     program.machine_count = 2;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2157,16 +1993,7 @@ public machine test_join_carries_exclusive_loan_to_successor()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 3,
-            entry_block: entry,
-            block_count: 2,
-            return_type: |lowered_types|::TYPE_UNIT,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::frame(0, 2, 3), |fixture|::block_range(0, entry, 2))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2734,16 +2561,7 @@ public machine test_operation_safety_is_required_for_admission()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_I64, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2923,16 +2741,7 @@ public machine test_comparison_bounds_belong_to_edges_and_merge_at_the_join()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry,
-            block_count: 4,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 4))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3004,18 +2813,7 @@ public machine test_literal_bytes_belong_to_the_module_and_match_the_destination
     let result: u32 = |lpir|::append_bytes(@mutable program, block, array, "BC");
     require_ok(result == 3 && program.literal_count == 3 && |lpir|::insts_at(@program, 2).arg_a == 1 && |lpir|::literal_bytes_at(@program, 2) == 67);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: array,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, array, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1)));
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -3067,14 +2865,7 @@ public machine test_signed_quotient_overflow_governs_both_results()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: |lowered_types|::TYPE_I8,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_I8, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3248,20 +3039,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     let store: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, record, output, actual, 0);
     let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, record, output, 0, 0);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 2,
-            return_type: record,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, record, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, block, 1)));
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -3369,33 +3147,12 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 1), |fixture|::block_range(0, block, 1))
     );
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 1,
-            param_count: 1,
-            local_start: 1,
-            local_count: 1,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: callee,
-            block_start: 1,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(2, |lowered_types|::TYPE_UNIT, |fixture|::parameters(1, 1), |fixture|::block_range(1, callee, 1))
     );
     program.machine_count = 2;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3658,16 +3415,7 @@ public machine test_reversed_guard_protects_only_its_original_operands()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 3,
-            local_count: 3,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry,
-            block_count: 3,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 3), |fixture|::block_range(0, entry, 3))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4414,16 +4162,7 @@ public machine test_call_progress_compares_ordered_ranks()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 2), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     _ = |lpir|::set_progress(@mutable program, 0, |lpir|::MachineProgress { rank_start: 1, rank_count: 3,.. });
@@ -4501,16 +4240,7 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, block, 1))
     );
     program.machine_count = 1;
     mutable s06_tmp_228: |lpir|::MachineProgress = |lpir|::progress_at(@program, 0);
@@ -4817,14 +4547,7 @@ public machine test_const_bool_and_log_not_prove_and_refuse_postconditions()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -4858,16 +4581,7 @@ public machine test_op_param_preserves_entry_range_and_refuses_overflow()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -4903,16 +4617,7 @@ public machine test_field_read_applies_declared_field_bounds_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_field_bounds_at(@mutable program, 0, |lpir|::FieldBound { owner: 2u32, depth: 1u64, upper: true, endpoint: 60u64,.. });
@@ -4940,13 +4645,7 @@ public machine test_borrow_and_deref_preserve_scalar_range()
     reaches |vm|::OsPageMemory {
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
-    let shared_u8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |lowered_types|::TYPE_U8);
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);
     let c40: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 40u64);
@@ -4958,14 +4657,7 @@ public machine test_borrow_and_deref_preserve_scalar_range()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -4991,13 +4683,7 @@ public machine test_slice_index_at_length_minus_one_admits_and_length_minus_zero
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
     |lpir|::init_lowered_program(@mutable program);
     let slice_local: u32 = |lpir|::append_local(@mutable program, 2u32, shared_slice, true, false);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -5011,16 +4697,7 @@ public machine test_slice_index_at_length_minus_one_admits_and_length_minus_zero
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 });
@@ -5149,16 +4826,7 @@ public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
         _ = |lpir|::set_machines_at(
             @mutable program,
             0,
-            |lpir|::LoweredMachine {
-                sym_id: 1,
-                spec_id: 1,
-                param_count: 2,
-                local_count: 2,
-                return_type: |lowered_types|::TYPE_U64,
-                entry_block: block,
-                block_count: 1,
-                ..
-            }
+            |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 2), |fixture|::block_range(0, block, 1))
         );
         program.machine_count = 1;
         mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5191,16 +4859,7 @@ public machine test_array_init_index_read_propagates_element_union_range()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
@@ -5240,16 +4899,7 @@ public machine test_bool_param_entry_range_and_comparison_intervals_fail_closed(
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 });
@@ -5297,16 +4947,7 @@ public machine test_immutable_local_array_and_length_alias_discharge_soundly()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::frame(0, 1u32, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
@@ -5343,16 +4984,7 @@ public machine test_signed_bitwise_and_interval_seeding_and_refusal()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I64, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 112i128, maximum: 127i128 });
@@ -5387,16 +5019,7 @@ public machine test_shift_image_intervals_positive_negative_and_refusal()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_I8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: -16i128, maximum: -4i128 });
@@ -5446,16 +5069,7 @@ public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 2u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 80i128 });
@@ -5509,14 +5123,7 @@ public machine test_nested_record_constructor_and_multilevel_field_bounds_and_re
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 60i128, maximum: 60i128 });
@@ -5546,16 +5153,7 @@ public machine test_nested_record_constructor_and_multilevel_field_bounds_and_re
     _ = |lpir|::set_machines_at(
         @mutable prog_fb,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, b0, 1u32))
     );
     prog_fb.machine_count = 1u32;
     _ = |lpir|::set_field_bounds_at(@mutable prog_fb, 0, |lpir|::FieldBound { owner: 11u32, depth: 2u64, upper: true, endpoint: 50u64,.. });
@@ -5601,16 +5199,7 @@ public machine test_immutable_alias_inherits_branch_narrowing_and_mutable_refuse
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_entry,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0, 1u32, 2u32), |fixture|::block_range(0, b_entry, 3u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 255i128 });
@@ -6018,16 +5607,7 @@ public machine test_signed_field_bound_restoration_admits_negative_and_refuses_v
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 2u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_field_bounds_at(@mutable program, 0, |lpir|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 60u64,.. });
@@ -6060,13 +5640,7 @@ public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let write_i32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, |lowered_types|::TYPE_I32, 2u32, 0u32);
-    let shared_i32: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_I32,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_i32: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |lowered_types|::TYPE_I32);
     |lpir|::init_lowered_program(@mutable program);
     let val_l: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_I32, false, true);
     let dst_ref: u32 = |lpir|::append_local(@mutable program, 3u32, write_i32, false, false);
@@ -6082,15 +5656,7 @@ public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::frame(0, 0, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -6154,14 +5720,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -6224,14 +5783,7 @@ public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditio
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_boundary_requires_at(
@@ -6291,20 +5843,7 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, shl_v, 0u32, 0u32, 0u32);
     |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 });
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 });
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: ty_u8,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1u32, ty_u8, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, block, 1u32)));
     program.machine_count = 1u32;
 
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -6395,16 +5934,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: body,
-            block_count: 1,
-            local_count: 2,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 2), |fixture|::block_range(0, body, 1))
     );
     let input: u32 = |lpir|::append_local(@mutable program, 20, slice, true, false);
     |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 4, maximum: 4 });
@@ -6419,19 +5949,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 2,
-            param_count: 1,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: caller,
-            block_start: 1,
-            block_count: 1,
-            local_start: 2,
-            local_count: 1,
-            ..
-        }
+        |fixture|::row(2, |lowered_types|::TYPE_U8, |fixture|::parameters(2, 1), |fixture|::block_range(1, caller, 1))
     );
     program.machine_count = 2;
     _ = |lpir|::set_comparisons_at(
@@ -6487,13 +6005,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_inner,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_inner);
 
     |lpir|::init_lowered_program(@mutable program);
 
@@ -6514,18 +6026,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     // Caller (machine 1): calls last_byte(caller_items, 3) where caller_items.length == 4.
@@ -6542,18 +6043,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U8, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -6613,18 +6103,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     _ = |lpir|::set_result_embedding(@mutable program, 0, p_m);
 
@@ -6640,18 +6119,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
     _ = |lpir|::set_result_range(@mutable program, 1, |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 });
     program.machine_count = 2u32;
@@ -6674,18 +6142,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: cb0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 0u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, cb0, 1u32))
     );
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 });
 
@@ -6699,18 +6156,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: rb0,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(1u32, rb0, 1u32))
     );
 
     // Machine 2: main() -> i64 { joined = if choose() { 17 } else { 5 }; read_origin(joined) }
@@ -6743,18 +6189,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 1u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: mb_entry,
-            block_start: 2u32,
-            block_count: 4u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_I64, |fixture|::frame(1u32, 0u32, 1u32), |fixture|::block_range(2u32, mb_entry, 4u32))
     );
     program.machine_count = 3u32;
 
@@ -6778,20 +6213,8 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     |fixture_types|::seed(@mutable program.types);
     let counter_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 50u32, 0u32, 0u32);
     let source_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 51u32, 0u32, 0u32);
-    let mut_counter_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        counter_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let ref_source_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        source_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let mut_counter_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, counter_ty);
+    let ref_source_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, source_ty);
 
     |lpir|::init_lowered_program(@mutable program);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 99, test_type_u16(|lowered_types|::TYPE_I32));
@@ -6833,18 +6256,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -6884,18 +6296,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: gb0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U32, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, gb0, 1u32))
     );
     _ = |lpir|::set_comparisons_at(
         @mutable program,
@@ -6933,18 +6334,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: eb0,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U32, |fixture|::frame(2u32, 0u32, 1u32), |fixture|::block_range(1u32, eb0, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -6993,18 +6383,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     let p_in: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_F32, true, false);
@@ -7020,18 +6399,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I32, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -7078,18 +6446,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: fb0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 0u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, fb0, 1u32))
     );
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 });
     program.machine_count = 1u32;
@@ -7136,16 +6493,7 @@ public machine test_deep_field_bounds_beyond_four_levels()
     _ = |lpir|::set_machines_at(
         @mutable prog_deep,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, b0, 1u32))
     );
     prog_deep.machine_count = 1u32;
     _ = |lpir|::set_field_bounds_at(@mutable prog_deep, 0, |lpir|::FieldBound { owner: 20u32, depth: 6u64, upper: true, endpoint: 50u64,.. });
@@ -7168,13 +6516,7 @@ public machine test_deref_projection_bounds_and_store_invalidation()
     reaches |vm|::OsPageMemory {
     mutable prog_deref: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable prog_deref.types);
-    let mut_u64_ref: u32 = |fixture_types|::intern_type(
-        @mutable prog_deref.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_u64_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable prog_deref.types.pool, |lowered_types|::TYPE_U64);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
 
     // Positive + negative twin: OP_DEREF inherits dominating `$counter <= 1000` across unrelated local store,
@@ -7205,16 +6547,7 @@ public machine test_deref_projection_bounds_and_store_invalidation()
     _ = |lpir|::set_machines_at(
         @mutable prog_deref,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 2u32,
-            local_count: 3u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: bd0,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0, 2u32, 3u32), |fixture|::block_range(0, bd0, 3u32))
     );
     prog_deref.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_deref, @mutable verdict);
@@ -7258,16 +6591,7 @@ public machine test_param_binding_domain_seeding()
     _ = |lpir|::set_machines_at(
         @mutable prog_dom,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: bx0,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U32, |fixture|::parameters(0, 1u32), |fixture|::block_range(0, bx0, 1u32))
     );
     prog_dom.machine_count = 1u32;
     |lpir|::set_domain_bounds(
@@ -7325,18 +6649,7 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 0u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -7397,18 +6710,7 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b1, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -7486,18 +6788,7 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b2, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -7560,18 +6851,7 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     // Machine 1: probe(env: Envelope) requires env.header.limit <= 50 -> sum_envelope(env)
@@ -7585,18 +6865,7 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
 
     // Machine 2: main() constructs Envelope { header: Header { tag: 7, limit: 20 } } and calls probe(env)
@@ -7615,18 +6884,7 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 3u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            local_start: 3u32,
-            local_count: 0u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_U64, |fixture|::parameters(3u32, 0u32), |fixture|::block_range(2u32, b2, 1u32))
     );
     program.machine_count = 3u32;
 
@@ -7760,18 +7018,7 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -7821,13 +7068,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     reaches |vm|::OsPageMemory {
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
 
     |lpir|::init_lowered_program(@mutable program);
 
@@ -7842,18 +7083,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     |lpir|::set_deref_ensure(
         @mutable program,
@@ -7879,18 +7109,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::frame(1u32, 0u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
     _ = |lpir|::set_result_range(@mutable program, 1, |lpir|::EntryRange::Bounded { minimum: 9i128, maximum: 9i128 });
     program.machine_count = 2u32;
@@ -7954,15 +7173,7 @@ public machine test_known_taken_branch_preserves_local_init_in_second_machine()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: m1_b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, m1_b0, 1u32))
     );
 
     // Machine 2 (`block_start = 1`): entry initializes local `v = 25`, branches on known-true `v <= 25`
@@ -8038,21 +7249,9 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let byte_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        u8_slice,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let byte_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u8_slice);
     let plan_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 3u32, 0u32, 0u32);
-    let mut_plan_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        plan_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_plan_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, plan_ty);
     let product_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 6u32, 0u32, 0u32);
     let target_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 9u32, 0u32, 0u32);
 
@@ -8161,18 +7360,7 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     // Machine 2: materialized Build::artifact_only(builder: @mutable BuildPlan, enabled: bool) stub
@@ -8271,18 +7459,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 4u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 2u32, 4u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     // Machine 1: run(r: Row) requires r.cells[2] <= 80 -> read_and_sub(r, 2)
@@ -8298,18 +7475,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 4u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 4u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(4u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
     );
 
     // Machine 2: main() constructs Row { cells: [10, 20, 50, 80] } and calls run(row)
@@ -8332,18 +7498,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 5u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            local_start: 5u32,
-            local_count: 0u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_U64, |fixture|::parameters(5u32, 0u32), |fixture|::block_range(2u32, b2, 1u32))
     );
     program.machine_count = 3u32;
 
@@ -8413,13 +7568,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     |fixture_types|::seed(@mutable program.types);
     let player_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
     let main_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 11u32, 0u32, 0u32);
-    let mut_main_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        main_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_main_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, main_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 19, test_type_u16(|lowered_types|::TYPE_I32));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 20, test_type_u16(player_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 21, test_type_u16(|lowered_types|::TYPE_I32));
@@ -8441,18 +7590,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
 
     // Machine 1: observe_player(main: @mutable Main) -> i32 requires main.player.health > 0 {
@@ -8473,18 +7611,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b1,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 2u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I32, |fixture|::frame(1u32, 1u32, 2u32), |fixture|::block_range(1u32, b1, 1u32))
     );
 
     // Machine 2: entry() -> i32 { mutable a = Main { player: Player { health: 42 }, observed: 0 }; observe_player(@mutable a) }
@@ -8507,18 +7634,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 3u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b2,
-            block_start: 2u32,
-            block_count: 1u32,
-            local_start: 3u32,
-            local_count: 1u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_I32, |fixture|::frame(3u32, 0u32, 1u32), |fixture|::block_range(2u32, b2, 1u32))
     );
     program.machine_count = 3u32;
 
@@ -8608,18 +7724,7 @@ public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twi
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     _ = |lpir|::set_result_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 });
     program.machine_count = 1u32;
@@ -8673,18 +7778,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b_cal,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_cal, 1u32))
     );
 
     // Caller 1: guard(x: f32) -> i32 { if x >= 1.25f32 { if x <= 2.75f32 { verify_window(x) } else { 0 } } else { 0 } }
@@ -8719,18 +7813,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b_e,
-            block_start: 1u32,
-            block_count: 4u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I32, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b_e, 4u32))
     );
     program.machine_count = 2u32;
 
@@ -8767,18 +7850,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_BOOL,
-            entry_block: b_ch,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 0u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, b_ch, 1u32))
     );
 
     // Machine 1: read_origin(v: i64) -> i64 requires v == 17 { v }
@@ -8791,18 +7863,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: b_ro,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(1u32, b_ro, 1u32))
     );
 
     // Machine 2: main() -> i64 { let j = match choose() == true { true -> 17, false -> 5 }; read_origin(j) }
@@ -8834,18 +7895,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 1u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: b_m0,
-            block_start: 2u32,
-            block_count: 4u32,
-            local_start: 1u32,
-            local_count: 0u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_I64, |fixture|::parameters(1u32, 0u32), |fixture|::block_range(2u32, b_m0, 4u32))
     );
     program.machine_count = 3u32;
 
@@ -8911,33 +7961,12 @@ public machine test_affine_guard_at_call_and_recomputed_index()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 2,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: callee,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U32, |fixture|::parameters(0, 2), |fixture|::block_range(0, callee, 1))
     );
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            param_start: 2,
-            local_start: 2,
-            param_count: 2,
-            local_count: 2,
-            return_type: |lowered_types|::TYPE_U32,
-            entry_block: entry,
-            block_start: 1,
-            block_count: 3,
-            ..
-        }
+        |fixture|::row(2, |lowered_types|::TYPE_U32, |fixture|::parameters(2, 2), |fixture|::block_range(1, entry, 3))
     );
     program.machine_count = 2;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9024,18 +8053,7 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
     require_ok(|lpir|::append_arg(@mutable program, upper));
     let constructed: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CASE_INIT, interval, 0, 2, 7);
     |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, constructed, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: interval,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, interval, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1)));
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -9111,16 +8129,7 @@ public machine test_length_bound_tracks_both_fields()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 1))
     );
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9254,13 +8263,7 @@ public machine test_shared_result_lifetime_binder_refuses_unrelated_input_and_ad
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
 
     // Case 28 negative twin: `machine leak<'name>(text: @[u8]) -> @'name [u8] { text }` (param_mask = 0).
     |lpir|::init_lowered_program(@mutable program);
@@ -9441,18 +8444,7 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_win,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_win, 1u32))
     );
 
     // Machine 2 (forwarded): calls OP_BOUNDARY_CALL(boundary_app = 1).
@@ -9467,18 +8459,7 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_fwd,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b_fwd, 1u32))
     );
 
     // Machine 3 (LinuxSource::source): returns 7 directly (acyclic).
@@ -9490,18 +8471,7 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_lin,
-            block_start: 2u32,
-            block_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(2u32, b_lin, 1u32))
     );
     program.machine_count = 3u32;
 
@@ -9566,40 +8536,17 @@ public machine test_sparse_definitions_across_shrinking_and_growing_machines()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry,
-            block_count: 2,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 2))
     );
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2,
-            spec_id: 2,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: middle,
-            block_start: 2,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(2, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(2, middle, 1))
     );
     _ = |lpir|::set_machines_at(
         @mutable program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3,
-            spec_id: 3,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: start,
-            block_start: 3,
-            block_count: 2,
-            ..
-        }
+        |fixture|::row(3, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(3, start, 2))
     );
     program.machine_count = 3;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9631,13 +8578,7 @@ public machine test_param_comparison_strict_upper_bound_proves_exact_increment_t
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice_u8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
 
     |lpir|::init_lowered_program(@mutable program);
     let p_bytes: u32 = |lpir|::append_local(@mutable program, 10u32, ref_slice_u8, true, false);
@@ -9653,18 +8594,7 @@ public machine test_param_comparison_strict_upper_bound_proves_exact_increment_t
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_comparisons_at(
@@ -9752,14 +8682,7 @@ public machine test_composite_record_and_case_layout_query_geometry_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b_entry,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0, b_entry, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -9839,18 +8762,7 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: b_cal,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_cal, 1u32))
     );
 
     // Caller 1: sat_local(lhs: i64 in [10,20], rhs: i64 in [5,10]) -> verify_prod((lhs as +Wrap *% rhs as +Wrap) as -Wrap)
@@ -9873,18 +8785,7 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 2u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: b_caller,
-            block_start: 1u32,
-            block_count: 1u32,
-            local_start: 1u32,
-            local_count: 2u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I64, |fixture|::parameters(1u32, 2u32), |fixture|::block_range(1u32, b_caller, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -9908,13 +8809,7 @@ public machine test_block_param_slice_collection_length_join_twins()
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_i64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_I64, 0u32, 0u32);
-    let mut_slice_i64: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_i64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_i64: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_i64);
 
     |lpir|::init_lowered_program(@mutable program);
     let p_flag: u32 = |lpir|::append_local(@mutable program, 10u32, |lowered_types|::TYPE_BOOL, true, false);
@@ -9950,18 +8845,7 @@ public machine test_block_param_slice_collection_length_join_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            return_type: |lowered_types|::TYPE_I64,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 4u32,
-            local_start: 0u32,
-            local_count: 3u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 4u32))
     );
     program.machine_count = 1u32;
 
@@ -10023,18 +8907,7 @@ machine s06_wrap_2_test_ensures_comparison_transitivity_and_domain_element_bound
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: block,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 3u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::append_comparison(
@@ -10126,18 +8999,7 @@ machine s06_wrap_2_test_ensures_comparison_transitivity_and_domain_element_bound
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 0u32,
-            param_count: 0u32,
-            return_type: |lowered_types|::TYPE_U16,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U16, |fixture|::frame(0u32, 0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -10204,22 +9066,7 @@ machine s06_wrap_3_test_ensures_field_bounds_result_and_mutable_param_twins(
     _ = |lpir|::append_arg(program, items_arr);
     let pair_val: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_STRUCT_INIT, pair_ty, pair_start, 1u32, 0u64);
     |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, pair_val, 0u32, 0u32, 0u32);
-    _ = |lpir|::set_machines_at(
-        program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: pair_ty,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
-    );
+    _ = |lpir|::set_machines_at(program, 0, |fixture|::row(1u32, pair_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32)));
     program.machine_count = 1u32;
     mutable ef0: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
         owner: 0u64,
@@ -10363,16 +9210,7 @@ public machine test_affine_offset_length_guard_discharges_windowed_reads_and_wri
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_count: 2u32,
-                return_type: |lowered_types|::TYPE_U8,
-                entry_block: entry,
-                block_count: 4u32,
-                local_count: 2u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 2u32), |fixture|::block_range(0, entry, 4u32))
         );
         program.machine_count = 1u32;
 
@@ -10430,13 +9268,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let view_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let view_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         |lpir|::init_lowered_program(program);
         let buf_local: u32 = |lpir|::append_local(program, 2u32, view_ty, true, false);
         let pos_local: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
@@ -10489,16 +9321,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_count: 2u32,
-                return_type: |lowered_types|::TYPE_U8,
-                entry_block: entry,
-                block_count: 4u32,
-                local_count: 3u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::frame(0, 2u32, 3u32), |fixture|::block_range(0, entry, 4u32))
         );
         program.machine_count = 1u32;
 
@@ -10527,13 +9350,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let shared_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let shared_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         |lpir|::init_lowered_program(program);
         let out_local: u32 = |lpir|::append_local(program, 2u32, shared_ty, true, false);
         let pos_local: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
@@ -10583,16 +9400,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_count: 3u32,
-                return_type: |lowered_types|::TYPE_U64,
-                entry_block: entry,
-                block_count: 4u32,
-                local_count: 3u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 3u32), |fixture|::block_range(0, entry, 4u32))
         );
         program.machine_count = 1u32;
 
@@ -10621,13 +9429,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let shared_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let shared_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         |lpir|::init_lowered_program(program);
         let dst_local: u32 = |lpir|::append_local(program, 2u32, shared_ty, true, false);
         let src_local: u32 = |lpir|::append_local(program, 3u32, shared_ty, true, false);
@@ -10687,16 +9489,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_count: 3u32,
-                return_type: |lowered_types|::TYPE_U64,
-                entry_block: entry,
-                block_count: 4u32,
-                local_count: 3u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 3u32), |fixture|::block_range(0, entry, 4u32))
         );
         program.machine_count = 1u32;
 
@@ -10744,13 +9537,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
             |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
         );
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let mut_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
+        let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -10797,36 +9584,12 @@ public machine test_temporary_window_loan_retirement_and_refusal()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_start: 0u32,
-                param_count: 1u32,
-                local_start: 0u32,
-                local_count: 2u32,
-                return_type: |lowered_types|::TYPE_UNIT,
-                entry_block: entry,
-                block_start: 0u32,
-                block_count: 1u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
         );
         _ = |lpir|::set_machines_at(
             program,
             1u64,
-            |lpir|::LoweredMachine {
-                sym_id: 2u32,
-                spec_id: 2u32,
-                param_start: 2u32,
-                param_count: 2u32,
-                local_start: 2u32,
-                local_count: 2u32,
-                return_type: |lowered_types|::TYPE_UNIT,
-                entry_block: callee_blk,
-                block_start: 1u32,
-                block_count: 1u32,
-                ..
-            }
+            |fixture|::row(2u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, callee_blk, 1u32))
         );
         program.machine_count = 2u32;
 
@@ -10863,28 +9626,10 @@ public machine test_temporary_window_loan_retirement_and_refusal()
             |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
         );
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let shared_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
-        let mut_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
+        let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
+        let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
         let holder_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
-        let mut_holder_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            holder_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
+        let mut_holder_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, holder_ty);
         let sibling_ty: u32 = match value_storage_sibling {
             true -> mut_slice_ty,
             false -> mut_holder_ty
@@ -10916,36 +9661,12 @@ public machine test_temporary_window_loan_retirement_and_refusal()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_start: 0u32,
-                param_count: 2u32,
-                local_start: 0u32,
-                local_count: 2u32,
-                return_type: |lowered_types|::TYPE_UNIT,
-                entry_block: entry,
-                block_start: 0u32,
-                block_count: 1u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
         );
         _ = |lpir|::set_machines_at(
             program,
             1u64,
-            |lpir|::LoweredMachine {
-                sym_id: 2u32,
-                spec_id: 2u32,
-                param_start: 2u32,
-                param_count: 2u32,
-                local_start: 2u32,
-                local_count: 2u32,
-                return_type: |lowered_types|::TYPE_UNIT,
-                entry_block: callee_blk,
-                block_start: 1u32,
-                block_count: 1u32,
-                ..
-            }
+            |fixture|::row(2u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, callee_blk, 1u32))
         );
         program.machine_count = 2u32;
 
@@ -10991,21 +9712,9 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let shared_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         let cursor_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
-        let mut_cursor_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            cursor_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
+        let mut_cursor_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, cursor_ty);
 
         |lpir|::init_lowered_program(program);
         _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -11052,19 +9761,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_start: 0u32,
-                param_count: 2u32,
-                local_start: 0u32,
-                local_count: 3u32,
-                return_type: |lowered_types|::TYPE_U8,
-                entry_block: entry,
-                block_start: 0u32,
-                block_count: 3u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, entry, 3u32))
         );
         program.machine_count = 1u32;
 
@@ -11096,13 +9793,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let shared_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -11152,19 +9843,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
         _ = |lpir|::set_machines_at(
             program,
             0u64,
-            |lpir|::LoweredMachine {
-                sym_id: 1u32,
-                spec_id: 1u32,
-                param_start: 0u32,
-                param_count: 3u32,
-                local_start: 0u32,
-                local_count: 3u32,
-                return_type: |lowered_types|::TYPE_U8,
-                entry_block: entry,
-                block_start: 0u32,
-                block_count: 3u32,
-                ..
-            }
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry, 3u32))
         );
         program.machine_count = 1u32;
 
@@ -11210,20 +9889,8 @@ public machine test_symbolic_subslice_window_length_relations()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let mut_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
-        let shared_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
+        let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -11364,13 +10031,7 @@ public machine test_symbolic_subslice_window_length_relations()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let mut_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_MUTABLE,
-            0u32
-        );
+        let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -11507,13 +10168,7 @@ public machine test_negative_edge_difference_bounds_and_indexed_sums()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let view_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let view_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -11654,13 +10309,7 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let view_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let view_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -11750,13 +10399,7 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let view_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let view_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
         |lpir|::init_lowered_program(program);
 
@@ -12043,13 +10686,7 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     );
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
     let partition_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
-    let mut_part_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        partition_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_part_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, partition_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 19, test_type_u16(array_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 20, test_type_u16(|lowered_types|::TYPE_U64));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 21, test_type_u16(|lowered_types|::TYPE_U64));
@@ -12083,18 +10720,7 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: b0,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_param_field_bounds_at(
@@ -12184,25 +10810,13 @@ public machine test_literal_window_qualification_twins()
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let shared: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
     let array: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 1u64 }
     );
-    let shared_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        array,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_arr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, array);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2, test_type_u16(slice));
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1u8);
 
@@ -12214,18 +10828,7 @@ public machine test_literal_window_qualification_twins()
     let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared, window, 0u32, 3u64);
     require_ok(bound == 1u32 && raw == 2u32 && window == 3u32 && result == 4u32);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0u32, 0u32, 0u32);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: shared,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1u32, shared, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32)));
     program.machine_count = 1u32;
 
     // Positive twin: full-range `[..]` window over a valid ASCII literal qualifies.
@@ -12278,18 +10881,7 @@ public machine test_scalar_guard_not_equal_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b_cal,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b_cal, 1u32))
     );
     let guard_ok: bool8 = |lpir|::append_guard(
         @mutable program,
@@ -12314,15 +10906,7 @@ public machine test_scalar_guard_not_equal_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: b_caller,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0, 0), |fixture|::block_range(1u32, b_caller, 1u32))
     );
     program.machine_count = 2u32;
     require_ok(guard_ok && arg_ok && p_d == 1u32 && arg_val == 2u32 && call_val == 3u32);
@@ -12369,13 +10953,7 @@ public machine test_policy_integer_index_read_twins()
         0u32
     );
     let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, wrap_i32, |lowered_types|::FixedArrayLength::Literal { value: 2u64 });
-    let arr_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let arr_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
 
     |lpir|::init_lowered_program(@mutable program);
     let p_arr: u32 = |lpir|::append_local(@mutable program, 10u32, arr_ref, true, false);
@@ -12389,18 +10967,7 @@ public machine test_policy_integer_index_read_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: block,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -12459,18 +11026,7 @@ public machine test_const_byte_array_init_qualification_twins()
     let cast: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, array, raw, 0u32, 3u64);
     require_ok(ok0 && ok1 && ok2 && b0 == 1u32 && b1 == 2u32 && b2 == 3u32 && raw == 4u32 && cast == 5u32);
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, cast, 0u32, 0u32, 0u32);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: array,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1u32, array, |fixture|::parameters(0, 0), |fixture|::block_range(0, block, 1u32)));
     program.machine_count = 1u32;
 
     // Positive twin: [27u8, 91u8, 72u8] is valid ASCII/UTF-8 and qualifies.
@@ -12505,40 +11061,16 @@ public machine test_byte_field_subslice_qualification_twins()
     let src_dom: u32 = 3u32;
     let dst_dom: u32 = 4u32;
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
-    let shared_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_rec: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     let arr_ty: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 32u64 }
     );
-    let shared_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_arr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1, test_type_u16(arr_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2, test_type_u16(arr_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 3, test_type_u16(slice_ty));
@@ -12568,18 +11100,7 @@ public machine test_byte_field_subslice_qualification_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: shared_slice,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, shared_slice, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -12645,18 +11166,7 @@ public machine test_result_lower_bound_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            entry_block: block,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0, block, 1u32))
     );
     program.machine_count = 1u32;
     _ = |lpir|::set_result_lower_bounds_at(
@@ -12764,15 +11274,7 @@ public machine test_nonzero_result_lower_bound_caller_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: round_block,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, round_block, 1u32))
     );
     _ = |lpir|::set_result_lower_bounds_at(
         @mutable program,
@@ -12795,19 +11297,7 @@ public machine test_nonzero_result_lower_bound_caller_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            entry_block: map_block,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(1u32, map_block, 1u32))
     );
 
     // Machine 2 (positive twin): checks `aligned == 0`, calls `do_map(aligned)` only on false branch.
@@ -12887,19 +11377,7 @@ public machine test_no_wrap_guard_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            entry_block: callee_blk,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, callee_blk, 1u32))
     );
 
     let caller_blk: u32 = |lpir|::append_block(@mutable program);
@@ -12914,19 +11392,7 @@ public machine test_no_wrap_guard_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            return_type: |lowered_types|::TYPE_U64,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            entry_block: caller_blk,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, caller_blk, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -13003,18 +11469,7 @@ public machine test_policy_case_payload_requires_the_declared_integer_carrier()
     require_ok(|lpir|::append_arg(@mutable program, amount));
     let constructed: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CASE_INIT, command, 0, 1, 7);
     |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, constructed, 0, 0, 0);
-    _ = |lpir|::set_machines_at(
-        @mutable program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            return_type: command,
-            entry_block: entry,
-            block_count: 1,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, command, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1)));
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -13062,13 +11517,7 @@ public machine test_policy_integer_field_projection_twins()
     let data_sym: u32 = 2u32;
     let field_sym: u32 = 3u32;
     let data_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, data_sym, 0u32, 0u32);
-    let mut_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        data_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, data_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, (data_sym - 1) as u64, test_type_u16(data_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, (field_sym - 1) as u64, test_type_u16(wrap_i32));
 
@@ -13099,18 +11548,7 @@ public machine test_policy_integer_field_projection_twins()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            return_type: |lowered_types|::TYPE_I32,
-            entry_block: block,
-            block_start: 0u32,
-            block_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -13167,19 +11605,7 @@ public machine test_index_bound_transfers_only_to_an_equal_or_longer_slice()
     _ = |lpir|::set_machines_at(
         @mutable program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1,
-            spec_id: 1,
-            param_start: 0,
-            param_count: 3,
-            local_start: 0,
-            local_count: 3,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: entry,
-            block_start: 0,
-            block_count: 1,
-            ..
-        }
+        |fixture|::row(1, |lowered_types|::TYPE_U8, |fixture|::parameters(0, 3), |fixture|::block_range(0, entry, 1))
     );
     program.machine_count = 1;
     _ = |lpir|::set_comparisons_at(
@@ -13262,13 +11688,7 @@ machine s06_wrap_17_check_midpoint_bounds(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-    let view_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let view_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
 
     |lpir|::init_lowered_program(program);
     let records_param: u32 = |lpir|::append_local(program, 1u32, view_ty, true, false);
@@ -13322,19 +11742,7 @@ machine s06_wrap_17_check_midpoint_bounds(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 3u32,
-            local_start: 0u32,
-            local_count: 4u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: entry_block,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, entry_block, 1u32))
     );
     program.machine_count = 1u32;
 
@@ -13415,19 +11823,7 @@ machine s06_wrap_17_check_midpoint_bounds(
             _ = |lpir|::set_machines_at(
                 program,
                 1,
-                |lpir|::LoweredMachine {
-                    sym_id: 2,
-                    spec_id: 2,
-                    param_start: 4,
-                    param_count: 3,
-                    local_start: 4,
-                    local_count: 3,
-                    return_type: |lowered_types|::TYPE_U64,
-                    entry_block: callee,
-                    block_start: 1,
-                    block_count: 1,
-                    ..
-                }
+                |fixture|::row(2, |lowered_types|::TYPE_U64, |fixture|::parameters(4, 3), |fixture|::block_range(1, callee, 1))
             );
             program.machine_count = 2;
             |checker|::check_lowered_program(program, verdict);
@@ -13568,13 +11964,7 @@ machine s06_wrap_18_run_generic_case_loan_test(
     crashes? Trap
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    let ref_u8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |lowered_types|::TYPE_U8);
     let type_param_t: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_PARAM, 10u32, 0u32, 0u32);
     let arg_start: u32 = program.types.pool.args_count;
     require_ok(
@@ -13587,13 +11977,7 @@ machine s06_wrap_18_run_generic_case_loan_test(
         )
     );
     let opt_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 1u32, arg_start, 1u32);
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
     // The empty case is constructed by the callee. Its declaration owns
     // both tags, while the result type carries the concrete argument.
     let declared: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
@@ -13634,37 +12018,9 @@ machine s06_wrap_18_run_generic_case_loan_test(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, entry, 1u32))
     );
-    _ = |lpir|::set_machines_at(
-        program,
-        1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: opt_ty,
-            entry_block: callee_blk,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(program, 1, |fixture|::row(2u32, opt_ty, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, callee_blk, 1u32)));
     program.machine_count = 2u32;
 
     |checker|::check_lowered_program(program, verdict);
@@ -13730,36 +12086,12 @@ machine s06_wrap_19_run_record_loan_test(
         false -> |fixture_types|::intern_type(@mutable program.types.pool, field_kind, |lowered_types|::TYPE_U64, 1u32, 0u32)
     };
     let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, element, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
-    let ref_u64: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_u64: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
-    let mut_outer: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        outer_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let mut_inner: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        inner_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_outer: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, outer_ty);
+    let mut_inner: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, inner_ty);
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, test_type_u16(outer_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1, test_type_u16(inner_ty));
 
@@ -13809,36 +12141,12 @@ machine s06_wrap_19_run_record_loan_test(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
     );
     _ = |lpir|::set_machines_at(
         program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: callee_blk,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, callee_blk, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -13902,35 +12210,11 @@ machine s06_wrap_20_run_window_over_borrow_test(
         |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
     );
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let shared_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let shared_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_arr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
+    let mut_arr: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr_ty);
+    let shared_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, test_type_u16(rec_ty));
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1, test_type_u16(arr_ty));
 
@@ -13978,36 +12262,12 @@ machine s06_wrap_20_run_window_over_borrow_test(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: entry,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_UNIT, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
     );
     _ = |lpir|::set_machines_at(
         program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: callee_blk,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, callee_blk, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -14091,19 +12351,7 @@ machine s06_wrap_21_run_array_length_comparison_case(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: c_blk,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, c_blk, 1u32))
     );
 
     // Machine 2 (caller): scan(bytes: @[u8; 4] or @mutable [u8; 4], index: u64) -> u8
@@ -14135,19 +12383,7 @@ machine s06_wrap_21_run_array_length_comparison_case(
     _ = |lpir|::set_machines_at(
         program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 2u32,
-            local_start: 2u32,
-            local_count: 2u32,
-            return_type: |lowered_types|::TYPE_U8,
-            entry_block: s_entry,
-            block_start: 1u32,
-            block_count: 3u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U8, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, s_entry, 3u32))
     );
     program.machine_count = 2u32;
     _ = |lpir|::set_comparisons_at(
@@ -14202,13 +12438,7 @@ machine s06_wrap_22_run_array_length_entry_range_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
     );
-    let arr_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let arr_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
 
     |lpir|::init_lowered_program(program);
 
@@ -14223,19 +12453,7 @@ machine s06_wrap_22_run_array_length_entry_range_case(
     _ = |lpir|::set_machines_at(
         program,
         0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 1u32,
-            local_start: 0u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: c_blk,
-            block_start: 0u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, c_blk, 1u32))
     );
 
     let s_bytes: u32 = |lpir|::append_local(program, 20u32, arr_ref, true, false);
@@ -14248,19 +12466,7 @@ machine s06_wrap_22_run_array_length_entry_range_case(
     _ = |lpir|::set_machines_at(
         program,
         1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_U64,
-            entry_block: s_blk,
-            block_start: 1u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(2u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, s_blk, 1u32))
     );
     program.machine_count = 2u32;
 
@@ -14385,56 +12591,12 @@ machine seed_rvalue_sum_lower_bound_program(
     |lpir|::begin_block_insts(program, b_drop_callee);
     |lpir|::set_block_terminator(program, b_drop_callee, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
 
-    _ = |lpir|::set_machines_at(
-        program,
-        0,
-        |lpir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_start: 0u32,
-            param_count: 2u32,
-            local_start: 0u32,
-            local_count: 2u32,
-            return_type: box_ty,
-            entry_block: b_entry,
-            block_start: 0u32,
-            block_count: 6u32,
-            ..
-        }
-    );
-    _ = |lpir|::set_machines_at(
-        program,
-        1,
-        |lpir|::LoweredMachine {
-            sym_id: 2u32,
-            spec_id: 2u32,
-            param_start: 2u32,
-            param_count: 1u32,
-            local_start: 2u32,
-            local_count: 1u32,
-            return_type: sum_ty,
-            entry_block: b_make,
-            block_start: 6u32,
-            block_count: 1u32,
-            ..
-        }
-    );
+    _ = |lpir|::set_machines_at(program, 0, |fixture|::row(1u32, box_ty, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 6u32)));
+    _ = |lpir|::set_machines_at(program, 1, |fixture|::row(2u32, sum_ty, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(6u32, b_make, 1u32)));
     _ = |lpir|::set_machines_at(
         program,
         2,
-        |lpir|::LoweredMachine {
-            sym_id: 3u32,
-            spec_id: 3u32,
-            param_start: 3u32,
-            param_count: 1u32,
-            local_start: 3u32,
-            local_count: 1u32,
-            return_type: |lowered_types|::TYPE_UNIT,
-            entry_block: b_drop_callee,
-            block_start: 7u32,
-            block_count: 1u32,
-            ..
-        }
+        |fixture|::row(3u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(7u32, b_drop_callee, 1u32))
     );
     program.machine_count = 3u32;
     _ = |lpir|::set_crash_routes_at(

@@ -72,6 +72,75 @@ machine require_true(
     }
 }
 
+machine priced_choice(
+    byte_count: u32,
+    first_child: u32,
+    child_count: u32
+) -> |bo|::OracleChoice {
+    |bo|::OracleChoice {
+        has_bytes: true,
+        bytes: byte_count,
+        children_start: first_child,
+        children_len: child_count
+    }
+}
+
+machine priced_tile(
+    byte_count: u32,
+    first_child: u32,
+    child_count: u32
+) -> |we|::WidthTile {
+    |we|::WidthTile {
+        bytes: byte_count,
+        children_start: first_child,
+        children_len: child_count,
+        known_bytes: 1u32
+    }
+}
+
+machine leaf_node(
+    operation: u8,
+    constant: u64
+) -> |dp|::ENodeRecord {
+    |dp|::ENodeRecord {
+        op_tag: operation,
+        const_val: constant,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    }
+}
+
+machine unary_node(
+    operation: u8,
+    child: u32
+) -> |dp|::ENodeRecord {
+    |dp|::ENodeRecord {
+        op_tag: operation,
+        const_val: 0u64,
+        arity: 1u8,
+        c0: child,
+        c1: 0u32,
+        c2: 0u32
+    }
+}
+
+machine binary_node(
+    operation: u8,
+    left: u32,
+    right: u32
+) -> |dp|::ENodeRecord {
+    |dp|::ENodeRecord {
+        op_tag: operation,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: left,
+        c1: right,
+        c2: 0u32
+    }
+}
+
 machine run_oracle_solve_u32(
     class_count: u64,
     classes: @[|bo|::OracleClassSpan],
@@ -198,46 +267,11 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
     // c3: Mul(c0, c1) (node 3)
     // c4: [Add(c3, c2) (node 4, 4 cyc), Madd(c0, c1, c2) (node 5, 3 cyc on AArch64)]
     // c5: [Alu(c0, c1) (node 6, 1 cyc), External (node 7, 0 cyc -> global opt early exit!)]
-    bufs.nodes[0u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[1u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[2u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[3u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_MUL,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 0u32,
-        c1: 1u32,
-        c2: 0u32
-    };
-    bufs.nodes[4u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_ALU,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 3u32,
-        c1: 2u32,
-        c2: 0u32
-    };
+    bufs.nodes[0u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[1u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[2u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[3u64] = binary_node(|cm|::OP_MUL, 0u32, 1u32);
+    bufs.nodes[4u64] = binary_node(|cm|::OP_ALU, 3u32, 2u32);
     bufs.nodes[5u64] = |dp|::ENodeRecord {
         op_tag: |cm|::OP_MADD,
         const_val: 0u64,
@@ -246,22 +280,8 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
         c1: 1u32,
         c2: 2u32
     };
-    bufs.nodes[6u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_ALU,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 0u32,
-        c1: 1u32,
-        c2: 0u32
-    };
-    bufs.nodes[7u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
+    bufs.nodes[6u64] = binary_node(|cm|::OP_ALU, 0u32, 1u32);
+    bufs.nodes[7u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
 
     bufs.classes[0u64] = |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 };
     bufs.classes[1u64] = |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 };
@@ -319,46 +339,11 @@ public machine test_sethi_ullman_schedule_orders_heavy_child_first(
     // c3: Add(c1, c2) (2 regs) -- heavier right sibling!
     // c4: Add(c0, c3) (max(1, 2) = 2 regs)
     // Sethi-Ullman MUST schedule c3 (heavier) BEFORE c0 (lighter)!
-    bufs.nodes[0u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[1u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[2u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_EXTERNAL,
-        const_val: 0u64,
-        arity: 0u8,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32
-    };
-    bufs.nodes[3u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_ALU,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 1u32,
-        c1: 2u32,
-        c2: 0u32
-    };
-    bufs.nodes[4u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_ALU,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 0u32,
-        c1: 3u32,
-        c2: 0u32
-    };
+    bufs.nodes[0u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[1u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[2u64] = leaf_node(|cm|::OP_EXTERNAL, 0u64);
+    bufs.nodes[3u64] = binary_node(|cm|::OP_ALU, 1u32, 2u32);
+    bufs.nodes[4u64] = binary_node(|cm|::OP_ALU, 0u32, 3u32);
 
     bufs.classes[0u64] = |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 };
     bufs.classes[1u64] = |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 };
@@ -400,62 +385,13 @@ public machine test_three_roots_share_a_single_product(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable nodes: [|dp|::ENodeRecord; 12] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_MUL,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 0u32,
-            c1: 1u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 5u32,
-            c1: 2u32,
-            c2: 0u32
-        },
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        binary_node(|cm|::OP_MUL, 0u32, 1u32),
+        binary_node(|cm|::OP_ALU, 5u32, 2u32),
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_MADD,
             const_val: 0u64,
@@ -464,14 +400,7 @@ public machine test_three_roots_share_a_single_product(
             c1: 1u32,
             c2: 2u32
         },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 5u32,
-            c1: 3u32,
-            c2: 0u32
-        },
+        binary_node(|cm|::OP_ALU, 5u32, 3u32),
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_MADD,
             const_val: 0u64,
@@ -480,14 +409,7 @@ public machine test_three_roots_share_a_single_product(
             c1: 1u32,
             c2: 3u32
         },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 5u32,
-            c1: 4u32,
-            c2: 0u32
-        },
+        binary_node(|cm|::OP_ALU, 5u32, 4u32),
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_MADD,
             const_val: 0u64,
@@ -563,14 +485,7 @@ public machine test_three_roots_share_a_single_product(
             c1: 0u32,
             c2: 0u32
         },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 2u32,
-            c1: 8u32,
-            c2: 0u32
-        },
+        binary_node(|cm|::OP_ALU, 2u32, 8u32),
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_ADD_SHIFTED_LEFT,
             const_val: 3u64,
@@ -579,14 +494,7 @@ public machine test_three_roots_share_a_single_product(
             c1: 4u32,
             c2: 0u32
         },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 3u32,
-            c1: 8u32,
-            c2: 0u32
-        },
+        binary_node(|cm|::OP_ALU, 3u32, 8u32),
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_ADD_SHIFTED_LEFT,
             const_val: 3u64,
@@ -631,14 +539,7 @@ public machine test_three_roots_share_a_single_product(
     require_true(combines && mixed[6u64].best_node == 6u32 && mixed[7u64].best_node == 8u32);
     require_true(mixed[9u64].best_node == 12u32 && mixed[10u64].best_node == 14u32);
     // Rejoin the first two sums under a single XOR instead of exporting them.
-    nodes[10u64] = |dp|::ENodeRecord {
-        op_tag: |cm|::OP_ALU,
-        const_val: 0u64,
-        arity: 2u8,
-        c0: 6u32,
-        c1: 7u32,
-        c2: 0u32
-    };
+    nodes[10u64] = binary_node(|cm|::OP_ALU, 6u32, 7u32);
     classes[8u64] = |dp|::EClassSpan { nodes_start: 10u32, nodes_len: 1u32 };
     let result: [u32; 1] = [8u32];
     let rejoins: bool8 = |dp|::solve_dp_roots(
@@ -683,54 +584,12 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 }
     ];
     let nodes: [|dp|::ENodeRecord; 6] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_CONST,
-            const_val: 7u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ADD_IMM,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ADD_IMM,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 1u32,
-            c1: 2u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_CONST, 7u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        leaf_node(|cm|::OP_ADD_IMM, 0u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        leaf_node(|cm|::OP_ADD_IMM, 0u64),
+        binary_node(|cm|::OP_ALU, 1u32, 2u32)
     ];
     let order: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let roots: [u32; 1] = [3u32];
@@ -864,54 +723,12 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
 
     // 2. End-to-end `solve_roots_for_bytes` on Koes & Goldstein Fig. 3 shared-literal DAG.
     let nodes: [|dp|::ENodeRecord; 6] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_CONST,
-            const_val: 100000u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ADD_IMM,
-            const_val: 100000u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ADD_IMM,
-            const_val: 100000u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 2u8,
-            c0: 1u32,
-            c1: 2u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_CONST, 100000u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        leaf_node(|cm|::OP_ADD_IMM, 100000u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        leaf_node(|cm|::OP_ADD_IMM, 100000u64),
+        binary_node(|cm|::OP_ALU, 1u32, 2u32)
     ];
     let classes: [|dp|::EClassSpan; 4] = [
         |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
@@ -1034,30 +851,9 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     // 4. `literal_reads` tie-breaker: equal-byte immediate (0 literal reads) beats reading an external constant (1 literal read).
     // c0 = External (with has_const[0] = true), c1 = [Add(c0) (node 1, 4B), AddImm (node 2, 4B)].
     let lit_nodes: [|dp|::ENodeRecord; 3] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ADD_IMM,
-            const_val: 7u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        leaf_node(|cm|::OP_ADD_IMM, 7u64)
     ];
     let lit_classes: [|dp|::EClassSpan; 2] = [
         |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
@@ -1096,42 +892,12 @@ public machine test_byte_oracle_solve_verify_and_errors(
     // c0: [4B (), 1B (c2)], c1: [4B (), 1B (c2)], c2: [4B (c3, c3)], c3: [0B ()]
     let child_edges1: [u32; 4] = [2u32, 2u32, 3u32, 3u32];
     let choices1: [|bo|::OracleChoice; 6] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 2u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(1u32, 0u32, 1u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(1u32, 1u32, 1u32),
+        priced_choice(4u32, 2u32, 2u32),
+        priced_choice(0u32, 0u32, 0u32)
     ];
     let classes1: [|bo|::OracleClassSpan; 4] = [
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 2u32 },
@@ -1164,18 +930,8 @@ public machine test_byte_oracle_solve_verify_and_errors(
     // 2. Unreachable unpriced class is ignored; reachable unpriced -> UNKNOWN_BYTES; cycle -> CYCLE.
     let edges_unreach: [u32; 2] = [1u32, 0u32];
     let choices_unreach: [|bo|::OracleChoice; 3] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 10u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
+        priced_choice(0u32, 0u32, 0u32),
+        priced_choice(10u32, 0u32, 1u32),
         |bo|::OracleChoice {
             has_bytes: false,
             bytes: 0u32,
@@ -1214,24 +970,9 @@ public machine test_byte_oracle_solve_verify_and_errors(
     require_true(res_unknown.status == |bo|::ORACLE_ERR_UNKNOWN_BYTES);
 
     let choices_cycle: [|bo|::OracleChoice; 3] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 10u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32
-        }
+        priced_choice(0u32, 0u32, 0u32),
+        priced_choice(10u32, 0u32, 1u32),
+        priced_choice(1u32, 1u32, 1u32)
     ];
     let res_cycle: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
@@ -1246,24 +987,9 @@ public machine test_byte_oracle_solve_verify_and_errors(
 
     // 3. `a_partial_incumbent_is_not_a_certificate` + `verify` rejects incomplete/spurious plans.
     let choices_bud: [|bo|::OracleChoice; 3] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 8u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(8u32, 0u32, 0u32),
+        priced_choice(1u32, 0u32, 1u32),
+        priced_choice(1u32, 0u32, 0u32)
     ];
     let res_bud_fail: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
@@ -1292,24 +1018,9 @@ public machine test_byte_oracle_solve_verify_and_errors(
     let max32: u32 = 4294967295u32;
     let edges_cross: [u32; 3] = [1u32, 2u32, 2u32];
     let choices_cross: [|bo|::OracleChoice; 3] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: max32,
-            children_start: 2u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: max32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(1u32, 0u32, 2u32),
+        priced_choice(max32, 2u32, 1u32),
+        priced_choice(max32, 0u32, 0u32)
     ];
     let classes_cross: [|bo|::OracleClassSpan; 3] = [
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
@@ -1331,42 +1042,12 @@ public machine test_noltis_and_bipartite_cover_certificate(
     //    c0 = [5B ()], c1 = [1B (c0), 5B () swallowing c0], c2 = [1B (c0), 5B () swallowing c0], c3 = [1B (c1, c2)].
     let edges1: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
     let choices1: [|bo|::OracleChoice; 6] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 2u32
-        }
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(1u32, 0u32, 1u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(1u32, 1u32, 1u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(1u32, 2u32, 2u32)
     ];
     let interior1: [u32; 6] = [
         |nc|::NOLTIS_NONE_U32,
@@ -1411,60 +1092,15 @@ public machine test_noltis_and_bipartite_cover_certificate(
     //    vs choosing c0+c1+c2 (4 + 5 + 5 + 3 + 3 = 20B). Exact min-cut proves 14B with dual_packed == dual_paid!
     let edges2: [u32; 8] = [0u32, 1u32, 0u32, 1u32, 0u32, 2u32, 0u32, 2u32];
     let choices2: [|bo|::OracleChoice; 9] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 3u32,
-            children_start: 0u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 2u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 3u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 3u32,
-            children_start: 4u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 6u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 7u32,
-            children_len: 1u32
-        }
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(3u32, 0u32, 2u32),
+        priced_choice(5u32, 2u32, 1u32),
+        priced_choice(4u32, 3u32, 1u32),
+        priced_choice(3u32, 4u32, 2u32),
+        priced_choice(5u32, 6u32, 1u32),
+        priced_choice(4u32, 7u32, 1u32)
     ];
     let classes2: [|bo|::OracleClassSpan; 5] = [
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
@@ -1491,24 +1127,9 @@ public machine test_byte_placement_minimum_and_replay_verifier(
     // c0: Const(1) 5B, c1: Add(c0, c2) 4B, c2: input~0 0B (cutoff 0). Roots: [0, 1].
     let edges: [u32; 2] = [0u32, 2u32];
     let choices: [|bo|::OracleChoice; 3] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 2u32),
+        priced_choice(0u32, 0u32, 0u32)
     ];
     let meta: [|bp|::PlacementChoiceMeta; 3] = [
         |bp|::PlacementChoiceMeta {
@@ -1715,36 +1336,11 @@ public machine test_cover_forest_koenig_matching_and_certificate(
     //    so `cover_certificate` falls back to `COVER_KIND_FOREST` and agrees with `oracle_solve_u32`.
     let f_edges: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
     let f_choices: [|bo|::OracleChoice; 5] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 3u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 2u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 2u32,
-            children_start: 0u32,
-            children_len: 4u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 15u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(3u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(2u32, 0u32, 0u32),
+        priced_choice(2u32, 0u32, 4u32),
+        priced_choice(15u32, 0u32, 0u32)
     ];
     let f_classes: [|bo|::OracleClassSpan; 4] = [
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
@@ -1782,60 +1378,15 @@ public machine test_cover_forest_koenig_matching_and_certificate(
     // 3. `cover_certificate` classifies interacting edges (sharing vertex 1) as `COVER_KIND_INTERACTING`.
     let i_edges: [u32; 8] = [0u32, 1u32, 0u32, 1u32, 1u32, 2u32, 1u32, 2u32];
     let i_choices: [|bo|::OracleChoice; 9] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 3u32,
-            children_start: 0u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 2u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 3u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 3u32,
-            children_start: 4u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 6u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 7u32,
-            children_len: 1u32
-        }
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(3u32, 0u32, 2u32),
+        priced_choice(5u32, 2u32, 1u32),
+        priced_choice(4u32, 3u32, 1u32),
+        priced_choice(3u32, 4u32, 2u32),
+        priced_choice(5u32, 6u32, 1u32),
+        priced_choice(4u32, 7u32, 1u32)
     ];
     let i_classes: [|bo|::OracleClassSpan; 5] = [
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
@@ -2832,30 +2383,9 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
 
     // 1. Out-of-bounds price entry in priced mode must fail closed instead of pricing as 0 bytes.
     let nodes: [|dp|::ENodeRecord; 3] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        unary_node(|cm|::OP_ALU, 0u32)
     ];
     let classes: [|dp|::EClassSpan; 2] = [
         |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
@@ -2944,22 +2474,8 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
 
     // 3. Stale costs entries must be cleared before solving so forward references never read prior ready state.
     let stale_nodes: [|dp|::ENodeRecord; 2] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 1u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        }
+        unary_node(|cm|::OP_ALU, 1u32),
+        leaf_node(|cm|::OP_EXTERNAL, 0u64)
     ];
     let stale_classes: [|dp|::EClassSpan; 2] = [
         |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
@@ -2972,30 +2488,9 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
 
     // 4. schedule_root_checked / schedule_root fail closed on stack overflow, output overflow, and unready children.
     let chain_nodes: [|dp|::ENodeRecord; 3] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 1u32,
-            c1: 0u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        unary_node(|cm|::OP_ALU, 0u32),
+        unary_node(|cm|::OP_ALU, 1u32)
     ];
     let chain_classes: [|dp|::EClassSpan; 3] = [
         |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
@@ -3091,22 +2586,8 @@ public machine test_dag_oracle_rejects_invalid_arity_and_non_topological_childre
 
     // 1. Positive twin: c0 external (0 latency), c1 ALU(c0) (1 latency).
     let nodes_ok: [|dp|::ENodeRecord; 2] = [
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_EXTERNAL,
-            const_val: 0u64,
-            arity: 0u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        },
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32
-        }
+        leaf_node(|cm|::OP_EXTERNAL, 0u64),
+        unary_node(|cm|::OP_ALU, 0u32)
     ];
     let res_ok: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(@topo_ok[..], @classes[..], @nodes_ok[..], model, @roots[..], @mutable bufs.dag_oracle_ws);
     require_true(res_ok.has_optimum && res_ok.optimum_latency == 1u32 && res_ok.combinations_checked == 1u64);
@@ -3116,17 +2597,7 @@ public machine test_dag_oracle_rejects_invalid_arity_and_non_topological_childre
     require_true(!res_fwd.has_optimum && res_fwd.combinations_checked == 0u64);
 
     // 3. Negative twin: self-cycle (c1 references itself).
-    let nodes_self: [|dp|::ENodeRecord; 2] = [
-        nodes_ok[0u64],
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 1u32,
-            c1: 0u32,
-            c2: 0u32
-        }
-    ];
+    let nodes_self: [|dp|::ENodeRecord; 2] = [nodes_ok[0u64], unary_node(|cm|::OP_ALU, 1u32)];
     let res_self: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(
         @topo_ok[..],
         @classes[..],
@@ -3138,17 +2609,7 @@ public machine test_dag_oracle_rejects_invalid_arity_and_non_topological_childre
     require_true(!res_self.has_optimum && res_self.combinations_checked == 0u64);
 
     // 4. Negative twin: out-of-bounds child class ID.
-    let nodes_oob: [|dp|::ENodeRecord; 2] = [
-        nodes_ok[0u64],
-        |dp|::ENodeRecord {
-            op_tag: |cm|::OP_ALU,
-            const_val: 0u64,
-            arity: 1u8,
-            c0: 99u32,
-            c1: 0u32,
-            c2: 0u32
-        }
-    ];
+    let nodes_oob: [|dp|::ENodeRecord; 2] = [nodes_ok[0u64], unary_node(|cm|::OP_ALU, 99u32)];
     let res_oob: |doc|::DagOracleResult = |doc|::dag_oracle_optimum(@topo_ok[..], @classes[..], @nodes_oob[..], model, @roots[..], @mutable bufs.dag_oracle_ws);
     require_true(!res_oob.has_optimum && res_oob.combinations_checked == 0u64);
 
@@ -3193,48 +2654,13 @@ public machine test_packed_extraction_byte_minima(
         |bo|::OracleClassSpan { choices_start: 6u32, choices_len: 1u32 }
     ];
     let choices: [|bo|::OracleChoice; 7] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 7u32,
-            children_start: 1u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 7u32,
-            children_start: 2u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(4u32, 0u32, 1u32),
+        priced_choice(7u32, 1u32, 1u32),
+        priced_choice(5u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(7u32, 2u32, 2u32),
+        priced_choice(0u32, 0u32, 0u32),
+        priced_choice(0u32, 0u32, 0u32)
     ];
     let edges: [u32; 4] = [3u32, 3u32, 4u32, 5u32];
     let roots: [u32; 4] = [3u32, 0u32, 1u32, 2u32];
@@ -3247,42 +2673,12 @@ public machine test_packed_extraction_byte_minima(
     // Arm64 has two mandatory transfers. The register addition needs a
     // separate literal while the immediate addition only needs the input.
     let arm_choices: [|bo|::OracleChoice; 6] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 2u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 2u32,
-            children_len: 1u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 0u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        }
+        priced_choice(4u32, 0u32, 2u32),
+        priced_choice(4u32, 2u32, 1u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(0u32, 0u32, 0u32),
+        priced_choice(4u32, 0u32, 0u32)
     ];
     let arm_edges: [u32; 3] = [3u32, 4u32, 3u32];
     let arm_best: |bo|::OracleOutcome = run_oracle_solve_u32(5u64, @classes[..5u64], @arm_choices[..], @arm_edges[..], @roots[1u64..], 100u64, bufs);
@@ -3442,12 +2838,7 @@ machine build_twelve_fig3_gadgets_loop(
 
             // Class base: [tile(5, [])]
             classes[base] = |bo|::OracleClassSpan { choices_start: c_base as u32, choices_len: 1u32 };
-            choices[c_base] = |bo|::OracleChoice {
-                has_bytes: true,
-                bytes: 5u32,
-                children_start: 0u32,
-                children_len: 0u32
-            };
+            choices[c_base] = priced_choice(5u32, 0u32, 0u32);
             interior[c_base] = |nc|::NOLTIS_NONE_U32;
 
             // Class base+1: [tile(1, [base]), tile(5, []) swallowing base]
@@ -3459,12 +2850,7 @@ machine build_twelve_fig3_gadgets_loop(
                 children_len: 1u32
             };
             interior[c_base + 1u64] = |nc|::NOLTIS_NONE_U32;
-            choices[c_base + 2u64] = |bo|::OracleChoice {
-                has_bytes: true,
-                bytes: 5u32,
-                children_start: 0u32,
-                children_len: 0u32
-            };
+            choices[c_base + 2u64] = priced_choice(5u32, 0u32, 0u32);
             interior[c_base + 2u64] = base as u32;
 
             // Class base+2: [tile(1, [base]), tile(5, []) swallowing base]
@@ -3476,12 +2862,7 @@ machine build_twelve_fig3_gadgets_loop(
                 children_len: 1u32
             };
             interior[c_base + 3u64] = |nc|::NOLTIS_NONE_U32;
-            choices[c_base + 4u64] = |bo|::OracleChoice {
-                has_bytes: true,
-                bytes: 5u32,
-                children_start: 0u32,
-                children_len: 0u32
-            };
+            choices[c_base + 4u64] = priced_choice(5u32, 0u32, 0u32);
             interior[c_base + 4u64] = base as u32;
 
             // Class base+3 (root): [tile(1, [base+1, base+2])]
@@ -3659,12 +3040,7 @@ machine build_oracle_300_chain_loop(
             match index == 0u64 {
                 true -> {
                     classes[0u64] = |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 };
-                    choices[0u64] = |bo|::OracleChoice {
-                        has_bytes: true,
-                        bytes: 0u32,
-                        children_start: 0u32,
-                        children_len: 0u32
-                    };
+                    choices[0u64] = priced_choice(0u32, 0u32, 0u32);
                 },
                 false -> {
                     let edge_slot: u64 = index - 1u64;
@@ -3697,44 +3073,19 @@ public machine test_byte_oracle_u32_unbounded_300_classes_and_fail_closed(
 
     // Class 297: [4B (), 1B (296)]
     classes[297u64] = |bo|::OracleClassSpan { choices_start: 297u32, choices_len: 2u32 };
-    choices[297u64] = |bo|::OracleChoice {
-        has_bytes: true,
-        bytes: 4u32,
-        children_start: 0u32,
-        children_len: 0u32
-    };
-    choices[298u64] = |bo|::OracleChoice {
-        has_bytes: true,
-        bytes: 1u32,
-        children_start: 296u32,
-        children_len: 1u32
-    };
+    choices[297u64] = priced_choice(4u32, 0u32, 0u32);
+    choices[298u64] = priced_choice(1u32, 296u32, 1u32);
     child_edges[296u64] = 296u32;
 
     // Class 298: [4B (), 1B (296)]
     classes[298u64] = |bo|::OracleClassSpan { choices_start: 299u32, choices_len: 2u32 };
-    choices[299u64] = |bo|::OracleChoice {
-        has_bytes: true,
-        bytes: 4u32,
-        children_start: 0u32,
-        children_len: 0u32
-    };
-    choices[300u64] = |bo|::OracleChoice {
-        has_bytes: true,
-        bytes: 1u32,
-        children_start: 297u32,
-        children_len: 1u32
-    };
+    choices[299u64] = priced_choice(4u32, 0u32, 0u32);
+    choices[300u64] = priced_choice(1u32, 297u32, 1u32);
     child_edges[297u64] = 296u32;
 
     // Class 299: [0B (297, 298)]
     classes[299u64] = |bo|::OracleClassSpan { choices_start: 301u32, choices_len: 1u32 };
-    choices[301u64] = |bo|::OracleChoice {
-        has_bytes: true,
-        bytes: 0u32,
-        children_start: 298u32,
-        children_len: 2u32
-    };
+    choices[301u64] = priced_choice(0u32, 298u32, 2u32);
     child_edges[298u64] = 297u32;
     child_edges[299u64] = 298u32;
     child_edges[300u64] = 296u32;
@@ -4471,156 +3822,31 @@ public machine test_width_elimination_certificate_and_fail_closed(
     ];
     let sc_roots: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     mutable sc_tiles: [|we|::WidthTile; 25] = [
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 8u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 2u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 8u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 4u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 6u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 8u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 8u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 10u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 12u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 14u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 15u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 16u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 18u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 19u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 21u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        }
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(8u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 2u32),
+        priced_tile(4u32, 2u32, 2u32),
+        priced_tile(8u32, 0u32, 0u32),
+        priced_tile(4u32, 4u32, 2u32),
+        priced_tile(4u32, 6u32, 2u32),
+        priced_tile(8u32, 0u32, 0u32),
+        priced_tile(4u32, 8u32, 2u32),
+        priced_tile(4u32, 10u32, 2u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 12u32, 2u32),
+        priced_tile(4u32, 14u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 15u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 16u32, 2u32),
+        priced_tile(4u32, 18u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 19u32, 2u32),
+        priced_tile(4u32, 21u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 0u32)
     ];
 
     // Unpruned exceeds width 2.
@@ -4686,36 +3912,11 @@ public machine test_width_elimination_certificate_and_fail_closed(
     // 2. Shared producer paid once across repeated roots [0, 1, 0] and repeated operands [2, 2].
     let dup_offsets: [u32; 4] = [0u32, 2u32, 4u32, 5u32];
     let dup_tiles: [|we|::WidthTile; 5] = [
-        |we|::WidthTile {
-            bytes: 7u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 2u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 7u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 8u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        }
+        priced_tile(7u32, 0u32, 0u32),
+        priced_tile(1u32, 0u32, 2u32),
+        priced_tile(7u32, 0u32, 0u32),
+        priced_tile(1u32, 2u32, 1u32),
+        priced_tile(8u32, 0u32, 0u32)
     ];
     let dup_edges: [u32; 3] = [2u32, 2u32, 2u32];
     let dup_roots: [u32; 3] = [0u32, 1u32, 0u32];
@@ -4741,30 +3942,10 @@ public machine test_width_elimination_certificate_and_fail_closed(
     // 3. Common operand required at different depths: mandatory = bit(0) | bit(2) = 5, bytes = 7.
     let depth_offsets: [u32; 4] = [0u32, 2u32, 3u32, 4u32];
     let depth_tiles: [|we|::WidthTile; 4] = [
-        |we|::WidthTile {
-            bytes: 5u32,
-            children_start: 0u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 2u32,
-            children_start: 1u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        }
+        priced_tile(5u32, 0u32, 1u32),
+        priced_tile(2u32, 1u32, 1u32),
+        priced_tile(1u32, 2u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32)
     ];
     let depth_edges: [u32; 3] = [2u32, 1u32, 2u32];
     let depth_roots: [u32; 1] = [0u32];
@@ -4791,78 +3972,18 @@ public machine test_width_elimination_certificate_and_fail_closed(
     // 4. Width-3 incomparable core (K_{3,3}) fails closed even with pruning enabled.
     let w3_offsets: [u32; 7] = [0u32, 3u32, 6u32, 9u32, 10u32, 11u32, 12u32];
     let w3_tiles: [|we|::WidthTile; 12] = [
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 1u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 2u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        }
+        priced_tile(1u32, 0u32, 1u32),
+        priced_tile(1u32, 1u32, 1u32),
+        priced_tile(1u32, 2u32, 1u32),
+        priced_tile(1u32, 0u32, 1u32),
+        priced_tile(1u32, 1u32, 1u32),
+        priced_tile(1u32, 2u32, 1u32),
+        priced_tile(1u32, 0u32, 1u32),
+        priced_tile(1u32, 1u32, 1u32),
+        priced_tile(1u32, 2u32, 1u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 0u32),
+        priced_tile(4u32, 0u32, 0u32)
     ];
     let w3_edges: [u32; 3] = [3u32, 4u32, 5u32];
     let w3_roots: [u32; 3] = [0u32, 1u32, 2u32];
@@ -4887,12 +4008,7 @@ public machine test_width_elimination_certificate_and_fail_closed(
     // 5. Negative twins: unknown price, cycle, and undersized cost arena fail closed.
     let unk_offsets: [u32; 2] = [0u32, 2u32];
     let unk_tiles: [|we|::WidthTile; 2] = [
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
+        priced_tile(1u32, 0u32, 0u32),
         |we|::WidthTile {
             bytes: 0u32,
             children_start: 0u32,
@@ -4919,20 +4035,7 @@ public machine test_width_elimination_certificate_and_fail_closed(
     require_true(unk_cert.valid == 0u64);
 
     let cyc_offsets: [u32; 2] = [0u32, 2u32];
-    let cyc_tiles: [|we|::WidthTile; 2] = [
-        |we|::WidthTile {
-            bytes: 1u32,
-            children_start: 0u32,
-            children_len: 0u32,
-            known_bytes: 1u32
-        },
-        |we|::WidthTile {
-            bytes: 2u32,
-            children_start: 0u32,
-            children_len: 1u32,
-            known_bytes: 1u32
-        }
-    ];
+    let cyc_tiles: [|we|::WidthTile; 2] = [priced_tile(1u32, 0u32, 0u32), priced_tile(2u32, 0u32, 1u32)];
     let cyc_edges: [u32; 1] = [0u32];
     let cyc_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
         1u64,
@@ -5340,18 +4443,8 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
         |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 }
     ];
     let choices: [|bo|::OracleChoice; 2] = [
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 4u32,
-            children_start: 0u32,
-            children_len: 0u32
-        },
-        |bo|::OracleChoice {
-            has_bytes: true,
-            bytes: 6u32,
-            children_start: 0u32,
-            children_len: 1u32
-        }
+        priced_choice(4u32, 0u32, 0u32),
+        priced_choice(6u32, 0u32, 1u32)
     ];
     let child_edges: [u32; 1] = [0u32];
     let roots: [u32; 1] = [1u32];

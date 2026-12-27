@@ -589,6 +589,19 @@ public machine test_import_parser_continuations()
     |x4_tests_helpers|::require_true(parser_matched && clean_matched && forbidden_matched && syntax_matched);
 }
 
+public machine test_page_slab_native_owners()
+    satisfies GraphSuite::run
+    crashes? Trap {
+    let owner: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline";
+    let reader: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline/alpha_native_pipeline.omg";
+    let slab: @[u8] = "source/foundation/page-slab";
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, slab, reader, false, ""));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, slab, reader, true, "page_slab.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, slab, reader, true, "other.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits("source/subsystems/compiler/psi", slab, "", false, ""));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits("source/subsystems/compiler/psi-to-code/targets/isa-alpha", slab, "", false, ""));
+}
+
 public machine test_package_review_contract_inputs()
     satisfies GraphSuite::run
     crashes? Trap {
