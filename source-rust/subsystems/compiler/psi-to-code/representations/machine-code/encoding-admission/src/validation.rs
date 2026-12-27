@@ -54,6 +54,12 @@ macro_rules! admit_decoded_row {
     }};
 }
 
+macro_rules! non_x86_arm_arch {
+    () => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64
+    };
+}
+
 pub(super) fn validate(
     selected: &PostAllocationMachineProgram,
     frame: Option<&TargetFrameLayoutPlan>,
@@ -240,10 +246,7 @@ pub fn validate_row(
                     footprint
                 )
             }
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
         };
     }
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -311,10 +314,7 @@ pub fn validate_row(
                         isa_aarch64::AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
                     ),
                 },
-                Architecture::Riscv64
-                | Architecture::Alpha
-                | Architecture::Wasm32
-                | Architecture::Wasm64 => {
+                non_x86_arm_arch!() => {
                     return Err(Error::ArtifactMismatch);
                 }
             };
@@ -464,10 +464,7 @@ fn validate_baseline_encoded(
                 footprint
             )
         }
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
     }
 }
 
@@ -697,10 +694,7 @@ fn validate_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => {
+            non_x86_arm_arch!() => {
                 return Err(Error::ArtifactMismatch);
             }
         };
@@ -802,10 +796,7 @@ fn validate_scalar_call(
                 validated.effects(),
             )
         }
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
     }
 }
 
@@ -860,10 +851,7 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 retained
             ),
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
         };
     }
     if let Some(binding) = record.call.binding.system_call() {
@@ -908,10 +896,7 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 footprint
             ),
-            Architecture::Riscv64
-            | Architecture::Alpha
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+            non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
         };
     }
     let SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup } = &row.state else {
@@ -1029,10 +1014,7 @@ fn validate_normalized_foreign_call(
                 validated.effects(),
             )
         }
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        non_x86_arm_arch!() => Err(Error::ArtifactMismatch),
     }
 }
 

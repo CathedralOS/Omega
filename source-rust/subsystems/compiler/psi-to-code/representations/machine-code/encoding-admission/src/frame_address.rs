@@ -1541,6 +1541,30 @@ fn incoming_frame_base_bytes(
 
 #[cfg(test)]
 mod tests {
+    fn frame_addr(
+        slot: FrameStorageSlotId,
+        byte_offset: u32,
+        access: FrameSlotAccessKind,
+    ) -> Address {
+        Address::Frame(FrameSlotAccess {
+            slot,
+            byte_offset,
+            access,
+        })
+    }
+
+    fn phys_addr(
+        symbolic: Address,
+        frame_alignment_bytes: u16,
+        displacement: i64,
+    ) -> ResolvedPhysicalAddress {
+        ResolvedPhysicalAddress {
+            symbolic,
+            frame_alignment_bytes,
+            displacement,
+        }
+    }
+
     #[test]
     fn padding_requires_an_exact_aligned_reservation() {
         let mut gap = 8..16;
@@ -1661,11 +1685,11 @@ mod tests {
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded: MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0]),
             }),
-            address: Some(Address::Frame(FrameSlotAccess {
-                access: FrameSlotAccessKind::Address,
-                slot: FrameStorageSlotId::Local(id),
-                byte_offset: 16,
-            })),
+            address: Some(frame_addr(
+                FrameStorageSlotId::Local(id),
+                16,
+                FrameSlotAccessKind::Address,
+            )),
             operands: Vec::new(),
             implicit_unit_uses: register_model::RegisterUnitList::new(),
             implicit_unit_defs: register_model::RegisterUnitList::new(),
@@ -1713,11 +1737,7 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Address,
-            slot,
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(slot, 0, FrameSlotAccessKind::Address));
         for return_address in [
             machine_code::ReturnAddressFrameCustody::CallerActivationStack {
                 post_prologue_offset_bytes: 16,
@@ -1774,16 +1794,8 @@ mod tests {
         }
         assert!(resolve(&function, None, &instruction).is_err());
         for address in [
-            Address::Frame(FrameSlotAccess {
-                access: FrameSlotAccessKind::Store { byte_width: 8 },
-                slot,
-                byte_offset: 0,
-            }),
-            Address::Frame(FrameSlotAccess {
-                access: FrameSlotAccessKind::Address,
-                slot,
-                byte_offset: 8,
-            }),
+            frame_addr(slot, 0, FrameSlotAccessKind::Store { byte_width: 8 }),
+            frame_addr(slot, 8, FrameSlotAccessKind::Address),
         ] {
             instruction.address = Some(address);
             assert!(resolve(&function, Some(&frame), &instruction).is_err());
@@ -1791,11 +1803,7 @@ mod tests {
                 &function,
                 Some(&frame),
                 &instruction,
-                ResolvedPhysicalAddress {
-                    symbolic: address,
-                    frame_alignment_bytes: 1,
-                    displacement: 48,
-                },
+                phys_addr(address, 1, 48),
             );
         }
     }
@@ -1961,29 +1969,25 @@ mod tests {
             ..
         }) = instruction.address.unwrap()
         else {
-            unreachable!()
+            panic!("expected FrameSlotAccessKind::Address")
         };
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
+        instruction.address = Some(frame_addr(
             slot,
-            byte_offset: 16,
-        }));
+            16,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
             Some(&frame),
             &instruction,
-            ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
-                frame_alignment_bytes: 1,
-                displacement: 16,
-            },
+            phys_addr(instruction.address.unwrap(), 1, 16),
         );
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
+        instruction.address = Some(frame_addr(
             slot,
-            byte_offset: 8,
-        }));
+            8,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
     }
@@ -2063,11 +2067,7 @@ mod tests {
             &function,
             None,
             &instruction,
-            ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
-                frame_alignment_bytes: 1,
-                displacement: 2,
-            },
+            phys_addr(instruction.address.unwrap(), 1, 2),
         );
     }
 
@@ -2165,27 +2165,27 @@ mod tests {
             };
         for (address, expected) in [
             (
-                Address::Frame(FrameSlotAccess {
-                    access: FrameSlotAccessKind::Store { byte_width: 8 },
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                }),
+                frame_addr(
+                    FrameStorageSlotId::Local(slot),
+                    0,
+                    FrameSlotAccessKind::Store { byte_width: 8 },
+                ),
                 -8,
             ),
             (
-                Address::Frame(FrameSlotAccess {
-                    access: FrameSlotAccessKind::Address,
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 4,
-                }),
+                frame_addr(
+                    FrameStorageSlotId::Local(slot),
+                    4,
+                    FrameSlotAccessKind::Address,
+                ),
                 -4,
             ),
             (
-                Address::Frame(FrameSlotAccess {
-                    access: FrameSlotAccessKind::Address,
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 8,
-                }),
+                frame_addr(
+                    FrameStorageSlotId::Local(slot),
+                    8,
+                    FrameSlotAccessKind::Address,
+                ),
                 0,
             ),
         ] {
@@ -2231,11 +2231,7 @@ mod tests {
             &function,
             Some(&frame),
             &instruction,
-            ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
-                frame_alignment_bytes: 1,
-                displacement: -16,
-            },
+            phys_addr(instruction.address.unwrap(), 1, -16),
         );
         frame.functions[0].red_zone_resident_bytes = 24;
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
@@ -2248,23 +2244,23 @@ mod tests {
             register: selected_instructions::VirtualRegisterId(7),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 8, 8));
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
-            slot: FrameStorageSlotId::Local(slot),
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(
+            FrameStorageSlotId::Local(slot),
+            0,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         assert!(resolve(&function, Some(&frame), &instruction).is_ok());
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
-            slot: FrameStorageSlotId::Local(slot),
-            byte_offset: 1,
-        }));
+        instruction.address = Some(frame_addr(
+            FrameStorageSlotId::Local(slot),
+            1,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
-            slot: FrameStorageSlotId::Local(slot),
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(
+            FrameStorageSlotId::Local(slot),
+            0,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         let original = frame.clone();
         frame.functions[0].local_storage_slots[0].id = LocalStorageSlotId::Spill {
             register: selected_instructions::VirtualRegisterId(8),
@@ -2307,11 +2303,11 @@ mod tests {
         };
         function.local_storage_slots[0].id = spill;
         frame.functions[0].local_storage_slots[0].id = spill;
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Address,
-            slot: FrameStorageSlotId::Local(spill),
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(
+            FrameStorageSlotId::Local(spill),
+            0,
+            FrameSlotAccessKind::Address,
+        ));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         frame.functions[0].stable_address_loans = vec![spill];
@@ -2326,11 +2322,11 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Load { byte_width: 8 },
-            slot: incoming_slot,
-            byte_offset: 8,
-        }));
+        instruction.address = Some(frame_addr(
+            incoming_slot,
+            8,
+            FrameSlotAccessKind::Load { byte_width: 8 },
+        ));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -2373,18 +2369,18 @@ mod tests {
         validate_address(&function, Some(&frame), &instruction, Some(arm_resolved)).unwrap();
 
         // Unsupported load width and any store to an incoming slot must be rejected.
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Load { byte_width: 3 },
-            slot: incoming_slot,
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(
+            incoming_slot,
+            0,
+            FrameSlotAccessKind::Load { byte_width: 3 },
+        ));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
 
-        instruction.address = Some(Address::Frame(FrameSlotAccess {
-            access: FrameSlotAccessKind::Store { byte_width: 8 },
-            slot: incoming_slot,
-            byte_offset: 0,
-        }));
+        instruction.address = Some(frame_addr(
+            incoming_slot,
+            0,
+            FrameSlotAccessKind::Store { byte_width: 8 },
+        ));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
     }
 
