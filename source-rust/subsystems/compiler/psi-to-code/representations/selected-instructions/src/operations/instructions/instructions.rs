@@ -525,24 +525,12 @@ pub enum VnniEncoding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum SelectedInstructionKind {
-    InvokeNoNormal {
-        target: SelectedCallTarget,
-    },
-    TailCall {
-        target: SelectedCallTarget,
-    },
-    RegisterAccess {
-        operation: terminal_psi::RegisterOperation,
-    },
-    InstalledInterruptCpuCheck {
-        gdt_bytes: u32,
-    },
-    InstalledInterruptTaskCommit {
-        gdt_bytes: u32,
-    },
-    InstalledInterruptTablePublication {
-        table_bytes: u32,
-    },
+    InvokeNoNormal { target: SelectedCallTarget },
+    TailCall { target: SelectedCallTarget },
+    RegisterAccess { operation: terminal_psi::RegisterOperation },
+    InstalledInterruptCpuCheck { gdt_bytes: u32 },
+    InstalledInterruptTaskCommit { gdt_bytes: u32 },
+    InstalledInterruptTablePublication { table_bytes: u32 },
     PortWrite {
         // Publication needs the declared service as well as the encoded operands.
         service: semantic_vocabulary::ServiceId,
@@ -555,46 +543,26 @@ pub enum SelectedInstructionKind {
         byte_offset: u32,
     },
     AtomicFence,
-    AtomicAccess {
-        form: crate::AtomicForm,
-    },
-    NearestIeeeFloatArithmetic {
-        form: crate::IeeeFloatArithmeticForm,
-    },
-    ScalarFloatBinaryReg {
-        form: crate::IeeeFloatArithmeticForm,
-    },
-    ScalarFloatUnaryReg {
-        form: crate::IeeeFloatArithmeticForm,
-    },
-    ScalarFloatCompareReg {
-        form: crate::IeeeFloatArithmeticForm,
-    },
+    AtomicAccess { form: crate::AtomicForm },
+    NearestIeeeFloatArithmetic { form: crate::IeeeFloatArithmeticForm },
+    ScalarFloatBinaryReg { form: crate::IeeeFloatArithmeticForm },
+    ScalarFloatUnaryReg { form: crate::IeeeFloatArithmeticForm },
+    ScalarFloatCompareReg { form: crate::IeeeFloatArithmeticForm },
     /// Copy a 64-bit scalar IEEE-754 floating-point register (`FLOAT64` -> `FLOAT64`),
     /// eliding to 0 bytes when source and destination receive the same physical register.
     CopyFloat64,
     /// Compare two scalar IEEE-754 floats in `VECTOR128` registers and set
     /// architectural condition flags directly (`fcmp d_lhs, d_rhs` / `fcmp s_lhs, s_rhs`)
     /// for a fused conditional branch terminator.
-    ScalarFloatCompareFlags {
-        format: semantic_vocabulary::IeeeFloatFormat,
-    },
-    FloatResultPolicy {
-        form: crate::FloatResultPolicyForm,
-    },
+    ScalarFloatCompareFlags { format: semantic_vocabulary::IeeeFloatFormat },
+    FloatResultPolicy { form: crate::FloatResultPolicyForm },
     Crash,
     PrivilegedCrash,
     PackedAddI16x8,
     PackedSubI16x8,
-    PackedShuffleI16x8 {
-        lanes: [u8; 8],
-    },
-    PackedShuffleGeneralI16x8 {
-        lanes: [u8; 8],
-    },
-    PackedShiftRightArithmeticI16x8 {
-        count: u8,
-    },
+    PackedShuffleI16x8 { lanes: [u8; 8] },
+    PackedShuffleGeneralI16x8 { lanes: [u8; 8] },
+    PackedShiftRightArithmeticI16x8 { count: u8 },
     PackedWidenU8x8ToI16x8,
     PackedNarrowI16x8ToU8x8Saturating,
     PackedLoadI16x4ZeroExtend,
@@ -640,9 +608,7 @@ pub enum SelectedInstructionKind {
     PackedTblU8x16,
     PackedBitOrU8x16,
     PackedMulI32x4,
-    PackedShiftRightArithmeticI32x4 {
-        count: u8,
-    },
+    PackedShiftRightArithmeticI32x4 { count: u8 },
     PackedWidenI16x4ToI32x4,
     PackedNarrowI32x4ToI16x4Saturating,
     PackedSubI32x4,
@@ -658,9 +624,7 @@ pub enum SelectedInstructionKind {
     PackedWidenAddHighU8x16ToI16x8,
     PackedNarrowPairI16x8ToU8x16Saturating,
     PackedWidenDupU8x4ToI16x8,
-    PackedRoundingShiftRightArithmeticI32x4 {
-        count: u8,
-    },
+    PackedRoundingShiftRightArithmeticI32x4 { count: u8 },
     PackedWidenLowI16x8ToI32x4,
     PackedWidenHighI16x8ToI32x4,
     PackedCmpEqU8x16,
@@ -669,36 +633,16 @@ pub enum SelectedInstructionKind {
     PackedMovemaskU8x16,
     PackedMovemaskU32x4,
     PackedMovemaskU64x2,
-    PackedShiftLeftU32x4 {
-        count: u8,
-    },
-    PackedShiftRightLogicalU32x4 {
-        count: u8,
-    },
-    PackedShiftLeftI16x8 {
-        count: u8,
-    },
-    PackedShiftRightLogicalI16x8 {
-        count: u8,
-    },
-    PackedShiftLeftU64x2 {
-        count: u8,
-    },
-    PackedShiftRightLogicalU64x2 {
-        count: u8,
-    },
-    PackedShiftLeftBytesU8x16 {
-        count: u8,
-    },
-    PackedShiftRightBytesU8x16 {
-        count: u8,
-    },
-    PackedAlignRightBytesU8x16 {
-        count: u8,
-    },
-    PackedShuffleU32x4 {
-        control: u8,
-    },
+    PackedShiftLeftU32x4 { count: u8 },
+    PackedShiftRightLogicalU32x4 { count: u8 },
+    PackedShiftLeftI16x8 { count: u8 },
+    PackedShiftRightLogicalI16x8 { count: u8 },
+    PackedShiftLeftU64x2 { count: u8 },
+    PackedShiftRightLogicalU64x2 { count: u8 },
+    PackedShiftLeftBytesU8x16 { count: u8 },
+    PackedShiftRightBytesU8x16 { count: u8 },
+    PackedAlignRightBytesU8x16 { count: u8 },
+    PackedShuffleU32x4 { control: u8 },
     PackedBitAndU32x4,
     PackedBitAndNotU32x4,
     PackedBitXorU32x4,
@@ -761,73 +705,30 @@ pub enum SelectedInstructionKind {
     PackedSqrtF64x2,
     PackedConvertI32x4ToF32x4,
     PackedConvertF32x4ToI32x4Saturating,
-    PackedLoad128 {
-        byte_offset: u32,
-    },
-    PackedStore128 {
-        byte_offset: u32,
-    },
-    PackedStore128Streaming {
-        byte_offset: u32,
-    },
+    PackedLoad128 { byte_offset: u32 },
+    PackedStore128 { byte_offset: u32 },
+    PackedStore128Streaming { byte_offset: u32 },
     PackedUdotAddU8x16ToU32x4,
     PackedSdotAddI8x16ToI32x4,
     PackedUsdotAddU8I8x16ToI32x4,
-    PackedLoad64ZeroExtend {
-        byte_offset: u32,
-    },
-    PackedStore64 {
-        byte_offset: u32,
-    },
-    PackedLoad32ZeroExtend {
-        byte_offset: u32,
-    },
-    PackedStore32 {
-        byte_offset: u32,
-    },
+    PackedLoad64ZeroExtend { byte_offset: u32 },
+    PackedStore64 { byte_offset: u32 },
+    PackedLoad32ZeroExtend { byte_offset: u32 },
+    PackedStore32 { byte_offset: u32 },
     PackedLoad32ZeroExtendIndexed,
-    PackedLoad32ScaledIndexed {
-        byte_offset: i32,
-        scale: u8,
-    },
+    PackedLoad32ScaledIndexed { byte_offset: i32, scale: u8 },
     PackedStore32Indexed,
-    PackedLoad64ZeroExtendIndexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedLoad128Indexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedStore128Indexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedLoad256Indexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedStore256Indexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedStore64Indexed {
-        byte_offset: i32,
-        scale: u8,
-    },
-    PackedLoad128Pair {
-        byte_offset: u32,
-    },
-    PackedStore128Pair {
-        byte_offset: u32,
-        streaming: bool,
-    },
+    PackedLoad64ZeroExtendIndexed { byte_offset: i32, scale: u8 },
+    PackedLoad128Indexed { byte_offset: i32, scale: u8 },
+    PackedStore128Indexed { byte_offset: i32, scale: u8 },
+    PackedLoad256Indexed { byte_offset: i32, scale: u8 },
+    PackedStore256Indexed { byte_offset: i32, scale: u8 },
+    PackedStore64Indexed { byte_offset: i32, scale: u8 },
+    PackedLoad128Pair { byte_offset: u32 },
+    PackedStore128Pair { byte_offset: u32, streaming: bool },
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
-    PackedBroadcastGpr {
-        lane_bytes: u8,
-        half_width: bool,
-    },
+    PackedBroadcastGpr { lane_bytes: u8, half_width: bool },
     PackedToGpr64,
     PackedHighToGpr64,
     /// Copies one constant-index lane of a 128-bit vector register into a
@@ -845,19 +746,12 @@ pub enum SelectedInstructionKind {
     PackedMovemaskU64x2Reg,
     Float64ToVector128,
     Vector128ToFloat64,
-    MaterializeScalarFloatImmediate {
-        format: semantic_vocabulary::IeeeFloatFormat,
-        bits: u64,
-    },
+    MaterializeScalarFloatImmediate { format: semantic_vocabulary::IeeeFloatFormat, bits: u64 },
     PackedFromGpr64Pair,
     PackedAddI16x8Reg,
     PackedSubI16x8Reg,
-    PackedShiftRightArithmeticI16x8Reg {
-        count: u8,
-    },
-    PackedShuffleI16x8Reg {
-        lanes: [u8; 8],
-    },
+    PackedShiftRightArithmeticI16x8Reg { count: u8 },
+    PackedShuffleI16x8Reg { lanes: [u8; 8] },
     PackedWidenU8x8ToI16x8Reg,
     PackedWidenHighU8x16ToI16x8Reg,
     PackedNarrowI16x8ToU8x8SaturatingReg,
@@ -886,9 +780,7 @@ pub enum SelectedInstructionKind {
     PackedTblU8x16RawReg,
     PackedBitOrU8x16Reg,
     PackedMulI32x4Reg,
-    PackedShiftRightArithmeticI32x4Reg {
-        count: u8,
-    },
+    PackedShiftRightArithmeticI32x4Reg { count: u8 },
     PackedWidenI16x4ToI32x4Reg,
     PackedNarrowI32x4ToI16x4SaturatingReg,
     PackedNarrowI32x4ToI16x4WrappingReg,
@@ -896,9 +788,7 @@ pub enum SelectedInstructionKind {
     PackedPackI32x4PairToI16x8SaturatingReg,
     PackedNarrowPairI16x8ToU8x16SaturatingReg,
     PackedWidenDupU8x4ToI16x8Reg,
-    PackedRoundingShiftRightArithmeticI32x4Reg {
-        count: u8,
-    },
+    PackedRoundingShiftRightArithmeticI32x4Reg { count: u8 },
     PackedWidenLowI16x8ToI32x4Reg,
     PackedWidenHighI16x8ToI32x4Reg,
     PackedCmpEqU8x16Reg,
@@ -906,36 +796,16 @@ pub enum SelectedInstructionKind {
     PackedBitAndU8x16Reg,
     PackedVexShiftLeftU32x4Reg { count: u8 },
     PackedVexShiftRightArithmeticI32x4Reg { count: u8 },
-    PackedShiftLeftU32x4Reg {
-        count: u8,
-    },
-    PackedShiftRightLogicalU32x4Reg {
-        count: u8,
-    },
-    PackedShiftLeftI16x8Reg {
-        count: u8,
-    },
-    PackedShiftRightLogicalI16x8Reg {
-        count: u8,
-    },
-    PackedShiftLeftU64x2Reg {
-        count: u8,
-    },
-    PackedShiftRightLogicalU64x2Reg {
-        count: u8,
-    },
-    PackedShiftLeftBytesU8x16Reg {
-        count: u8,
-    },
-    PackedShiftRightBytesU8x16Reg {
-        count: u8,
-    },
-    PackedAlignRightBytesU8x16Reg {
-        count: u8,
-    },
-    PackedShuffleU32x4Reg {
-        control: u8,
-    },
+    PackedShiftLeftU32x4Reg { count: u8 },
+    PackedShiftRightLogicalU32x4Reg { count: u8 },
+    PackedShiftLeftI16x8Reg { count: u8 },
+    PackedShiftRightLogicalI16x8Reg { count: u8 },
+    PackedShiftLeftU64x2Reg { count: u8 },
+    PackedShiftRightLogicalU64x2Reg { count: u8 },
+    PackedShiftLeftBytesU8x16Reg { count: u8 },
+    PackedShiftRightBytesU8x16Reg { count: u8 },
+    PackedAlignRightBytesU8x16Reg { count: u8 },
+    PackedShuffleU32x4Reg { control: u8 },
     PackedBitAndU32x4Reg,
     PackedBitAndNotU32x4Reg,
     PackedBitXorU32x4Reg,
@@ -1005,47 +875,29 @@ pub enum SelectedInstructionKind {
     PackedMulSubI32x4Reg,
     PackedMulAddI16x8Reg,
     PackedMulSubI16x8Reg,
-    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
-        count: u8,
-    },
-    PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
-        count: u8,
-    },
-    PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
-        count: u8,
-    },
-    PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-        count: u8,
-    },
+    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: u8 },
+    PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: u8 },
+    PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: u8 },
+    PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: u8 },
     PackedCopy128Reg,
     VZeroUpper,
     PackedLoadInteger512 { lane_bytes: u8 },
     PackedStoreInteger512 { lane_bytes: u8 },
     PackedLoad512 { byte_offset: u32 },
-    PackedLoad256 {
-        byte_offset: u32,
-    },
+    PackedLoad256 { byte_offset: u32 },
     PackedStore512 { byte_offset: u32 },
-    PackedStore256 {
-        byte_offset: u32,
-    },
+    PackedStore256 { byte_offset: u32 },
     /// `vpxor ymm, ymm, ymm`: zero-input 256-bit all-zero vector materialization.
     PackedMaterializeZero256,
     /// Zero a full ZMM register with VPXORD.
     PackedMaterializeZero512,
     /// `vmovq xmm, gpr` + `vpbroadcast{b,w,d,q} ymm, xmm`: broadcast a GPR lane
     /// (`lane_bytes` in `{1, 2, 4, 8}`) across all 32 bytes of a 256-bit vector.
-    PackedBroadcastGpr256 {
-        lane_bytes: u8,
-    },
+    PackedBroadcastGpr256 { lane_bytes: u8 },
     /// `vpbroadcastq ymm, m64`: one eight-byte load repeated into all four quadwords.
-    PackedBroadcastLoad64To256 {
-        byte_offset: u32,
-    },
+    PackedBroadcastLoad64To256 { byte_offset: u32 },
     /// `vbroadcasti128 ymm, m128`: one sixteen-byte load repeated into both lanes.
-    PackedBroadcastLoad128To256 {
-        byte_offset: u32,
-    },
+    PackedBroadcastLoad128To256 { byte_offset: u32 },
     PackedCopy512Reg,
     PackedCopy256Reg,
     PackedSplatF32x8Reg,
@@ -1067,37 +919,23 @@ pub enum SelectedInstructionKind {
     PackedMulI32x8Reg,
     PackedPackI32x8ToI16x16Reg,
     PackedNarrowI16x16ToU8x32Reg,
-    PackedSraI16x16Reg {
-        count: u8,
-    },
-    PackedSraI32x8Reg {
-        count: u8,
-    },
-    PackedSllI32x8Reg {
-        count: u8,
-    },
+    PackedSraI16x16Reg { count: u8 },
+    PackedSraI32x8Reg { count: u8 },
+    PackedSllI32x8Reg { count: u8 },
     PackedMinI32x8Reg,
     PackedMaxI32x8Reg,
-    PackedSrlI32x8Reg {
-        count: u8,
-    },
+    PackedSrlI32x8Reg { count: u8 },
     PackedPermuteVarI32x8Reg,
     PackedMinI16x16Reg,
     PackedMaxI16x16Reg,
-    PackedSllI16x16Reg {
-        count: u8,
-    },
-    PackedSrlI16x16Reg {
-        count: u8,
-    },
+    PackedSllI16x16Reg { count: u8 },
+    PackedSrlI16x16Reg { count: u8 },
     PackedMinF32x8Reg,
     PackedMaxF32x8Reg,
     PackedConvertF32x8ToI32x8SaturatingReg,
     PackedConvertI32x8ToF32x8Reg,
     PackedCmpGtI16x16Reg,
-    PackedCmpF32x8Reg {
-        predicate: u8,
-    },
+    PackedCmpF32x8Reg { predicate: u8 },
     PackedAndNotU8x32Reg,
     PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
@@ -1175,9 +1013,7 @@ pub enum SelectedInstructionKind {
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
-    PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg {
-        count: u8,
-    },
+    PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count: u8 },
     PackedCmpGeU16x8Reg,
     PackedCmpGtU16x8Reg,
     PackedSubHalvingU16x8Reg,
@@ -1187,12 +1023,8 @@ pub enum SelectedInstructionKind {
     /// Counts of 16 or more zero every lane.
     PackedShiftLeftUniformI16x8Reg,
     PackedVexShiftLeftUniformI16x8Reg,
-    PackedSseBinary128Reg {
-        operation: SseIntegerOp,
-    },
-    PackedSseUnary128Reg {
-        operation: SseUnaryOp,
-    },
+    PackedSseBinary128Reg { operation: SseIntegerOp },
+    PackedSseUnary128Reg { operation: SseUnaryOp },
     PackedSseMaterializeZero,
     PackedSadU8x32Reg,
     PackedAbsI8x32Reg,
@@ -1202,21 +1034,13 @@ pub enum SelectedInstructionKind {
     PackedMaxU16x16Reg,
     PackedMinU32x8Reg,
     PackedMaxU32x8Reg,
-    PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-        count: u8,
-    },
+    PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: u8 },
     PackedAbsF32x4Reg,
     PackedAbsF64x2Reg,
     PackedNegF64x2Reg,
-    PackedReduceIntReg {
-        op: PackedIntReduceOp,
-    },
-    PackedReduceFloatReg {
-        op: PackedFloatReduceOp,
-    },
-    PackedShuffleGeneralI16x8Reg {
-        lanes: [u8; 8],
-    },
+    PackedReduceIntReg { op: PackedIntReduceOp },
+    PackedReduceFloatReg { op: PackedFloatReduceOp },
+    PackedShuffleGeneralI16x8Reg { lanes: [u8; 8] },
     PackedDeinterleave3U8x16MemToRegs,
     PackedInterleave3U8x16RegsToMem,
     PackedDeinterleave4U8x16MemToRegs,
@@ -1229,37 +1053,20 @@ pub enum SelectedInstructionKind {
     VectorZeroBytes,
     LoadEncodedScalar,
     StoreEncodedScalar,
-    ScanByteSequence {
-        predicate: terminal_psi::ByteSequencePredicate,
-    },
+    ScanByteSequence { predicate: terminal_psi::ByteSequencePredicate },
     CompareByteSequences,
-    LoadPacked {
-        byte_offset: u32,
-        width: PackedByteWidth,
-    },
-    StorePacked {
-        byte_offset: u32,
-        width: PackedByteWidth,
-    },
+    LoadPacked { byte_offset: u32, width: PackedByteWidth },
+    StorePacked { byte_offset: u32, width: PackedByteWidth },
     HostedExitProcessI32,
-    HostedWriteByteI32 {
-        slot: crate::LocalStorageSlotId,
-    },
-    Store {
-        byte_offset: u32,
-        byte_size: u8,
-    },
-    AddressOffset {
-        byte_offset: u32,
-    },
+    HostedWriteByteI32 { slot: crate::LocalStorageSlotId },
+    Store { byte_offset: u32, byte_size: u8 },
+    AddressOffset { byte_offset: u32 },
     ByteViewAddress,
     /// Add a left-shifted 64-bit register to a base register:
     /// `destination = base.wrapping_add(index << shift)`.
     /// On AArch64 (`shift` in `1..=63`) this encodes as `add Xd, Xn, Xm, lsl #shift`;
     /// on x86-64 (`shift` in `1..=3`) as `lea rDst, [rBase + rIdx * (1 << shift)]`.
-    AddShiftedLeftI64 {
-        shift: u8,
-    },
+    AddShiftedLeftI64 { shift: u8 },
     /// `destination = addend.wrapping_add(lhs.wrapping_mul(rhs))`.
     /// Operands are `[lhs, rhs, addend, destination]`; on AArch64 this encodes as
     /// `madd Xd, Xn, Xm, Xa`.
@@ -1289,171 +1096,67 @@ pub enum SelectedInstructionKind {
         byte_size: u8,
         scale: u8,
     },
-    CompareMemI64 {
-        byte_offset: i32,
-        mem_on_left: bool,
-    },
+    CompareMemI64 { byte_offset: i32, mem_on_left: bool },
     CompareMemI64Immediate {
         immediate: IntegerValue,
         byte_offset: i32,
         byte_size: u8,
     },
-    AddMemI64 {
-        byte_offset: i32,
-    },
-    Load64 {
-        byte_offset: u32,
-    },
-    Load64Pair {
-        byte_offset: u32,
-    },
-    Store64Pair {
-        byte_offset: u32,
-    },
-    Load8 {
-        byte_offset: u32,
-    },
-    Load16 {
-        byte_offset: u32,
-    },
-    Load32 {
-        byte_offset: u32,
-    },
-    Store64 {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Load8Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Load16Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Load32Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Load64Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Store8Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Store16Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    Store32Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedLoad256Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedLoad512Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedLoad128Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedStore256Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedStore512Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedStore128Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedLoad128FramePair {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    PackedStore128FramePair {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    LoadFloat64Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    StoreFloat64Frame {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    FrameAddress {
-        slot: crate::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    ImageAddress {
-        reference: SelectedImageAddressReference,
-    },
-    CallUnit {
-        target: SelectedCallTarget,
-    },
+    AddMemI64 { byte_offset: i32 },
+    Load64 { byte_offset: u32 },
+    Load64Pair { byte_offset: u32 },
+    Store64Pair { byte_offset: u32 },
+    Load8 { byte_offset: u32 },
+    Load16 { byte_offset: u32 },
+    Load32 { byte_offset: u32 },
+    Store64 { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Load8Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Load16Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Load32Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Load64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Store8Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Store16Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    Store32Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedLoad256Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedLoad512Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedLoad128Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedStore256Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedStore512Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedStore128Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedLoad128FramePair { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    PackedStore128FramePair { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    LoadFloat64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    StoreFloat64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    FrameAddress { slot: crate::FrameStorageSlotId, byte_offset: u32 },
+    ImageAddress { reference: SelectedImageAddressReference },
+    CallUnit { target: SelectedCallTarget },
     CompareI64Zero,
     CompareI64,
     CompareShiftedI64 { shift_kind: ShiftDirection, shift: u8 },
     CompareShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
     TestShiftedI64 { shift_kind: ShiftDirection, shift: u8 },
     TestShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
-    CompareI64Immediate {
-        immediate: IntegerValue,
-    },
-    ConditionalCompareI64 {
-        condition: SelectI64Condition,
-        nzcv: u8,
-    },
+    CompareI64Immediate { immediate: IntegerValue },
+    ConditionalCompareI64 { condition: SelectI64Condition, nzcv: u8 },
     ConditionalCompareI64Immediate {
         immediate: u8,
         condition: SelectI64Condition,
         nzcv: u8,
     },
-    MaterializeI64 {
-        value: IntegerValue,
-    },
-    ExactDivideU64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
-    ExactRemainderU64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
+    MaterializeI64 { value: IntegerValue },
+    ExactDivideU64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactRemainderU64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
     WrappingRemainderI64 {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
-    WrappingDivideI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
-    ExactDivideI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
-    ExactRemainderI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
+    WrappingDivideI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactDivideI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactRemainderI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
     MultiplyHighU64,
     MultiplyHighI64,
-    SaturatingAdd {
-        carrier: SaturatingCarrier,
-    },
-    SaturatingSubtract {
-        carrier: SaturatingCarrier,
-    },
+    SaturatingAdd { carrier: SaturatingCarrier },
+    SaturatingSubtract { carrier: SaturatingCarrier },
     SaturatingDivide {
         carrier: SaturatingCarrier,
         obligation: ObligationId,
@@ -1464,12 +1167,8 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
-    SaturatingMultiply {
-        carrier: SaturatingCarrier,
-    },
-    TrappingInteger {
-        form: crate::TrappingForm,
-    },
+    SaturatingMultiply { carrier: SaturatingCarrier },
+    TrappingInteger { form: crate::TrappingForm },
     WrappingAddI64,
     WrappingSubtractI64,
     WrappingMultiplyI64,
@@ -1496,18 +1195,13 @@ pub enum SelectedInstructionKind {
     WrappingShiftLeftI64,
     WrappingShiftRightI64,
     WrappingShiftRightU64,
-    Bmi2WrappingShiftI64 {
-        direction: Bmi2ShiftDirection,
-    },
+    Bmi2WrappingShiftI64 { direction: Bmi2ShiftDirection },
     Bmi2ExactShiftI64 {
         direction: Bmi2ShiftDirection,
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
-    ExactShiftLeftI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
+    ExactShiftLeftI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
     ExactShiftRightI64 {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
@@ -1528,18 +1222,9 @@ pub enum SelectedInstructionKind {
     SignExtendI8,
     SignExtendI16,
     SignExtendI32,
-    ExactAddI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
-    ExactSubtractI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
-    ExactMultiplyI64 {
-        obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
-    },
+    ExactAddI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactSubtractI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactMultiplyI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
     ExactAddI64Immediate {
         immediate: IntegerValue,
         obligation: ObligationId,
@@ -1551,51 +1236,24 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
-    WrappingMultiplyI64Immediate {
-        immediate: i32,
-    },
+    WrappingMultiplyI64Immediate { immediate: i32 },
     ExactSubtractI64Immediate {
         immediate: IntegerValue,
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
-    WrappingSubtractI64Immediate {
-        immediate: IntegerValue,
-    },
-    ShiftLeftI64Immediate {
-        shift: u8,
-    },
-    ShiftRightU64Immediate {
-        shift: u8,
-    },
-    ShiftRightI64Immediate {
-        shift: u8,
-    },
-    RotateRightI64Immediate {
-        shift: u8,
-    },
-    RotateRightI32Immediate {
-        shift: u8,
-    },
-    BitwiseAndI64Mask {
-        width: u8,
-    },
-    ExtractBitsU64 {
-        shift: u8,
-        width: u8,
-    },
-    WrappingAddI64Immediate {
-        offset: i32,
-    },
-    BitwiseAndI64Immediate {
-        mask: u64,
-    },
-    BitwiseOrI64Immediate {
-        mask: u64,
-    },
-    BitwiseXorI64Immediate {
-        mask: u64,
-    },
+    WrappingSubtractI64Immediate { immediate: IntegerValue },
+    ShiftLeftI64Immediate { shift: u8 },
+    ShiftRightU64Immediate { shift: u8 },
+    ShiftRightI64Immediate { shift: u8 },
+    RotateRightI64Immediate { shift: u8 },
+    RotateRightI32Immediate { shift: u8 },
+    BitwiseAndI64Mask { width: u8 },
+    ExtractBitsU64 { shift: u8, width: u8 },
+    WrappingAddI64Immediate { offset: i32 },
+    BitwiseAndI64Immediate { mask: u64 },
+    BitwiseOrI64Immediate { mask: u64 },
+    BitwiseXorI64Immediate { mask: u64 },
     ConditionalBranchNonZero,
     ConditionalBranchZero,
     BranchIfNonZeroI64,
@@ -1608,39 +1266,21 @@ pub enum SelectedInstructionKind {
     ConditionalBranchU64GreaterThan,
     Jump,
     ReturnScalar,
-    ReturnAggregate {
-        fragment_count: u8,
-    },
+    ReturnAggregate { fragment_count: u8 },
     ReturnUnit,
-    CallScalar {
-        target: SelectedCallTarget,
-    },
-    NormalizedForeignCall {
-        boundary: semantic_vocabulary::BoundaryMachineId,
-        ordinal: u32,
-    },
-    CallAggregate {
-        target: SelectedCallTarget,
-    },
+    CallScalar { target: SelectedCallTarget },
+    NormalizedForeignCall { boundary: semantic_vocabulary::BoundaryMachineId, ordinal: u32 },
+    CallAggregate { target: SelectedCallTarget },
     MaterializeBooleanEqual,
     MaterializeBooleanNotEqual,
     MaterializeBooleanU64LessThan,
     MaterializeBooleanI64LessThan,
     MaterializeBooleanU64LessOrEqual,
     MaterializeBooleanI64LessOrEqual,
-    SelectTransformedI64 {
-        condition: SelectI64Condition,
-        transform: SelectArmTransform,
-    },
-    SelectI64 {
-        condition: SelectI64Condition,
-    },
-    SaveFloatingControl {
-        slot: crate::LocalStorageSlotId,
-    },
-    RestoreFloatingControl {
-        slot: crate::LocalStorageSlotId,
-    },
+    SelectTransformedI64 { condition: SelectI64Condition, transform: SelectArmTransform },
+    SelectI64 { condition: SelectI64Condition },
+    SaveFloatingControl { slot: crate::LocalStorageSlotId },
+    RestoreFloatingControl { slot: crate::LocalStorageSlotId },
 }
 
 /// The exact catalog family and the addressing it selects, before register assignment.
@@ -1814,557 +1454,205 @@ macro_rules! layout_dependent_selected_transfers {
     };
 }
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __selected_kind_or {
+    ($( $variant:ident $({ $($fields:tt)* })? ),+ $(,)?) => {
+        $( $crate::SelectedInstructionKind::$variant $({ $($fields)* })? )|+
+    };
+}
+
 #[macro_export]
 #[rustfmt::skip]
 macro_rules! dedicated_selected_forms {
     () => {
-        $crate::SelectedInstructionKind::AccessorScalarAccess { .. }
-            | $crate::SelectedInstructionKind::Float32ToBits
-            | $crate::SelectedInstructionKind::Float64ToBits
-            | $crate::SelectedInstructionKind::BitsToFloat32
-            | $crate::SelectedInstructionKind::BitsToFloat64
-            | $crate::SelectedInstructionKind::PackedAddI16x8
-            | $crate::SelectedInstructionKind::PackedSubI16x8
-            | $crate::SelectedInstructionKind::PackedShuffleI16x8 { .. }
-            | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
-            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI16x8
-            | $crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
-            | $crate::SelectedInstructionKind::PackedLoadI16x4ZeroExtend
-            | $crate::SelectedInstructionKind::PackedWidenU8x4ToI16x8
-            | $crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
-            | $crate::SelectedInstructionKind::PackedAddU8x16
-            | $crate::SelectedInstructionKind::PackedMinI16x8
-            | $crate::SelectedInstructionKind::PackedCmpGtI16x8
-            | $crate::SelectedInstructionKind::PackedBitAndI16x8
-            | $crate::SelectedInstructionKind::PackedBitAndNotI16x8
-            | $crate::SelectedInstructionKind::PackedAddU32x4
-            | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4
-            | $crate::SelectedInstructionKind::PackedBitXorU64x2
-            | $crate::SelectedInstructionKind::PackedClmulStepU64x2
-            | $crate::SelectedInstructionKind::PackedAesEncryptRound
-            | $crate::SelectedInstructionKind::PackedAesEncryptLastRound
-            | $crate::SelectedInstructionKind::PackedAesDecryptRound
-            | $crate::SelectedInstructionKind::PackedAesDecryptLastRound
-            | $crate::SelectedInstructionKind::PackedSha256Message1
-            | $crate::SelectedInstructionKind::PackedSha256Message2
-            | $crate::SelectedInstructionKind::PackedAddF32x4
-            | $crate::SelectedInstructionKind::PackedIntegerBinary512 { .. }
-            | $crate::SelectedInstructionKind::PackedIntegerUnary512 { .. }
-            | $crate::SelectedInstructionKind::PackedInsertHigh256Of512Reg
-            | $crate::SelectedInstructionKind::PackedExtract256Of512Reg { .. }
-            | $crate::SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg
-            | $crate::SelectedInstructionKind::PackedBroadcastGpr512 { .. }
-            | $crate::SelectedInstructionKind::PackedAddF32x16
-            | $crate::SelectedInstructionKind::PackedSubF32x4
-            | $crate::SelectedInstructionKind::PackedMulF32x4
-            | $crate::SelectedInstructionKind::PackedMulF32x16
-            | $crate::SelectedInstructionKind::PackedFmaF32x4
-            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
-            | $crate::SelectedInstructionKind::Vpternlogd128 { .. }
-            | $crate::SelectedInstructionKind::Vpternlogd256 { .. }
-            | $crate::SelectedInstructionKind::Vpternlogd512 { .. }
-            | $crate::SelectedInstructionKind::PackedFmaF32x16
-            | $crate::SelectedInstructionKind::PackedSha256Rounds2
-            | $crate::SelectedInstructionKind::PackedFmaF64x2
-            | $crate::SelectedInstructionKind::PackedTableLookup2U8x16
-            | $crate::SelectedInstructionKind::PackedAbsDiffI16x8
-            | $crate::SelectedInstructionKind::PackedMulI16x8
-            | $crate::SelectedInstructionKind::PackedTblU8x16
-            | $crate::SelectedInstructionKind::PackedBitOrU8x16
-            | $crate::SelectedInstructionKind::PackedCmpEqU8x16
-            | $crate::SelectedInstructionKind::PackedCmpGtI8x16
-            | $crate::SelectedInstructionKind::PackedBitAndU8x16
-            | $crate::SelectedInstructionKind::PackedMovemaskU8x16
-            | $crate::SelectedInstructionKind::PackedMovemaskU32x4
-            | $crate::SelectedInstructionKind::PackedMovemaskU64x2
-            | $crate::SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
-            | $crate::SelectedInstructionKind::PackedShuffleU32x4 { .. }
-            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
-            | $crate::SelectedInstructionKind::PackedBitAndU32x4
-            | $crate::SelectedInstructionKind::PackedBitAndNotU32x4
-            | $crate::SelectedInstructionKind::PackedBitXorU32x4
-            | $crate::SelectedInstructionKind::PackedBitOrU32x4
-            | $crate::SelectedInstructionKind::PackedSubU8x16
-            | $crate::SelectedInstructionKind::PackedMinU8x16
-            | $crate::SelectedInstructionKind::PackedMaxU8x16
-            | $crate::SelectedInstructionKind::PackedCmpEqU32x4
-            | $crate::SelectedInstructionKind::PackedCmpGtI32x4
-            | $crate::SelectedInstructionKind::PackedDivF32x4
-            | $crate::SelectedInstructionKind::PackedAddF64x2
-            | $crate::SelectedInstructionKind::PackedSubF64x2
-            | $crate::SelectedInstructionKind::PackedMulF64x2
-            | $crate::SelectedInstructionKind::PackedDivF64x2
-            | $crate::SelectedInstructionKind::PackedMinF32x4
-            | $crate::SelectedInstructionKind::PackedMaxF32x4
-            | $crate::SelectedInstructionKind::PackedMinF64x2
-            | $crate::SelectedInstructionKind::PackedMaxF64x2
-            | $crate::SelectedInstructionKind::PackedNegF32x4
-            | $crate::SelectedInstructionKind::PackedBitSelectF32x4
-            | $crate::SelectedInstructionKind::PackedCmpEqF32x4
-            | $crate::SelectedInstructionKind::PackedCmpLtF32x4
-            | $crate::SelectedInstructionKind::PackedCmpLeF32x4
-            | $crate::SelectedInstructionKind::PackedCmpEqF64x2
-            | $crate::SelectedInstructionKind::PackedCmpLtF64x2
-            | $crate::SelectedInstructionKind::PackedCmpLeF64x2
-            | $crate::SelectedInstructionKind::PackedMulHighI16x8
-            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8
-            | $crate::SelectedInstructionKind::PackedAddU64x2
-            | $crate::SelectedInstructionKind::PackedSubU64x2
-            | $crate::SelectedInstructionKind::PackedMaxI16x8
-            | $crate::SelectedInstructionKind::PackedCmpEqI16x8
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x16
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x16
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x16
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x16
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x8
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8
-            | $crate::SelectedInstructionKind::PackedMinI8x16
-            | $crate::SelectedInstructionKind::PackedMaxI8x16
-            | $crate::SelectedInstructionKind::PackedMinU16x8
-            | $crate::SelectedInstructionKind::PackedMaxU16x8
-            | $crate::SelectedInstructionKind::PackedMinI32x4
-            | $crate::SelectedInstructionKind::PackedMaxI32x4
-            | $crate::SelectedInstructionKind::PackedMinU32x4
-            | $crate::SelectedInstructionKind::PackedMaxU32x4
-            | $crate::SelectedInstructionKind::PackedAvgU8x16
-            | $crate::SelectedInstructionKind::PackedAvgU16x8
-            | $crate::SelectedInstructionKind::PackedMulHighU16x8
-            | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4
-            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
-            | $crate::SelectedInstructionKind::PackedCmpEqU64x2
-            | $crate::SelectedInstructionKind::PackedCmpGtI64x2
-            | $crate::SelectedInstructionKind::PackedMulI32x4
-            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
-            | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
-            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
-            | $crate::SelectedInstructionKind::PackedSubI32x4
-            | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
-            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16
-            | $crate::SelectedInstructionKind::PackedInterleave3U8x16
-            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16
-            | $crate::SelectedInstructionKind::PackedInterleave4U8x16
-            | $crate::SelectedInstructionKind::PackedInterleave4U8x8
-            | $crate::SelectedInstructionKind::PackedConcatU8x8
-            | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
-            | $crate::SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-            | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
-            | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
-            | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
-            | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
-            | $crate::SelectedInstructionKind::PackedAbsI16x8
-            | $crate::SelectedInstructionKind::PackedAbsI8x16
-            | $crate::SelectedInstructionKind::PackedAbsI32x4
-            | $crate::SelectedInstructionKind::PackedSqrtF32x4
-            | $crate::SelectedInstructionKind::PackedSqrtF64x2
-            | $crate::SelectedInstructionKind::PackedConvertI32x4ToF32x4
-            | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
-            | $crate::SelectedInstructionKind::PackedLoad128 { .. }
-            | $crate::SelectedInstructionKind::PackedStore128 { .. }
-            | $crate::SelectedInstructionKind::PackedStore128Streaming { .. }
-            | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
-            | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
-            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4
-            | $crate::SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-            | $crate::SelectedInstructionKind::PackedStore64 { .. }
-            | $crate::SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-            | $crate::SelectedInstructionKind::PackedStore32 { .. }
-            | $crate::SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
-            | $crate::SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
-            | $crate::SelectedInstructionKind::PackedStore32Indexed
-            | $crate::SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
-            | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
-            | $crate::SelectedInstructionKind::PackedStore128Indexed { .. }
-            | $crate::SelectedInstructionKind::PackedLoad256Indexed { .. }
-            | $crate::SelectedInstructionKind::PackedStore256Indexed { .. }
-            | $crate::SelectedInstructionKind::PackedStore64Indexed { .. }
-            | $crate::SelectedInstructionKind::PackedLoad128Pair { .. }
-            | $crate::SelectedInstructionKind::PackedStore128Pair { .. }
-            | $crate::SelectedInstructionKind::PackedMaterializeZero
-            | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
-            | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
-            | $crate::SelectedInstructionKind::PackedToGpr64
-            | $crate::SelectedInstructionKind::PackedHighToGpr64
-            | $crate::SelectedInstructionKind::PackedLaneToGpr { .. }
-            | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
-            | $crate::SelectedInstructionKind::PackedMovemaskU8x32Reg
-            | $crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
-            | $crate::SelectedInstructionKind::PackedMovemaskU64x2Reg
-            | $crate::SelectedInstructionKind::PackedFromGpr64Pair
-            | $crate::SelectedInstructionKind::PackedAddI16x8Reg
-            | $crate::SelectedInstructionKind::PackedSubI16x8Reg
-            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
-            | $crate::SelectedInstructionKind::PackedAddU8x16Reg
-            | $crate::SelectedInstructionKind::PackedMinI16x8Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI16x8Reg
-            | $crate::SelectedInstructionKind::PackedBitAndI16x8Reg
-            | $crate::SelectedInstructionKind::PackedBitAndNotI16x8Reg
-            | $crate::SelectedInstructionKind::PackedAddU32x4Reg
-            | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
-            | $crate::SelectedInstructionKind::PackedBitXorU64x2Reg
-            | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
-            | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
-            | $crate::SelectedInstructionKind::PackedAddF32x4Reg
-            | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
-            | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
-            | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
-            | $crate::SelectedInstructionKind::CopyFloat64
-            | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
-            | $crate::SelectedInstructionKind::SelectTransformedI64 { .. }
-            | $crate::SelectedInstructionKind::SelectI64 { .. }
-            | $crate::SelectedInstructionKind::PackedSubF32x4Reg
-            | $crate::SelectedInstructionKind::PackedMulF32x4Reg
-            | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
-            | $crate::SelectedInstructionKind::PackedFmaF64x2Reg
-            | $crate::SelectedInstructionKind::PackedTableLookup2U8x16Reg
-            | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
-            | $crate::SelectedInstructionKind::PackedDifferenceReg { .. }
-            | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulI16x8Reg
-            | $crate::SelectedInstructionKind::PackedTblU8x16Reg
-            | $crate::SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
-            | $crate::SelectedInstructionKind::PackedTblU8x16RawReg
-            | $crate::SelectedInstructionKind::PackedBitOrU8x16Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqU8x16Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI8x16Reg
-            | $crate::SelectedInstructionKind::PackedBitAndU8x16Reg
-            | $crate::SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedVexShiftLeftU32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftLeftBytesU8x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedShuffleU32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedBitAndU32x4Reg
-            | $crate::SelectedInstructionKind::PackedBitAndNotU32x4Reg
-            | $crate::SelectedInstructionKind::PackedBitXorU32x4Reg
-            | $crate::SelectedInstructionKind::PackedBitOrU32x4Reg
-            | $crate::SelectedInstructionKind::PackedSubU8x16Reg
-            | $crate::SelectedInstructionKind::PackedMinU8x16Reg
-            | $crate::SelectedInstructionKind::PackedMaxU8x16Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqU32x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI32x4Reg
-            | $crate::SelectedInstructionKind::PackedDivF32x4Reg
-            | $crate::SelectedInstructionKind::PackedAddF64x2Reg
-            | $crate::SelectedInstructionKind::PackedSubF64x2Reg
-            | $crate::SelectedInstructionKind::PackedMulF64x2Reg
-            | $crate::SelectedInstructionKind::PackedDivF64x2Reg
-            | $crate::SelectedInstructionKind::PackedMinF32x4Reg
-            | $crate::SelectedInstructionKind::PackedMaxF32x4Reg
-            | $crate::SelectedInstructionKind::PackedMinF64x2Reg
-            | $crate::SelectedInstructionKind::PackedMaxF64x2Reg
-            | $crate::SelectedInstructionKind::PackedNegF32x4Reg
-            | $crate::SelectedInstructionKind::PackedBitSelectF32x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpLeF32x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqF64x2Reg
-            | $crate::SelectedInstructionKind::PackedCmpLtF64x2Reg
-            | $crate::SelectedInstructionKind::PackedCmpLeF64x2Reg
-            | $crate::SelectedInstructionKind::PackedMulHighI16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg
-            | $crate::SelectedInstructionKind::PackedAddU64x2Reg
-            | $crate::SelectedInstructionKind::PackedSubU64x2Reg
-            | $crate::SelectedInstructionKind::PackedMaxI16x8Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqI16x8Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x8Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8Reg
-            | $crate::SelectedInstructionKind::PackedMinI8x16Reg
-            | $crate::SelectedInstructionKind::PackedMaxI8x16Reg
-            | $crate::SelectedInstructionKind::PackedMinU16x8Reg
-            | $crate::SelectedInstructionKind::PackedMaxU16x8Reg
-            | $crate::SelectedInstructionKind::PackedMinI32x4Reg
-            | $crate::SelectedInstructionKind::PackedMaxI32x4Reg
-            | $crate::SelectedInstructionKind::PackedMinU32x4Reg
-            | $crate::SelectedInstructionKind::PackedMaxU32x4Reg
-            | $crate::SelectedInstructionKind::PackedAvgU8x16Reg
-            | $crate::SelectedInstructionKind::PackedAvgU16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulHighU16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqU64x2Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
-            | $crate::SelectedInstructionKind::PackedMulI32x4Reg
-            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedVexShiftRightArithmeticI32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
-            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
-            | $crate::SelectedInstructionKind::PackedSubI32x4Reg
-            | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
-            | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
-            | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
-            | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
-            | $crate::SelectedInstructionKind::PackedAbsI8x16Reg
-            | $crate::SelectedInstructionKind::PackedAbsI32x4Reg
-            | $crate::SelectedInstructionKind::PackedSqrtF32x4Reg
-            | $crate::SelectedInstructionKind::PackedSqrtF64x2Reg
-            | $crate::SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
-            | $crate::SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
-            | $crate::SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
-            | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
-            | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
-            | $crate::SelectedInstructionKind::PackedMulSubI32x4Reg
-            | $crate::SelectedInstructionKind::PackedMulAddI16x8Reg
-            | $crate::SelectedInstructionKind::PackedMulSubI16x8Reg
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
-                ..
-            }
-            | $crate::SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
-                ..
-            }
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
-                ..
-            }
-            | $crate::SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-                ..
-            }
-            | $crate::SelectedInstructionKind::PackedCopy128Reg
-            | $crate::SelectedInstructionKind::Float64ToVector128
-            | $crate::SelectedInstructionKind::Vector128ToFloat64
-            | $crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
-            | $crate::SelectedInstructionKind::VZeroUpper
-            | $crate::SelectedInstructionKind::PackedLoad512 { .. } | $crate::SelectedInstructionKind::PackedLoadInteger512 { .. }
-            | $crate::SelectedInstructionKind::PackedLoad256 { .. }
-            | $crate::SelectedInstructionKind::PackedStore512 { .. } | $crate::SelectedInstructionKind::PackedStoreInteger512 { .. }
-            | $crate::SelectedInstructionKind::PackedStore256 { .. }
-            | $crate::SelectedInstructionKind::PackedMaterializeZero256
-            | $crate::SelectedInstructionKind::PackedMaterializeZero512
-            | $crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }
-            | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
-            | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
-            | $crate::SelectedInstructionKind::PackedCopy512Reg
-            | $crate::SelectedInstructionKind::PackedCopy256Reg
-            | $crate::SelectedInstructionKind::PackedSplatF32x8Reg
-            | $crate::SelectedInstructionKind::PackedAddF32x8Reg
-            | $crate::SelectedInstructionKind::PackedSubF32x8Reg
-            | $crate::SelectedInstructionKind::PackedMulF32x8Reg
-            | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
-            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
-            | $crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
-            | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
-            | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
-            | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
-            | $crate::SelectedInstructionKind::PackedAddI16x16Reg
-            | $crate::SelectedInstructionKind::PackedSubI16x16Reg
-            | $crate::SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg
-            | $crate::SelectedInstructionKind::PackedAddI32x8Reg
-            | $crate::SelectedInstructionKind::PackedSubI32x8Reg
-            | $crate::SelectedInstructionKind::PackedMulI32x8Reg
-            | $crate::SelectedInstructionKind::PackedPackI32x8ToI16x16Reg
-            | $crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSraI16x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedSllI32x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedMinI32x8Reg
-            | $crate::SelectedInstructionKind::PackedMaxI32x8Reg
-            | $crate::SelectedInstructionKind::PackedSrlI32x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedPermuteVarI32x8Reg
-            | $crate::SelectedInstructionKind::PackedMinI16x16Reg
-            | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
-            | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedSrlI16x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedMinF32x8Reg
-            | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
-            | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
-            | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
-            | $crate::SelectedInstructionKind::PackedCmpF32x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedAndNotU8x32Reg
-            | $crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
-            | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
-            | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
-            | $crate::SelectedInstructionKind::PackedAddU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSubU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x16Reg
-            | $crate::SelectedInstructionKind::PackedXorU8x32Reg
-            | $crate::SelectedInstructionKind::PackedAndU8x32Reg
-            | $crate::SelectedInstructionKind::PackedOrU8x32Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x32Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x16Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x16Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqI16x16Reg
-            | $crate::SelectedInstructionKind::PackedAddI64x4Reg
-            | $crate::SelectedInstructionKind::PackedSubI64x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpEqI64x4Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI64x4Reg
-            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x32Reg
-            | $crate::SelectedInstructionKind::PackedMinI8x32Reg
-            | $crate::SelectedInstructionKind::PackedMaxI8x32Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtI8x32Reg
-            | $crate::SelectedInstructionKind::PackedMinU8x32Reg
-            | $crate::SelectedInstructionKind::PackedShuffleBytesU8x32Reg
-            | $crate::SelectedInstructionKind::PackedMaxU8x32Reg
-            | $crate::SelectedInstructionKind::PackedEqualU8x32Reg
-            | $crate::SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
-            | $crate::SelectedInstructionKind::PackedBlendHalvesI256Reg
-            | $crate::SelectedInstructionKind::PackedInsertHigh128Of256Reg
-            | $crate::SelectedInstructionKind::PackedExtractLow128Of256Reg
-            | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
-            | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
-            | $crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
-            | $crate::SelectedInstructionKind::PackedMulI16x16Reg
-            | $crate::SelectedInstructionKind::PackedMulHighI16x16Reg
-            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
-            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg
-            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
-            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
-            | $crate::SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }
-            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
-            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
-            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
-            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg
-            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg
-            | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
-            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
-            | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
-            | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
-            | $crate::SelectedInstructionKind::PackedCmpGeU16x8Reg
-            | $crate::SelectedInstructionKind::PackedCmpGtU16x8Reg
-            | $crate::SelectedInstructionKind::PackedSubHalvingU16x8Reg
-            | $crate::SelectedInstructionKind::PackedShiftLanesI16x8Reg
-            | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
-            | $crate::SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
-            | $crate::SelectedInstructionKind::PackedVexShiftLeftUniformI16x8Reg
-            | $crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
-            | $crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
-            | $crate::SelectedInstructionKind::PackedSseMaterializeZero
-            | $crate::SelectedInstructionKind::PackedSadU8x32Reg
-            | $crate::SelectedInstructionKind::PackedAbsI8x32Reg
-            | $crate::SelectedInstructionKind::PackedAbsI16x16Reg
-            | $crate::SelectedInstructionKind::PackedAbsI32x8Reg
-            | $crate::SelectedInstructionKind::PackedMinU16x16Reg
-            | $crate::SelectedInstructionKind::PackedMaxU16x16Reg
-            | $crate::SelectedInstructionKind::PackedMinU32x8Reg
-            | $crate::SelectedInstructionKind::PackedMaxU32x8Reg
-            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | $crate::SelectedInstructionKind::PackedAbsF32x4Reg
-            | $crate::SelectedInstructionKind::PackedAbsF64x2Reg
-            | $crate::SelectedInstructionKind::PackedNegF64x2Reg
-            | $crate::SelectedInstructionKind::PackedReduceIntReg { .. }
-            | $crate::SelectedInstructionKind::PackedReduceFloatReg { .. }
-            | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
-            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
-            | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
-            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
-            | $crate::SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
-            | $crate::SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
-            | $crate::SelectedInstructionKind::CopyBytes
-            | $crate::SelectedInstructionKind::VectorCopyBytes
-            | $crate::SelectedInstructionKind::StreamingCopy
-            | $crate::SelectedInstructionKind::ZeroBytes
-            | $crate::SelectedInstructionKind::VectorZeroBytes
-            | $crate::SelectedInstructionKind::ScanByteSequence { .. }
-            | $crate::SelectedInstructionKind::LoadEncodedScalar
-            | $crate::SelectedInstructionKind::StoreEncodedScalar
-            | $crate::SelectedInstructionKind::CompareByteSequences
-            | $crate::SelectedInstructionKind::Load8Indexed
-            | $crate::SelectedInstructionKind::Load16Indexed
-            | $crate::SelectedInstructionKind::Load32Indexed
-            | $crate::SelectedInstructionKind::Load64Indexed
-            | $crate::SelectedInstructionKind::LoadIndexed { .. }
-            | $crate::SelectedInstructionKind::StoreIndexed { .. }
-            | $crate::SelectedInstructionKind::CompareMemI64 { .. }
-            | $crate::SelectedInstructionKind::CompareMemI64Immediate { .. }
-            | $crate::SelectedInstructionKind::AddMemI64 { .. }
-            | $crate::SelectedInstructionKind::Load8 { .. }
-            | $crate::SelectedInstructionKind::Load16 { .. }
-            | $crate::SelectedInstructionKind::Load32 { .. }
-            | $crate::SelectedInstructionKind::Load64 { .. }
-            | $crate::SelectedInstructionKind::Load64Pair { .. }
-            | $crate::SelectedInstructionKind::Store64Pair { .. }
-            | $crate::SelectedInstructionKind::LoadPacked { .. }
-            | $crate::SelectedInstructionKind::StorePacked { .. }
-            | $crate::SelectedInstructionKind::Store { .. }
-            | $crate::SelectedInstructionKind::AddressOffset { .. }
-            | $crate::SelectedInstructionKind::Store64 { .. }
-            | $crate::SelectedInstructionKind::Load8Frame { .. }
-            | $crate::SelectedInstructionKind::Load16Frame { .. }
-            | $crate::SelectedInstructionKind::Load32Frame { .. }
-            | $crate::SelectedInstructionKind::Load64Frame { .. }
-            | $crate::SelectedInstructionKind::Store8Frame { .. }
-            | $crate::SelectedInstructionKind::Store16Frame { .. }
-            | $crate::SelectedInstructionKind::Store32Frame { .. }
-            | $crate::SelectedInstructionKind::PackedLoad256Frame { .. }
-            | $crate::SelectedInstructionKind::PackedLoad512Frame { .. }
-            | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
-            | $crate::SelectedInstructionKind::PackedStore256Frame { .. }
-            | $crate::SelectedInstructionKind::PackedStore512Frame { .. }
-            | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
-            | $crate::SelectedInstructionKind::PackedLoad128FramePair { .. }
-            | $crate::SelectedInstructionKind::PackedStore128FramePair { .. }
-            | $crate::SelectedInstructionKind::LoadFloat64Frame { .. }
-            | $crate::SelectedInstructionKind::StoreFloat64Frame { .. }
-            | $crate::SelectedInstructionKind::HostedExitProcessI32
-            | $crate::SelectedInstructionKind::SaveFloatingControl { .. }
-            | $crate::SelectedInstructionKind::RestoreFloatingControl { .. }
-            | $crate::SelectedInstructionKind::HostedWriteByteI32 { .. }
-            | $crate::SelectedInstructionKind::FrameAddress { .. }
-            | $crate::SelectedInstructionKind::InvokeNoNormal { .. }
-            | $crate::SelectedInstructionKind::TailCall { .. }
-            | $crate::SelectedInstructionKind::CallUnit { .. }
-            | $crate::SelectedInstructionKind::CallAggregate { .. }
-            | $crate::SelectedInstructionKind::NormalizedForeignCall { .. }
-            | $crate::SelectedInstructionKind::CallScalar { .. }
+        $crate::__selected_kind_or!(
+            AccessorScalarAccess { .. }, Float32ToBits, Float64ToBits, BitsToFloat32,
+            BitsToFloat64, PackedAddI16x8, PackedSubI16x8, PackedShuffleI16x8 { .. },
+            PackedShuffleGeneralI16x8 { .. }, PackedShiftRightArithmeticI16x8 { .. },
+            PackedWidenU8x8ToI16x8, PackedNarrowI16x8ToU8x8Saturating, PackedLoadI16x4ZeroExtend,
+            PackedWidenU8x4ToI16x8, PackedNarrowI16x8ToU8x4Saturating, PackedAddU8x16,
+            PackedMinI16x8, PackedCmpGtI16x8, PackedBitAndI16x8, PackedBitAndNotI16x8,
+            PackedAddU32x4, PackedUdotU8x16ToU32x4, PackedBitXorU64x2, PackedClmulStepU64x2,
+            PackedAesEncryptRound, PackedAesEncryptLastRound, PackedAesDecryptRound,
+            PackedAesDecryptLastRound, PackedSha256Message1, PackedSha256Message2, PackedAddF32x4,
+            PackedIntegerBinary512 { .. }, PackedIntegerUnary512 { .. },
+            PackedInsertHigh256Of512Reg, PackedExtract256Of512Reg { .. },
+            PackedWidenU8x32ToI16x32Reg, PackedBroadcastGpr512 { .. }, PackedAddF32x16,
+            PackedSubF32x4, PackedMulF32x4, PackedMulF32x16, PackedFmaF32x4,
+            PackedUsdotAddU8I8x64ToI32x16, Vpternlogd128 { .. }, Vpternlogd256 { .. },
+            Vpternlogd512 { .. }, PackedFmaF32x16, PackedSha256Rounds2, PackedFmaF64x2,
+            PackedTableLookup2U8x16, PackedAbsDiffI16x8, PackedMulI16x8, PackedTblU8x16,
+            PackedBitOrU8x16, PackedCmpEqU8x16, PackedCmpGtI8x16, PackedBitAndU8x16,
+            PackedMovemaskU8x16, PackedMovemaskU32x4, PackedMovemaskU64x2,
+            PackedShiftLeftU32x4 { .. }, PackedShiftRightLogicalU32x4 { .. },
+            PackedShiftLeftI16x8 { .. }, PackedShiftRightLogicalI16x8 { .. },
+            PackedShiftLeftU64x2 { .. }, PackedShiftRightLogicalU64x2 { .. },
+            PackedShiftLeftBytesU8x16 { .. }, PackedShiftRightBytesU8x16 { .. },
+            PackedShuffleU32x4 { .. }, PackedAlignRightBytesU8x16 { .. }, PackedBitAndU32x4,
+            PackedBitAndNotU32x4, PackedBitXorU32x4, PackedBitOrU32x4, PackedSubU8x16,
+            PackedMinU8x16, PackedMaxU8x16, PackedCmpEqU32x4, PackedCmpGtI32x4, PackedDivF32x4,
+            PackedAddF64x2, PackedSubF64x2, PackedMulF64x2, PackedDivF64x2, PackedMinF32x4,
+            PackedMaxF32x4, PackedMinF64x2, PackedMaxF64x2, PackedNegF32x4, PackedBitSelectF32x4,
+            PackedCmpEqF32x4, PackedCmpLtF32x4, PackedCmpLeF32x4, PackedCmpEqF64x2,
+            PackedCmpLtF64x2, PackedCmpLeF64x2, PackedMulHighI16x8, PackedMulHighRoundScaleI16x8,
+            PackedAddU64x2, PackedSubU64x2, PackedMaxI16x8, PackedCmpEqI16x8,
+            PackedSaturatingAddU8x16, PackedSaturatingSubU8x16, PackedSaturatingAddI8x16,
+            PackedSaturatingSubI8x16, PackedSaturatingAddI16x8, PackedSaturatingSubI16x8,
+            PackedSaturatingAddU16x8, PackedSaturatingSubU16x8, PackedMinI8x16, PackedMaxI8x16,
+            PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4, PackedMaxI32x4, PackedMinU32x4,
+            PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8, PackedMulHighU16x8,
+            PackedMulAddWordsToI32x4, PackedMulAddBytesU8I8SatToI16x8, PackedCmpEqU64x2,
+            PackedCmpGtI64x2, PackedMulI32x4, PackedShiftRightArithmeticI32x4 { .. },
+            PackedWidenI16x4ToI32x4, PackedNarrowI32x4ToI16x4Saturating, PackedSubI32x4,
+            PackedPackI32x4PairToI16x8Saturating, PackedDeinterleave3U8x16,
+            PackedInterleave3U8x16, PackedDeinterleave4U8x16, PackedInterleave4U8x16,
+            PackedInterleave4U8x8, PackedConcatU8x8, PackedWidenAddU8x8ToI16x8,
+            PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8,
+            PackedNarrowPairI16x8ToU8x16Saturating, PackedWidenDupU8x4ToI16x8,
+            PackedRoundingShiftRightArithmeticI32x4 { .. }, PackedWidenLowI16x8ToI32x4,
+            PackedWidenHighI16x8ToI32x4, PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4,
+            PackedSqrtF32x4, PackedSqrtF64x2, PackedConvertI32x4ToF32x4,
+            PackedConvertF32x4ToI32x4Saturating, PackedLoad128 { .. }, PackedStore128 { .. },
+            PackedStore128Streaming { .. }, PackedUdotAddU8x16ToU32x4, PackedSdotAddI8x16ToI32x4,
+            PackedUsdotAddU8I8x16ToI32x4, PackedLoad64ZeroExtend { .. }, PackedStore64 { .. },
+            PackedLoad32ZeroExtend { .. }, PackedStore32 { .. }, PackedLoad32ZeroExtendIndexed,
+            PackedLoad32ScaledIndexed { .. }, PackedStore32Indexed,
+            PackedLoad64ZeroExtendIndexed { .. }, PackedLoad128Indexed { .. },
+            PackedStore128Indexed { .. }, PackedLoad256Indexed { .. },
+            PackedStore256Indexed { .. }, PackedStore64Indexed { .. }, PackedLoad128Pair { .. },
+            PackedStore128Pair { .. }, PackedMaterializeZero, PackedFromGpr64ZeroExtend,
+            PackedBroadcastGpr { .. }, PackedToGpr64, PackedHighToGpr64, PackedLaneToGpr { .. },
+            PackedMovemaskU8x16Reg, PackedMovemaskU8x32Reg, PackedMovemaskU32x4Reg,
+            PackedMovemaskU64x2Reg, PackedFromGpr64Pair, PackedAddI16x8Reg, PackedSubI16x8Reg,
+            PackedShiftRightArithmeticI16x8Reg { .. }, PackedShuffleI16x8Reg { .. },
+            PackedWidenU8x8ToI16x8Reg, PackedWidenHighU8x16ToI16x8Reg,
+            PackedNarrowI16x8ToU8x8SaturatingReg, PackedAddU8x16Reg, PackedMinI16x8Reg,
+            PackedCmpGtI16x8Reg, PackedBitAndI16x8Reg, PackedBitAndNotI16x8Reg, PackedAddU32x4Reg,
+            PackedUdotU8x16ToU32x4Reg, PackedBitXorU64x2Reg, PackedClmulStepU64x2Reg,
+            PackedClmulXorU64x2Reg, PackedAddF32x4Reg, ScalarFloatBinaryReg { .. },
+            ScalarFloatUnaryReg { .. }, ScalarFloatCompareReg { .. }, CopyFloat64,
+            ScalarFloatCompareFlags { .. }, SelectTransformedI64 { .. }, SelectI64 { .. },
+            PackedSubF32x4Reg, PackedMulF32x4Reg, PackedFmaF32x4Reg, PackedFmaF64x2Reg,
+            PackedTableLookup2U8x16Reg, PackedAbsDiffI16x8Reg, PackedDifferenceReg { .. },
+            PackedBitSelectI16x8Reg, PackedMulI16x8Reg, PackedTblU8x16Reg,
+            PackedSanitizeTblIndicesU8x16Reg, PackedTblU8x16RawReg, PackedBitOrU8x16Reg,
+            PackedCmpEqU8x16Reg, PackedCmpGtI8x16Reg, PackedBitAndU8x16Reg,
+            PackedShiftLeftU32x4Reg { .. }, PackedVexShiftLeftU32x4Reg { .. },
+            PackedShiftRightLogicalU32x4Reg { .. }, PackedShiftLeftI16x8Reg { .. },
+            PackedShiftRightLogicalI16x8Reg { .. }, PackedShiftLeftU64x2Reg { .. },
+            PackedShiftRightLogicalU64x2Reg { .. }, PackedShiftLeftBytesU8x16Reg { .. },
+            PackedShiftRightBytesU8x16Reg { .. }, PackedShuffleU32x4Reg { .. },
+            PackedAlignRightBytesU8x16Reg { .. }, PackedBitAndU32x4Reg, PackedBitAndNotU32x4Reg,
+            PackedBitXorU32x4Reg, PackedBitOrU32x4Reg, PackedSubU8x16Reg, PackedMinU8x16Reg,
+            PackedMaxU8x16Reg, PackedCmpEqU32x4Reg, PackedCmpGtI32x4Reg, PackedDivF32x4Reg,
+            PackedAddF64x2Reg, PackedSubF64x2Reg, PackedMulF64x2Reg, PackedDivF64x2Reg,
+            PackedMinF32x4Reg, PackedMaxF32x4Reg, PackedMinF64x2Reg, PackedMaxF64x2Reg,
+            PackedNegF32x4Reg, PackedBitSelectF32x4Reg, PackedCmpEqF32x4Reg, PackedCmpLtF32x4Reg,
+            PackedCmpLeF32x4Reg, PackedCmpEqF64x2Reg, PackedCmpLtF64x2Reg, PackedCmpLeF64x2Reg,
+            PackedMulHighI16x8Reg, PackedMulHighRoundScaleI16x8Reg,
+            PackedMulHighRoundScaleI16x8RawReg, PackedAddU64x2Reg, PackedSubU64x2Reg,
+            PackedMaxI16x8Reg, PackedCmpEqI16x8Reg, PackedSaturatingAddU8x16Reg,
+            PackedSaturatingSubU8x16Reg, PackedSaturatingAddI8x16Reg, PackedSaturatingSubI8x16Reg,
+            PackedSaturatingAddI16x8Reg, PackedSaturatingSubI16x8Reg, PackedSaturatingAddU16x8Reg,
+            PackedSaturatingSubU16x8Reg, PackedMinI8x16Reg, PackedMaxI8x16Reg, PackedMinU16x8Reg,
+            PackedMaxU16x8Reg, PackedMinI32x4Reg, PackedMaxI32x4Reg, PackedMinU32x4Reg,
+            PackedMaxU32x4Reg, PackedAvgU8x16Reg, PackedAvgU16x8Reg, PackedMulHighU16x8Reg,
+            PackedMulAddWordsToI32x4Reg, PackedMulAddBytesU8I8SatToI16x8Reg, PackedCmpEqU64x2Reg,
+            PackedCmpGtI64x2Reg, PackedMulI32x4Reg, PackedShiftRightArithmeticI32x4Reg { .. },
+            PackedVexShiftRightArithmeticI32x4Reg { .. }, PackedWidenI16x4ToI32x4Reg,
+            PackedNarrowI32x4ToI16x4SaturatingReg, PackedNarrowI32x4ToI16x4WrappingReg,
+            PackedSubI32x4Reg, PackedPackI32x4PairToI16x8SaturatingReg,
+            PackedNarrowPairI16x8ToU8x16SaturatingReg, PackedWidenDupU8x4ToI16x8Reg,
+            PackedRoundingShiftRightArithmeticI32x4Reg { .. }, PackedWidenLowI16x8ToI32x4Reg,
+            PackedWidenHighI16x8ToI32x4Reg, PackedAbsI16x8Reg, PackedAbsI8x16Reg,
+            PackedAbsI32x4Reg, PackedSqrtF32x4Reg, PackedSqrtF64x2Reg,
+            PackedConvertI32x4ToF32x4Reg, PackedConvertF16x4ToF32x4Reg,
+            PackedConvertF32x4ToF16x4Reg, PackedConvertF32x4ToI32x4SaturatingReg,
+            PackedMulAddI32x4Reg, PackedMulSubI32x4Reg, PackedMulAddI16x8Reg,
+            PackedMulSubI16x8Reg, PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. },
+            PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. },
+            PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. },
+            PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }, PackedCopy128Reg,
+            Float64ToVector128, Vector128ToFloat64, MaterializeScalarFloatImmediate { .. },
+            VZeroUpper, PackedLoad512 { .. }, PackedLoadInteger512 { .. }, PackedLoad256 { .. },
+            PackedStore512 { .. }, PackedStoreInteger512 { .. }, PackedStore256 { .. },
+            PackedMaterializeZero256, PackedMaterializeZero512, PackedBroadcastGpr256 { .. },
+            PackedBroadcastLoad64To256 { .. }, PackedBroadcastLoad128To256 { .. },
+            PackedCopy512Reg, PackedCopy256Reg, PackedSplatF32x8Reg, PackedAddF32x8Reg,
+            PackedSubF32x8Reg, PackedMulF32x8Reg, PackedFmaF32x8Reg,
+            PackedSdotAddI8x32ToI32x8Reg { .. }, PackedUsdotAddU8I8x32ToI32x8Reg,
+            PackedAvxVnniDotAddU8I8x32Reg { .. }, PackedConvertF16x8ToF32x8Reg,
+            PackedConvertF32x8ToF16x8Reg, PackedHsumF32x8ToF32Reg, PackedAddI16x16Reg,
+            PackedSubI16x16Reg, PackedMaddI16x16ToI32x8Reg, PackedAddI32x8Reg, PackedSubI32x8Reg,
+            PackedMulI32x8Reg, PackedPackI32x8ToI16x16Reg, PackedNarrowI16x16ToU8x32Reg,
+            PackedSraI16x16Reg { .. }, PackedSraI32x8Reg { .. }, PackedSllI32x8Reg { .. },
+            PackedMinI32x8Reg, PackedMaxI32x8Reg, PackedSrlI32x8Reg { .. },
+            PackedPermuteVarI32x8Reg, PackedMinI16x16Reg, PackedMaxI16x16Reg,
+            PackedSllI16x16Reg { .. }, PackedSrlI16x16Reg { .. }, PackedMinF32x8Reg,
+            PackedMaxF32x8Reg, PackedConvertF32x8ToI32x8SaturatingReg,
+            PackedConvertI32x8ToF32x8Reg, PackedCmpGtI16x16Reg, PackedCmpF32x8Reg { .. },
+            PackedAndNotU8x32Reg, PackedAbsDiffI16x16Reg, PackedWidenU8x16ToI16x16Reg,
+            PackedWidenI16x8ToI32x8Reg, PackedAddU8x32Reg, PackedSubU8x32Reg,
+            PackedSaturatingAddU8x32Reg, PackedSaturatingSubU8x32Reg,
+            PackedSaturatingAddI16x16Reg, PackedSaturatingSubI16x16Reg, PackedXorU8x32Reg,
+            PackedAndU8x32Reg, PackedOrU8x32Reg, PackedSaturatingAddI8x32Reg,
+            PackedSaturatingAddU16x16Reg, PackedSaturatingSubU16x16Reg, PackedCmpEqI16x16Reg,
+            PackedAddI64x4Reg, PackedSubI64x4Reg, PackedCmpEqI64x4Reg, PackedCmpGtI64x4Reg,
+            PackedSaturatingSubI8x32Reg, PackedMinI8x32Reg, PackedMaxI8x32Reg,
+            PackedCmpGtI8x32Reg, PackedMinU8x32Reg, PackedShuffleBytesU8x32Reg, PackedMaxU8x32Reg,
+            PackedEqualU8x32Reg, PackedUnpackLowWordsI16x16Reg, PackedUnpackHighWordsI16x16Reg,
+            PackedPackInLanesI32x8ToI16x16Reg, PackedUnpackLowDoublewordsI16x16Reg,
+            PackedUnpackHighDoublewordsI16x16Reg, PackedUnpackLowQuadwordsI16x16Reg,
+            PackedUnpackHighQuadwordsI16x16Reg, PackedNarrowPairInLanesI16x16ToU8x32Reg,
+            PackedBlendHalvesI256Reg, PackedInsertHigh128Of256Reg, PackedExtractLow128Of256Reg,
+            PackedExtractHigh128Of256Reg, PackedWidenLowInLanesU8x32Reg,
+            PackedWidenHighInLanesU8x32Reg, PackedMulI16x16Reg, PackedMulHighI16x16Reg,
+            PackedMulHighRoundScaleI16x16Reg, PackedMulHighRoundScaleI16x16RawReg,
+            PackedMulAddBytesU8I8SatToI16x16Reg, PackedAlignRightBytesU8x32Reg { .. },
+            PackedPermute2x128I16x16Reg { .. }, PackedWidenU8x8ToI32x8Reg,
+            PackedUnpackLowBytesU8x32Reg, PackedUnpackHighBytesU8x32Reg,
+            PackedUnpackLowBytesU8x16Reg, PackedUnpackHighBytesU8x16Reg, PackedConcatU8x8Reg,
+            PackedWidenAddU8x8ToI16x8Reg, PackedWidenAddHighU8x16ToI16x8Reg,
+            PackedWidenMulU8x8ToU16x8Reg, PackedWidenMulHighU8x16ToU16x8Reg,
+            PackedWidenMulAddU8x8ToU16x8Reg, PackedWidenMulAddHighU8x16ToU16x8Reg,
+            PackedWidenMulI16x4ToI32x4Reg, PackedWidenMulHighI16x8ToI32x4Reg,
+            PackedWidenMulAddI16x4ToI32x4Reg, PackedWidenMulAddHighI16x8ToI32x4Reg,
+            PackedWidenMulI32x2ToI64x2Reg, PackedWidenMulHighI32x4ToI64x2Reg,
+            PackedWidenMulU32x2ToU64x2Reg, PackedWidenMulHighU32x4ToU64x2Reg,
+            PackedWidenMulAddI32x2ToI64x2Reg, PackedWidenMulAddHighI32x4ToI64x2Reg,
+            PackedWidenMulAddU32x2ToU64x2Reg, PackedWidenMulAddHighU32x4ToU64x2Reg,
+            PackedUdotAddU8x16ToU32x4Reg, PackedSdotAddI8x16ToI32x4Reg,
+            PackedUsdotAddU8I8x16ToI32x4Reg,
+            PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. },
+            PackedCmpGeU16x8Reg, PackedCmpGtU16x8Reg, PackedSubHalvingU16x8Reg,
+            PackedShiftLanesI16x8Reg, PackedShiftLanesU16x8Reg, PackedShiftLeftUniformI16x8Reg,
+            PackedVexShiftLeftUniformI16x8Reg, PackedSseBinary128Reg { .. },
+            PackedSseUnary128Reg { .. }, PackedSseMaterializeZero, PackedSadU8x32Reg,
+            PackedAbsI8x32Reg, PackedAbsI16x16Reg, PackedAbsI32x8Reg, PackedMinU16x16Reg,
+            PackedMaxU16x16Reg, PackedMinU32x8Reg, PackedMaxU32x8Reg,
+            PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. },
+            PackedAbsF32x4Reg, PackedAbsF64x2Reg, PackedNegF64x2Reg, PackedReduceIntReg { .. },
+            PackedReduceFloatReg { .. }, PackedShuffleGeneralI16x8Reg { .. },
+            PackedDeinterleave3U8x16MemToRegs, PackedInterleave3U8x16RegsToMem,
+            PackedDeinterleave4U8x16MemToRegs, PackedInterleave4U8x16RegsToMem,
+            PackedInterleave4U8x8RegsToMem, CopyBytes, VectorCopyBytes, StreamingCopy, ZeroBytes,
+            VectorZeroBytes, ScanByteSequence { .. }, LoadEncodedScalar, StoreEncodedScalar,
+            CompareByteSequences, Load8Indexed, Load16Indexed, Load32Indexed, Load64Indexed,
+            LoadIndexed { .. }, StoreIndexed { .. }, CompareMemI64 { .. },
+            CompareMemI64Immediate { .. }, AddMemI64 { .. }, Load8 { .. }, Load16 { .. },
+            Load32 { .. }, Load64 { .. }, Load64Pair { .. }, Store64Pair { .. },
+            LoadPacked { .. }, StorePacked { .. }, Store { .. }, AddressOffset { .. },
+            Store64 { .. }, Load8Frame { .. }, Load16Frame { .. }, Load32Frame { .. },
+            Load64Frame { .. }, Store8Frame { .. }, Store16Frame { .. }, Store32Frame { .. },
+            PackedLoad256Frame { .. }, PackedLoad512Frame { .. }, PackedLoad128Frame { .. },
+            PackedStore256Frame { .. }, PackedStore512Frame { .. }, PackedStore128Frame { .. },
+            PackedLoad128FramePair { .. }, PackedStore128FramePair { .. },
+            LoadFloat64Frame { .. }, StoreFloat64Frame { .. }, HostedExitProcessI32,
+            SaveFloatingControl { .. }, RestoreFloatingControl { .. }, HostedWriteByteI32 { .. },
+            FrameAddress { .. }, InvokeNoNormal { .. }, TailCall { .. }, CallUnit { .. },
+            CallAggregate { .. }, NormalizedForeignCall { .. }, CallScalar { .. },
+        )
     };
 }
 
@@ -2502,40 +1790,28 @@ pub fn aarch64_scalar_float_immediate_encoding(
     if bits == 0 {
         return Some(Aarch64ScalarFloatImmediate::Zero);
     }
-    match format {
+    let (unused_mask, exp_shift, exp_mask, bias_mid, sign_shift, frac_shift) = match format {
         semantic_vocabulary::IeeeFloatFormat::Binary64 => {
-            if (bits & 0x0000_ffff_ffff_ffff) != 0 {
-                return None;
-            }
-            let exp = (bits >> 52) & 0x7ff;
-            if !(0x3fc..=0x403).contains(&exp) {
-                return None;
-            }
-            let sign_bit = ((bits >> 63) & 1) as u8;
-            let inverted_exp_top = u8::from(exp < 0x400);
-            let cd = (exp & 0x3) as u8;
-            let efgh = ((bits >> 48) & 0xf) as u8;
-            Some(Aarch64ScalarFloatImmediate::FmovImm8(
-                (sign_bit << 7) | (inverted_exp_top << 6) | (cd << 4) | efgh,
-            ))
+            (0x0000_ffff_ffff_ffff, 52, 0x7ff, 0x400, 63, 48)
         }
         semantic_vocabulary::IeeeFloatFormat::Binary32 => {
-            if (bits >> 32) != 0 || (bits & 0x0007_ffff) != 0 {
-                return None;
-            }
-            let exp = (bits >> 23) & 0xff;
-            if !(0x7c..=0x83).contains(&exp) {
-                return None;
-            }
-            let sign_bit = ((bits >> 31) & 1) as u8;
-            let inverted_exp_top = u8::from(exp < 0x80);
-            let cd = (exp & 0x3) as u8;
-            let efgh = ((bits >> 19) & 0xf) as u8;
-            Some(Aarch64ScalarFloatImmediate::FmovImm8(
-                (sign_bit << 7) | (inverted_exp_top << 6) | (cd << 4) | efgh,
-            ))
+            (0xffff_ffff_0007_ffff, 23, 0xff, 0x80, 31, 19)
         }
+    };
+    if (bits & unused_mask) != 0 {
+        return None;
     }
+    let exp = (bits >> exp_shift) & exp_mask;
+    if !(bias_mid - 4..=bias_mid + 3).contains(&exp) {
+        return None;
+    }
+    let sign_bit = ((bits >> sign_shift) & 1) as u8;
+    let inverted_exp_top = u8::from(exp < bias_mid);
+    let cd = (exp & 0x3) as u8;
+    let efgh = ((bits >> frac_shift) & 0xf) as u8;
+    Some(Aarch64ScalarFloatImmediate::FmovImm8(
+        (sign_bit << 7) | (inverted_exp_top << 6) | (cd << 4) | efgh,
+    ))
 }
 
 /// Encodes `value` as the 13-bit `(N << 12) | (immr << 6) | imms` field of an
