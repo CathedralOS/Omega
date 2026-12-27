@@ -13,7 +13,9 @@ use super::super::publication::{
     publish_side_table_behavior_exclusion,
 };
 use super::super::resolution::resolve_product;
-use super::super::root_selection::{is_subject_root_file, unselected_test_only_helper_symbols};
+use super::super::root_selection::{
+    TEST_ONLY, is_subject_root_file, unselected_test_only_helper_symbols,
+};
 use super::super::{
     Arc, DependencyAdmission, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
     SideTableCompiledProduct, collect_user_providers, declarations, judge_product_roster,
@@ -555,21 +557,34 @@ pub(in super::super) fn compile_product_for_extent_target(
         .iter()
         .map(|export| export.symbol.raw())
         .collect();
+    // Synthesized conformance symbols use the high bit. Keep the emitted
+    // roots dense and ordered, with a sparse membership index alongside.
+    let mut root_membership = arena::FlatFnvMap::with_capacity(extra_root_symbols.len());
+    for &symbol in &extra_root_symbols {
+        root_membership.insert(symbol, ());
+    }
     for test in &resolved_tests {
         extra_root_symbols.push(test.test.raw());
+        root_membership.insert(test.test.raw(), ());
         if let Some(adapter) = test.adapter
-            && !extra_root_symbols.contains(&adapter.raw())
+            && root_membership.insert(adapter.raw(), ()).is_none()
         {
             extra_root_symbols.push(adapter.raw());
         }
     }
     for binding in &prepared_product.callback_bindings {
-        if !extra_root_symbols.contains(&binding.implementation_symbol.raw()) {
+        if root_membership
+            .insert(binding.implementation_symbol.raw(), ())
+            .is_none()
+        {
             extra_root_symbols.push(binding.implementation_symbol.raw());
         }
     }
     for binding in &prepared_product.root_bindings {
-        if !extra_root_symbols.contains(&binding.implementation_symbol.raw()) {
+        if root_membership
+            .insert(binding.implementation_symbol.raw(), ())
+            .is_none()
+        {
             extra_root_symbols.push(binding.implementation_symbol.raw());
         }
         let Some((profile, slot)) = source.product.targets.iter().find_map(|profile| {
@@ -624,7 +639,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             .policy
             .map(|policy| policy.policy_conformance_symbol);
         if let Some(policy) = policy_symbol_id
-            && !extra_root_symbols.contains(&policy)
+            && root_membership.insert(policy, ()).is_none()
         {
             extra_root_symbols.push(policy);
         }
@@ -703,17 +718,26 @@ pub(in super::super) fn compile_product_for_extent_target(
         terminal_check_tables::RootPurpose::Execution
     };
     let inspection_start = extra_root_symbols.len();
-    if review_all || declaration_only {
-        // Ordinary declaration products own roots only in their selected
-        // subject. Dependency machines enter through calls and selected providers.
-        // Explicit package review retains the entire selected graph.
-        let user_product_sources: Vec<source_text::SourceId> = source
+    let mut user_product_sources = Vec::new();
+    if review_all || declaration_only || explicit_entry_machine.is_none() {
+        for file in source
             .parsed
             .files
             .selected_files()
             .filter(|file| is_subject_root_file(file, source.product.subject, review_all))
-            .map(|file| file.source_id)
-            .collect();
+        {
+            if user_product_sources.is_empty() {
+                user_product_sources.resize(source.parsed.files.len(), false);
+            }
+            user_product_sources[file.source_id.0] = true;
+        }
+    }
+    let is_subject_source =
+        |id: source_text::SourceId| user_product_sources.get(id.0).copied().unwrap_or(false);
+    if review_all || declaration_only {
+        // Ordinary declaration products own roots only in their selected
+        // subject. Dependency machines enter through calls and selected providers.
+        // Explicit package review retains the entire selected graph.
         if !user_product_sources.is_empty() {
             for &handle in typed.ast.root_item_handles() {
                 // A declaration-only product has no entry to pull its witnesses
@@ -721,8 +745,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 if let syntax_trees::item::Item::Conformance(implementation) =
                     typed.ast.root_item(handle)
                     && implementation.type_parameters.is_empty()
-                    && user_product_sources
-                        .contains(&implementation.trait_name.source_span().source_id)
+                    && is_subject_source(implementation.trait_name.source_span().source_id)
                     && let Some(owner) = typed.resolved.item_symbol(&typed.dense_index, handle)
                 {
                     for (ordinal, member) in typed
@@ -736,7 +759,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                             && let Some(symbol) = typed
                                 .resolved
                                 .conformance_member_symbol(owner.raw(), ordinal)
-                            && !extra_root_symbols.contains(&symbol.raw())
+                            && root_membership.insert(symbol.raw(), ()).is_none()
                         {
                             extra_root_symbols.push(symbol.raw());
                         }
@@ -744,9 +767,9 @@ pub(in super::super) fn compile_product_for_extent_target(
                 }
                 if let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle)
                     && machine.type_parameters.is_empty()
-                    && user_product_sources.contains(&machine.name.source_span().source_id)
+                    && is_subject_source(machine.name.source_span().source_id)
                     && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle)
-                    && !extra_root_symbols.contains(&sym.raw())
+                    && root_membership.insert(sym.raw(), ()).is_none()
                 {
                     extra_root_symbols.push(sym.raw());
                     // With no authored entry, Stage 05 otherwise takes the
@@ -777,19 +800,12 @@ pub(in super::super) fn compile_product_for_extent_target(
     } else if explicit_entry_machine.is_none() {
         // Check uncalled monomorphic runtime machines authored in the subject
         // package so unreachable proof/domain violations still fail closed.
-        let user_product_sources: Vec<source_text::SourceId> = source
-            .parsed
-            .files
-            .selected_files()
-            .filter(|file| is_subject_root_file(file, source.product.subject, false))
-            .map(|file| file.source_id)
-            .collect();
         if !user_product_sources.is_empty() {
             let excluded_test_helpers = unselected_test_only_helper_symbols(
                 &typed,
                 &prepared_side_table,
                 entry_specialization,
-                &extra_root_symbols,
+                &root_membership,
                 &user_product_sources,
             );
             for &handle in typed.ast.root_item_handles() {
@@ -798,11 +814,11 @@ pub(in super::super) fn compile_product_for_extent_target(
                     && !machine.bodyless
                     && machine.satisfies.is_empty()
                     && machine.type_parameters.is_empty()
-                    && user_product_sources.contains(&machine.name.source_span().source_id)
+                    && is_subject_source(machine.name.source_span().source_id)
                     && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle)
                     && !typed.resolved.deferred_body_symbols.contains(&sym)
-                    && !excluded_test_helpers.contains(&sym.raw())
-                    && !extra_root_symbols.contains(&sym.raw())
+                    && excluded_test_helpers.get(sym.raw()) != Some(&TEST_ONLY)
+                    && root_membership.insert(sym.raw(), ()).is_none()
                 {
                     extra_root_symbols.push(sym.raw());
                 }
@@ -1321,7 +1337,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 native_binding_declarations::NativeBindingOrigin::Local { .. }
             ) {
                 let member = supply.selection.resolved.member.raw();
-                if !extra_root_symbols.contains(&member) {
+                if root_membership.insert(member, ()).is_none() {
                     extra_root_symbols.push(member);
                 }
             }
@@ -1353,7 +1369,9 @@ pub(in super::super) fn compile_product_for_extent_target(
             )
             .map_err(refusal)?;
             if let Some(spec) = policy
-                && !extra_root_symbols.contains(&spec.policy_member_symbol.raw())
+                && root_membership
+                    .insert(spec.policy_member_symbol.raw(), ())
+                    .is_none()
             {
                 extra_root_symbols.push(spec.policy_member_symbol.raw());
             }

@@ -841,9 +841,7 @@ impl SideTableBuildInterval {
         timings: &mut CompileTimings,
     ) -> Result<prepared_source::side_table::PreparedSideTable, Vec<Diagnostic>> {
         let program = &self.program;
-        let typed_nodes =
-            crate::driver::frontend_stats::TypedStageCounts::from_side_table(&program.typed)
-                .total_node_count;
+        let typed_nodes = session::nodes(program);
         timings.record_result_counted(
             artifacts::compile_timings::source::PREPARE,
             || {
@@ -1474,8 +1472,7 @@ fn resolve_and_type_stage_via_side_tables(
     let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
     let files = parsed.files;
     let imports = parsed.imports;
-    let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&syntax)
-        .total_node_count;
+    let mut resolved_symbols = 0;
     // Resolution and typing borrow the frozen syntax. On a deferred refusal
     // reclaim it from the typed program and change only the selected roots.
     let retry = (!deferred.is_empty()).then(|| imports.clone());
@@ -1488,18 +1485,22 @@ fn resolve_and_type_stage_via_side_tables(
         artifacts::compile_timings::source::RESOLVE,
         |_| syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution),
         |resolved| {
+            resolved_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                &resolved.side_table,
+            )
+            .symbol_count;
             artifacts::compile_timings::BoundaryCounts::new(
-                syntax_nodes,
+                crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&resolved.ast)
+                    .total_node_count,
                 "syntax_nodes",
-                crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-                    &resolved.side_table,
-                )
-                .symbol_count,
+                resolved_symbols,
                 "symbols",
             )
         },
     );
-    if !resolved.is_ok() {
+    let resolved = if resolved.is_ok() {
+        resolved
+    } else {
         let Some(imports) = retry.filter(|_| deferred.all_refusals_are_deferred(&resolved)) else {
             return Err(diagnostics::DiagnosticStage::Checking
                 .attribute(deferred.resolution_diagnostics(&resolved)));
@@ -1523,43 +1524,14 @@ fn resolve_and_type_stage_via_side_tables(
             return Err(diagnostics::DiagnosticStage::Checking
                 .attribute(deferred.resolution_diagnostics(&clean_resolved)));
         }
-        let clean_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-            &clean_resolved.side_table,
-        )
-        .symbol_count;
-        let clean_program = timings.record_result_counted(
-            artifacts::compile_timings::source::TYPE,
-            || {
-                let clean_program =
-                    symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(
-                        clean_resolved,
-                    );
-                require_typed(&clean_program)?;
-                Ok(clean_program)
-            },
-            |result: &Result<
-                symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-                Vec<Diagnostic>,
-            >| match result {
-                Ok(program) => artifacts::compile_timings::BoundaryCounts::new(
-                    clean_symbols,
-                    "symbols",
-                    crate::driver::frontend_stats::TypedStageCounts::from_side_table(
-                        &program.typed,
-                    )
-                    .total_node_count,
-                    "typed_nodes",
-                ),
-                Err(_) => {
-                    artifacts::compile_timings::BoundaryCounts::input(clean_symbols, "symbols")
-                }
-            },
-        )?;
-        return Ok((clean_program, files));
-    }
-    let resolved_symbols =
-        crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(&resolved.side_table)
+        if timings.is_enabled() {
+            resolved_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                &clean_resolved.side_table,
+            )
             .symbol_count;
+        }
+        clean_resolved
+    };
     let program = timings.record_result_counted(
         artifacts::compile_timings::source::TYPE,
         || {
@@ -1575,8 +1547,7 @@ fn resolve_and_type_stage_via_side_tables(
             Ok(program) => artifacts::compile_timings::BoundaryCounts::new(
                 resolved_symbols,
                 "symbols",
-                crate::driver::frontend_stats::TypedStageCounts::from_side_table(&program.typed)
-                    .total_node_count,
+                session::nodes(program),
                 "typed_nodes",
             ),
             Err(_) => {

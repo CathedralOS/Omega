@@ -148,6 +148,14 @@ impl ParsedUnitTable {
             byte_length,
             origin: file.origin,
         };
+        self.lookup_key(file, key)
+    }
+
+    fn lookup_key(
+        &self,
+        file: &LoadedSource,
+        key: RetainedUnitKey,
+    ) -> Result<Arc<RetainedSourceParse>, RetainedUnitKey> {
         if !self.entries.is_empty()
             && let Some(handle) = self.buckets[self.find_slot(file, &key)]
         {
@@ -253,32 +261,33 @@ impl ParsedUnitTable {
         files: &[&LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        let (mut results, in_flight): (
-            Vec<Result<Arc<RetainedSourceParse>, RetainedUnitKey>>,
-            Arc<InFlightParses>,
-        ) = {
+        // Keep the dense result slots separate from the shrinking worklist.
+        // A peer publication only requires rechecking outstanding misses.
+        let mut results = Vec::with_capacity(files.len());
+        let mut pending = Vec::new();
+        let in_flight = {
             let guard = table.read().unwrap_or_else(|error| error.into_inner());
-            (
-                files.iter().map(|file| guard.lookup(file)).collect(),
-                Arc::clone(&guard.in_flight),
-            )
+            for (index, file) in files.iter().enumerate() {
+                match guard.lookup(file) {
+                    Ok(unit) => results.push(Some(unit)),
+                    Err(key) => {
+                        pending.push((index, key));
+                        results.push(None);
+                    }
+                }
+            }
+            Arc::clone(&guard.in_flight)
         };
-        let mut misses = results.iter().filter(|slot| slot.is_err()).count();
-        if misses == 0 {
-            return Ok(results.into_iter().filter_map(Result::ok).collect());
-        }
 
-        loop {
-            let mut claimed_indices = Vec::with_capacity(misses);
-            let mut batch = ParseClaims::with_capacity(misses);
-            let mut waited_indices = Vec::new();
+        while !pending.is_empty() {
+            let mut claimed_indices = Vec::with_capacity(pending.len());
+            let mut batch = ParseClaims::with_capacity(pending.len());
             let claimed_keys = {
                 let mut active = in_flight
                     .active
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                for (index, slot) in results.iter().enumerate() {
-                    let Err(key) = *slot else { continue };
+                pending.retain(|&(index, key)| {
                     let path = &files[index].path;
                     if InFlightParses::contains(&active, key, path)
                         || !batch
@@ -291,11 +300,12 @@ impl ParsedUnitTable {
                             )
                             .1
                     {
-                        waited_indices.push(index);
+                        true
                     } else {
                         claimed_indices.push(index);
+                        false
                     }
-                }
+                });
                 let claimed = Arc::new(batch);
                 if !claimed.is_empty() {
                     active.push(Arc::clone(&claimed));
@@ -315,14 +325,14 @@ impl ParsedUnitTable {
                 let mut to_parse = Vec::with_capacity(claim_guard.claimed.len());
                 {
                     let guard = table.read().unwrap_or_else(|error| error.into_inner());
-                    for (index, (_, path)) in claim_guard
+                    for (index, (key, path)) in claim_guard
                         .claimed
                         .iter()
                         .copied()
                         .zip(claim_guard.batch.iter())
                     {
-                        match guard.lookup(files[index]) {
-                            Ok(unit) => results[index] = Ok(unit),
+                        match guard.lookup_key(files[index], *key) {
+                            Ok(unit) => results[index] = Some(unit),
                             Err(key) => to_parse.push((index, key, path)),
                         }
                     }
@@ -346,13 +356,13 @@ impl ParsedUnitTable {
                             Arc::new(parsed),
                             Arc::clone(path),
                         );
-                        results[file_index] = Ok(unit);
+                        results[file_index] = Some(unit);
                     }
                 }
                 drop(claim_guard);
             }
 
-            if waited_indices.is_empty() {
+            if pending.is_empty() {
                 break;
             }
 
@@ -362,12 +372,10 @@ impl ParsedUnitTable {
                     .active
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                while waited_indices.iter().all(|&index| {
-                    let Err(key) = results[index] else {
-                        return false;
-                    };
-                    InFlightParses::contains(&active, key, &files[index].path)
-                }) {
+                while pending
+                    .iter()
+                    .all(|&(index, key)| InFlightParses::contains(&active, key, &files[index].path))
+                {
                     active = in_flight
                         .ready
                         .wait(active)
@@ -375,27 +383,19 @@ impl ParsedUnitTable {
                 }
             }
             let guard = table.read().unwrap_or_else(|error| error.into_inner());
-            misses = 0;
-            for index in waited_indices {
-                match guard.lookup(files[index]) {
-                    Ok(unit) => results[index] = Ok(unit),
-                    Err(key) => {
-                        results[index] = Err(key);
-                        misses += 1;
-                    }
+            pending.retain(|&(index, key)| {
+                if let Ok(unit) = guard.lookup_key(files[index], key) {
+                    results[index] = Some(unit);
+                    false
+                } else {
+                    true
                 }
-            }
-            if misses == 0 {
-                break;
-            }
+            });
         }
 
         Ok(results
             .into_iter()
-            .map(|slot| {
-                slot.ok()
-                    .expect("every requested source resolved to a retained parse")
-            })
+            .map(|slot| slot.expect("every requested source resolved to a retained parse"))
             .collect())
     }
 }
