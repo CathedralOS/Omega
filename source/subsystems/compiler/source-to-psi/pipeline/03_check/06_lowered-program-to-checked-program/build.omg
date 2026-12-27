@@ -2,6 +2,7 @@ use storage_scale_test.omg as scale_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use check_lowered_test.omg as check_tests;
+use borrows/value_transfer_test.omg as transfer_tests;
 use result_proofs_test.omg as result_tests;
 use arithmetic_safety_test.omg as safety_tests;
 use program_capacity_test.omg as capacity_tests;
@@ -54,6 +55,7 @@ machine build(
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::primitive_contracts>();
     _ = builder.tests.group::<|check_tests|::ProviderCeilingTests::run>();
     _ = builder.tests.group::<|check_tests|::ReferenceFlowTests::run>();
+    _ = builder.tests.group::<|transfer_tests|::ValueTransferTests::run>();
     _ = builder.tests.group::<|result_tests|::ResultProofTests::run>();
     _ = builder.tests.group::<|result_tests|::SliceLengthUpperBoundTests::run>();
     _ = builder.tests.group::<|result_tests|::WindowLengthLocalTests::run>();
