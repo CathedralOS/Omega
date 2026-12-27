@@ -20,7 +20,7 @@ machine candidate(
             let right: u64 = row.node.right.subject as u64;
             match {
                 !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_FALSEHOOD -> remaining - 1u64,
-                !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_DISJUNCTION && left < rows.length && right < rows.length && rows[left].level == 0u64 && rows[right].level == 0u64 ->
+                !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_DISJUNCTION && left < rows.length && right < rows.length && !rows[left].pruned && !rows[right].pruned && rows[left].level == 0u64 && rows[right].level == 0u64 ->
                     remaining - 1u64,
                 _ -> candidate(rows, remaining - 1u64)
             }

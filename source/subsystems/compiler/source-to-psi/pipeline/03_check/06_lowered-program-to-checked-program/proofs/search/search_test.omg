@@ -3,6 +3,9 @@
 use fact_tables.omg as ft;
 use reach.omg as rch;
 use search.omg as ep;
+use splitting.omg as spl;
+use structural.omg as strct;
+use translation.omg as graph;
 
 public trait SearchTests {
     machine run()
@@ -1408,4 +1411,381 @@ public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
     floor_miss.has_math_remainder_zero = false;
     floor_miss.has_antisymmetry = false;
     assert_true(|ep|::search_select_integer_math_equal_strategy(floor_miss) == |rch|::SEARCH_STRAT_UNPROVED);
+}
+
+machine search_term_cell(
+    width: u32,
+    root: u32
+) -> |graph|::Cell {
+    |graph|::Cell {
+        node: |graph|::Node {
+            kind: |graph|::TERM,
+            width: width,
+            key: |graph|::TermKey { origin: 0u8, root: root, version: 0u32, field: 0u32 },
+            left: |graph|::point(|graph|::INVALID),
+            right: |graph|::point(|graph|::INVALID)
+        },
+        frame: |graph|::Frame {
+            goal: 0u32,
+            extra: |graph|::INVALID,
+            cases: 0u64,
+            continuation: 0u8
+        },
+        links: |graph|::ValueRows {
+            start: 0u32,
+            end: 0u32,
+            first: 0u32,
+            second: 0u32,
+            pending: 0u32
+        },
+        pruned: false,
+        premise: false,
+        eligible: false,
+        level: 0u64,
+        reached: false,
+        distance: 0i64
+    }
+}
+
+machine search_prop_cell(
+    kind: u64,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint,
+    premise: bool8,
+    pruned: bool8
+) -> |graph|::Cell {
+    |graph|::Cell {
+        node: |graph|::Node {
+            kind: kind,
+            width: 0u32,
+            key: |graph|::TermKey { origin: 0u8, root: 0u32, version: 0u32, field: 0u32 },
+            left: left,
+            right: right
+        },
+        frame: |graph|::Frame {
+            goal: 0u32,
+            extra: |graph|::INVALID,
+            cases: 0u64,
+            continuation: 0u8
+        },
+        links: |graph|::ValueRows {
+            start: 0u32,
+            end: 0u32,
+            first: 0u32,
+            second: 0u32,
+            pending: 0u32
+        },
+        pruned: pruned,
+        premise: premise,
+        eligible: false,
+        level: 0u64,
+        reached: false,
+        distance: 0i64
+    }
+}
+
+machine search_atom_cell(
+    kind: u64,
+    premise: bool8,
+    pruned: bool8
+) -> |graph|::Cell {
+    search_prop_cell(kind, |graph|::point(|graph|::INVALID), |graph|::point(|graph|::INVALID), premise, pruned)
+}
+
+machine run_search_proof(
+    rows: @mutable [|graph|::Cell],
+    goal: u32,
+    cases: u64
+) -> bool8 {
+    let initialized: bool8 = |strct|::initialize(rows, rows.length);
+    let outcome: bool8 = match initialized {
+        false -> false,
+        true -> |spl|::prove_under(rows, |graph|::Frame { goal: goal, extra: |graph|::INVALID, cases: cases, continuation: 0u8 }, 256u64)
+    };
+    outcome
+}
+
+public machine test_unit_prop_negated_implication_chain_without_splitting()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Build 9 distinct integer relations P_0 .. P_8 (0..8 => x_k < y_k) over 18 terms.
+    // Chain 8 disjunctions (!P_k \/ P_{k+1}) in mixed operand order with P_0 asserted.
+    // Splitting would require 2^8 = 256 > CASE_COMBINATION_BUDGET (64); with `cases = 1`
+    // unit propagation must discharge every negated implication without splitting.
+    mutable rows: [|graph|::Cell; 44];
+    rows[0u64] = search_term_cell(64u32, 0u32);
+    rows[1u64] = search_term_cell(64u32, 1u32);
+    rows[2u64] = search_term_cell(64u32, 2u32);
+    rows[3u64] = search_term_cell(64u32, 3u32);
+    rows[4u64] = search_term_cell(64u32, 4u32);
+    rows[5u64] = search_term_cell(64u32, 5u32);
+    rows[6u64] = search_term_cell(64u32, 6u32);
+    rows[7u64] = search_term_cell(64u32, 7u32);
+    rows[8u64] = search_term_cell(64u32, 8u32);
+    rows[9u64] = search_term_cell(64u32, 9u32);
+    rows[10u64] = search_term_cell(64u32, 10u32);
+    rows[11u64] = search_term_cell(64u32, 11u32);
+    rows[12u64] = search_term_cell(64u32, 12u32);
+    rows[13u64] = search_term_cell(64u32, 13u32);
+    rows[14u64] = search_term_cell(64u32, 14u32);
+    rows[15u64] = search_term_cell(64u32, 15u32);
+    rows[16u64] = search_term_cell(64u32, 16u32);
+    rows[17u64] = search_term_cell(64u32, 17u32);
+    rows[18u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    // P_0 (premise) .. P_8 (goal)
+    rows[19u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    rows[20u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    rows[21u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(4u32), |graph|::point(5u32), false, false);
+    rows[22u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(6u32), |graph|::point(7u32), false, false);
+    rows[23u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(8u32), |graph|::point(9u32), false, false);
+    rows[24u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(10u32), |graph|::point(11u32), false, false);
+    rows[25u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(12u32), |graph|::point(13u32), false, false);
+    rows[26u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(14u32), |graph|::point(15u32), false, false);
+    rows[27u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(16u32), |graph|::point(17u32), false, false);
+    // Negated implications !P_0 .. !P_7 at indices 28..35
+    rows[28u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(19u32), |graph|::point(18u32), false, false);
+    rows[29u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(20u32), |graph|::point(18u32), false, false);
+    rows[30u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(21u32), |graph|::point(18u32), false, false);
+    rows[31u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(22u32), |graph|::point(18u32), false, false);
+    rows[32u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(23u32), |graph|::point(18u32), false, false);
+    rows[33u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(24u32), |graph|::point(18u32), false, false);
+    rows[34u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(25u32), |graph|::point(18u32), false, false);
+    rows[35u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(26u32), |graph|::point(18u32), false, false);
+    // Premise disjunctions mixing (!P_k \/ P_{k+1}) and (P_{k+1} \/ !P_k) at indices 36..43
+    rows[36u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(28u32), |graph|::point(20u32), true, false);
+    rows[37u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(21u32), |graph|::point(29u32), true, false);
+    rows[38u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(30u32), |graph|::point(22u32), true, false);
+    rows[39u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(23u32), |graph|::point(31u32), true, false);
+    rows[40u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(32u32), |graph|::point(24u32), true, false);
+    rows[41u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(25u32), |graph|::point(33u32), true, false);
+    rows[42u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(34u32), |graph|::point(26u32), true, false);
+    rows[43u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(27u32), |graph|::point(35u32), true, false);
+
+    assert_true(run_search_proof(@mutable rows[..], 27u32, 1u64));
+
+    // Negative twin: without P_0 asserted, the chain must NOT prove P_8.
+    rows[19u64].premise = false;
+    assert_true(!run_search_proof(@mutable rows[..], 27u32, 1u64));
+}
+
+public machine test_unit_prop_truth_and_falsehood_implication_twins()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Positive twins: (Truth => Falsehood) \/ goal and goal \/ (Truth => Falsehood).
+    mutable pos_left: [|graph|::Cell; 7];
+    pos_left[0u64] = search_term_cell(64u32, 0u32);
+    pos_left[1u64] = search_term_cell(64u32, 1u32);
+    pos_left[2u64] = search_atom_cell(|ft|::PROP_TRUTH, false, false);
+    pos_left[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    pos_left[4u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pos_left[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pos_left[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    assert_true(run_search_proof(@mutable pos_left[..], 5u32, 1u64));
+
+    pos_left[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(4u32), true, false);
+    assert_true(run_search_proof(@mutable pos_left[..], 5u32, 1u64));
+
+    // Negative twins: (Falsehood => Falsehood) is a tautology and MUST NOT refute the arm,
+    // even when splitting budget is available.
+    mutable tautology: [|graph|::Cell; 6];
+    tautology[0u64] = search_term_cell(64u32, 0u32);
+    tautology[1u64] = search_term_cell(64u32, 1u32);
+    tautology[2u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    tautology[3u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(2u32), false, false);
+    tautology[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    tautology[5u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(3u32), |graph|::point(4u32), true, false);
+    assert_true(!run_search_proof(@mutable tautology[..], 4u32, 1u64));
+    assert_true(!run_search_proof(@mutable tautology[..], 4u32, 4u64));
+
+    tautology[5u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(3u32), true, false);
+    assert_true(!run_search_proof(@mutable tautology[..], 4u32, 4u64));
+}
+
+public machine test_unit_prop_conjunction_refutation_twins()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Positive twin A: ((Falsehood /\ unproved_p) \/ goal) with cases = 1.
+    mutable rows_a: [|graph|::Cell; 8];
+    rows_a[0u64] = search_term_cell(64u32, 0u32);
+    rows_a[1u64] = search_term_cell(64u32, 1u32);
+    rows_a[2u64] = search_term_cell(64u32, 2u32);
+    rows_a[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    rows_a[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    rows_a[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
+    rows_a[6u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(3u32), |graph|::point(4u32), false, false);
+    rows_a[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(5u32), true, false);
+    assert_true(run_search_proof(@mutable rows_a[..], 5u32, 1u64));
+
+    // Positive twin B: nested conjunction with a negated active premise in right branch.
+    mutable rows_b: [|graph|::Cell; 11];
+    rows_b[0u64] = search_term_cell(64u32, 0u32);
+    rows_b[1u64] = search_term_cell(64u32, 1u32);
+    rows_b[2u64] = search_term_cell(64u32, 2u32);
+    rows_b[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    rows_b[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    rows_b[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), true, false);
+    rows_b[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, false);
+    rows_b[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(3u32), false, false);
+    rows_b[8u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(7u32), false, false);
+    rows_b[9u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(8u32), false, false);
+    rows_b[10u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(9u32), |graph|::point(6u32), true, false);
+    assert_true(run_search_proof(@mutable rows_b[..], 6u32, 1u64));
+
+    // Negative twins: neither unproved premise nor (Falsehood => Falsehood) refutes the conjunction.
+    rows_b[5u64].premise = false;
+    assert_true(!run_search_proof(@mutable rows_b[..], 6u32, 1u64));
+    rows_b[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(3u32), |graph|::point(3u32), false, false);
+    assert_true(!run_search_proof(@mutable rows_b[..], 6u32, 1u64));
+}
+
+public machine test_unit_prop_relation_contradiction_and_compatibility_twins()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // 1. PROP_LESS_THAN (a < b) refuted by premise (b <= a).
+    mutable lt_rows: [|graph|::Cell; 8];
+    lt_rows[0u64] = search_term_cell(64u32, 0u32);
+    lt_rows[1u64] = search_term_cell(64u32, 1u32);
+    lt_rows[2u64] = search_term_cell(64u32, 2u32);
+    lt_rows[3u64] = search_term_cell(64u32, 3u32);
+    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    lt_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    lt_rows[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    lt_rows[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    // Negative twin: (a <= b) is NOT refuted by (b <= a).
+    lt_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    assert_true(!run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    // 2. PROP_LESS_OR_EQUAL (a <= b) IS refuted by strict premise (b < a).
+    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    // 3. PROP_EQUAL (a == b) IS refuted by (a < b) and by (b < a), NOT by (a <= b).
+    lt_rows[5u64] = search_prop_cell(|ft|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    assert_true(!run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
+
+    // 4. Negative twin (direct `close`, bypassing `initialize`): incompatible 32-bit vs 64-bit
+    //    relation must NEVER trigger order contradiction even when reverse edge is active.
+    mutable mixed_width: [|graph|::Cell; 8];
+    mixed_width[0u64] = search_term_cell(32u32, 0u32);
+    mixed_width[1u64] = search_term_cell(64u32, 1u32);
+    mixed_width[2u64] = search_term_cell(64u32, 2u32);
+    mixed_width[3u64] = search_term_cell(64u32, 3u32);
+    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64].level = 1u64;
+    mixed_width[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    mixed_width[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    mixed_width[7u64].level = 1u64;
+    |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
+    assert_true(mixed_width[6u64].level == 0u64);
+
+    // 5. Negative twin (direct `close`): Boolean (width 0) vs integer (width 64) equality and
+    //    Boolean strict inequality must NEVER trigger contradiction.
+    mixed_width[0u64] = search_term_cell(0u32, 0u32);
+    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64].level = 1u64;
+    mixed_width[5u64] = search_prop_cell(|ft|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[6u64].level = 0u64;
+    |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
+    assert_true(mixed_width[6u64].level == 0u64);
+
+    mixed_width[1u64] = search_term_cell(0u32, 1u32);
+    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64].level = 1u64;
+    mixed_width[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[6u64].level = 0u64;
+    |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
+    assert_true(mixed_width[6u64].level == 0u64);
+}
+
+public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // 1. Pruned Falsehood directly in a disjunction must NOT discharge goal.
+    mutable pruned_false: [|graph|::Cell; 5];
+    pruned_false[0u64] = search_term_cell(64u32, 0u32);
+    pruned_false[1u64] = search_term_cell(64u32, 1u32);
+    pruned_false[2u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, true);
+    pruned_false[3u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_false[4u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(2u32), |graph|::point(3u32), true, false);
+    assert_true(!run_search_proof(@mutable pruned_false[..], 3u32, 1u64));
+
+    // 2. Pruned Truth premise and pruned Falsehood conclusion in negated implication.
+    mutable pruned_imp: [|graph|::Cell; 7];
+    pruned_imp[0u64] = search_term_cell(64u32, 0u32);
+    pruned_imp[1u64] = search_term_cell(64u32, 1u32);
+    pruned_imp[2u64] = search_atom_cell(|ft|::PROP_TRUTH, false, true);
+    pruned_imp[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    pruned_imp[4u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pruned_imp[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_imp[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    assert_true(!run_search_proof(@mutable pruned_imp[..], 5u32, 1u64));
+
+    pruned_imp[2u64].pruned = false;
+    pruned_imp[3u64].pruned = true;
+    assert_true(!run_search_proof(@mutable pruned_imp[..], 5u32, 1u64));
+
+    // 3. Direct `close`: even if a pruned premise carries a stale non-zero level,
+    //    it must NOT refute a negated implication or supply an order contradiction.
+    mutable stale_pruned: [|graph|::Cell; 9];
+    stale_pruned[0u64] = search_term_cell(64u32, 0u32);
+    stale_pruned[1u64] = search_term_cell(64u32, 1u32);
+    stale_pruned[2u64] = search_term_cell(64u32, 2u32);
+    stale_pruned[3u64] = search_term_cell(64u32, 3u32);
+    stale_pruned[4u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    stale_pruned[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, true);
+    stale_pruned[5u64].level = 1u64;
+    stale_pruned[6u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(4u32), false, false);
+    stale_pruned[7u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    stale_pruned[8u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(7u32), true, false);
+    stale_pruned[8u64].level = 1u64;
+    |strct|::close(@mutable stale_pruned[..], 2u64, 9u64);
+    assert_true(stale_pruned[7u64].level == 0u64);
+
+    // 4. Pruned relation edge must NOT trigger order contradiction.
+    mutable pruned_rel: [|graph|::Cell; 8];
+    pruned_rel[0u64] = search_term_cell(64u32, 0u32);
+    pruned_rel[1u64] = search_term_cell(64u32, 1u32);
+    pruned_rel[2u64] = search_term_cell(64u32, 2u32);
+    pruned_rel[3u64] = search_term_cell(64u32, 3u32);
+    pruned_rel[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, true);
+    pruned_rel[4u64].level = 1u64;
+    pruned_rel[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_rel[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pruned_rel[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    pruned_rel[7u64].level = 1u64;
+    |strct|::close(@mutable pruned_rel[..], 2u64, 8u64);
+    assert_true(pruned_rel[6u64].level == 0u64);
+
+    // 5. `splitting::candidate` skips higher-index disjunctions with a pruned arm
+    //    so `cases = 2` is reserved for the real lower-index split `(a -> goal) /\ (b -> goal)`.
+    mutable split_rows: [|graph|::Cell; 12];
+    split_rows[0u64] = search_term_cell(64u32, 0u32);
+    split_rows[1u64] = search_term_cell(64u32, 1u32);
+    split_rows[2u64] = search_term_cell(64u32, 2u32);
+    split_rows[3u64] = search_term_cell(64u32, 3u32);
+    split_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    split_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
+    split_rows[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    split_rows[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(4u32), |graph|::point(6u32), true, false);
+    split_rows[8u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    // Lower-index real disjunction (4 \/ 5)
+    split_rows[9u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    // Higher-index disjunction with pruned arm
+    split_rows[10u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, true);
+    split_rows[11u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(10u32), |graph|::point(4u32), true, false);
+    assert_true(run_search_proof(@mutable split_rows[..], 6u32, 2u64));
 }
