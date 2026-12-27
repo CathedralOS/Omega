@@ -2850,24 +2850,20 @@ machine proves_upper_param_sub_bound(
                         let direct_sub: bool8 = is_matching_sub(program, facts, verdict, raw_id, param_local, is_length, sub_param_local);
                         let dom_blk: u64 = item.block;
                         let s06_dom_blk: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, dom_blk);
-                        let br_ok: bool8 = match dom_blk < workspace.dominators.length {
-                            false -> false,
-                            true ->
-                                branch_proves_sub_or_win_len(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    raw_id,
-                                    iv.maximum,
-                                    has_max,
-                                    param_local,
-                                    is_length,
-                                    sub_param_local,
-                                    |check_workspace|::branches_slice(workspace),
-                                    @s06_dom_blk,
-                                    0u64
-                                )
-                        };
+                        let br_ok: bool8 = branch_proves_sub_or_win_len(
+                            program,
+                            facts,
+                            verdict,
+                            raw_id,
+                            iv.maximum,
+                            has_max,
+                            param_local,
+                            is_length,
+                            sub_param_local,
+                            |check_workspace|::branches_slice(workspace),
+                            @s06_dom_blk,
+                            0u64
+                        );
                         match {
                             direct_sub || zero_ok || one_ok || br_ok ->
                                 drain_sub(

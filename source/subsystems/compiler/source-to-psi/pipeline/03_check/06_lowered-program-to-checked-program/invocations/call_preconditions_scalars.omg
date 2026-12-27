@@ -2080,8 +2080,8 @@ machine cp_wrapping_arith_fits(
                         }
                     }
                 },
-                is_rem -> {
-                    // Non-negative dividend and positive divisor: 0 <= a % b <= min(a_max, b_max - 1).
+                _ -> {
+                    // Remaining operation is remainder: non-negative dividend and positive divisor: 0 <= a % b <= min(a_max, b_max - 1).
                     match a_iv.min_val < 0i128 || b_iv.min_val < 1i128 {
                         true -> false,
                         false -> {
@@ -2093,8 +2093,7 @@ machine cp_wrapping_arith_fits(
                             0i128 >= minimum && r_max <= maximum
                         }
                     }
-                },
-                _ -> false
+                }
             }
         }
     };
