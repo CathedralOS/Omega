@@ -738,131 +738,51 @@ machine apply_single_report_field(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let ReportSummary {
-        has_now,
-        now_seconds,
-        has_started,
-        started_seconds,
-        has_running,
-        running_seconds,
-        has_exit,
-        exit_code,
-        exit_ended_seconds,
-        alive,
-        has_log,
-        label_arena,
-        path_arena,
-        log_arena
-    } = move summary;
+    mutable updated: ReportSummary = move summary;
     transition |byte_text|::bytes_equal(field_key, "path") {
         true ->
-            match replace_arena_text(move path_arena, value_slice) {
+            match replace_arena_text(move updated.path_arena, value_slice) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move label_arena);
-                    |page_arena|::arena_close(move log_arena);
+                    |page_arena|::arena_close(move updated.label_arena);
+                    |page_arena|::arena_close(move updated.log_arena);
                     ReportParseOutcome::OutOfMemory
                 },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as ready_path } ->
-                    ReportParseOutcome::Ready {
-                        summary: ReportSummary {
-                            has_now: has_now,
-                            now_seconds: now_seconds,
-                            has_started: has_started,
-                            started_seconds: started_seconds,
-                            has_running: has_running,
-                            running_seconds: running_seconds,
-                            has_exit: has_exit,
-                            exit_code: exit_code,
-                            exit_ended_seconds: exit_ended_seconds,
-                            alive: alive,
-                            has_log: has_log,
-                            label_arena: move label_arena,
-                            path_arena: move ready_path,
-                            log_arena: move log_arena
-                        }
-                    }
+                |page_arena|::ArenaOpenOutcome::Ready { arena as ready_path } -> {
+                    updated.path_arena = move ready_path;
+                    ReportParseOutcome::Ready { summary: move updated }
+                }
             },
         false ->
             match |byte_text|::bytes_equal(field_key, "now") {
                 true ->
                     match |byte_text|::parse_u64_decimal(trim_ascii_slice(value_slice)) {
                         |byte_text|::ParsedU64::Invalid -> {
-                            |page_arena|::arena_close(move label_arena);
-                            |page_arena|::arena_close(move path_arena);
-                            |page_arena|::arena_close(move log_arena);
+                            report_summary_close(move updated);
                             report_parse_error("bad `now` value from the VM")
                         },
-                        |byte_text|::ParsedU64::Ok { value as next_now } ->
-                            ReportParseOutcome::Ready {
-                                summary: ReportSummary {
-                                    has_now: true,
-                                    now_seconds: next_now,
-                                    has_started: has_started,
-                                    started_seconds: started_seconds,
-                                    has_running: has_running,
-                                    running_seconds: running_seconds,
-                                    has_exit: has_exit,
-                                    exit_code: exit_code,
-                                    exit_ended_seconds: exit_ended_seconds,
-                                    alive: alive,
-                                    has_log: has_log,
-                                    label_arena: move label_arena,
-                                    path_arena: move path_arena,
-                                    log_arena: move log_arena
-                                }
-                            }
+                        |byte_text|::ParsedU64::Ok { value as next_now } -> {
+                            updated.has_now = true;
+                            updated.now_seconds = next_now;
+                            ReportParseOutcome::Ready { summary: move updated }
+                        }
                     },
                 false ->
                     match |byte_text|::bytes_equal(field_key, "started") {
                         true -> {
                             let trimmed_started: @[u8] = trim_ascii_slice(value_slice);
                             match trimmed_started.length == 0u64 {
-                                true ->
-                                    ReportParseOutcome::Ready {
-                                        summary: ReportSummary {
-                                            has_now: has_now,
-                                            now_seconds: now_seconds,
-                                            has_started: has_started,
-                                            started_seconds: started_seconds,
-                                            has_running: has_running,
-                                            running_seconds: running_seconds,
-                                            has_exit: has_exit,
-                                            exit_code: exit_code,
-                                            exit_ended_seconds: exit_ended_seconds,
-                                            alive: alive,
-                                            has_log: has_log,
-                                            label_arena: move label_arena,
-                                            path_arena: move path_arena,
-                                            log_arena: move log_arena
-                                        }
-                                    },
+                                true -> ReportParseOutcome::Ready { summary: move updated },
                                 false ->
                                     match |byte_text|::parse_u64_decimal(trimmed_started) {
                                         |byte_text|::ParsedU64::Invalid -> {
-                                            |page_arena|::arena_close(move label_arena);
-                                            |page_arena|::arena_close(move path_arena);
-                                            |page_arena|::arena_close(move log_arena);
+                                            report_summary_close(move updated);
                                             report_parse_error("bad `started` value from the VM")
                                         },
-                                        |byte_text|::ParsedU64::Ok { value as next_started } ->
-                                            ReportParseOutcome::Ready {
-                                                summary: ReportSummary {
-                                                    has_now: has_now,
-                                                    now_seconds: now_seconds,
-                                                    has_started: true,
-                                                    started_seconds: next_started,
-                                                    has_running: has_running,
-                                                    running_seconds: running_seconds,
-                                                    has_exit: has_exit,
-                                                    exit_code: exit_code,
-                                                    exit_ended_seconds: exit_ended_seconds,
-                                                    alive: alive,
-                                                    has_log: has_log,
-                                                    label_arena: move label_arena,
-                                                    path_arena: move path_arena,
-                                                    log_arena: move log_arena
-                                                }
-                                            }
+                                        |byte_text|::ParsedU64::Ok { value as next_started } -> {
+                                            updated.has_started = true;
+                                            updated.started_seconds = next_started;
+                                            ReportParseOutcome::Ready { summary: move updated }
+                                        }
                                     }
                             }
                         },
@@ -871,95 +791,29 @@ machine apply_single_report_field(
                                 true -> {
                                     let trimmed_running: @[u8] = trim_ascii_slice(value_slice);
                                     match trimmed_running.length == 0u64 {
-                                        true ->
-                                            ReportParseOutcome::Ready {
-                                                summary: ReportSummary {
-                                                    has_now: has_now,
-                                                    now_seconds: now_seconds,
-                                                    has_started: has_started,
-                                                    started_seconds: started_seconds,
-                                                    has_running: has_running,
-                                                    running_seconds: running_seconds,
-                                                    has_exit: has_exit,
-                                                    exit_code: exit_code,
-                                                    exit_ended_seconds: exit_ended_seconds,
-                                                    alive: alive,
-                                                    has_log: has_log,
-                                                    label_arena: move label_arena,
-                                                    path_arena: move path_arena,
-                                                    log_arena: move log_arena
-                                                }
-                                            },
+                                        true -> ReportParseOutcome::Ready { summary: move updated },
                                         false ->
                                             match |byte_text|::parse_u64_decimal(trimmed_running) {
                                                 |byte_text|::ParsedU64::Invalid -> {
-                                                    |page_arena|::arena_close(move label_arena);
-                                                    |page_arena|::arena_close(move path_arena);
-                                                    |page_arena|::arena_close(move log_arena);
+                                                    report_summary_close(move updated);
                                                     report_parse_error("bad `running` value from the VM")
                                                 },
-                                                |byte_text|::ParsedU64::Ok { value as next_running } ->
-                                                    ReportParseOutcome::Ready {
-                                                        summary: ReportSummary {
-                                                            has_now: has_now,
-                                                            now_seconds: now_seconds,
-                                                            has_started: has_started,
-                                                            started_seconds: started_seconds,
-                                                            has_running: true,
-                                                            running_seconds: next_running,
-                                                            has_exit: has_exit,
-                                                            exit_code: exit_code,
-                                                            exit_ended_seconds: exit_ended_seconds,
-                                                            alive: alive,
-                                                            has_log: has_log,
-                                                            label_arena: move label_arena,
-                                                            path_arena: move path_arena,
-                                                            log_arena: move log_arena
-                                                        }
-                                                    }
+                                                |byte_text|::ParsedU64::Ok { value as next_running } -> {
+                                                    updated.has_running = true;
+                                                    updated.running_seconds = next_running;
+                                                    ReportParseOutcome::Ready { summary: move updated }
+                                                }
                                             }
                                     }
                                 },
-                                false ->
-                                    apply_exit_alive_log_field(
-                                        has_now,
-                                        now_seconds,
-                                        has_started,
-                                        started_seconds,
-                                        has_running,
-                                        running_seconds,
-                                        has_exit,
-                                        exit_code,
-                                        exit_ended_seconds,
-                                        alive,
-                                        has_log,
-                                        move label_arena,
-                                        move path_arena,
-                                        move log_arena,
-                                        field_key,
-                                        value_slice,
-                                        remaining_log
-                                    )
+                                false -> apply_exit_alive_log_field(move updated, field_key, value_slice, remaining_log)
                             }
                     }
             }
     }
 
     machine apply_exit_alive_log_field(
-        has_now: bool8,
-        now_seconds: u64,
-        has_started: bool8,
-        started_seconds: u64,
-        has_running: bool8,
-        running_seconds: u64,
-        has_exit: bool8,
-        exit_code: i32,
-        exit_ended_seconds: u64,
-        alive: bool8,
-        has_log: bool8,
-        label_arena: |page_arena|::PageArena,
-        path_arena: |page_arena|::PageArena,
-        log_arena: |page_arena|::PageArena,
+        summary: ReportSummary,
         field_key: @[u8],
         value_slice: @[u8],
         remaining_log: @[u8]
@@ -967,79 +821,32 @@ machine apply_single_report_field(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
+        mutable updated: ReportSummary = move summary;
         transition |byte_text|::bytes_equal(field_key, "exit") {
-            true ->
-                apply_exit_field(
-                    has_now,
-                    now_seconds,
-                    has_started,
-                    started_seconds,
-                    has_running,
-                    running_seconds,
-                    has_exit,
-                    exit_code,
-                    exit_ended_seconds,
-                    alive,
-                    has_log,
-                    move label_arena,
-                    move path_arena,
-                    move log_arena,
-                    trim_ascii_slice(value_slice)
-                ),
+            true -> apply_exit_field(move updated, trim_ascii_slice(value_slice)),
             false ->
                 match |byte_text|::bytes_equal(field_key, "alive") {
-                    true ->
-                        ReportParseOutcome::Ready {
-                            summary: ReportSummary {
-                                has_now: has_now,
-                                now_seconds: now_seconds,
-                                has_started: has_started,
-                                started_seconds: started_seconds,
-                                has_running: has_running,
-                                running_seconds: running_seconds,
-                                has_exit: has_exit,
-                                exit_code: exit_code,
-                                exit_ended_seconds: exit_ended_seconds,
-                                alive: true,
-                                has_log: has_log,
-                                label_arena: move label_arena,
-                                path_arena: move path_arena,
-                                log_arena: move log_arena
-                            }
-                        },
+                    true -> {
+                        updated.alive = true;
+                        ReportParseOutcome::Ready { summary: move updated }
+                    },
                     false ->
                         match |byte_text|::bytes_equal(field_key, "log") {
                             true ->
-                                match replace_arena_text(move log_arena, remaining_log) {
+                                match replace_arena_text(move updated.log_arena, remaining_log) {
                                     |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move label_arena);
-                                        |page_arena|::arena_close(move path_arena);
+                                        |page_arena|::arena_close(move updated.label_arena);
+                                        |page_arena|::arena_close(move updated.path_arena);
                                         ReportParseOutcome::OutOfMemory
                                     },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_log } ->
-                                        ReportParseOutcome::Ready {
-                                            summary: ReportSummary {
-                                                has_now: has_now,
-                                                now_seconds: now_seconds,
-                                                has_started: has_started,
-                                                started_seconds: started_seconds,
-                                                has_running: has_running,
-                                                running_seconds: running_seconds,
-                                                has_exit: has_exit,
-                                                exit_code: exit_code,
-                                                exit_ended_seconds: exit_ended_seconds,
-                                                alive: alive,
-                                                has_log: true,
-                                                label_arena: move label_arena,
-                                                path_arena: move path_arena,
-                                                log_arena: move ready_log
-                                            }
-                                        }
+                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_log } -> {
+                                        updated.has_log = true;
+                                        updated.log_arena = move ready_log;
+                                        ReportParseOutcome::Ready { summary: move updated }
+                                    }
                                 },
                             false -> {
-                                |page_arena|::arena_close(move label_arena);
-                                |page_arena|::arena_close(move path_arena);
-                                |page_arena|::arena_close(move log_arena);
+                                report_summary_close(move updated);
                                 report_parse_error("unexpected line from the VM")
                             }
                         }
@@ -1048,105 +855,45 @@ machine apply_single_report_field(
     }
 
     machine apply_exit_field(
-        has_now: bool8,
-        now_seconds: u64,
-        has_started: bool8,
-        started_seconds: u64,
-        has_running: bool8,
-        running_seconds: u64,
-        has_exit: bool8,
-        exit_code: i32,
-        exit_ended_seconds: u64,
-        alive: bool8,
-        has_log: bool8,
-        label_arena: |page_arena|::PageArena,
-        path_arena: |page_arena|::PageArena,
-        log_arena: |page_arena|::PageArena,
+        summary: ReportSummary,
         trimmed_exit: @[u8]
     ) -> ReportParseOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
+        mutable updated: ReportSummary = move summary;
         transition trimmed_exit.length == 0u64 {
-            true ->
-                ReportParseOutcome::Ready {
-                    summary: ReportSummary {
-                        has_now: has_now,
-                        now_seconds: now_seconds,
-                        has_started: has_started,
-                        started_seconds: started_seconds,
-                        has_running: has_running,
-                        running_seconds: running_seconds,
-                        has_exit: has_exit,
-                        exit_code: exit_code,
-                        exit_ended_seconds: exit_ended_seconds,
-                        alive: alive,
-                        has_log: has_log,
-                        label_arena: move label_arena,
-                        path_arena: move path_arena,
-                        log_arena: move log_arena
-                    }
-                },
+            true -> ReportParseOutcome::Ready { summary: move updated },
             false -> {
                 let space_offset: u64 = |byte_text|::find_byte(trimmed_exit, 32u8, 0u64);
                 let has_ended: bool8 = space_offset < trimmed_exit.length;
                 let code_slice: @[u8] = @trimmed_exit[0..space_offset];
                 match try_parse_i32_decimal(code_slice) {
                     ParsedI32::Invalid -> {
-                        |page_arena|::arena_close(move label_arena);
-                        |page_arena|::arena_close(move path_arena);
-                        |page_arena|::arena_close(move log_arena);
+                        report_summary_close(move updated);
                         report_parse_error("bad exit code from the VM")
                     },
                     ParsedI32::Ok { value as parsed_code } ->
                         match has_ended {
-                            false ->
-                                ReportParseOutcome::Ready {
-                                    summary: ReportSummary {
-                                        has_now: has_now,
-                                        now_seconds: now_seconds,
-                                        has_started: has_started,
-                                        started_seconds: started_seconds,
-                                        has_running: has_running,
-                                        running_seconds: running_seconds,
-                                        has_exit: true,
-                                        exit_code: parsed_code,
-                                        exit_ended_seconds: now_seconds,
-                                        alive: alive,
-                                        has_log: has_log,
-                                        label_arena: move label_arena,
-                                        path_arena: move path_arena,
-                                        log_arena: move log_arena
-                                    }
-                                },
+                            false -> {
+                                updated.has_exit = true;
+                                updated.exit_code = parsed_code;
+                                updated.exit_ended_seconds = updated.now_seconds;
+                                ReportParseOutcome::Ready { summary: move updated }
+                            },
                             true -> {
                                 let ended_slice: @[u8] = trim_ascii_slice(@trimmed_exit[(space_offset + 1u64)..trimmed_exit.length]);
                                 match |byte_text|::parse_u64_decimal(ended_slice) {
                                     |byte_text|::ParsedU64::Invalid -> {
-                                        |page_arena|::arena_close(move label_arena);
-                                        |page_arena|::arena_close(move path_arena);
-                                        |page_arena|::arena_close(move log_arena);
+                                        report_summary_close(move updated);
                                         report_parse_error("bad `exit` timestamp from the VM")
                                     },
-                                    |byte_text|::ParsedU64::Ok { value as ended_timestamp } ->
-                                        ReportParseOutcome::Ready {
-                                            summary: ReportSummary {
-                                                has_now: has_now,
-                                                now_seconds: now_seconds,
-                                                has_started: has_started,
-                                                started_seconds: started_seconds,
-                                                has_running: has_running,
-                                                running_seconds: running_seconds,
-                                                has_exit: true,
-                                                exit_code: parsed_code,
-                                                exit_ended_seconds: ended_timestamp,
-                                                alive: alive,
-                                                has_log: has_log,
-                                                label_arena: move label_arena,
-                                                path_arena: move path_arena,
-                                                log_arena: move log_arena
-                                            }
-                                        }
+                                    |byte_text|::ParsedU64::Ok { value as ended_timestamp } -> {
+                                        updated.has_exit = true;
+                                        updated.exit_code = parsed_code;
+                                        updated.exit_ended_seconds = ended_timestamp;
+                                        ReportParseOutcome::Ready { summary: move updated }
+                                    }
                                 }
                             }
                         }
@@ -1211,50 +958,17 @@ public machine parse_report_status(
                                         report_parse_error("expected one job record, got multiple")
                                     },
                                     false -> {
-                                        let ReportSummary {
-                                            has_now,
-                                            now_seconds,
-                                            has_started,
-                                            started_seconds,
-                                            has_running,
-                                            running_seconds,
-                                            has_exit,
-                                            exit_code,
-                                            exit_ended_seconds,
-                                            alive,
-                                            has_log,
-                                            label_arena,
-                                            path_arena,
-                                            log_arena
-                                        } = move summary;
-                                        match replace_arena_text(move label_arena, value_slice) {
+                                        mutable updated: ReportSummary = move summary;
+                                        match replace_arena_text(move updated.label_arena, value_slice) {
                                             |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                |page_arena|::arena_close(move path_arena);
-                                                |page_arena|::arena_close(move log_arena);
+                                                |page_arena|::arena_close(move updated.path_arena);
+                                                |page_arena|::arena_close(move updated.log_arena);
                                                 ReportParseOutcome::OutOfMemory
                                             },
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_label } ->
-                                                scan_single_report(
-                                                    bytes,
-                                                    after_line,
-                                                    1u64,
-                                                    ReportSummary {
-                                                        has_now: has_now,
-                                                        now_seconds: now_seconds,
-                                                        has_started: has_started,
-                                                        started_seconds: started_seconds,
-                                                        has_running: has_running,
-                                                        running_seconds: running_seconds,
-                                                        has_exit: has_exit,
-                                                        exit_code: exit_code,
-                                                        exit_ended_seconds: exit_ended_seconds,
-                                                        alive: alive,
-                                                        has_log: has_log,
-                                                        label_arena: move ready_label,
-                                                        path_arena: move path_arena,
-                                                        log_arena: move log_arena
-                                                    }
-                                                )
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as ready_label } -> {
+                                                updated.label_arena = move ready_label;
+                                                scan_single_report(bytes, after_line, 1u64, move updated)
+                                            }
                                         }
                                     }
                                 },
