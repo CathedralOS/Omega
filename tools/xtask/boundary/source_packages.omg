@@ -14,6 +14,19 @@ use subsystems_rules.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+machine arena_span_view(
+    arena: @|runtime|::TextArena,
+    span: |runtime|::TextSpan
+) -> @[u8]
+    reaches none {
+    let base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
+    let end_offset: u64 = span.offset +| span.length;
+    transition end_offset <= base.length && span.offset <= end_offset {
+        true -> @base[span.offset..end_offset],
+        false -> @base[0..0]
+    }
+}
+
 const PACKAGE_STRIDE: u64 = 16u64;
 const BFS_UNVISITED: u64 = 18446744073709551615u64;
 const PACKAGE_MODULE_INDEX: u64 = 0u64;
@@ -122,12 +135,7 @@ public machine packages_collect(
             false -> accumulated,
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
-                let file_end: u64 = file_span.offset +| file_span.length;
-                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
-                    true -> @graph_base[file_span.offset..file_end],
-                    false -> @graph_base[0..0]
-                };
+                let file: @[u8] = arena_span_view(@graph.arena, file_span);
                 let manifest_increment: u64 = match |byte_buffers|::ends_with(file, "/build.omg") {
                     true -> 1u64,
                     false -> 0u64
@@ -149,12 +157,7 @@ public machine packages_collect(
             false -> {},
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
-                let file_end: u64 = file_span.offset +| file_span.length;
-                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
-                    true -> @graph_base[file_span.offset..file_end],
-                    false -> @graph_base[0..0]
-                };
+                let file: @[u8] = arena_span_view(@graph.arena, file_span);
                 match |byte_buffers|::ends_with(file, "/build.omg") && file.length >= 10u64 {
                     true -> {
                         let slot: u64 = entries.count;
@@ -627,12 +630,7 @@ public machine packages_permits_dependency(
         |byte_buffers|::FindOutcome::NotFound -> false,
         |byte_buffers|::FindOutcome::Found { index as owner_index } -> {
             let root_span: |runtime|::TextSpan = packages_directory_span(packages, graph, owner_index);
-            let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
-            let root_end: u64 = root_span.offset +| root_span.length;
-            let owner_root: @[u8] = match root_end <= graph_base.length && root_span.offset <= root_end {
-                true -> @graph_base[root_span.offset..root_end],
-                false -> @graph_base[0..0]
-            };
+            let owner_root: @[u8] = arena_span_view(@graph.arena, root_span);
             |source_packages_contracts|::permits(owner_root, dependency, file, has_imported, imported)
         }
     };
@@ -755,12 +753,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
-        let first_end: u64 = first_span.offset +| first_span.length;
-        let prefix: @[u8] = match first_end <= base.length && first_span.offset <= first_end {
-            true -> @base[first_span.offset..first_end],
-            false -> @base[0..0]
-        };
+        let prefix: @[u8] = arena_span_view(arena, first_span);
         |dependencies|::violations_push_joined4(move violations, prefix, middle, argument_text, suffix)
     }
 
@@ -1320,12 +1313,7 @@ public machine packages_validate(
             false -> check_paths(packages, graph, package_count, move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
-                let file_end: u64 = file_span.offset +| file_span.length;
-                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
-                    true -> @graph_base[file_span.offset..file_end],
-                    false -> @graph_base[0..0]
-                };
+                let file: @[u8] = arena_span_view(@graph.arena, file_span);
                 match packages_owner(packages, graph, file) {
                     |byte_buffers|::FindOutcome::NotFound ->
                         match |dependencies|::violations_push_joined2(move violations, file, ": no enclosing build.omg") {
@@ -2544,12 +2532,7 @@ public machine packages_validate(
                     let index: u64 = remaining - 1u64;
                     let package_index: u64 = |runtime|::record_list_get_u64(trace, index, 0u64);
                     let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, package_index);
-                    let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
-                    let directory_end: u64 = directory_span.offset +| directory_span.length;
-                    let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
-                        true -> @graph_base[directory_span.offset..directory_end],
-                        false -> @graph_base[0..0]
-                    };
+                    let directory: @[u8] = arena_span_view(@graph.arena, directory_span);
                     let wrote_separator: bool8 = match remaining < trace.count {
                         true -> ensure_write(scratch, " -> "),
                         false -> true
