@@ -851,19 +851,10 @@ public machine manifest_add_service(
                 true -> {
                     let services_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable buffers.services);
                     let deps_mut: @mutable [ManifestDependencyRow] = |dynamic_buffer|::as_mut_slice::<ManifestDependencyRow>(@mutable buffers.dependencies);
-                    transition index < services_mut.length && dependency < deps_mut.length {
-                        false -> {
-                            manifest.text_len = start;
-                            manifest.has_capacity_overflow = true;
-                            false
-                        },
-                        true -> {
-                            services_mut[index] = |reach|::ServiceByteSpan { offset: start, length: manifest.text_len - start };
-                            deps_mut[dependency].service_end = index + 1;
-                            manifest.service_count = index + 1;
-                            true
-                        }
-                    }
+                    services_mut[index] = |reach|::ServiceByteSpan { offset: start, length: manifest.text_len - start };
+                    deps_mut[dependency].service_end = index + 1;
+                    manifest.service_count = index + 1;
+                    true
                 }
             }
         }
@@ -1063,19 +1054,11 @@ machine append_plan_text(
                             },
                         true -> {
                             let pool_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable plan_buffers.normalized_pool);
-                            transition start_offset <= pool_mut.length && source_bytes.length <= pool_mut.length - start_offset {
-                                false -> TextAppendResult {
-                                        ok: false,
-                                        span: ManifestTextSpan { offset: 0u64, length: 0u64 }
-                                    },
-                                true -> {
-                                    copy_bytes_into(pool_mut, start_offset, source_bytes, 0u64);
-                                    plan.normalized_pool_len = start_offset + source_bytes.length;
-                                    TextAppendResult {
-                                        ok: true,
-                                        span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
-                                    }
-                                }
+                            copy_bytes_into(pool_mut, start_offset, source_bytes, 0u64);
+                            plan.normalized_pool_len = start_offset + source_bytes.length;
+                            TextAppendResult {
+                                ok: true,
+                                span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
                             }
                         }
                     }

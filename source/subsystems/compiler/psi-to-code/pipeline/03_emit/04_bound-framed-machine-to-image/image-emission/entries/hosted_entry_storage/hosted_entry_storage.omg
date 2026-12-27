@@ -85,18 +85,23 @@ public machine place_private_ram(
     output: @mutable [PrivateRamPlacement]
 ) -> AlignResult {
     let measured: AlignResult = walk(recipes, 0, start, false, output);
-    transition {
-        !measured.ok || placement in Placement::Measure -> measured,
-        output.length < recipes.length -> AlignResult { ok: false, value: 0 },
-        _ -> {
-            let end_ok: bool8 = match placement {
-                Placement::RequireEnd { end } -> end == measured.value,
-                Placement::Write -> true,
-                Placement::Measure -> false
-            };
-            transition end_ok {
-                false -> AlignResult { ok: false, value: 0 },
-                true -> walk(recipes, 0, start, true, output)
+    transition !measured.ok {
+        true -> measured,
+        false -> {
+            transition placement {
+                Placement::Measure -> measured,
+                Placement::Write -> {
+                    transition output.length < recipes.length {
+                        true -> AlignResult { ok: false, value: 0 },
+                        false -> walk(recipes, 0, start, true, output)
+                    }
+                },
+                Placement::RequireEnd { end } -> {
+                    transition output.length < recipes.length || end != measured.value {
+                        true -> AlignResult { ok: false, value: 0 },
+                        false -> walk(recipes, 0, start, true, output)
+                    }
+                }
             }
         }
     }

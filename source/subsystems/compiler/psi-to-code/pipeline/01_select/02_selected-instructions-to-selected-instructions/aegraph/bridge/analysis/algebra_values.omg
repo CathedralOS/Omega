@@ -1634,14 +1634,9 @@ machine algebra_intern_symbol(
             alg_set_term(ws, term_slot, AlgebraTerm { symbol_start: sym_slot as u32, symbol_len: 1u32, coefficient: 1u64 });
             ws.term_count = term_slot + 1u64;
             let value_slot: u64 = ws.value_count;
-            match value_slot < ALG_MAX_VALUES {
-                false -> AlgebraValueResult { status: ALG_STATUS_CAPACITY_EXCEEDED, value_id: 0u32 },
-                true -> {
-                    alg_set_value(ws, value_slot, AlgebraValueSpan { terms_start: term_slot as u32, terms_len: 1u32 });
-                    ws.value_count = value_slot + 1u64;
-                    AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_slot as u32 }
-                }
-            }
+            alg_set_value(ws, value_slot, AlgebraValueSpan { terms_start: term_slot as u32, terms_len: 1u32 });
+            ws.value_count = value_slot + 1u64;
+            AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_slot as u32 }
         }
     }
 }
