@@ -317,6 +317,8 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::AdvancedSpillRecovery);
     Optimizations::enable(@mutable builder.optimizations, Optimization::RematerializationAlternatives);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SimultaneousObstructionCoverage);
+    // Keep mix and main separate so allocation compares recovery plans.
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::emit_report(@mutable builder.optimizations);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
