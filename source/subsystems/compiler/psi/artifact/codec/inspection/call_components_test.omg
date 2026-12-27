@@ -164,62 +164,128 @@ public machine check_groups(
     call_chain(@mutable bufs.input, count, back);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written > 0 && published.written <= bufs.artifact.length);
-    mutable machines: [|inspection|::MachineSummary; 8];
-    mutable ids: [|prefix|::IdentitySlot; 128];
-    mutable block_rows: [|scalar|::ScalarBlock; 32];
-    mutable block_params: [|scalar|::ScalarValue; 32];
-    mutable block_literals: [u8; 64];
-    mutable record_rows: [|inputs|::Input; 16];
-    mutable proof_rows: [[u64; 4]; 16];
-    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
-    mutable rr_rows: [|inputs|::RecordResult; 16];
-    mutable scratch: |inspection|::InspectionWorkspace;
-    mutable decl_scratch: [u8; 4096];
-    mutable goals: [|evidence|::GoalLink; 64];
-    mutable types: [u32; 64];
-    mutable graph_rows: [|scope|::GraphMachine; 16];
-    mutable rl_places: [|retained|::Place; 64];
-    mutable rl_fields: [|retained|::Field; 128];
-    mutable rl_key_segments: [u64; 256];
-    mutable rl_domains: [|retained|::DomainRow; 32];
-    mutable rl_clauses: [|conditions|::Comparison; 32];
-    let inspected: |inspection|::InspectionStatus = |inspection|::inspect_program(
-        @bufs.artifact[..published.written],
-        |closed|::default_load_limits(),
-        "",
-        @mutable machines[..],
-        @mutable bufs.parameters[..],
-        @mutable bufs.operations[..],
-        @mutable bufs.arguments[..],
-        @mutable block_rows[..],
-        @mutable block_params[..],
-        @mutable block_literals[..],
-        @mutable record_rows[..],
-        @mutable proof_rows[..],
-        @mutable rt_rows[..],
-        @mutable rr_rows[..],
-        false,
-        @mutable ids[..],
-        @mutable scratch,
-        @mutable decl_scratch[..],
-        @mutable goals[..],
-        @mutable types[..],
-        @mutable graph_rows[..],
-        @mutable rl_places[..],
-        @mutable rl_fields[..],
-        @mutable rl_key_segments[..],
-        @mutable rl_domains[..],
-        @mutable rl_clauses[..]
-    );
-    match inspected {
-        |inspection|::InspectionStatus::Program -> {
-            check(scratch.summary.count == count);
-            groups(@scratch.summary, @machines[..], @bufs.operations[..], back, count);
-        },
-        _ -> {
-            crash Trap;
-        }
+    match count <= 8u64 {
+        true -> check_groups_small(bufs, published.written, count, back),
+        false -> check_groups_large(bufs, published.written, count, back)
     };
+
+    machine check_groups_small(
+        bufs: @mutable CallChainBufs,
+        written: u64,
+        count: u64,
+        back: u64
+    )
+        requires written <= bufs.artifact.length
+        crashes? Trap {
+        mutable machines: [|inspection|::MachineSummary; 8];
+        mutable ids: [|prefix|::IdentitySlot; 128];
+        mutable block_rows: [|scalar|::ScalarBlock; 32];
+        mutable decl_scratch: [u8; 4096];
+        mutable graph_rows: [|scope|::GraphMachine; 16];
+        inspect_and_check(
+            bufs,
+            written,
+            count,
+            back,
+            @mutable machines[..],
+            @mutable ids[..],
+            @mutable block_rows[..],
+            @mutable decl_scratch[..],
+            @mutable graph_rows[..]
+        );
+    }
+
+    machine check_groups_large(
+        bufs: @mutable CallChainBufs,
+        written: u64,
+        count: u64,
+        back: u64
+    )
+        requires written <= bufs.artifact.length
+        crashes? Trap {
+        mutable machines: [|inspection|::MachineSummary; |canon|::CANONICAL_MAX_MACHINES];
+        mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+        mutable block_rows: [|scalar|::ScalarBlock; |canon|::CANONICAL_MAX_MACHINES];
+        mutable decl_scratch: [u8; |canon|::CANONICAL_MAX_META_BYTES];
+        mutable graph_rows: [|scope|::GraphMachine; |canon|::CANONICAL_MAX_MACHINES];
+        inspect_and_check(
+            bufs,
+            written,
+            count,
+            back,
+            @mutable machines[..],
+            @mutable ids[..],
+            @mutable block_rows[..],
+            @mutable decl_scratch[..],
+            @mutable graph_rows[..]
+        );
+    }
+
+    machine inspect_and_check(
+        bufs: @mutable CallChainBufs,
+        written: u64,
+        count: u64,
+        back: u64,
+        machines: @mutable [|inspection|::MachineSummary],
+        ids: @mutable [|prefix|::IdentitySlot],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        decl_scratch: @mutable [u8],
+        graph_rows: @mutable [|scope|::GraphMachine]
+    )
+        requires written <= bufs.artifact.length
+        crashes? Trap {
+        mutable block_params: [|scalar|::ScalarValue; 32];
+        mutable block_literals: [u8; 64];
+        mutable record_rows: [|inputs|::Input; 16];
+        mutable proof_rows: [[u64; 4]; 16];
+        mutable rt_rows: [|scalar|::RuntimeIndex; 16];
+        mutable rr_rows: [|inputs|::RecordResult; 16];
+        mutable scratch: |inspection|::InspectionWorkspace;
+        mutable goals: [|evidence|::GoalLink; 64];
+        mutable types: [u32; 64];
+        mutable rl_places: [|retained|::Place; 64];
+        mutable rl_fields: [|retained|::Field; 128];
+        mutable rl_key_segments: [u64; 256];
+        mutable rl_domains: [|retained|::DomainRow; 32];
+        mutable rl_clauses: [|conditions|::Comparison; 32];
+        let inspected: |inspection|::InspectionStatus = |inspection|::inspect_program(
+            @bufs.artifact[..written],
+            |closed|::default_load_limits(),
+            "",
+            machines,
+            @mutable bufs.parameters[..],
+            @mutable bufs.operations[..],
+            @mutable bufs.arguments[..],
+            block_rows,
+            @mutable block_params[..],
+            @mutable block_literals[..],
+            @mutable record_rows[..],
+            @mutable proof_rows[..],
+            @mutable rt_rows[..],
+            @mutable rr_rows[..],
+            false,
+            ids,
+            @mutable scratch,
+            decl_scratch,
+            @mutable goals[..],
+            @mutable types[..],
+            graph_rows,
+            @mutable rl_places[..],
+            @mutable rl_fields[..],
+            @mutable rl_key_segments[..],
+            @mutable rl_domains[..],
+            @mutable rl_clauses[..]
+        );
+        match inspected {
+            |inspection|::InspectionStatus::Program -> {
+                check(scratch.summary.count == count);
+                groups(@scratch.summary, machines, @bufs.operations[..], back, count);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
 
     // Everything from `back` onward is one cycle, named by its first slot.
     machine groups(
