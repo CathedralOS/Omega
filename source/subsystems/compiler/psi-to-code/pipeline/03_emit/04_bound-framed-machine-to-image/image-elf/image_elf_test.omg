@@ -2416,3 +2416,57 @@ public machine test_emit_riscv64_static_elf_and_refusals(
     let wide_prefix_text: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
     require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @wide_prefix_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
 }
+
+public machine test_static_elf_entry_instruction_validation(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap {
+    let empty: [u8; 0] = [];
+    // AArch64: aligned 4-byte entry succeeds; unaligned offset and <4-byte trailing entry fail closed.
+    let arm_text: [u8; 8] = [0x1fu8, 0x20u8, 0x03u8, 0xd5u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let arm_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_AARCH64,
+        @arm_text[..],
+        @empty[..],
+        4u64,
+        0u64,
+        1u64
+    );
+    require_ok(arm_ok.status == |se|::ELF_OK && arm_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && arm_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 4u64);
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @arm_text[..], @empty[..], 2u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @arm_text[0u64..7u64], @empty[..], 4u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+
+    // RISC-V64 direct emit_static_elf_executable: aligned 32-bit entry at nonzero offset succeeds;
+    // unaligned, truncated, compressed, and >=48-bit prefix entries fail closed.
+    let rv_text: [u8; 8] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x13u8, 0x00u8, 0x00u8, 0x00u8];
+    let rv_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_RISCV64,
+        @rv_text[..],
+        @empty[..],
+        4u64,
+        0u64,
+        1u64
+    );
+    require_ok(rv_ok.status == |se|::ELF_OK && rv_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && rv_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 4u64);
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 2u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[0u64..7u64], @empty[..], 4u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 0u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    let rv_wide: [u8; 4] = [0x1fu8, 0x00u8, 0x00u8, 0x00u8];
+    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_wide[..], @empty[..], 0u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+
+    // x86-64 still permits 1-byte entry offsets anywhere inside .text.
+    let x86_text: [u8; 2] = [0x90u8, 0xc3u8];
+    let x86_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @x86_text[..],
+        @empty[..],
+        1u64,
+        0u64,
+        1u64
+    );
+    require_ok(x86_ok.status == |se|::ELF_OK && x86_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && x86_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 1u64);
+}

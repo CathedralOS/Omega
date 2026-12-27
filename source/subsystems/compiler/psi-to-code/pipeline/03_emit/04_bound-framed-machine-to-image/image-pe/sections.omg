@@ -140,39 +140,44 @@ public machine plan_pe_sections(
         bss_rva: 0u32,
         size_of_image: 0u32
     };
-    let rdata_rva: OptU32 = next_section_rva(|hdr|::TEXT_RVA, text_len);
-    transition rdata_rva.some {
-        false -> fail_plan,
+    transition text_len == 0u64 {
+        true -> fail_plan,
         _ -> {
-            let data_rva: OptU32 = next_section_rva(rdata_rva.value, rdata_virtual_size);
-            transition data_rva.some {
+            let rdata_rva: OptU32 = next_section_rva(|hdr|::TEXT_RVA, text_len);
+            transition rdata_rva.some {
                 false -> fail_plan,
                 _ -> {
-                    let reloc_rva: OptU32 = next_section_rva(data_rva.value, data_len);
-                    transition reloc_rva.some {
+                    let data_rva: OptU32 = next_section_rva(rdata_rva.value, rdata_virtual_size);
+                    transition data_rva.some {
                         false -> fail_plan,
                         _ -> {
-                            let bss_rva: OptU32 = next_section_rva(reloc_rva.value, reloc_len);
-                            transition bss_rva.some {
+                            let reloc_rva: OptU32 = next_section_rva(data_rva.value, data_len);
+                            transition reloc_rva.some {
                                 false -> fail_plan,
                                 _ -> {
-                                    let size_of_image: OptU32 = next_section_rva(bss_rva.value, bss_size);
-                                    transition size_of_image.some {
+                                    let bss_rva: OptU32 = next_section_rva(reloc_rva.value, reloc_len);
+                                    transition bss_rva.some {
                                         false -> fail_plan,
-                                        _ ->
-                                            finish_plan(
-                                                text_len,
-                                                rdata_virtual_size,
-                                                data_len,
-                                                reloc_len,
-                                                bss_size,
-                                                rdata_rva.value,
-                                                data_rva.value,
-                                                reloc_rva.value,
-                                                bss_rva.value,
-                                                size_of_image.value,
-                                                fail_plan
-                                            )
+                                        _ -> {
+                                            let size_of_image: OptU32 = next_section_rva(bss_rva.value, bss_size);
+                                            transition size_of_image.some {
+                                                false -> fail_plan,
+                                                _ ->
+                                                    finish_plan(
+                                                        text_len,
+                                                        rdata_virtual_size,
+                                                        data_len,
+                                                        reloc_len,
+                                                        bss_size,
+                                                        rdata_rva.value,
+                                                        data_rva.value,
+                                                        reloc_rva.value,
+                                                        bss_rva.value,
+                                                        size_of_image.value,
+                                                        fail_plan
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -230,23 +235,26 @@ public machine plan_pe_sections(
         let rdata_raw_size: OptU64 = align_to_u64(rdata_virtual_size, |hdr|::FILE_ALIGNMENT);
         let data_raw_size: OptU64 = align_to_u64(data_len, |hdr|::FILE_ALIGNMENT);
         let reloc_raw_size: OptU64 = align_to_u64(reloc_len, |hdr|::FILE_ALIGNMENT);
-        transition !headers_size.some || !text_raw_size.some || !rdata_raw_size.some || !data_raw_size.some || !reloc_raw_size.some {
+        let pe_u32_max: u64 = 4294967295u64;
+        transition !headers_size.some || !text_raw_size.some || !rdata_raw_size.some || !data_raw_size.some || !reloc_raw_size.some || headers_size.value > pe_u32_max
+                || text_raw_size.value > pe_u32_max || rdata_raw_size.value > pe_u32_max || data_raw_size.value > pe_u32_max || reloc_raw_size.value > pe_u32_max
+                || rdata_raw_size.value > pe_u32_max - data_raw_size.value {
             true -> fail_plan,
             _ -> {
                 let text_raw: u64 = headers_size.value;
-                transition text_raw_size.value > 18446744073709551615u64 - text_raw {
+                transition text_raw_size.value > pe_u32_max - text_raw {
                     true -> fail_plan,
                     _ -> {
                         let rdata_raw: u64 = text_raw + text_raw_size.value;
-                        transition rdata_raw_size.value > 18446744073709551615u64 - rdata_raw {
+                        transition rdata_raw_size.value > pe_u32_max - rdata_raw {
                             true -> fail_plan,
                             _ -> {
                                 let data_raw: u64 = rdata_raw + rdata_raw_size.value;
-                                transition data_raw_size.value > 18446744073709551615u64 - data_raw {
+                                transition data_raw_size.value > pe_u32_max - data_raw {
                                     true -> fail_plan,
                                     _ -> {
                                         let reloc_raw: u64 = data_raw + data_raw_size.value;
-                                        transition reloc_raw_size.value > 18446744073709551615u64 - reloc_raw {
+                                        transition reloc_raw_size.value > pe_u32_max - reloc_raw {
                                             true -> fail_plan,
                                             _ ->
                                                 PeSectionsPlan {

@@ -2438,3 +2438,171 @@ public machine test_emit_pe_unwind_negative_twins()
     );
     require_true(!big_off_res.base.ok && big_off_res.base.status == |epe|::PE_IMPORT_EMIT_ERR_UNWIND);
 }
+
+public machine test_pe_empty_text_u32_bounds_and_arm64_entry_refusals()
+    satisfies ImagePeTests::run
+    crashes? Trap {
+    // 1. Empty .text fails closed in plan_pe_sections, emit_pe_container, and both import/unwind entry points.
+    require_true(!|sec|::plan_pe_sections(0u64, 0u64, 0u64, 0u64, 0u64).ok);
+    // 2. Raw section sizes/offsets exceeding u32::MAX fail closed in plan_pe_sections (4294966785 aligns to 4294967296).
+    require_true(!|sec|::plan_pe_sections(4294966785u64, 0u64, 0u64, 0u64, 0u64).ok);
+    require_true(!|sec|::plan_pe_sections(2147483648u64, 2147483648u64, 0u64, 0u64, 0u64).ok);
+    require_true(!|sec|::plan_pe_sections(100u64, 2147483648u64, 2147483648u64, 0u64, 0u64).ok);
+
+    let empty_bytes: [u8; 0] = [];
+    mutable pe_out: [u8; 2048];
+    let x64_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    require_true(!|epe|::emit_pe_container(x64_spec, @empty_bytes[..], @empty_bytes[..], @empty_bytes[..], @empty_bytes[..], @mutable pe_out[..]).ok);
+
+    mutable text_empty: [u8; 0] = [];
+    let empty_specs: [|imp|::PeImportSpec; 0] = [];
+    let empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
+    let empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_groups: [|imp|::PeLibraryGroup; 0] = [];
+    mutable empty_next: [u64; 0] = [];
+    mutable empty_hints: [u64; 0] = [];
+    mutable empty_iat: [u64; 0] = [];
+    let empty_spans: [|unw|::PeFunctionUnwindSpan; 0] = [];
+    let empty_steps: [|unw|::FrameProtocolStep; 0] = [];
+    let empty_offs: [u32; 0] = [];
+    mutable empty_pdata: [|unw|::PePdataRow; 0] = [];
+    mutable rdata_scratch: [u8; 64];
+    let imp_empty_res: |epe|::PeEmitWithImportsResult = |epe|::emit_pe_executable_with_imports(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable text_empty[..],
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(!imp_empty_res.ok && imp_empty_res.status == |epe|::PE_IMPORT_EMIT_ERR_RDATA_RVA);
+    let unw_empty_res: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable text_empty[..],
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(!unw_empty_res.base.ok && unw_empty_res.base.status == |epe|::PE_IMPORT_EMIT_ERR_RDATA_RVA);
+
+    // 3. ARM64 PE executable entry must be 4-byte aligned with at least 4 bytes remaining.
+    let arm_text: [u8; 8] = [0x1fu8, 0x20u8, 0x03u8, 0xd5u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let arm_ok_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_AARCH64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 4u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let arm_unaligned_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_AARCH64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 2u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let arm_ok: |epe|::PeEmitResult = |epe|::emit_pe_container(
+        arm_ok_spec,
+        @arm_text[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable pe_out[..]
+    );
+    require_true(arm_ok.ok && arm_ok.entry_rva == |hdr|::TEXT_RVA + 4u32);
+    require_true(!|epe|::emit_pe_container(arm_unaligned_spec, @arm_text[..], @empty_bytes[..], @empty_bytes[..], @empty_bytes[..], @mutable pe_out[..]).ok);
+    require_true(!|epe|::emit_pe_container(arm_ok_spec, @arm_text[0u64..7u64], @empty_bytes[..], @empty_bytes[..], @empty_bytes[..], @mutable pe_out[..]).ok);
+
+    // 4. x86-64 PE executable continues to permit 1-byte entry offsets at text_len - 1.
+    let x64_tail_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 1048576u64,
+        entry_text_offset: 1u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    let x64_text: [u8; 2] = [0x90u8, 0xc3u8];
+    let x64_ok: |epe|::PeEmitResult = |epe|::emit_pe_container(
+        x64_tail_spec,
+        @x64_text[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable pe_out[..]
+    );
+    require_true(x64_ok.ok && x64_ok.entry_rva == |hdr|::TEXT_RVA + 1u32);
+}
