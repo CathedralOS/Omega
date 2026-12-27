@@ -37,42 +37,19 @@ fn selected_alternative(
     alternative: MachineAlternativeKey,
     near: bool,
 ) -> MachineAlternativeKey {
-    let variant = if near { 0 } else { 1 };
-    match predicate {
-        ResolvedConditionalBranchPredicate::NonZeroV1
-        | ResolvedConditionalBranchPredicate::ZeroV1 => alternative,
-        ResolvedConditionalBranchPredicate::U64LessThanV1 => key(
-            MachineAlternativeFamily::ConditionalBranchU64LessThan,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::I64LessThanV1 => key(
-            MachineAlternativeFamily::ConditionalBranchI64LessThan,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => key(
-            MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => key(
-            MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => key(
-            MachineAlternativeFamily::ConditionalBranchU64LessOrEqual,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::U64GreaterThanV1 => key(
-            MachineAlternativeFamily::ConditionalBranchU64GreaterThan,
-            variant,
-        ),
-        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
-        | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
-            unreachable!("AArch64-only branch predicate")
-        }
-    }
-}
-
-const fn key(family: MachineAlternativeFamily, variant: u32) -> MachineAlternativeKey {
+    use MachineAlternativeFamily as F;
+    use ResolvedConditionalBranchPredicate as P;
+    let variant = u32::from(!near);
+    let family = match predicate {
+        P::NonZeroV1 | P::ZeroV1 => return alternative,
+        P::U64LessThanV1 => F::ConditionalBranchU64LessThan,
+        P::I64LessThanV1 => F::ConditionalBranchI64LessThan,
+        P::U64GreaterOrEqualV1 => F::ConditionalBranchU64GreaterOrEqual,
+        P::I64GreaterOrEqualV1 => F::ConditionalBranchI64GreaterOrEqual,
+        P::U64LessOrEqualV1 => F::ConditionalBranchU64LessOrEqual,
+        P::U64GreaterThanV1 => F::ConditionalBranchU64GreaterThan,
+        P::BranchIfNonZeroI64V1 | P::BranchIfZeroI64V1 => panic!("AArch64-only branch predicate"),
+    };
     MachineAlternativeKey { family, variant }
 }
 
@@ -86,54 +63,21 @@ fn encode_lane(
     alternative: MachineAlternativeKey,
     displacement: i64,
 ) -> Encoding {
-    match predicate {
-        ResolvedConditionalBranchPredicate::NonZeroV1 if near => {
-            encode_x86_64_selected_nonzero_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::NonZeroV1 => {
-            encode_x86_64_selected_short_nonzero_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::ZeroV1 if near => {
-            encode_x86_64_selected_zero_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::ZeroV1 => {
-            encode_x86_64_selected_short_zero_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::U64LessThanV1 => {
-            encode_x86_64_selected_u64_less_than_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::I64LessThanV1 => {
-            encode_x86_64_selected_i64_less_than_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
-            encode_x86_64_selected_u64_greater_or_equal_branch_form(
-                physical,
-                alternative,
-                displacement,
-            )
-        }
-        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
-            encode_x86_64_selected_i64_greater_or_equal_branch_form(
-                physical,
-                alternative,
-                displacement,
-            )
-        }
-        ResolvedConditionalBranchPredicate::U64LessOrEqualV1 => {
-            encode_x86_64_selected_u64_less_or_equal_branch_form(
-                physical,
-                alternative,
-                displacement,
-            )
-        }
-        ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
-            encode_x86_64_selected_u64_greater_than_branch_form(physical, alternative, displacement)
-        }
-        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
-        | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
-            unreachable!("AArch64-only branch predicate")
-        }
-    }
+    use ResolvedConditionalBranchPredicate as P;
+    let encoder = match predicate {
+        P::NonZeroV1 if near => encode_x86_64_selected_nonzero_branch_form,
+        P::NonZeroV1 => encode_x86_64_selected_short_nonzero_branch_form,
+        P::ZeroV1 if near => encode_x86_64_selected_zero_branch_form,
+        P::ZeroV1 => encode_x86_64_selected_short_zero_branch_form,
+        P::U64LessThanV1 => encode_x86_64_selected_u64_less_than_branch_form,
+        P::I64LessThanV1 => encode_x86_64_selected_i64_less_than_branch_form,
+        P::U64GreaterOrEqualV1 => encode_x86_64_selected_u64_greater_or_equal_branch_form,
+        P::I64GreaterOrEqualV1 => encode_x86_64_selected_i64_greater_or_equal_branch_form,
+        P::U64LessOrEqualV1 => encode_x86_64_selected_u64_less_or_equal_branch_form,
+        P::U64GreaterThanV1 => encode_x86_64_selected_u64_greater_than_branch_form,
+        P::BranchIfNonZeroI64V1 | P::BranchIfZeroI64V1 => panic!("AArch64-only branch predicate"),
+    };
+    encoder(physical, alternative, displacement)
 }
 
 fn control_rows(
@@ -221,12 +165,12 @@ fn control_rows(
         .collect()
 }
 
-fn reflow_production_functions(
-    functions: &mut [ResolvedSelectedFunctionLayout],
+fn partition_controls(
+    functions: &[ResolvedSelectedFunctionLayout],
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<(), OptimizedX86BranchRelaxationError> {
+) -> Vec<machine_code::EncodedControlIndex> {
     let rows = control_rows(functions, physical);
-    let controls = machine_code::EncodedControlIndex::partition(
+    machine_code::EncodedControlIndex::partition(
         &rows,
         functions.iter().map(|function| {
             function
@@ -237,8 +181,22 @@ fn reflow_production_functions(
                 .count()
         }),
     )
-    .unwrap();
-    super::reflow_production_functions(functions, &controls)
+    .unwrap()
+}
+
+fn single_controls(
+    function: &ResolvedSelectedFunctionLayout,
+    physical: &ValidatedPhysicalRegisterModel,
+) -> machine_code::EncodedControlIndex {
+    machine_code::EncodedControlIndex::new(&control_rows(std::slice::from_ref(function), physical))
+        .unwrap()
+}
+
+fn reflow_production_functions(
+    functions: &mut [ResolvedSelectedFunctionLayout],
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<(), OptimizedX86BranchRelaxationError> {
+    super::reflow_production_functions(functions, &partition_controls(functions, physical))
 }
 
 fn baseline(functions: Vec<ResolvedSelectedFunctionLayout>) -> machine_code::ResolvedMachineLayout {
@@ -258,21 +216,8 @@ fn relax(
     budget: OptimizationWorkBudget,
     audit: bool,
 ) -> Result<machine_code::layout::X86BranchRelaxationRecord, OptimizedX86BranchRelaxationError> {
-    let functions = source.functions();
     let physical = physical();
-    let rows = control_rows(functions, physical);
-    let controls = machine_code::EncodedControlIndex::partition(
-        &rows,
-        functions.iter().map(|function| {
-            function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .filter(|row| row.branch.is_some())
-                .count()
-        }),
-    )
-    .unwrap();
+    let controls = partition_controls(source.functions(), physical);
     super::stage_optimized_x86_branch_relaxation(physical, source, &controls, budget, audit)
 }
 
@@ -282,9 +227,12 @@ fn inspect_production_branch(
     instruction: usize,
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<(X86BranchRelaxationAttemptOutcome, Option<i64>), OptimizedX86BranchRelaxationError> {
-    let rows = control_rows(std::slice::from_ref(function), physical);
-    let controls = machine_code::EncodedControlIndex::new(&rows).unwrap();
-    super::inspect_production_branch(function, block, instruction, &controls)
+    super::inspect_production_branch(
+        function,
+        block,
+        instruction,
+        &single_controls(function, physical),
+    )
 }
 
 fn physical() -> &'static ValidatedPhysicalRegisterModel {
@@ -1248,17 +1196,54 @@ fn a_mixed_roster_of_every_branch_shape_reaches_one_fixed_point() {
     );
 }
 
+fn jump_mut(row: &mut ResolvedSelectedFormRow) -> &mut machine_code::ResolvedJumpEvidence {
+    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) =
+        row.branch.as_mut().map(std::sync::Arc::make_mut)
+    else {
+        panic!("expected jump evidence");
+    };
+    jump
+}
+
+fn jump_ref(row: &ResolvedSelectedFormRow) -> &machine_code::ResolvedJumpEvidence {
+    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+        panic!("expected jump evidence");
+    };
+    jump
+}
+
+fn remap_function_blocks(
+    function: &mut ResolvedSelectedFunctionLayout,
+    remap: impl Fn(SelectedBlockId) -> SelectedBlockId,
+) {
+    for block in &mut function.blocks {
+        block.block = remap(block.block);
+        for row in &mut block.instructions {
+            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
+                match branch {
+                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
+                        jump.source_block = remap(jump.source_block);
+                        jump.target_block = remap(jump.target_block);
+                    }
+                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
+                        cond.source_block = remap(cond.source_block);
+                        cond.when_taken_block = remap(cond.when_taken_block);
+                        cond.when_fallthrough_block = remap(cond.when_fallthrough_block);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachineLayout {
-    use machine_code::ResolvedBranchEvidence::Jump;
     let mut f = jump_across_branch_function(3);
     let mut intermediate = f.blocks[0].clone();
     let relay = SelectedBlockId(17);
     intermediate.block = relay;
     let outgoing = &mut intermediate.instructions[0];
     outgoing.instruction = SelectedInstructionId(17);
-    let Some(Jump(edge)) = outgoing.branch.as_mut().map(std::sync::Arc::make_mut) else {
-        unreachable!()
-    };
+    let edge = jump_mut(outgoing);
     edge.source_block = relay;
     if cycle {
         edge.target_block = SelectedBlockId(0);
@@ -1269,14 +1254,7 @@ fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachi
             return_row(SelectedInstructionId(18), 0, vec![0x89, 0xd8]),
         );
     }
-    let Some(Jump(entry)) = f.blocks[0].instructions[0]
-        .branch
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    else {
-        unreachable!()
-    };
-    entry.target_block = relay;
+    jump_mut(&mut f.blocks[0].instructions[0]).target_block = relay;
     conditional_branch_mut(&mut f, 1, 0).when_taken_block = relay;
     f.blocks.push(intermediate);
     reflow_production_functions(std::slice::from_mut(&mut f), physical()).unwrap();
@@ -1286,11 +1264,7 @@ fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachi
 #[test]
 fn jump_threading_redirects_taken_edges_and_rejects_forged_branch_bytes() {
     let before = threading_fixture(false, false);
-    let forms =
-        [
-            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
-                .unwrap(),
-        ];
+    let forms = [single_controls(&before.functions[0], physical())];
     let mut result = before.clone();
     let budget = sweep_budget();
     let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
@@ -1300,12 +1274,10 @@ fn jump_threading_redirects_taken_edges_and_rejects_forged_branch_bytes() {
     };
     check(&result).unwrap();
     let rows = &result.functions[0].blocks;
-    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) =
-        rows[0].instructions[0].branch.as_deref()
-    else {
-        unreachable!()
-    };
-    assert_eq!(jump.target_block, SelectedBlockId(3));
+    assert_eq!(
+        jump_ref(&rows[0].instructions[0]).target_block,
+        SelectedBlockId(3)
+    );
     let cond = rows[1].instructions[0]
         .branch
         .as_deref()
@@ -1326,11 +1298,7 @@ fn jump_threading_preserves_elided_entry_to_a_relay() {
     function.blocks.insert(1, relay);
     function.blocks[0].instructions[0].bytes.clear();
     reflow_production_functions(std::slice::from_mut(function), physical()).unwrap();
-    let forms =
-        [
-            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
-                .unwrap(),
-        ];
+    let forms = [single_controls(&before.functions[0], physical())];
     let mut result = before.clone();
     let budget = sweep_budget();
     let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
@@ -1351,14 +1319,7 @@ fn jump_threading_preserves_elided_entry_to_a_relay() {
 fn jump_threading_preserves_blocks_with_a_move_and_branches_entering_cycles() {
     for (has_move, cycle) in [(true, false), (false, true)] {
         let before = threading_fixture(has_move, cycle);
-        let forms =
-            [
-                machine_code::EncodedControlIndex::new(&control_rows(
-                    &before.functions,
-                    physical(),
-                ))
-                .unwrap(),
-            ];
+        let forms = [single_controls(&before.functions[0], physical())];
         let mut result = before.clone();
         let budget = sweep_budget();
         let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
@@ -1373,28 +1334,14 @@ fn jump_threading_preserves_blocks_with_a_move_and_branches_entering_cycles() {
 
 #[test]
 fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
-    use machine_code::ResolvedBranchEvidence::Jump;
     let mut function = jump_across_branch_function(3);
-    let Some(Jump(jump)) = function.blocks[0].instructions[0]
-        .branch
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    else {
-        unreachable!()
-    };
-    jump.target_block = SelectedBlockId(1);
+    jump_mut(&mut function.blocks[0].instructions[0]).target_block = SelectedBlockId(1);
     reflow_production_functions(std::slice::from_mut(&mut function), physical()).unwrap();
     let before = baseline(vec![function, jump_across_branch_function(3)]);
     let controls: Vec<_> = before
         .functions
         .iter()
-        .map(|function| {
-            machine_code::EncodedControlIndex::new(&control_rows(
-                std::slice::from_ref(function),
-                physical(),
-            ))
-            .unwrap()
-        })
+        .map(|function| single_controls(function, physical()))
         .collect();
     let mut after = before.clone();
     let budget = sweep_budget();
@@ -1405,10 +1352,7 @@ fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
     assert_eq!(function.byte_count + 5, before.functions[0].byte_count);
     assert_eq!(function.blocks[0].byte_count, 0);
     let row = &function.blocks[0].instructions[0];
-    let Some(Jump(jump)) = row.branch.as_deref() else {
-        unreachable!()
-    };
-    assert_eq!(jump.target_edge, Some(EdgeId::new(3).unwrap()));
+    assert_eq!(jump_ref(row).target_edge, Some(EdgeId::new(3).unwrap()));
     assert_eq!(row.offset, function.blocks[1].offset);
     let check = |layout: &machine_code::ResolvedMachineLayout| {
         encoding_admission::layout::x86_fallthrough::validate(
@@ -1424,25 +1368,7 @@ fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
 #[test]
 fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids() {
     let mut sparse_sorted = branch_chain_function(3, 100);
-    let remap_block = |id: SelectedBlockId| SelectedBlockId((id.0 + 1) * 10);
-    for block in &mut sparse_sorted.blocks {
-        block.block = remap_block(block.block);
-        for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
-                match branch {
-                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
-                        jump.source_block = remap_block(jump.source_block);
-                        jump.target_block = remap_block(jump.target_block);
-                    }
-                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
-                        cond.source_block = remap_block(cond.source_block);
-                        cond.when_taken_block = remap_block(cond.when_taken_block);
-                        cond.when_fallthrough_block = remap_block(cond.when_fallthrough_block);
-                    }
-                }
-            }
-        }
-    }
+    remap_function_blocks(&mut sparse_sorted, |id| SelectedBlockId((id.0 + 1) * 10));
     assert!(sparse_sorted.blocks.is_sorted_by_key(|block| block.block));
     reflow_production_functions(std::slice::from_mut(&mut sparse_sorted), physical()).unwrap();
     assert_eq!(
@@ -1452,25 +1378,7 @@ fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids()
 
     // Permute block IDs so the block slice is unsorted while preserving physical layout order.
     let mut unsorted = sparse_sorted;
-    let invert_block = |id: SelectedBlockId| SelectedBlockId(1000 - id.0);
-    for block in &mut unsorted.blocks {
-        block.block = invert_block(block.block);
-        for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
-                match branch {
-                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
-                        jump.source_block = invert_block(jump.source_block);
-                        jump.target_block = invert_block(jump.target_block);
-                    }
-                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
-                        cond.source_block = invert_block(cond.source_block);
-                        cond.when_taken_block = invert_block(cond.when_taken_block);
-                        cond.when_fallthrough_block = invert_block(cond.when_fallthrough_block);
-                    }
-                }
-            }
-        }
-    }
+    remap_function_blocks(&mut unsorted, |id| SelectedBlockId(1000 - id.0));
     assert!(!unsorted.blocks.is_sorted_by_key(|block| block.block));
     reflow_production_functions(std::slice::from_mut(&mut unsorted), physical()).unwrap();
     assert_eq!(
@@ -1482,31 +1390,11 @@ fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids()
 #[test]
 fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
     let mut before = threading_fixture(false, false);
-    let remap_block = |id: SelectedBlockId| SelectedBlockId((id.0 + 1) * 10);
-    for block in &mut before.functions[0].blocks {
-        block.block = remap_block(block.block);
-        for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
-                match branch {
-                    machine_code::ResolvedBranchEvidence::Jump(jump) => {
-                        jump.source_block = remap_block(jump.source_block);
-                        jump.target_block = remap_block(jump.target_block);
-                    }
-                    machine_code::ResolvedBranchEvidence::Conditional(cond) => {
-                        cond.source_block = remap_block(cond.source_block);
-                        cond.when_taken_block = remap_block(cond.when_taken_block);
-                        cond.when_fallthrough_block = remap_block(cond.when_fallthrough_block);
-                    }
-                }
-            }
-        }
-    }
+    remap_function_blocks(&mut before.functions[0], |id| {
+        SelectedBlockId((id.0 + 1) * 10)
+    });
     assert!(before.functions[0].blocks.is_sorted_by_key(|b| b.block));
-    let forms =
-        [
-            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
-                .unwrap(),
-        ];
+    let forms = [single_controls(&before.functions[0], physical())];
     let mut result = before.clone();
     let budget = sweep_budget();
     let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
@@ -1517,15 +1405,7 @@ fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
     // Missing target block on the forwarding path must fail closed with MissingTargetBlock.
     let missing = SelectedBlockId(999);
     let mut broken = before;
-    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) = broken.functions[0].blocks[0]
-        .instructions[0]
-        .branch
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    else {
-        unreachable!()
-    };
-    jump.target_block = missing;
+    jump_mut(&mut broken.functions[0].blocks[0].instructions[0]).target_block = missing;
     assert_eq!(
         crate::jump_threading::thread(&mut broken.functions, &forms, budget),
         Err(OptimizedX86BranchRelaxationError::MissingTargetBlock(
