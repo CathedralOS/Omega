@@ -157,23 +157,40 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
     };
 }
 
-machine parse_outcome_group_probe(
-    kind: |declarations|::ClauseKind
-) -> |facts|::Result
+machine push_probe_tokens(
+    stream: @mutable |tokens|::CompactTokenStream,
+    kinds: @[u8],
+    starts: @[u32],
+    index: u64
+)
+    requires kinds.length == starts.length && index <= kinds.length
+    terminates by kinds.length - index
     crashes? Trap {
-    let source: @[u8] = "x->{y}";
+    transition index < kinds.length {
+        false -> {},
+        true -> {
+            assert_true(|tokens|::stream_push_raw(stream, kinds[index], starts[index]));
+            push_probe_tokens(stream, kinds, starts, index + 1u64)
+        }
+    }
+}
+
+machine parse_outcome_group_probe(
+    kind: |declarations|::ClauseKind,
+    source: @[u8],
+    kinds: @[u8],
+    starts: @[u32]
+) -> |facts|::Result
+    requires kinds.length == starts.length && source.length <= 4294967295u64
+    crashes? Trap {
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            |tokens|::stream_init(@mutable stream, 6u32);
-            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
-            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW, 1u32));
-            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE, 3u32));
-            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
-            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE, 5u32));
+            |tokens|::stream_init(@mutable stream, source.length as u32);
+            push_probe_tokens(@mutable stream, kinds, starts, 0u64);
             |tokens|::stream_finish(@mutable stream);
             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
             let label: |input|::OptionalLabel = |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: cursor };
@@ -250,9 +267,58 @@ machine parse_outcome_group_probe(
 public machine test_outcome_group_restricted_to_ensures_clauses()
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap {
-    // Positive twin: `ensures x->{y}` parses as an outcome-group clause.
-    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures) in |facts|::Result::Parsed);
-    // Negative twins: `requires x->{y}` and `crashes Trap x->{y}` must fail closed instead of dropping `x`.
-    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Requires) in |facts|::Result::ExpectedSeparator);
-    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Crashes { cause: 1u32, modality: 1u8 }) in |facts|::Result::ExpectedSeparator);
+    let qualified_kinds: [u8; 7] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let qualified_starts: [u32; 7] = [0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32];
+    let nested_kinds: [u8; 9] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let nested_starts: [u32; 9] = [0u32, 1u32, 3u32, 6u32, 8u32, 10u32, 12u32, 13u32, 14u32];
+    let single_kinds: [u8; 5] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let single_starts: [u32; 5] = [0u32, 1u32, 3u32, 4u32, 5u32];
+    let guard_kinds: [u8; 7] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL_EQUAL,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let guard_starts: [u32; 7] = [0u32, 1u32, 3u32, 4u32, 6u32, 7u32, 8u32];
+
+    // Positive twins: qualified `Result::Case` paths parse as outcome-group `ensures` clauses.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{y}", @qualified_kinds[..], @qualified_starts[..]) in |facts|::Result::Parsed);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Sub::Ok->{y}", @nested_kinds[..], @nested_starts[..]) in |facts|::Result::Parsed);
+    // Negative twins: unqualified paths and Boolean guards in `ensures`, plus non-`ensures` clauses, fail closed.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "x->{y}", @single_kinds[..], @single_starts[..]) in |facts|::Result::ExpectedSeparator);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "a==b->{y}", @guard_kinds[..], @guard_starts[..]) in |facts|::Result::ExpectedSeparator);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Requires, "R::Ok->{y}", @qualified_kinds[..], @qualified_starts[..]) in |facts|::Result::ExpectedSeparator);
+    assert_true(parse_outcome_group_probe(
+        |declarations|::ClauseKind::Crashes { cause: 1u32, modality: 1u8 },
+        "R::Ok->{y}",
+        @qualified_kinds[..],
+        @qualified_starts[..]
+    ) in |facts|::Result::ExpectedSeparator);
 }

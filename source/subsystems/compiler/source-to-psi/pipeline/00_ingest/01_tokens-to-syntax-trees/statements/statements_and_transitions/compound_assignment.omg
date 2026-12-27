@@ -26,6 +26,7 @@ public machine copy_target_with_scratch(
     stack: @mutable [Frame]
 ) -> CopyResult {
     let frontier: u64 = table.count;
+    let member_frontier: u32 = table.member_count;
     let first: Step = Step::Descend { current: target, indexing: false, depth: 0 };
     // Every descent or ascent either copies one node, pushes a frame,
     // or resumes a pending index. The original tree and the copies must fit.
@@ -35,6 +36,7 @@ public machine copy_target_with_scratch(
         CopyResult::Copied { .. } -> {},
         _ -> {
             table.count = frontier;
+            table.member_count = member_frontier;
         }
     };
     result
@@ -140,15 +142,7 @@ machine ascend(
                 false -> Step::Stop { result: CopyResult::NotPlace },
                 true -> {
                     transition |values|::expr_nodes_get(table, index - 1) {
-                        |values|::ExpressionNode::Member { slot } -> {
-                            mutable member: |values|::TableMemberExpression = |values|::member_at(table, slot);
-                            member.receiver = copied;
-                            let next_slot: u32 = |values|::store_member(table, member);
-                            transition (slot as u64) >= table.member_expressions.length || next_slot == 4294967295u32 {
-                                true -> Step::Stop { result: CopyResult::NotPlace },
-                                false -> emit(table, frame.original, |values|::ExpressionNode::Member { slot: next_slot }, depth - 1)
-                            }
-                        },
+                        |values|::ExpressionNode::Member { slot } -> ascend_member(table, frame.original, slot, copied, depth),
                         |values|::ExpressionNode::Indexed { expression } -> {
                             transition frame.collection.arena_index == 0 {
                                 true -> {
@@ -170,6 +164,28 @@ machine ascend(
             }
         },
         _ -> Step::Stop { result: CopyResult::NotPlace }
+    }
+}
+
+machine ascend_member(
+    table: @mutable |values|::ExpressionTable,
+    original: |rel|::PageHandle,
+    slot: u32,
+    copied: |rel|::PageHandle,
+    depth: u64
+) -> Step
+    requires depth > 0 {
+    transition (slot as u64) < table.member_expressions.length {
+        false -> Step::Stop { result: CopyResult::NotPlace },
+        true -> {
+            mutable member: |values|::TableMemberExpression = |values|::member_at(table, slot);
+            member.receiver = copied;
+            let next_slot: u32 = |values|::store_member(table, member);
+            transition next_slot == 4294967295u32 {
+                true -> Step::Stop { result: CopyResult::Full },
+                false -> emit(table, original, |values|::ExpressionNode::Member { slot: next_slot }, depth - 1)
+            }
+        }
     }
 }
 

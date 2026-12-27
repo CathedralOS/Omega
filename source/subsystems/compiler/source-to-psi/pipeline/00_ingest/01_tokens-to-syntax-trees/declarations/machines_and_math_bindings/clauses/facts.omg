@@ -386,8 +386,8 @@ machine parse_fact_list(
                         _ -> parse_fact_list(owner, source, stream, next, generation, page, table, stack, remaining - 1)
                     }
                 },
-                // Only machine `ensures` clauses have an outcome-group arrow grammar.
-                owner_allows_outcome_group(owner) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW ->
+                // Only machine `ensures` clauses with a qualified `Result::Case` path have an outcome-group arrow grammar.
+                owner_allows_outcome_group(owner) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW && is_outcome_case_path(stream, cursor, rest) ->
                     parse_outcome_group(owner, source, stream, |input|::cursor_advance(stream, rest), generation, index, page, table, stack, remaining - 1),
                 _ -> Result::ExpectedSeparator { site: rest }
             }
@@ -402,6 +402,55 @@ machine owner_allows_outcome_group(
     match owner {
         FactOwner::Machine { allows_outcome_group as allowed,.. } -> allowed,
         _ -> false
+    }
+}
+
+// Matches contracts/clauses.rs::outcome_case_path_followed_by_arrow:
+// an outcome-specific `ensures` head must be a qualified `Result::Case` path
+// with at least two identifier members ending directly at `->`.
+machine is_outcome_case_path(
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    arrow: |input|::ParserCursor
+) -> bool8 {
+    let first_code: u8 = |input|::cursor_code(stream, start);
+    transition start.pos < arrow.pos && |tokens|::compact_is_identifier_for_parser(first_code) {
+        false -> false,
+        true -> {
+            let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
+            transition after_first.pos > start.pos && after_first.pos <= arrow.pos {
+                false -> false,
+                true -> scan_outcome_case_members(stream, after_first, arrow, false)
+            }
+        }
+    }
+
+    machine scan_outcome_case_members(
+        stream: @|tokens|::CompactTokenStream,
+        current: |input|::ParserCursor,
+        arrow: |input|::ParserCursor,
+        has_member: bool8
+    ) -> bool8
+        requires current.pos <= arrow.pos
+        terminates by arrow.pos - current.pos {
+        transition {
+            current.pos == arrow.pos -> has_member,
+            !|input|::at_path_member(stream, current) -> false,
+            _ -> {
+                let member: |input|::ParserCursor = |input|::cursor_advance(stream, current);
+                let member_code: u8 = |input|::cursor_code(stream, member);
+                transition member.pos > current.pos && member.pos < arrow.pos && |tokens|::compact_is_identifier_for_parser(member_code) {
+                    false -> false,
+                    true -> {
+                        let next: |input|::ParserCursor = |input|::cursor_advance(stream, member);
+                        transition next.pos > current.pos && next.pos <= arrow.pos {
+                            false -> false,
+                            true -> scan_outcome_case_members(stream, next, arrow, true)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
