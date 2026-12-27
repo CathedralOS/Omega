@@ -1255,11 +1255,146 @@ machine emit_hosted_image_impl(
                 },
             BlockStorageOutcome::Ok { storage as initial } -> {
                 mutable storage: BlockStorage = move initial;
-                let result: |text|::EncodeCursor = match prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 {
+                let result: |text|::EncodeCursor = encode_with_block_storage(
+                    @mutable storage,
+                    text_store,
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    profile,
+                    probe_interval,
+                    fn_count,
+                    base,
+                    cursor,
+                    ws,
+                    functions,
+                    function_offsets,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls,
+                    block_ids,
+                    block_offsets,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_cond_codes,
+                    flags_dead_after_cache,
+                    capture_unwind,
+                    unwind_spans,
+                    unwind_steps,
+                    epi_steps,
+                    epi_offs
+                );
+                release_block_storage(move storage);
+                result
+            }
+        }
+    }
+
+    machine encode_with_block_storage(
+        storage: @mutable BlockStorage,
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
+        profile: u8,
+        probe_interval: u64,
+        fn_count: u64,
+        base: u64,
+        cursor: |text|::EncodeCursor,
+        ws: @mutable |pipeline|::EmitScratch,
+        functions: @mutable [|physical|::PhysicalStackFunction],
+        function_offsets: @mutable [u32],
+        slot_calls: @mutable [|thk|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8],
+        capture_unwind: bool8,
+        unwind_spans: @mutable [|pe_unwind|::PeFunctionUnwindSpan],
+        unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        epi_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        epi_offs: @mutable [u32]
+    ) -> |text|::EncodeCursor
+        requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && base <= functions.length
+            && fn_count <= functions.length - base
+            && base <= function_offsets.length
+            && fn_count <= function_offsets.length - base
+            && prog.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
+        transition prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 {
+            true -> {
+                mutable unused_events: [u8; 1];
+                encode_all_functions(
+                    storage,
+                    text_store,
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    profile,
+                    probe_interval,
+                    0u64,
+                    fn_count,
+                    base,
+                    cursor,
+                    @mutable unused_events[..],
+                    ws,
+                    functions,
+                    function_offsets,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls,
+                    block_ids,
+                    block_offsets,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_cond_codes,
+                    flags_dead_after_cache,
+                    capture_unwind,
+                    unwind_spans,
+                    unwind_steps,
+                    0u64,
+                    epi_steps,
+                    0u64,
+                    epi_offs,
+                    0u64
+                )
+            },
+            false -> {
+                transition prog.instruction_count <= 2048u64 {
                     true -> {
-                        mutable unused_events: [u8; 1];
+                        mutable fast_events: [u8; 2048];
                         encode_all_functions(
-                            @mutable storage,
+                            storage,
                             text_store,
                             prog,
                             bf_functions,
@@ -1275,7 +1410,7 @@ machine emit_hosted_image_impl(
                             fn_count,
                             base,
                             cursor,
-                            @mutable unused_events[..],
+                            @mutable fast_events[..],
                             ws,
                             functions,
                             function_offsets,
@@ -1300,11 +1435,18 @@ machine emit_hosted_image_impl(
                         )
                     },
                     false -> {
-                        match prog.instruction_count <= 2048u64 {
-                            true -> {
-                                mutable fast_events: [u8; 2048];
-                                encode_all_functions(
-                                    @mutable storage,
+                        match |dyn|::allocate_zeroed::<u8>(prog.instruction_count) {
+                            |dyn|::CreateOutcome::Failed ->
+                                |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                    site: prog.instruction_count,
+                                    text_len: cursor.text_len,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            |dyn|::CreateOutcome::Ok { buffer as raw_events } -> {
+                                mutable full_events: |dyn|::DynamicBuffer<u8> = move raw_events;
+                                let result: |text|::EncodeCursor = encode_all_functions(
+                                    storage,
                                     text_store,
                                     prog,
                                     bf_functions,
@@ -1320,7 +1462,7 @@ machine emit_hosted_image_impl(
                                     fn_count,
                                     base,
                                     cursor,
-                                    @mutable fast_events[..],
+                                    |dyn|::as_mut_slice::<u8>(@mutable full_events),
                                     ws,
                                     functions,
                                     function_offsets,
@@ -1342,69 +1484,13 @@ machine emit_hosted_image_impl(
                                     0u64,
                                     epi_offs,
                                     0u64
-                                )
-                            },
-                            false -> {
-                                match |dyn|::allocate_zeroed::<u8>(prog.instruction_count) {
-                                    |dyn|::CreateOutcome::Failed ->
-                                        |text|::EncodeCursor {
-                                            status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                            site: prog.instruction_count,
-                                            text_len: cursor.text_len,
-                                            encoded_count: cursor.encoded_count
-                                        },
-                                    |dyn|::CreateOutcome::Ok { buffer as raw_events } -> {
-                                        mutable full_events: |dyn|::DynamicBuffer<u8> = move raw_events;
-                                        let result: |text|::EncodeCursor = encode_all_functions(
-                                            @mutable storage,
-                                            text_store,
-                                            prog,
-                                            bf_functions,
-                                            bf_parameter_moves,
-                                            bf_blocks,
-                                            bf_instructions,
-                                            bf_terminators,
-                                            bf_trapping,
-                                            bf_arg_rows,
-                                            profile,
-                                            probe_interval,
-                                            0u64,
-                                            fn_count,
-                                            base,
-                                            cursor,
-                                            |dyn|::as_mut_slice::<u8>(@mutable full_events),
-                                            ws,
-                                            functions,
-                                            function_offsets,
-                                            slot_calls,
-                                            call_patch_offsets,
-                                            calls,
-                                            block_ids,
-                                            block_offsets,
-                                            patch_text_offsets,
-                                            patch_target_blocks,
-                                            patch_kinds,
-                                            patch_cond_codes,
-                                            flags_dead_after_cache,
-                                            capture_unwind,
-                                            unwind_spans,
-                                            unwind_steps,
-                                            0u64,
-                                            epi_steps,
-                                            0u64,
-                                            epi_offs,
-                                            0u64
-                                        );
-                                        |dyn|::release::<u8>(move full_events);
-                                        result
-                                    }
-                                }
+                                );
+                                |dyn|::release::<u8>(move full_events);
+                                result
                             }
                         }
                     }
-                };
-                release_block_storage(move storage);
-                result
+                }
             }
         }
     }

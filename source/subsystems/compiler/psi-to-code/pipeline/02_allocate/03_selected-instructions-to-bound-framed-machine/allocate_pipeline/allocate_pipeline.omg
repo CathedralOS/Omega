@@ -49,8 +49,6 @@ public data ControlFlowMeta {
     entry: u64;
 }
 
-const BLOCK_OFFSET_COUNT: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + 1u64;
-const EDGE_OFFSET_COUNT: u64 = MAX_FLOW_EDGES + 1u64;
 // A caller that allocates several batches keeps one zeroed state.
 public data VregAllocationState {
     maps_ready: bool8;

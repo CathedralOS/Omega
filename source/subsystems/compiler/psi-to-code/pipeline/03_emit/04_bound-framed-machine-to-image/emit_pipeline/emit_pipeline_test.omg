@@ -12150,6 +12150,126 @@ public machine test_live_emit_pipeline_runs_x86_peephole_with_twins(
     ) == 6u64);
 }
 
+public machine test_x86_peephole_reuses_rows_across_large_functions(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    // The first function fills a larger window. The second must discard those
+    // rows and elide only its redundant three-byte test after the final AND.
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bound.function_count = 2u64;
+    bufs.bound.block_count = 2u64;
+    bufs.bound.instruction_count = 132u64;
+    bufs.bf_functions[1] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.bf_blocks[0].instructions_len = 67u64;
+    bufs.bf_blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 67u64,
+        instructions_len: 65u64
+    };
+    let bit_and: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_AND_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 3u8,
+        ..
+    };
+    fill_and(@mutable bufs.bf_instructions[..130u64], 0u64, bit_and);
+    bufs.bf_instructions[130] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        immediate_value: 0u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[131] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MAT_BOOL,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        auxiliary_kind: 0u8,
+        reads_flags: true,
+        ..
+    };
+    bufs.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    bufs.bf_terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let and_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let and_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(and_base.admitted && and_opt.admitted && and_base.text_byte_length >= 3u64 && and_opt.text_byte_length == and_base.text_byte_length - 3u64);
+
+    machine fill_and(
+        instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        index: u64,
+        instruction: |bound_ir|::BoundInstructionEntry
+    )
+        requires index <= instructions.length
+        terminates by instructions.length - index {
+        transition index < instructions.length {
+            false -> {},
+            true -> {
+                instructions[index] = instruction;
+                fill_and(instructions, index + 1u64, instruction)
+            }
+        }
+    }
+}
+
 // End-to-end live Stage 04 `x86_peephole/carry.omg::fuse_carry_window` execution
 // through `emit_image_with_selections` under `OPT_POST_ALLOC_PEEPHOLE`.
 public machine test_live_emit_pipeline_runs_x86_carry_fusion_with_twins(
