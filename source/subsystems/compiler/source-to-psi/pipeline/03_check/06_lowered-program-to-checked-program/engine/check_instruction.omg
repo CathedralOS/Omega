@@ -5636,6 +5636,7 @@ machine check_instruction(
                             ))) || |record_index|::bounded_sum(
                                 program,
                                 facts,
+                                verdict,
                                 machine_idx,
                                 inst,
                                 |record_index|::Use::Addition,

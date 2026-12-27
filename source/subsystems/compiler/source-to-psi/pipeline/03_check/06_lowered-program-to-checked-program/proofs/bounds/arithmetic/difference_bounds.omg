@@ -24,6 +24,9 @@ data Addend [copy] {
     value: |bounds|::Operand;
     field: u32;
     collection_local: u32;
+    cast_source_local: u32;
+    cast_source_type: u32;
+    cast_target_type: u32;
 }
 
 data AddendMatch [copy] {
@@ -55,8 +58,8 @@ public machine branch_difference_bound(
         true -> positive.limit,
         false -> negative.limit
     };
-    let can_scan: bool8 = (a_op.field != 0 || a_op.value.local != 0 || |bounds|::singleton(a_op.value)) && (b_op.field != 0 || b_op.value.local != 0
-        || |bounds|::singleton(b_op.value));
+    let can_scan: bool8 = (a_op.field != 0 || a_op.value.local != 0 || a_op.cast_source_local != 0u32 || |bounds|::singleton(a_op.value)) && (b_op.field != 0
+        || b_op.value.local != 0 || b_op.cast_source_local != 0u32 || |bounds|::singleton(b_op.value));
     let outcome: DifferenceBound = match !unsigned_carrier || a_op.value.float_kind != |bounds|::FLOAT_NONE || b_op.value.float_kind != |bounds|::FLOAT_NONE {
         true -> DifferenceBound { .. },
         false -> {
@@ -1412,7 +1415,39 @@ machine addend(
         true -> |bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, pid - 1u64).arg_a),
         false -> 0u32
     };
-    Addend { value: value, field: field, collection_local: col_local }
+    let is_pure_cast: bool8 = pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_CAST
+        && |ir|::insts_at(program, pid - 1u64).arg_b == 0u32 && |ir|::insts_at(program, pid - 1u64).imm_u64 == 0u64 && |ir|::insts_at(program, pid - 1u64).selection == 0u32;
+    let cast_target_type: u32 = match is_pure_cast {
+        true -> |bounds|::unwrap_integer_carrier(facts, |ir|::insts_at(program, pid - 1u64).type_id as u32),
+        false -> |types|::TYPE_NONE
+    };
+    let cast_source_id: u32 = match is_pure_cast && cast_target_type != |types|::TYPE_NONE {
+        true -> |ir|::insts_at(program, pid - 1u64).arg_a,
+        false -> 0u32
+    };
+    let cast_source_slot: u64 = cast_source_id as u64;
+    let cast_source_type: u32 = match cast_source_slot > 0u64 && cast_source_slot <= program.insts.length && cast_source_slot <= (program.inst_count as u64) {
+        true -> |bounds|::unwrap_integer_carrier(facts, |ir|::insts_at(program, cast_source_slot - 1u64).type_id as u32),
+        false -> |types|::TYPE_NONE
+    };
+    let cast_source_local: u32 = match cast_source_type != |types|::TYPE_NONE {
+        true -> |bounds|::stable_local(program, cast_source_id),
+        false -> 0u32
+    };
+    Addend {
+        value: value,
+        field: field,
+        collection_local: col_local,
+        cast_source_local: cast_source_local,
+        cast_source_type: match cast_source_local != 0u32 {
+            true -> cast_source_type,
+            false -> 0u32
+        },
+        cast_target_type: match cast_source_local != 0u32 {
+            true -> cast_target_type,
+            false -> 0u32
+        }
+    }
 }
 
 machine same_addend(
@@ -1421,8 +1456,9 @@ machine same_addend(
     left: Addend,
     right: Addend
 ) -> bool8 {
-    |bounds|::same(left.value, right.value) || (left.collection_local != 0u32 && left.collection_local == right.collection_local) || (left.field > 0
-        && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length && (|bounds|::fixed_field(
+    |bounds|::same(left.value, right.value) || (left.collection_local != 0u32 && left.collection_local == right.collection_local) || (left.cast_source_local != 0u32
+        && left.cast_source_local == right.cast_source_local && left.cast_source_type == right.cast_source_type && left.cast_target_type == right.cast_target_type)
+        || (left.field > 0 && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length && (|bounds|::fixed_field(
         program,
         |ir|::insts_at(program, (left.field - 1) as u64),
         |ir|::insts_at(program, (right.field - 1) as u64)
