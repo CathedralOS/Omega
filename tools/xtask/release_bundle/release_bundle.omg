@@ -2376,6 +2376,49 @@ public machine format_bundle_manifest_json(
         }
     }
 
+    machine push_slice_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        slice_bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } -> |page_arena|::arena_push_slice(move current, slice_bytes)
+        }
+    }
+
+    machine push_json_str_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        text_bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } -> push_json_escaped_string(move current, text_bytes)
+        }
+    }
+
+    machine push_files_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        manifest_paths: @|page_arena|::TextList,
+        manifest_hashes: @|page_arena|::TextList,
+        order_arena: @|page_arena|::PageArena,
+        entry_count: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
+                append_files_section(move ready, manifest_paths, manifest_hashes, order_arena, entry_count)
+        }
+    }
+
     machine assemble_manifest_json(
         arena: |page_arena|::PageArena,
         version: @[u8],
@@ -2394,51 +2437,16 @@ public machine format_bundle_manifest_json(
             true -> "true",
             false -> "false"
         };
-        transition |page_arena|::arena_push_slice(move arena, "{\n  \"commit\": ") {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as after_commit_key } ->
-                match push_json_escaped_string(move after_commit_key, commit_sha) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_commit } ->
-                        match |page_arena|::arena_push_slice(move after_commit, ",\n  \"dirty\": ") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_dirty_key } ->
-                                match |page_arena|::arena_push_slice(move after_dirty_key, dirty_literal) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_dirty } ->
-                                        match append_files_section(move after_dirty, manifest_paths, manifest_hashes, order_arena, entry_count) {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_files } ->
-                                                match |page_arena|::arena_push_slice(
-                                                        move after_files,
-                                                        ",\n  \"schema\": \"omega-release-bundle/1\",\n  \"target\": "
-                                                    ) {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_target_key } ->
-                                                        match push_json_escaped_string(move after_target_key, target_triple) {
-                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_target } ->
-                                                                match |page_arena|::arena_push_slice(move after_target, ",\n  \"version\": ") {
-                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_version_key } ->
-                                                                        match push_json_escaped_string(move after_version_key, version) {
-                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_version } ->
-                                                                                |page_arena|::arena_push_slice(move after_version, "\n}")
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
+        mutable out: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "{\n  \"commit\": ");
+        out = push_json_str_step(move out, commit_sha);
+        out = push_slice_step(move out, ",\n  \"dirty\": ");
+        out = push_slice_step(move out, dirty_literal);
+        out = push_files_step(move out, manifest_paths, manifest_hashes, order_arena, entry_count);
+        out = push_slice_step(move out, ",\n  \"schema\": \"omega-release-bundle/1\",\n  \"target\": ");
+        out = push_json_str_step(move out, target_triple);
+        out = push_slice_step(move out, ",\n  \"version\": ");
+        out = push_json_str_step(move out, version);
+        push_slice_step(move out, "\n}")
     }
 
     machine append_files_section(
@@ -2458,11 +2466,8 @@ public machine format_bundle_manifest_json(
             false ->
                 match |page_arena|::arena_push_slice(move arena, ",\n  \"files\": {\n") {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as opened_files } ->
-                        match append_file_entries(move opened_files, manifest_paths, manifest_hashes, order_arena, 0u64, effective_count) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as entries_done } -> |page_arena|::arena_push_slice(move entries_done, "\n  }")
-                        }
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
+                        push_slice_step(append_file_entries(move ready, manifest_paths, manifest_hashes, order_arena, 0u64, effective_count), "\n  }")
                 }
         }
     }
@@ -2483,49 +2488,21 @@ public machine format_bundle_manifest_json(
         let slot_count: u64 = order_arena.used_bytes / 8u64;
         transition position >= entry_count || position >= slot_count {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-            false ->
-                match position > 0u64 {
-                    true ->
-                        match |page_arena|::arena_push_slice(move arena, ",\n") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as comma_ready } ->
-                                append_entry_pair(move comma_ready, manifest_paths, manifest_hashes, order_arena, position, entry_count)
-                        },
-                    false -> append_entry_pair(move arena, manifest_paths, manifest_hashes, order_arena, position, entry_count)
-                }
-        }
-    }
-
-    machine append_entry_pair(
-        arena: |page_arena|::PageArena,
-        manifest_paths: @|page_arena|::TextList,
-        manifest_hashes: @|page_arena|::TextList,
-        order_arena: @|page_arena|::PageArena,
-        position: u64,
-        entry_count: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires position < entry_count
-        terminates by entry_count - position
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let entry_slot: u64 = |tree_identity|::read_slot_u64(order_arena, position);
-        transition |page_arena|::arena_push_slice(move arena, "    ") {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as indented } ->
-                match push_json_escaped_string(move indented, list_item_slice(manifest_paths, entry_slot)) {
+            false -> {
+                let entry_slot: u64 = |tree_identity|::read_slot_u64(order_arena, position);
+                mutable out: |page_arena|::ArenaGrowOutcome = match position > 0u64 {
+                    true -> |page_arena|::arena_push_slice(move arena, ",\n    "),
+                    false -> |page_arena|::arena_push_slice(move arena, "    ")
+                };
+                out = push_json_str_step(move out, list_item_slice(manifest_paths, entry_slot));
+                out = push_slice_step(move out, ": ");
+                out = push_json_str_step(move out, list_item_slice(manifest_hashes, entry_slot));
+                match move out {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as key_done } ->
-                        match |page_arena|::arena_push_slice(move key_done, ": ") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as colon_done } ->
-                                match push_json_escaped_string(move colon_done, list_item_slice(manifest_hashes, entry_slot)) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as entry_done } ->
-                                        append_file_entries(move entry_done, manifest_paths, manifest_hashes, order_arena, position + 1u64, entry_count)
-                                }
-                        }
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as entry_done } ->
+                        append_file_entries(move entry_done, manifest_paths, manifest_hashes, order_arena, position + 1u64, entry_count)
                 }
+            }
         }
     }
 }

@@ -476,8 +476,7 @@ machine verify_member_path_no_symlinks(
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         transition segment_start < spelling.length {
             false -> {
-                let raw_prefix: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
-                let final_path: @[u8] = @raw_prefix[0..|bytes|::min_u64(prefix_buffer.length, raw_prefix.length)];
+                let final_path: @[u8] = |bytes|::buffer_slice(@prefix_buffer);
                 let is_reg: bool8 = blocks? path_is_symlink_regular_file(final_path);
                 |bytes|::buffer_release(move prefix_buffer);
                 match is_reg {
@@ -504,8 +503,7 @@ machine verify_member_path_no_symlinks(
                             true -> 92,
                             false -> 47
                         };
-                        let previous_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
-                        let prev_slice: @[u8] = @previous_backing_bytes[0..|bytes|::min_u64(prefix_buffer.length, previous_backing_bytes.length)];
+                        let prev_slice: @[u8] = |bytes|::buffer_slice(@prefix_buffer);
                         let need_sep: bool8 = prev_slice.length > 0 && !|bytes|::is_path_separator(prev_slice[prev_slice.length - 1]);
                         match need_sep {
                             false -> blocks? append_part_and_check(root_dir, spelling, slash, part, is_win, move prefix_buffer),
@@ -544,8 +542,7 @@ machine verify_member_path_no_symlinks(
                 false
             },
             |bytes|::BufferAppendOutcome::Ok { buffer as next_storage } -> {
-                let raw_prefix_bytes: @[u8] = |pages|::as_slice::<u8>(@next_storage.run);
-                let current_path: @[u8] = @raw_prefix_bytes[0..|bytes|::min_u64(next_storage.length, raw_prefix_bytes.length)];
+                let current_path: @[u8] = |bytes|::buffer_slice(@next_storage);
                 let sym_ok: bool8 = blocks? check_no_symlink_at_path(current_path, spelling);
                 match sym_ok {
                     false -> {
@@ -739,8 +736,7 @@ machine collect_and_check_inventory(
                                 }
                             },
                             true -> {
-                                let raw_rel: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
-                                let rel_slice: @[u8] = @raw_rel[0..|bytes|::min_u64(rel_buffer.length, raw_rel.length)];
+                                let rel_slice: @[u8] = |bytes|::buffer_slice(@rel_buffer);
                                 match |bytes|::buffer_allocate(4096) {
                                     |bytes|::BufferCreateOutcome::Failed -> {
                                         |bytes|::buffer_release(move rel_buffer);
@@ -797,10 +793,8 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let raw_rel: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
-        let rel_slice: @[u8] = @raw_rel[0..|bytes|::min_u64(rel_buffer.length, raw_rel.length)];
-        let raw_full_dir: @[u8] = |pages|::as_slice::<u8>(@full_dir_buffer.run);
-        let full_dir: @[u8] = @raw_full_dir[0..|bytes|::min_u64(full_dir_buffer.length, raw_full_dir.length)];
+        let rel_slice: @[u8] = |bytes|::buffer_slice(@rel_buffer);
+        let full_dir: @[u8] = |bytes|::buffer_slice(@full_dir_buffer);
         let walked: WalkOutcome = match blocks? open_dir_if_valid(full_dir) {
             |filesystem|::OpenDirResult::Error { kind as _ } -> {
                 refuse_write("failed opening manifest directory");
@@ -927,8 +921,7 @@ machine collect_and_check_inventory(
                         }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as full_entry_buffer } -> {
-                        let raw_entry: @[u8] = |pages|::as_slice::<u8>(@full_entry_buffer.run);
-                        let full_entry: @[u8] = @raw_entry[0..|bytes|::min_u64(full_entry_buffer.length, raw_entry.length)];
+                        let full_entry: @[u8] = |bytes|::buffer_slice(@full_entry_buffer);
                         let entry_outcome: WalkOutcome = blocks? check_entry_metadata(full_entry, rel_dir, entry_name, move inventory, move dir_stack);
                         |bytes|::buffer_release(move full_entry_buffer);
                         entry_outcome
@@ -1056,8 +1049,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        let raw_rel: @[u8] = |pages|::as_slice::<u8>(@next_rel.run);
-        let rel_slice: @[u8] = @raw_rel[0..|bytes|::min_u64(next_rel.length, raw_rel.length)];
+        let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
         let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move dir_stack, rel_slice);
         |bytes|::buffer_release(move next_rel);
         transition pushed {
@@ -1120,8 +1112,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        let raw_rel: @[u8] = |pages|::as_slice::<u8>(@next_rel.run);
-        let rel_slice: @[u8] = @raw_rel[0..|bytes|::min_u64(next_rel.length, raw_rel.length)];
+        let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
         let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move inventory, rel_slice);
         |bytes|::buffer_release(move next_rel);
         transition pushed {
@@ -1178,8 +1169,7 @@ machine collect_and_check_inventory(
                         false
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as finished_diff } -> {
-                        let raw_diff: @[u8] = |pages|::as_slice::<u8>(@finished_diff.run);
-                        let diff_slice: @[u8] = @raw_diff[0..|bytes|::min_u64(finished_diff.length, raw_diff.length)];
+                        let diff_slice: @[u8] = |bytes|::buffer_slice(@finished_diff);
                         let exact_match: bool8 = diff_slice.length == 0;
                         match exact_match {
                             true -> {},
@@ -1592,8 +1582,7 @@ public machine materialize_manifest(
                 match inv_ok {
                     false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
                     true -> {
-                        let raw_body: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
-                        let body_slice: @[u8] = @raw_body[0..|bytes|::min_u64(body_buffer.length, raw_body.length)];
+                        let body_slice: @[u8] = |bytes|::buffer_slice(@body_buffer);
                         mutable digest_hex: [u8; 64];
                         |execution|::digest_bytes(body_slice, @mutable digest_hex[..]);
                         mutable len_digits: [u8; 24];
@@ -1789,8 +1778,7 @@ public machine materialize_manifest(
                         |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as member_path_buffer } -> {
-                        let raw_member: @[u8] = |pages|::as_slice::<u8>(@member_path_buffer.run);
-                        let full_member_path: @[u8] = @raw_member[0..|bytes|::min_u64(member_path_buffer.length, raw_member.length)];
+                        let full_member_path: @[u8] = |bytes|::buffer_slice(@member_path_buffer);
                         match |bytes|::buffer_allocate(16384) {
                             |bytes|::BufferCreateOutcome::Failed -> {
                                 |bytes|::buffer_release(move member_path_buffer);
@@ -1816,8 +1804,7 @@ public machine materialize_manifest(
                                         |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
                                     },
                                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_src } -> {
-                                        let raw_src: @[u8] = |pages|::as_slice::<u8>(@loaded_src.run);
-                                        let src_slice: @[u8] = @raw_src[0..|bytes|::min_u64(loaded_src.length, raw_src.length)];
+                                        let src_slice: @[u8] = |bytes|::buffer_slice(@loaded_src);
                                         let appended: |bytes|::BufferAppendOutcome = verify_and_append(src_slice, spelling, length_text, move packed_out);
                                         |bytes|::buffer_release(move loaded_src);
                                         appended
@@ -1884,33 +1871,27 @@ public machine run_cli(
     };
     transition sub_count {
         2 -> {
-            let slist_raw_text_4: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-            let slist_full_text_4: @[u8] = @slist_raw_text_4[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_4.length)];
+            let slist_full_text_4: @[u8] = |bytes|::buffer_slice(@arguments.text);
             let slist_item_span_4: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, slist_full_text_4.length);
             let slist_item_view_4: @[u8] = @slist_full_text_4[slist_item_span_4.start..slist_item_span_4.end];
-            let slist_raw_text_5: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-            let slist_full_text_5: @[u8] = @slist_raw_text_5[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_5.length)];
+            let slist_full_text_5: @[u8] = |bytes|::buffer_slice(@arguments.text);
             let slist_item_span_5: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 1u64, slist_full_text_5.length);
             let slist_item_view_5: @[u8] = @slist_full_text_5[slist_item_span_5.start..slist_item_span_5.end];
             blocks? publish_closure(slist_item_view_4, slist_item_view_5, false, "")
         },
         4 -> {
-            let slist_raw_text_6: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-            let slist_full_text_6: @[u8] = @slist_raw_text_6[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_6.length)];
+            let slist_full_text_6: @[u8] = |bytes|::buffer_slice(@arguments.text);
             let slist_item_span_6: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 2u64, slist_full_text_6.length);
             let slist_item_view_6: @[u8] = @slist_full_text_6[slist_item_span_6.start..slist_item_span_6.end];
             match |bytes|::slice_equal(slist_item_view_6, "--prefix") {
                 true -> {
-                    let slist_raw_text_7: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let slist_full_text_7: @[u8] = @slist_raw_text_7[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_7.length)];
+                    let slist_full_text_7: @[u8] = |bytes|::buffer_slice(@arguments.text);
                     let slist_item_span_7: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, slist_full_text_7.length);
                     let slist_item_view_7: @[u8] = @slist_full_text_7[slist_item_span_7.start..slist_item_span_7.end];
-                    let slist_raw_text_8: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let slist_full_text_8: @[u8] = @slist_raw_text_8[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_8.length)];
+                    let slist_full_text_8: @[u8] = |bytes|::buffer_slice(@arguments.text);
                     let slist_item_span_8: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 1u64, slist_full_text_8.length);
                     let slist_item_view_8: @[u8] = @slist_full_text_8[slist_item_span_8.start..slist_item_span_8.end];
-                    let slist_raw_text_9: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let slist_full_text_9: @[u8] = @slist_raw_text_9[0..|bytes|::min_u64(arguments.text.length, slist_raw_text_9.length)];
+                    let slist_full_text_9: @[u8] = |bytes|::buffer_slice(@arguments.text);
                     let slist_item_span_9: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 3u64, slist_full_text_9.length);
                     let slist_item_view_9: @[u8] = @slist_full_text_9[slist_item_span_9.start..slist_item_span_9.end];
                     blocks? publish_closure(slist_item_view_7, slist_item_view_8, true, slist_item_view_9)
@@ -1953,8 +1934,7 @@ public machine run_cli(
                                 let command_status: i32 = match |bytes|::buffer_allocate(65536) {
                                     |bytes|::BufferCreateOutcome::Failed -> 1,
                                     |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } -> {
-                                        let raw_man: @[u8] = |pages|::as_slice::<u8>(@loaded_man.run);
-                                        let man_slice: @[u8] = @raw_man[0..|bytes|::min_u64(loaded_man.length, raw_man.length)];
+                                        let man_slice: @[u8] = |bytes|::buffer_slice(@loaded_man);
                                         match blocks? materialize_manifest(manifest_path, man_slice, move out_buffer) {
                                             ClosureVerifyOutcome::Error { packed as err_buffer } -> {
                                                 |bytes|::buffer_release(move err_buffer);
@@ -2031,8 +2011,7 @@ public machine run_cli(
                                                 1
                                             },
                                             |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_prefix } -> {
-                                                let raw_pfx: @[u8] = |pages|::as_slice::<u8>(@loaded_prefix.run);
-                                                let pfx_slice: @[u8] = @raw_pfx[0..|bytes|::min_u64(loaded_prefix.length, raw_pfx.length)];
+                                                let pfx_slice: @[u8] = |bytes|::buffer_slice(@loaded_prefix);
                                                 match find_forbidden_byte(pfx_slice) {
                                                     |bytes|::FindOutcome::Found { index as offset } -> {
                                                         mutable off_digits: [u8; 24];
@@ -2046,8 +2025,7 @@ public machine run_cli(
                                                         1
                                                     },
                                                     |bytes|::FindOutcome::NotFound -> {
-                                                        let raw_body: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
-                                                        let body_slice: @[u8] = @raw_body[0..|bytes|::min_u64(body_buffer.length, raw_body.length)];
+                                                        let body_slice: @[u8] = |bytes|::buffer_slice(@body_buffer);
                                                         let combined_res: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(
                                                             move loaded_prefix,
                                                             body_slice
@@ -2085,8 +2063,7 @@ public machine run_cli(
         let write_status: i32 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {
-                let raw_pay: @[u8] = |pages|::as_slice::<u8>(@payload.run);
-                let pay_slice: @[u8] = @raw_pay[0..|bytes|::min_u64(payload.length, raw_pay.length)];
+                let pay_slice: @[u8] = |bytes|::buffer_slice(@payload);
                 match blocks? |fs_helpers|::atomic_write_bytes(output_path, pay_slice, is_win, ".closure.", move scratch) {
                     |fs_helpers|::CanonicalPathOutcome::Failed { buffer as slice_text } -> {
                         |bytes|::buffer_release(move slice_text);
