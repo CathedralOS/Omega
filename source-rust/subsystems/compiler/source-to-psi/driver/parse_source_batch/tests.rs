@@ -5,7 +5,6 @@ use diagnostics::{
     DiagnosticStage, DriverRefusalKind, LexRefusalKind, ParseRefusalKind, RefusalKind,
 };
 use source_text::SourceId;
-use std::sync::Arc;
 
 fn parse(
     loaded: LoadedSources,
@@ -30,7 +29,7 @@ fn loaded(texts: &[&str]) -> LoadedSources {
         .map(|(index, text)| LoadedSource {
             source_id: SourceId(index),
             path: std::path::PathBuf::from(format!("source-{index}.omg")).into_boxed_path(),
-            source: Arc::from(*text),
+            source: source_files::SlabStr::from(*text),
             ..Default::default()
         })
         .collect()
@@ -82,7 +81,7 @@ fn reuse_errors_are_parsing_failures_after_fresh_errors() {
     syntax.begin_page(2);
     let retained = syntax_trees::ParsedUnit {
         syntax,
-        source: Arc::from(""),
+        source: source_files::SlabStr::from(""),
         root_items: Vec::new(),
         import_root_range: 0..0,
     };
@@ -326,7 +325,7 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
         .map(|index| LoadedSource {
             source_id: SourceId(index),
             path: std::path::PathBuf::from(format!("File{index}.omg")).into_boxed_path(),
-            source: Arc::from(format!("data File{index} {{}}")),
+            source: source_files::SlabStr::from(format!("data File{index} {{}}")),
             ..Default::default()
         })
         .collect();

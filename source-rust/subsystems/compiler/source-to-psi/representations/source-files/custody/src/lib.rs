@@ -25,10 +25,9 @@
 use source_provenance::PackageKeyIdentity;
 use source_text::{SourceId, SourceSpan, Span};
 use std::path::{Component, Path};
-use std::sync::Arc;
 use symbols::SymbolKind;
 
-pub use source_files::{LoadedSource, LoadedSources, SourceOrigin};
+pub use source_files::{LoadedSource, LoadedSources, SlabBytes, SlabStr, SourceOrigin};
 
 fn directory_namespace_from_relative<'a>(
     relative: &'a Path,
@@ -126,7 +125,7 @@ pub struct SourceFile {
     pub dependency_scope: DependencyScope, // Dependency context (`Product` vs `Build`) this instance was checked under.
     pub origin: SourceOrigin,
     pub resolution_stratum: SourceResolutionStratum,
-    pub source: Arc<str>,
+    pub source: SlabStr,
 }
 
 impl SourceFile {
@@ -189,7 +188,7 @@ impl SourceFile {
 #[derive(Debug)]
 pub struct SourceContents {
     pub path: Box<Path>,
-    pub source: Arc<str>,
+    pub source: SlabStr,
     pub scope: DependencyScope,
 }
 

@@ -489,7 +489,7 @@ machine main() -> u64 {
         source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
-            Arc::from(source_text),
+            source_admission::SlabStr::from(source_text),
             &tokens,
         )
         .expect("parse sample");

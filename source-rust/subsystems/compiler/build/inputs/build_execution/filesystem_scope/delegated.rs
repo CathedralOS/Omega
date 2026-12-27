@@ -6,6 +6,7 @@ use build_consent::filesystem_authority::{
 };
 use build_model::accounting::EvaluationInvocationAccount;
 use platform_custody::directory_mappings::DirectoryAccess;
+use platform_custody::source_slab::SlabBytes;
 use std::io::{self, Cursor, ErrorKind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +19,7 @@ fn next_id() -> u64 {
 
 #[derive(Debug, Default, Clone)]
 pub struct MemoryFilesystemTree {
-    files: Vec<(Vec<u8>, Arc<[u8]>)>, // Sorted by canonical relative path bytes.
+    files: Vec<(Vec<u8>, SlabBytes)>, // Sorted by canonical relative path bytes.
     directories: Vec<Vec<u8>>, // Sorted by canonical relative path bytes; includes implicit ancestors of `files`.
 }
 
@@ -79,7 +80,7 @@ impl MemoryFilesystemTree {
                 self.insert_dir(&path[..byte_index]);
             }
         }
-        let content = Arc::from(bytes);
+        let content = SlabBytes::from(bytes);
         if let Some((last_path, last_content)) = self.files.last_mut() {
             match last_path.as_slice().cmp(path) {
                 std::cmp::Ordering::Less => {
@@ -132,7 +133,7 @@ impl MemoryFilesystemTree {
         Ok(())
     }
 
-    pub fn read_file(&self, path: &[u8]) -> Result<Arc<[u8]>, ErrorKind> {
+    pub fn read_file(&self, path: &[u8]) -> Result<SlabBytes, ErrorKind> {
         if !filesystem_root_relative_path_is_canonical(path, false) {
             return Err(ErrorKind::InvalidInput);
         }
@@ -140,7 +141,7 @@ impl MemoryFilesystemTree {
             return Err(ErrorKind::IsADirectory);
         }
         lookup_sorted_by(&self.files, |(existing, _)| existing.as_slice().cmp(path))
-            .map(|index| Arc::clone(&self.files[index].1))
+            .map(|index| self.files[index].1.clone())
             .ok_or(ErrorKind::NotFound)
     }
 }

@@ -63,7 +63,7 @@ impl ParsedStageSources {
             .map(|file| LoadedSource {
                 source_id: file.source_id,
                 path: file.path.clone(),
-                source: Arc::clone(&file.source),
+                source: file.source.clone(),
                 origin: Some(file.origin),
                 scope: file.dependency_scope,
             })

@@ -817,7 +817,8 @@ fn discover_local_source_request(
             to_read_positions.push(index);
             to_read_paths.push(relative_path.clone());
         }
-        let mut wave_contents: Vec<Option<std::sync::Arc<str>>> = vec![None; wave.len()];
+        let mut wave_contents: Vec<Option<build_consent::source_acquisition::capture::SlabStr>> =
+            vec![None; wave.len()];
         if !to_read_paths.is_empty() {
             let read_results = reader.read_wave(&to_read_paths);
             for (position, content) in to_read_positions.into_iter().zip(read_results) {

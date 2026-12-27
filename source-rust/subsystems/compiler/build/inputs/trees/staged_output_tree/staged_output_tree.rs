@@ -23,9 +23,9 @@ use crate::build_output::materialization::{
 };
 use diagnostics::Diagnostic;
 
+use platform_custody::source_slab::SlabBytes;
 use std::fmt;
 use std::path::Path;
-use std::sync::Arc;
 
 // @Volatile: changing the domain tag, schema version, root tag, or POSIX mode
 // constants below invalidates persisted `BuildStagedOutputTreeCommitment` digests.
@@ -120,7 +120,7 @@ impl record_storage::Record for BuildStagedOutputTree {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageGeneratedSource {
     relative_path: Vec<u8>, // Validated package-relative `.omg` path.
-    bytes: Arc<[u8]>,       // Shared UTF-8 source bytes from the retained tree.
+    bytes: SlabBytes,       // Shared UTF-8 source bytes from the retained tree.
     digest: [u8; 32],       // `content_identity(bytes)`.
 }
 
@@ -141,7 +141,7 @@ impl record_storage::Record for PackageGeneratedSource {
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let relative_path = Vec::<u8>::read(input)?;
-            let bytes = Arc::<[u8]>::read(input)?;
+            let bytes = SlabBytes::read(input)?;
             let digest = <[u8; 32]>::read(input)?;
             Self::validate_publication(&relative_path, &bytes)
                 .map_err(|error| input.error(error))?;
@@ -184,7 +184,8 @@ impl PackageGeneratedSource {
     }
 
     #[doc(hidden)]
-    pub fn from_retained_parts(relative_path: Vec<u8>, bytes: Arc<[u8]>) -> Self {
+    pub fn from_retained_parts(relative_path: Vec<u8>, bytes: impl Into<SlabBytes>) -> Self {
+        let bytes = bytes.into();
         let digest: [u8; 32] =
             crate::build_output::digest_encoder::content_identity(bytes.as_ref());
         Self {
@@ -202,6 +203,10 @@ impl PackageGeneratedSource {
         &self.bytes
     }
 
+    pub const fn slab_bytes(&self) -> &SlabBytes {
+        &self.bytes
+    }
+
     pub const fn digest(&self) -> [u8; 32] {
         self.digest
     }
@@ -210,7 +215,7 @@ impl PackageGeneratedSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildStagedOutputEntryInput {
     Directory,
-    File { bytes: Arc<[u8]>, executable: bool },
+    File { bytes: SlabBytes, executable: bool },
     Symlink { target: Vec<u8> },
 }
 
@@ -349,7 +354,7 @@ impl BuildStagedOutputTree {
                     .map_err(diagnostics)?;
                 sources.push(PackageGeneratedSource::from_retained_parts(
                     entry.relative_path.clone(),
-                    Arc::clone(bytes),
+                    bytes.clone(),
                 ));
             }
         }
@@ -558,7 +563,7 @@ pub(crate) struct RetainedStagedOutputEntry {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) enum RetainedStagedOutputEntryKind {
     Directory,
-    File { bytes: Arc<[u8]>, executable: bool },
+    File { bytes: SlabBytes, executable: bool },
     Symlink { target: Vec<u8> },
 }
 

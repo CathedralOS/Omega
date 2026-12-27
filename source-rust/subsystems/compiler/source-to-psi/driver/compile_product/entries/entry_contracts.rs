@@ -631,7 +631,6 @@ mod tests {
         };
         use crate::compile_product::source_targets::SourceEntryContract;
         use std::path::PathBuf;
-        use std::sync::Arc;
 
         let contract_source =
             "public boundary trait EntryBoundary {\n    machine run() reaches none;\n}\n";
@@ -662,7 +661,7 @@ mod tests {
         source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
-            Arc::from(contract_source),
+            source_admission::SlabStr::from(contract_source),
             &lexed,
         )
         .expect("parse contract source");

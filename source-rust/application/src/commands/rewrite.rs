@@ -12,7 +12,6 @@ use omega_source::{
     commit_file_edits, pending_recovery_journal, plan_file_edits,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use target::TargetProfile;
 
 // Exit status for analysis, recheck, conflict, journal, or I/O failures —
@@ -105,7 +104,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
     let mut findings = analysis.findings;
     findings.sort_by_key(|finding| finding.source_id.0);
 
-    let mut planned_files: Vec<(RewriteSourceId, PathBuf, Arc<str>, String, Vec<PlannedEdit>)> =
+    let mut planned_files: Vec<(RewriteSourceId, PathBuf, _, String, Vec<PlannedEdit>)> =
         Vec::new();
     let mut candidates: Vec<RewriteCandidate> = Vec::new();
     let mut snapshot_cursor = 0usize;
@@ -162,7 +161,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         planned_files.push((
             snapshot.source_id,
             snapshot.path.to_path_buf(),
-            Arc::clone(&snapshot.source),
+            snapshot.source.clone(),
             updated,
             edits,
         ));
@@ -178,7 +177,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         .iter()
         .map(|(source_id, _, _, updated, edits)| StagedSourceOverride {
             source_id: *source_id,
-            updated_source: Arc::<str>::from(updated.as_str()),
+            updated_source: updated.as_str().into(),
             edit_deltas: edits
                 .iter()
                 .map(|edit| (edit.span.start, edit.span.end, edit.replacement.len()))

@@ -129,8 +129,8 @@ impl CompilationSources {
 }
 
 #[inline]
-fn same_source(left: &std::sync::Arc<str>, right: &std::sync::Arc<str>) -> bool {
-    std::sync::Arc::ptr_eq(left, right) || left == right
+fn same_source(left: &source_files::SlabStr, right: &source_files::SlabStr) -> bool {
+    source_files::SlabStr::ptr_eq(left, right) || left == right
 }
 
 pub struct SourceInput(pub LoadedSources);

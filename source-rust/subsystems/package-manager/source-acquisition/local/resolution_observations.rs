@@ -1,7 +1,7 @@
 // Value types for captured local sources, published local snapshots, and
 // resolver-issued resolution observations in the `local` module.
 
-use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree, SlabStr};
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::capture::canonical_relative_path_bytes;
@@ -155,7 +155,7 @@ impl CapturedLocalSource {
 #[derive(Debug, Clone)]
 pub struct BundledLibrarySnapshot {
     pub normalized: ResolvedSourceTree,
-    pub catalog_text: Arc<str>,
+    pub catalog_text: SlabStr,
     pub initial_member: Option<(String, CapturedLocalSource)>,
 }
 
@@ -254,7 +254,9 @@ mod tests {
                 (
                     PathBuf::from("a/b.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(b"inside".as_slice()),
+                        bytes: crate::source_acquisition::capture::SlabBytes::from(
+                            b"inside".as_slice(),
+                        ),
                         executable: false,
                     },
                 ),
@@ -263,7 +265,9 @@ mod tests {
                 (
                     PathBuf::from("a-b.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(b"dash".as_slice()),
+                        bytes: crate::source_acquisition::capture::SlabBytes::from(
+                            b"dash".as_slice(),
+                        ),
                         executable: true,
                     },
                 ),

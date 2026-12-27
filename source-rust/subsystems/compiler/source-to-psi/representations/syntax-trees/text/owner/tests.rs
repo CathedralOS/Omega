@@ -2,17 +2,17 @@
 // (`retain_from` and `adopt`), and zero-reallocation subset merges.
 
 use crate::text_owner::{SyntaxTextContext, SyntaxTextOwner};
-use std::sync::Arc;
+use source_files::SlabStr;
 
 #[test]
 fn adoption_keeps_independent_page_identities_and_moves_source_ownership() {
-    let text: Arc<str> = Arc::from("retained");
+    let text = SlabStr::from("retained");
     let mut destination = SyntaxTextOwner::default();
-    let first = destination.retain(Arc::from("original"));
+    let first = destination.retain(SlabStr::from("original"));
     let mut source = SyntaxTextOwner::default();
     let second = source.retain(text.clone());
     destination.adopt(source);
-    assert_eq!(Arc::strong_count(&text), 2, "adoption moves the owner");
+    assert_eq!(text.strong_count(), 2, "adoption moves the owner");
     assert_eq!(destination.source_text(first), "original");
     assert_eq!(destination.source_text(second), "retained");
 }
@@ -21,7 +21,7 @@ fn adoption_keeps_independent_page_identities_and_moves_source_ownership() {
 #[should_panic(expected = "does not belong to this forest")]
 fn unrelated_forest_cannot_resolve_a_name_page() {
     let mut source = SyntaxTextOwner::default();
-    let handle = source.retain(Arc::from("owned"));
+    let handle = source.retain(SlabStr::from("owned"));
     SyntaxTextOwner::default().source_text(handle);
 }
 
@@ -29,10 +29,10 @@ fn unrelated_forest_cannot_resolve_a_name_page() {
 fn interleaved_and_overlapping_merges_preserve_sorted_order_and_move_ownership() {
     let mut left = SyntaxTextOwner::default();
     let mut right = SyntaxTextOwner::default();
-    let a: Arc<str> = Arc::from("alpha");
-    let b: Arc<str> = Arc::from("beta");
-    let c: Arc<str> = Arc::from("gamma");
-    let d: Arc<str> = Arc::from("delta");
+    let a = SlabStr::from("alpha");
+    let b = SlabStr::from("beta");
+    let c = SlabStr::from("gamma");
+    let d = SlabStr::from("delta");
 
     // Interleave generation acquisition between left and right
     let h_a = left.retain(a.clone());
@@ -52,10 +52,10 @@ fn interleaved_and_overlapping_merges_preserve_sorted_order_and_move_ownership()
 
     // Adopt moves ownership without keeping extra Arc clones alive
     left.adopt(right);
-    assert_eq!(Arc::strong_count(&a), 2);
-    assert_eq!(Arc::strong_count(&b), 2);
-    assert_eq!(Arc::strong_count(&c), 2);
-    assert_eq!(Arc::strong_count(&d), 2);
+    assert_eq!(a.strong_count(), 2);
+    assert_eq!(b.strong_count(), 2);
+    assert_eq!(c.strong_count(), 2);
+    assert_eq!(d.strong_count(), 2);
     assert_eq!(left.source_text(h_a), "alpha");
     assert_eq!(left.source_text(h_b), "beta");
     assert_eq!(left.source_text(h_c), "gamma");
@@ -65,11 +65,11 @@ fn interleaved_and_overlapping_merges_preserve_sorted_order_and_move_ownership()
 #[test]
 fn retaining_or_adopting_a_subset_keeps_the_existing_source_storage() {
     let mut destination = SyntaxTextOwner::default();
-    let first = destination.retain(Arc::from("first"));
+    let first = destination.retain(SlabStr::from("first"));
     let mut subset = SyntaxTextOwner::default();
-    let middle = subset.retain(Arc::from("middle"));
+    let middle = subset.retain(SlabStr::from("middle"));
     destination.retain_from(&subset);
-    let last = destination.retain(Arc::from("last"));
+    let last = destination.retain(SlabStr::from("last"));
     let storage = destination.sources.as_ptr();
 
     destination.retain_from(&subset);
@@ -87,7 +87,7 @@ fn retaining_or_adopting_a_subset_keeps_the_existing_source_storage() {
 fn every_small_owner_union_keeps_unique_generations_in_order() {
     let mut original = SyntaxTextOwner::default();
     for text in ["first", "", "third", "fourth"] {
-        original.retain(Arc::from(text));
+        original.retain(SlabStr::from(text));
     }
     let subset = |mask: usize| {
         let mut owner = original.clone();
@@ -111,7 +111,7 @@ fn every_small_owner_union_keeps_unique_generations_in_order() {
                 assert_eq!(owner.sources.len(), expected.sources.len());
                 for (actual, source) in owner.sources.iter().zip(&expected.sources) {
                     assert_eq!(actual.generation, source.generation);
-                    assert!(Arc::ptr_eq(&actual.text, &source.text));
+                    assert!(SlabStr::ptr_eq(&actual.text, &source.text));
                 }
             }
         }

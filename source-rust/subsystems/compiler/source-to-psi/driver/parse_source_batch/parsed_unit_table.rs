@@ -38,8 +38,8 @@ fn hash_unit_key(path: &std::path::Path, byte_length: usize, origin: Option<Sour
 }
 
 #[inline]
-fn same_source(left: &Arc<str>, right: &Arc<str>) -> bool {
-    Arc::ptr_eq(left, right) || left == right
+fn same_source(left: &source_files::SlabStr, right: &source_files::SlabStr) -> bool {
+    source_files::SlabStr::ptr_eq(left, right) || left == right
 }
 
 #[inline]
@@ -409,7 +409,7 @@ mod tests {
         LoadedSource {
             source_id: SourceId(index),
             path: PathBuf::from(format!("file-{index}.omg")).into_boxed_path(),
-            source: Arc::from("data Item {}"),
+            source: source_files::SlabStr::from("data Item {}"),
             ..Default::default()
         }
     }
@@ -433,7 +433,7 @@ mod tests {
         changed.origin = Some(SourceOrigin::Toolchain);
         assert!(table.cached_parse(&changed).is_none());
         let mut invalid = file(34);
-        invalid.source = Arc::from("machine");
+        invalid.source = source_files::SlabStr::from("machine");
         assert!(table.parse(&[&invalid], &mut timings).is_err());
         assert_eq!(table.entries.len(), before);
         assert!(Arc::ptr_eq(
@@ -458,7 +458,7 @@ mod tests {
             .pop()
             .unwrap();
         let mut other = file.clone();
-        other.source = Arc::from("data Else {}");
+        other.source = source_files::SlabStr::from("data Else {}");
         assert_eq!(file.source.len(), other.source.len());
         let replacement = table
             .parse(&[&other], &mut CompileTimings::default())
@@ -472,8 +472,11 @@ mod tests {
             &replacement
         ));
         let mut distinct_arc = file.clone();
-        distinct_arc.source = Arc::from("data Item {}");
-        assert!(!Arc::ptr_eq(&file.source, &distinct_arc.source));
+        distinct_arc.source = source_files::SlabStr::from("data Item {}");
+        assert!(!source_files::SlabStr::ptr_eq(
+            &file.source,
+            &distinct_arc.source
+        ));
         assert!(Arc::ptr_eq(
             &table.cached_parse(&distinct_arc).unwrap(),
             &unit
@@ -577,7 +580,7 @@ mod tests {
         // Positive/negative twin for shared parsed-unit reuse across forks.
         let shared_file = file(7);
         let mut changed_file = shared_file.clone();
-        changed_file.source = Arc::from("data Other {}");
+        changed_file.source = source_files::SlabStr::from("data Other {}");
         let left_unit = left
             .parsed_units(
                 std::slice::from_ref(&shared_file),
@@ -612,9 +615,9 @@ mod tests {
         let mut timings = CompileTimings::default();
         let original = file(1);
         let mut changed = original.clone();
-        changed.source = Arc::from("data Else {}");
+        changed.source = source_files::SlabStr::from("data Else {}");
         let mut invalid = file(2);
-        invalid.source = Arc::from("machine");
+        invalid.source = source_files::SlabStr::from("machine");
         assert!(
             ParsedUnitTable::parse_shared(&table, &[&original, &invalid], &mut timings).is_err()
         );

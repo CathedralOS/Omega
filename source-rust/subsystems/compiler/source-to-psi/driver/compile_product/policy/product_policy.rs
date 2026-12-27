@@ -317,7 +317,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
             source_parser::parse_with_shared_source(
                 &mut syntax,
                 source_id,
-                Arc::from(text),
+                source_admission::SlabStr::from(text),
                 &lexed,
             )
             .expect("parse policy source");

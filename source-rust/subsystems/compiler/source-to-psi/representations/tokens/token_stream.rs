@@ -63,10 +63,12 @@ pub struct TokenScratch {
     decoded_bytes: Option<Arc<Vec<u8>>>,
 }
 
+pub use platform_custody::source_slab::SlabStr;
+
 #[derive(Debug, Clone)]
 enum SourceBacking<'source> {
     Borrowed(&'source str),
-    Retained(Arc<str>),
+    Retained(SlabStr),
 }
 
 impl SourceBacking<'_> {
@@ -292,10 +294,10 @@ impl<'source> TokenStream<'source> {
         }
     }
 
-    /// Retains the exact `Arc<str>` source text so the stream can outlive the borrowed slice.
-    pub fn retain_source(self, source: Arc<str>) -> TokenStream<'static> {
+    /// Retains the exact `SlabStr` source text so the stream can outlive the borrowed slice.
+    pub fn retain_source(self, source: SlabStr) -> TokenStream<'static> {
         assert!(
-            std::ptr::eq(self.source.text(), source.as_ref()),
+            std::ptr::eq(self.source.text(), source.as_str()),
             "retained source must be the exact text used to lex this stream"
         );
         TokenStream {
@@ -326,14 +328,14 @@ impl<'source> TokenStream<'source> {
     }
 
     /// Shares the exact source used to build this stream with a longer-lived consumer.
-    pub fn shared_source(&self) -> Arc<str> {
+    pub fn shared_source(&self) -> SlabStr {
         self.source_owner()
             .cloned()
-            .unwrap_or_else(|| Arc::from(self.source_text()))
+            .unwrap_or_else(|| SlabStr::from(self.source_text()))
     }
 
-    /// Returns the retained `Arc<str>` source owner, if this stream already owns its source.
-    pub fn source_owner(&self) -> Option<&Arc<str>> {
+    /// Returns the retained `SlabStr` source owner, if this stream already owns its source.
+    pub fn source_owner(&self) -> Option<&SlabStr> {
         match &self.source {
             SourceBacking::Borrowed(_) => None,
             SourceBacking::Retained(source) => Some(source),

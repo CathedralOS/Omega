@@ -1,14 +1,13 @@
 // Integration tests for `StaticMachineArgument::selected_name` and `Identifier::from_path` span retention.
 
 use source_text::{SourceId, SourceSpan, Span};
-use std::sync::Arc;
 use syntax_trees::expression::{StaticMachineArgument, StaticSymbolApplication};
 use syntax_trees::{SyntaxTrees, identifier::Identifier};
 
 #[test]
 fn selected_names_retain_exact_paths_and_skip_application_arguments() {
     let mut trees = SyntaxTrees::new(SourceId(17));
-    let text: Arc<str> = Arc::from("Envelope::Body::Value");
+    let text = source_files::SlabStr::from("Envelope::Body::Value");
     let source = trees.text.retain(text.clone());
     let member = |start, end| {
         Identifier::source_backed(source, SourceSpan::new(SourceId(17), Span::new(start, end)))
@@ -25,9 +24,9 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
             .is_none()
     );
 
-    let source = trees
-        .text
-        .retain(Arc::from("Envelope::<u32>::Body::<bool8>::Value"));
+    let source = trees.text.retain(source_files::SlabStr::from(
+        "Envelope::<u32>::Body::<bool8>::Value",
+    ));
     let selected = |start, end, member| StaticMachineArgument {
         path: std::sync::Arc::from([Identifier::source_backed(
             source,
@@ -57,7 +56,9 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
 #[test]
 fn joining_retained_names_keeps_the_full_source_span() {
     let mut trees = SyntaxTrees::new(SourceId(17));
-    let owner = trees.text.retain(Arc::from("outer /* gap */ inner"));
+    let owner = trees
+        .text
+        .retain(source_files::SlabStr::from("outer /* gap */ inner"));
     let members = [
         Identifier::source_backed(owner, SourceSpan::new(SourceId(17), Span::new(0, 5))),
         Identifier::source_backed(owner, SourceSpan::new(SourceId(17), Span::new(16, 21))),

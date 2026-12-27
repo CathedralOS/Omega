@@ -748,7 +748,7 @@ machine compute_extent() -> i64 {
         source_parser::parse_with_shared_source(
             &mut syntax,
             SourceId(99),
-            std::sync::Arc::from(source_text),
+            source_admission::SlabStr::from(source_text),
             &tokens,
         )
         .expect("parse fixture");

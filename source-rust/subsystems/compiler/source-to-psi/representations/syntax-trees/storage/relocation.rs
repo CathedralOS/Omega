@@ -133,6 +133,7 @@ coordinate_free!(
     str,
     String,
     Arc<str>,
+    source_files::SlabStr,
     source_text::Span,
     source_text::SourceBytes,
     language_core::PatternComponent,

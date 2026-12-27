@@ -4,7 +4,6 @@ use std::path::PathBuf;
 mod source_map_tests {
     use source_text::Span;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     use super::{
         DependencyScope, SourceFile, SourceId, SourceMap, SourceOrigin, SourceResolutionStratum,
@@ -128,7 +127,7 @@ mod source_map_tests {
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
             resolution_stratum: SourceResolutionStratum::Base,
-            source: Arc::from("machine main {}"),
+            source: source_admission::SlabStr::from("machine main {}"),
         };
         let span = file.source_span(Span::new(8, 12));
 
@@ -930,7 +929,7 @@ mod identity_tests {
         sources.add("pkg/first.omg".into(), "first".into());
         sources.add("pkg/other.omg".into(), "other".into());
         let rewritten = sources
-            .with_replaced_sources(&[(SourceId(0), Arc::from("new"))])
+            .with_replaced_sources(&[(SourceId(0), source_admission::SlabStr::from("new"))])
             .unwrap();
         assert!(Arc::ptr_eq(
             sources.files.get(1).unwrap(),
@@ -1144,7 +1143,10 @@ mod identity_tests {
         // Mutating a selection in place invalidates the catalogue prefix watermark
         // so admitting through the catalogue refuses a diverged map.
         let mut diverged = third
-            .with_replaced_sources(&[(a_id, Arc::from("machine changed() {}"))])
+            .with_replaced_sources(&[(
+                a_id,
+                source_admission::SlabStr::from("machine changed() {}"),
+            )])
             .unwrap();
         assert_eq!(
             diverged.content_digest(a_id),
@@ -1197,15 +1199,18 @@ mod identity_tests {
         // Selection begun on parent remains valid on forks via `parent_watermark`.
         let mut sel_one = parent_selection.clone();
         let mut sel_two = fork_two.begin_selection();
-        let b_source_one = Arc::<str>::from("machine shared_b() {}");
-        let b_source_two = Arc::<str>::from("machine shared_b() {}");
-        assert!(!Arc::ptr_eq(&b_source_one, &b_source_two));
+        let b_source_one = source_admission::SlabStr::from("machine shared_b() {}");
+        let b_source_two = source_admission::SlabStr::from("machine shared_b() {}");
+        assert!(!source_admission::SlabStr::ptr_eq(
+            &b_source_one,
+            &b_source_two
+        ));
 
         let b_id_one = fork_one
             .admit_checked_instance(
                 &mut sel_one,
                 PathBuf::from("/workspace/b/main.omg"),
-                Arc::clone(&b_source_one),
+                b_source_one.clone(),
                 PathBuf::from("/workspace/b"),
                 Some(pkg_b),
                 SourceOrigin::User,
@@ -1218,7 +1223,7 @@ mod identity_tests {
             .admit_checked_instance(
                 &mut sel_two,
                 PathBuf::from("/workspace/b/main.omg"),
-                Arc::clone(&b_source_two),
+                b_source_two.clone(),
                 PathBuf::from("/workspace/b"),
                 Some(pkg_b),
                 SourceOrigin::User,
@@ -1237,8 +1242,8 @@ mod identity_tests {
             sel_one.logical_filename(b_id_one),
             sel_two.logical_filename(b_id_two)
         );
-        // Lineage ledger deduplicates identical `Arc<str>` source allocations across forks.
-        assert!(Arc::ptr_eq(
+        // Lineage ledger deduplicates identical `SlabStr` source slices across forks.
+        assert!(source_admission::SlabStr::ptr_eq(
             &sel_one.get(b_id_one).unwrap().source,
             &sel_two.get(b_id_two).unwrap().source,
         ));

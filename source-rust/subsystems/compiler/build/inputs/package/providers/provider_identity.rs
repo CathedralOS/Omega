@@ -9,7 +9,6 @@ use source_admission::{RetainedDeclaration, SourceFile, SourceOrigin, SourceReso
 use source_declarations::declaration_selection::product_operands::ProductExpressionKind;
 use source_provenance::DependencyScope;
 use source_text::SourceId;
-use std::sync::Arc;
 use symbols::SymbolKind;
 
 // Sentinel outside `ProductTarget::code()` used when a provider selection is target-unqualified.
@@ -22,7 +21,8 @@ fn same_source_ignoring_id(existing: &SourceFile, candidate: &SourceFile) -> boo
         && existing.package_identity == candidate.package_identity
         && existing.path == candidate.path
         && existing.package_root == candidate.package_root
-        && (Arc::ptr_eq(&existing.source, &candidate.source) || existing.source == candidate.source)
+        && (source_admission::SlabStr::ptr_eq(&existing.source, &candidate.source)
+            || existing.source == candidate.source)
 }
 
 fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -545,7 +545,7 @@ mod tests {
                 dependency_scope: DependencyScope::Product,
                 origin,
                 resolution_stratum: SourceResolutionStratum::Base,
-                source: Arc::from("machine entry() {}"),
+                source: source_admission::SlabStr::from("machine entry() {}"),
             };
             let mut owner = Vec::new();
             source_owner(&file, &mut owner);
@@ -661,7 +661,7 @@ mod tests {
                 dependency_scope: DependencyScope::Product,
                 origin: SourceOrigin::User,
                 resolution_stratum: SourceResolutionStratum::Base,
-                source: Arc::from(source_text),
+                source: source_admission::SlabStr::from(source_text),
             };
             let mut files = Vec::new();
             if prepend_unused {
@@ -673,7 +673,7 @@ mod tests {
                     dependency_scope: DependencyScope::Product,
                     origin: SourceOrigin::User,
                     resolution_stratum: SourceResolutionStratum::Base,
-                    source: Arc::from("unused"),
+                    source: source_admission::SlabStr::from("unused"),
                 });
             }
             files.push(file);
@@ -727,7 +727,7 @@ mod tests {
             source_id: SourceId(idx + 100),
             path: std::path::PathBuf::from(format!("/pkg/file_{idx}.omg")).into_boxed_path(),
             package_root: std::path::Path::new("/pkg").into(),
-            source: Arc::from(body),
+            source: source_admission::SlabStr::from(body),
             origin: SourceOrigin::User,
             resolution_stratum: SourceResolutionStratum::Base,
             dependency_scope: DependencyScope::Product,

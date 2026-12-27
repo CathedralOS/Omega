@@ -188,7 +188,7 @@ pub fn list_build_profiles(root: &Path) -> Result<Vec<String>, Vec<Diagnostic>> 
 
 fn parse_entry(
     path: &Path,
-    source: Arc<str>,
+    source: source_admission::SlabStr,
     timings: &mut CompileTimings,
 ) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
     let unit = LoadedSource {

@@ -30,7 +30,7 @@ enum Backing {
 
 pub(super) enum FileReader {
     Live(std::fs::File),
-    Captured(std::io::Cursor<Arc<[u8]>>),
+    Captured(std::io::Cursor<build_consent::source_acquisition::capture::SlabBytes>),
 }
 
 impl Read for FileReader {
@@ -118,9 +118,7 @@ impl BuildDirectory {
                     &combined
                 };
                 let bytes = source.open_file(path).map_err(snapshot_error)?;
-                Ok(FileReader::Captured(std::io::Cursor::new(Arc::clone(
-                    bytes,
-                ))))
+                Ok(FileReader::Captured(std::io::Cursor::new(bytes.clone())))
             }
         }
     }

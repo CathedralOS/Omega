@@ -858,14 +858,13 @@ mod tests {
     use super::*;
     use crate::driver::advisories::upsert_sorted_ref;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     #[test]
     fn sorted_advisory_upsert_and_extend_or_merge_usage_and_claim_flags() {
         let path_a = PathBuf::from("alpha.omg");
         let path_b = PathBuf::from("beta.omg");
-        let src_a: Arc<str> = Arc::from("machine a() {}");
-        let src_b: Arc<str> = Arc::from("machine b() {}");
+        let src_a = source_files::SlabStr::from("machine a() {}");
+        let src_b = source_files::SlabStr::from("machine b() {}");
 
         let mut first = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut first.0, &path_b, 20, &src_b, || {
@@ -908,7 +907,7 @@ mod tests {
         let path_b = PathBuf::from("b.omg");
         let path_c = PathBuf::from("c.omg");
         let path_d = PathBuf::from("d.omg");
-        let src: Arc<str> = Arc::from("machine x() {}");
+        let src = source_files::SlabStr::from("machine x() {}");
 
         let mut left = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut left.0, &path_a, 1, &src, || {
@@ -949,7 +948,7 @@ mod tests {
     fn merge_owned_advisories_sorts_coalesces_duplicates_and_merges_with_existing() {
         let path_a = PathBuf::from("a.omg");
         let path_b = PathBuf::from("b.omg");
-        let src: Arc<str> = Arc::from("machine x() {}");
+        let src = source_files::SlabStr::from("machine x() {}");
         let mut target = vec![(
             AdvisoryKey::new(&path_a, 1, &src),
             ("machine", "a".to_owned(), false),
@@ -998,7 +997,13 @@ mod tests {
             .tokenize()
             .unwrap();
         let mut syntax = syntax_trees::SyntaxTrees::new(id);
-        source_parser::parse_with_shared_source(&mut syntax, id, Arc::from(text), &tokens).unwrap();
+        source_parser::parse_with_shared_source(
+            &mut syntax,
+            id,
+            source_files::SlabStr::from(text),
+            &tokens,
+        )
+        .unwrap();
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
             syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
         );
@@ -1077,7 +1082,7 @@ machine main() -> u64 {
         source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
-            Arc::from(source_text),
+            source_admission::SlabStr::from(source_text),
             &tokens,
         )
         .expect("parse declaration usage fixture");
@@ -1198,8 +1203,13 @@ machine main() -> u64 {
                 .tokenize()
                 .unwrap();
             let mut syntax = syntax_trees::SyntaxTrees::new(id);
-            source_parser::parse_with_shared_source(&mut syntax, id, Arc::from(text), &tokens)
-                .unwrap();
+            source_parser::parse_with_shared_source(
+                &mut syntax,
+                id,
+                source_files::SlabStr::from(text),
+                &tokens,
+            )
+            .unwrap();
             let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
                 syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
             );

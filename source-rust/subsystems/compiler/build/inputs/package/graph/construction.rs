@@ -841,7 +841,7 @@ mod tests {
         };
         let directory = CapturedSourceNode::Directory;
         let file = CapturedSourceNode::File {
-            bytes: Arc::from(&b"source"[..]),
+            bytes: build_consent::source_acquisition::capture::SlabBytes::from(&b"source"[..]),
             executable: false,
         };
         let link = CapturedSourceNode::Symlink {

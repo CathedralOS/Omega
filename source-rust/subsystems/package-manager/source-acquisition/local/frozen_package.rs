@@ -64,7 +64,7 @@ impl CapturedLocalSource {
         let mut file_count = 0;
         let mut has_symlink = false;
         if already_sorted {
-            for (path, node, _, _) in &observed {
+            for (path, node, _) in &observed {
                 let relative_bytes = canonical_relative_path_cow(path);
                 match node {
                     CapturedSourceNode::Directory => {
@@ -86,7 +86,7 @@ impl CapturedLocalSource {
             let mut indexed: Vec<(std::borrow::Cow<'_, [u8]>, usize)> = observed
                 .iter()
                 .enumerate()
-                .map(|(slot, (path, _, _, _))| (canonical_relative_path_cow(path), slot))
+                .map(|(slot, (path, _, _))| (canonical_relative_path_cow(path), slot))
                 .collect();
             indexed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             for (relative_bytes, slot) in &indexed {
@@ -174,7 +174,7 @@ impl CapturedLocalSource {
         let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
         let observed = entries
             .into_iter()
-            .map(|(_, path, node)| (path, node, None, None))
+            .map(|(_, path, node)| (path, node, None))
             .collect();
         let tree =
             CapturedSourceTree::from_observed_entries_with_digest(observed, Some(tree_digest))

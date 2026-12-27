@@ -1,11 +1,11 @@
 // Verifies cursor span trimming, consumed-span preconditions, and that parsed names, floats, and byte literals outlive `TokenStream`.
 
 use crate::token_input::cursor::*;
-use std::sync::Arc;
 
 #[test]
 fn reference_access_stops_at_the_cursor_end() {
-    let tokens = crate::frontend_fixture::lex_retained(Arc::from("mutable write")).unwrap();
+    let tokens =
+        crate::frontend_fixture::lex_retained(tokens::SlabStr::from("mutable write")).unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
     let mut structure = tokens::TokenStructure::default();
@@ -31,9 +31,10 @@ fn reference_access_stops_at_the_cursor_end() {
 
 #[test]
 fn qualified_head_span_trims_only_the_outer_trivia() {
-    let tokens =
-        crate::frontend_fixture::lex_retained(Arc::from(" |wire|:: /* gap */ item /* tail */ "))
-            .unwrap();
+    let tokens = crate::frontend_fixture::lex_retained(tokens::SlabStr::from(
+        " |wire|:: /* gap */ item /* tail */ ",
+    ))
+    .unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
     let mut structure = tokens::TokenStructure::default();
@@ -55,7 +56,7 @@ fn qualified_head_span_trims_only_the_outer_trivia() {
 #[test]
 #[should_panic(expected = "a consumed source span requires one semantic token")]
 fn unadvanced_cursor_has_no_consumed_span() {
-    let tokens = crate::frontend_fixture::lex_retained(Arc::from("item")).unwrap();
+    let tokens = crate::frontend_fixture::lex_retained(tokens::SlabStr::from("item")).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(7));
     let mut structure = tokens::TokenStructure::default();
     structure.index_lossless(&tokens);
@@ -66,7 +67,8 @@ fn unadvanced_cursor_has_no_consumed_span() {
 #[test]
 #[should_panic(expected = "a consumed source span requires one semantic token")]
 fn trivia_before_the_next_token_has_no_consumed_span() {
-    let tokens = crate::frontend_fixture::lex_retained(Arc::from(" /*x*/ item")).unwrap();
+    let tokens =
+        crate::frontend_fixture::lex_retained(tokens::SlabStr::from(" /*x*/ item")).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(7));
     let mut structure = tokens::TokenStructure::default();
     structure.index_lossless(&tokens);
@@ -77,7 +79,7 @@ fn trivia_before_the_next_token_has_no_consumed_span() {
 
 #[test]
 fn escaping_text_and_literal_bytes_outlive_token_storage() {
-    let source: Arc<str> = Arc::from(r#"name 1.5 "\xff""#);
+    let source: tokens::SlabStr = tokens::SlabStr::from(r#"name 1.5 "\xff""#);
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(77));
     let mut structure = tokens::TokenStructure::default();
@@ -99,7 +101,7 @@ fn escaping_text_and_literal_bytes_outlive_token_storage() {
 
 #[test]
 fn string_text_borrows_decoded_bytes_and_only_text_requires_utf8() {
-    let source = Arc::from(r#""\xC3\xA9" "" "\xff" name"#);
+    let source = tokens::SlabStr::from(r#""\xC3\xA9" "" "\xff" name"#);
     let tokens = crate::frontend_fixture::lex_retained(source).unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);

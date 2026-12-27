@@ -49,11 +49,11 @@ fn retain_parse(entries: &mut ToolchainParses, fingerprint: u64, unit: &Arc<Reta
 pub(super) struct ParseRequest<'source> {
     pub slot: usize,  // Caller's batch index where the retained unit should be written.
     fingerprint: u64, // Fast non-crypto ordering key; hits always check exact source text equality.
-    source: &'source Arc<str>,
+    source: &'source source_files::SlabStr,
 }
 
 impl<'source> ParseRequest<'source> {
-    pub(super) fn new(slot: usize, source: &'source Arc<str>) -> Self {
+    pub(super) fn new(slot: usize, source: &'source source_files::SlabStr) -> Self {
         Self {
             slot,
             fingerprint: fast_source_fingerprint(source.as_bytes()),
@@ -107,7 +107,7 @@ mod tests {
         let sources: LoadedSources = [LoadedSource {
             source_id: SourceId(0),
             path: std::path::Path::new("core/sample.omg").into(),
-            source: Arc::from(source),
+            source: source_files::SlabStr::from(source),
             origin: Some(SourceOrigin::Toolchain),
             scope: DependencyScope::Product,
         }]

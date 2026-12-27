@@ -9,16 +9,15 @@
 use crate::errors::parse_error::ParseError;
 use crate::{parse_pull_declarations, parse_with_shared_source};
 use source_text::SourceId;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
-use tokens::{TokenScratch, TokenStream};
+use tokens::{SlabStr, TokenScratch, TokenStream};
 
 /// One source file submitted to lock-free parallel Stage 01 ingest.
 #[derive(Debug, Clone)]
 pub struct ParallelSourceUnit {
     pub source_id: SourceId,
-    pub source: Arc<str>,
+    pub source: SlabStr,
 }
 
 /// Zero-copy parallel ingest output retaining one pre-sized [`SyntaxTrees`] per source unit
@@ -107,13 +106,9 @@ pub fn parse_streams_parallel_lock_free(
         let mut results = Vec::with_capacity(count);
         for (unit_index, (unit, stream)) in units.iter().enumerate() {
             let mut trees = SyntaxTrees::new(unit.source_id);
-            let roots = parse_with_shared_source(
-                &mut trees,
-                unit.source_id,
-                Arc::clone(&unit.source),
-                stream,
-            )
-            .map_err(|parse_error| (unit_index, parse_error))?;
+            let roots =
+                parse_with_shared_source(&mut trees, unit.source_id, unit.source.clone(), stream)
+                    .map_err(|parse_error| (unit_index, parse_error))?;
             results.push((unit.source_id, trees, roots));
         }
         return Ok(ParallelSyntaxBatch { units: results });
@@ -162,7 +157,7 @@ pub fn parse_streams_parallel_lock_free(
                     match parse_with_shared_source(
                         &mut local_trees,
                         unit.source_id,
-                        Arc::clone(&unit.source),
+                        unit.source.clone(),
                         stream,
                     ) {
                         Ok(roots) => local_chunks.push((unit_index, local_trees, roots)),
@@ -305,7 +300,7 @@ where
     parse_pull_declarations(
         syntax_trees,
         unit.source_id,
-        Arc::clone(&unit.source),
+        unit.source.clone(),
         scratch,
         next_chunk,
     )
@@ -376,7 +371,7 @@ mod tests {
 
     #[test]
     fn pull_declaration_parsing_matches_whole_file_parsing_and_presizes() {
-        let text: Arc<str> = sample_unit_source(0, 96).into();
+        let text = SlabStr::from(sample_unit_source(0, 96));
         let mut whole_scratch = TokenScratch::default();
         let whole_tokens = lex_unit_reusing(&text, &mut whole_scratch).unwrap();
         let mut whole_trees = SyntaxTrees::new(SourceId(1));
@@ -388,7 +383,7 @@ mod tests {
         let pull_roots = parse_pull_declarations(
             &mut pull_trees,
             SourceId(1),
-            Arc::clone(&text),
+            text.clone(),
             &mut pull_scratch,
             |scratch| {
                 cursor.next_declaration_batch_stream(scratch, PullTokenCursor::TARGET_BATCH_TOKENS)
@@ -397,7 +392,7 @@ mod tests {
         .expect("pull parse should succeed");
 
         // All declaration chunks share one retained source in the syntax page.
-        assert_eq!(Arc::strong_count(&text), 2);
+        assert_eq!(text.strong_count(), 2);
         assert_eq!(pull_roots.items.len(), whole_roots.items.len());
         assert_eq!(pull_trees.root_item_count(), whole_trees.root_item_count());
         assert_eq!(pull_trees.table_counts(), whole_trees.table_counts());
@@ -466,7 +461,7 @@ mod tests {
                 let roots = parse_with_shared_source(
                     &mut trees,
                     unit.source_id,
-                    Arc::clone(&unit.source),
+                    unit.source.clone(),
                     &tokens,
                 )
                 .unwrap();
@@ -533,13 +528,13 @@ mod tests {
         for pad in [0usize, 1, 31, 62, 63, 64, 65] {
             let prefix = " ".repeat(pad);
             for case in cases {
-                let source: Arc<str> = format!("{prefix}{case}").into();
+                let source = SlabStr::from(format!("{prefix}{case}"));
                 let whole_tokens = lex_unit_reusing(&source, &mut token_scratch).unwrap();
                 let mut whole_trees = SyntaxTrees::new(SourceId(1));
                 let whole_res = parse_with_shared_source(
                     &mut whole_trees,
                     SourceId(1),
-                    Arc::clone(&source),
+                    source.clone(),
                     &whole_tokens,
                 );
                 whole_tokens.recycle(&mut token_scratch);
@@ -555,7 +550,7 @@ mod tests {
                 let non_trivia_res = crate::parse_structural_tokens(
                     &mut non_trivia_trees,
                     SourceId(1),
-                    Arc::clone(&source),
+                    source.clone(),
                     &non_trivia_tokens,
                     index.structure(),
                 );

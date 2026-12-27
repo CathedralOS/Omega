@@ -426,8 +426,13 @@ machine main() { }
         (product_source_id, product_source),
     ] {
         let lexed = source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex product source");
-        source_parser::parse_with_shared_source(&mut syntax, source_id, Arc::from(text), &lexed)
-            .expect("parse product source");
+        source_parser::parse_with_shared_source(
+            &mut syntax,
+            source_id,
+            source_admission::SlabStr::from(text),
+            &lexed,
+        )
+        .expect("parse product source");
     }
     let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
         syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),

@@ -1948,8 +1948,8 @@ mod tests {
 
     #[test]
     fn parsed_instances_retain_source_bytes_with_independent_checked_scopes() {
-        let text: Arc<str> = Arc::from("public data Shared {} // retained bytes");
-        let retained = Arc::downgrade(&text);
+        let text = source_admission::SlabStr::from("public data Shared {} // retained bytes");
+        let probe = text.clone();
         let mut storage = SourceStorage::default();
         let mut catalogue =
             source_compiler::representations::source_inputs::SourceCatalogue::default();
@@ -1987,8 +1987,8 @@ mod tests {
         for (_, roots) in storage.source_roots.iter() {
             assert!(storage.sources.get(roots.source_id).is_some());
         }
-        assert!(Arc::ptr_eq(&build.source, &text));
-        assert!(Arc::ptr_eq(&product.source, &text));
+        assert!(source_admission::SlabStr::ptr_eq(&build.source, &text));
+        assert!(source_admission::SlabStr::ptr_eq(&product.source, &text));
         assert_ne!(build.source_id, product.source_id);
         assert_eq!(build.dependency_scope, DependencyScope::Build);
         assert_eq!(product.dependency_scope, DependencyScope::Product);
@@ -2009,11 +2009,11 @@ mod tests {
                 .reference_can_see_declaration(build_span, product_span)
         );
         drop(text);
-        assert!(retained.upgrade().is_some());
+        assert!(probe.strong_count() > 1);
         assert_eq!(storage.sources.text_at(product_span), "Shared");
         drop(storage);
         drop(catalogue);
-        assert!(retained.upgrade().is_none());
+        assert_eq!(probe.strong_count(), 1);
     }
 
     #[test]
@@ -2024,7 +2024,7 @@ mod tests {
             .tree()
             .read_to_string(std::path::Path::new("float/float.omg"))
             .unwrap();
-        let edited: Arc<str> = original.replacen(' ', "\t", 1).into();
+        let edited: source_admission::SlabStr = original.replacen(' ', "\t", 1).into();
         assert_eq!(edited.len(), original.len());
         assert_ne!(edited, original);
         for (text, substituted) in [
@@ -2099,7 +2099,9 @@ mod tests {
             entries.insert(
                 PathBuf::from(name),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(body.as_bytes()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        body.as_bytes(),
+                    ),
                     executable: false,
                 },
             );
@@ -2152,7 +2154,9 @@ mod tests {
                 CapturedSourceTree::new([(
                     PathBuf::from("main.omg"),
                     CapturedSourceNode::File {
-                        bytes: Arc::from(text.as_bytes()),
+                        bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                            text.as_bytes(),
+                        ),
                         executable: false,
                     },
                 )])

@@ -817,7 +817,7 @@ fn git_paths_use_native_separators_without_changing_portable_identity() {
         (
             path.join("main.omg"),
             crate::source_acquisition::capture::CapturedSourceNode::File {
-                bytes: Arc::from(b"source".as_slice()),
+                bytes: crate::source_acquisition::capture::SlabBytes::from(b"source".as_slice()),
                 executable: false,
             },
         ),

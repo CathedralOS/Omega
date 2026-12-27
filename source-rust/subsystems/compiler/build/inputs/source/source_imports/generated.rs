@@ -13,16 +13,20 @@ pub(crate) struct GeneratedFile<'source> {
 }
 
 impl<'source> GeneratedFile<'source> {
-    pub fn source_text(&self) -> Result<&'source str, Vec<Diagnostic>> {
-        std::str::from_utf8(self.source.bytes()).map_err(|_| {
-            vec![
-                Diagnostic::error(format!(
-                    "included generated source `{}` is not UTF-8 Omega source",
-                    self.logical_path.display(),
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })
+    pub fn source_slab(&self) -> Result<source_admission::SlabStr, Vec<Diagnostic>> {
+        self.source
+            .slab_bytes()
+            .clone()
+            .try_into_str()
+            .map_err(|_| {
+                vec![
+                    Diagnostic::error(format!(
+                        "included generated source `{}` is not UTF-8 Omega source",
+                        self.logical_path.display(),
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })
     }
 }
 

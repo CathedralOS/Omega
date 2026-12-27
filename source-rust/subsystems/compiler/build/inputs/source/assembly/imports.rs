@@ -352,7 +352,7 @@ fn try_admit_core_closure_batch(
             .admit_checked_instance(
                 &mut source_storage.sources,
                 path,
-                std::sync::Arc::clone(text),
+                text.clone(),
                 core_root.clone(),
                 None,
                 origin,
@@ -368,7 +368,7 @@ fn try_admit_core_closure_batch(
         admitted.push(source_admission::LoadedSource {
             source_id: entry.source_id,
             path: entry.path.clone(),
-            source: std::sync::Arc::clone(&entry.source),
+            source: entry.source.clone(),
             origin: Some(entry.origin),
             scope: entry.dependency_scope,
         });
@@ -460,7 +460,7 @@ fn try_admit_build_library_batch(
             .admit_checked_instance(
                 &mut source_storage.sources,
                 path,
-                std::sync::Arc::clone(text),
+                text.clone(),
                 library_root.clone(),
                 None,
                 origin,
@@ -476,7 +476,7 @@ fn try_admit_build_library_batch(
         admitted.push(source_admission::LoadedSource {
             source_id: entry.source_id,
             path: entry.path.clone(),
-            source: std::sync::Arc::clone(&entry.source),
+            source: entry.source.clone(),
             origin: Some(entry.origin),
             scope: entry.dependency_scope,
         });

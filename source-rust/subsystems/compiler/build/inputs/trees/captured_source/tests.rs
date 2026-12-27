@@ -312,7 +312,7 @@ fn captured_source_records_round_trip_and_reject_forged_digests_or_metadata_mism
     // Tampering with a file entry digest must be rejected on read.
     let mut forged_entry_writer = RecordWriter::new(RecordLimits::default());
     CapturedSourceEntry::File {
-        bytes: Arc::from(b"payload".as_slice()),
+        bytes: platform_custody::source_slab::SlabBytes::from(b"payload".as_slice()),
         digest: [0x11; 32],
         executable: false,
     }

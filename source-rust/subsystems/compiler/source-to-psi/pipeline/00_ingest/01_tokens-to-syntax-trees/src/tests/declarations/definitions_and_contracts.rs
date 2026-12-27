@@ -4,7 +4,6 @@ use crate::frontend_fixture::Lexer;
 use crate::parse_syntax_trees;
 use language_core::DomainPredicatePresence;
 use language_core::ReferenceAccess;
-use std::sync::Arc;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::Item;
 use syntax_trees::item::ProofFact;
@@ -1868,7 +1867,7 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
         trees.roots.constant_extent_probes.push((established, true));
         let roots = trees.roots.clone();
         let retained_source = tokens.source_owner().unwrap();
-        let source_owners = Arc::strong_count(retained_source);
+        let source_owners = retained_source.strong_count();
         let mut untouched = trees.clone();
         let expected_next = untouched.expressions.insert(ExpressionNode::Boolean(false));
         drop(untouched);
@@ -1886,7 +1885,7 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
                 trees.expressions.expression(established),
                 ExpressionNode::Boolean(true)
             ));
-            assert_eq!(Arc::strong_count(retained_source), source_owners);
+            assert_eq!(retained_source.strong_count(), source_owners);
         }
         let next = trees.expressions.insert(ExpressionNode::Boolean(false));
         assert_eq!(next, expected_next, "private probe handles must not escape");

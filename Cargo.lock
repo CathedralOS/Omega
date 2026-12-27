@@ -1596,6 +1596,7 @@ name = "platform-custody"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "record-storage",
  "wire",
 ]
 
@@ -2622,6 +2623,7 @@ name = "source-files"
 version = "0.1.0"
 dependencies = [
  "arena",
+ "platform-custody",
  "record-storage",
  "source-provenance",
  "source-text",
@@ -2778,6 +2780,7 @@ dependencies = [
  "language-core",
  "numeric-literals",
  "numerics",
+ "platform-custody",
  "record-storage",
  "source-provenance",
  "source-text",
@@ -3252,6 +3255,7 @@ dependencies = [
 name = "tokens"
 version = "0.1.0"
 dependencies = [
+ "platform-custody",
  "source-text",
 ]
 

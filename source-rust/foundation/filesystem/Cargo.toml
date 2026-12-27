@@ -9,6 +9,7 @@ version.workspace = true
 path = "filesystem.rs"
 
 [dependencies]
+record-storage = { path = "../record-storage" }
 wire = { path = "../wire" }
 
 [target.'cfg(unix)'.dependencies]

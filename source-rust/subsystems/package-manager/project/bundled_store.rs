@@ -549,12 +549,14 @@ mod bundled_child_stack_tests {
 
     #[test]
     fn capture_commitment_distinguishes_contents_paths_modes_and_boundaries() {
-        use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+        use build_consent::source_acquisition::capture::{
+            CapturedSourceNode, CapturedSourceTree, SlabBytes,
+        };
         let digest = |path: &str, bytes: &[u8], executable: bool| {
             let tree = CapturedSourceTree::new([(
                 path.into(),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(bytes),
+                    bytes: SlabBytes::from(bytes),
                     executable,
                 },
             )])

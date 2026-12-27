@@ -1,7 +1,7 @@
 // Assembles the virtual `.omg` source units that the toolchain installs into
 // every admitted Build activation (`declarations` plus named `modules`),
 // splicing target and optimization catalogs from `targets.rs` and
-// `optimizations.rs`. We build the concatenated `Arc<str>` buffers once in
+// `optimizations.rs`. We build the concatenated `SlabStr` buffers once in
 // `SHARED_BUILD_PRELUDE` so repeated Build activations share the same
 // allocations and keep byte coordinates fixed across diagnostics and caching.
 
@@ -11,16 +11,17 @@
 mod optimizations;
 mod targets;
 
-use std::sync::{Arc, OnceLock};
+use source_admission::SlabStr;
+use std::sync::OnceLock;
 
 pub struct BuildPrelude {
-    pub declarations: Arc<str>, // Shared root-level Build declarations installed as `<build-prelude>`.
-    pub modules: Vec<(&'static str, Arc<str>)>, // `(namespace, source)` pairs installed as `<build-prelude>/<namespace>/mod.omg`.
+    pub declarations: SlabStr, // Shared root-level Build declarations installed as `<build-prelude>`.
+    pub modules: Vec<(&'static str, SlabStr)>, // `(namespace, source)` pairs installed as `<build-prelude>/<namespace>/mod.omg`.
 }
 
 pub(crate) struct SharedBuildPrelude {
-    pub declarations: Arc<str>, // Shared backing buffer for `BuildPrelude::declarations`.
-    pub modules: Vec<(&'static str, Arc<str>)>, // Shared backing buffers for `BuildPrelude::modules`.
+    pub declarations: SlabStr, // Shared backing buffer for `BuildPrelude::declarations`.
+    pub modules: Vec<(&'static str, SlabStr)>, // Shared backing buffers for `BuildPrelude::modules`.
 }
 
 static SHARED_BUILD_PRELUDE: OnceLock<SharedBuildPrelude> = OnceLock::new();
@@ -31,7 +32,7 @@ pub(crate) fn shared_build_prelude() -> &'static SharedBuildPrelude {
         // coordinates must stay in sync with the self-hosted compiler's
         // `installed_prelude.omg` snapshot (verified by
         // `hosted_build_prelude_matches_installed_sources`).
-        let declarations: Arc<str> = [
+        let declarations: SlabStr = [
             "\n",
             include_str!("declarations/deployment.omg"),
             &targets::declarations(),
@@ -47,11 +48,14 @@ pub(crate) fn shared_build_prelude() -> &'static SharedBuildPrelude {
         ]
         .concat()
         .into();
-        let mut modules: Vec<(&'static str, Arc<str>)> = MODULES
+        let mut modules: Vec<(&'static str, SlabStr)> = MODULES
             .iter()
-            .map(|&(namespace, source)| (namespace, Arc::from(format!("\n{source}\n"))))
+            .map(|&(namespace, source)| (namespace, SlabStr::from(format!("\n{source}\n"))))
             .collect();
-        modules.push(("Optimizations", Arc::from(optimizations::module_source())));
+        modules.push((
+            "Optimizations",
+            SlabStr::from(optimizations::module_source()),
+        ));
         SharedBuildPrelude {
             declarations,
             modules,
@@ -62,11 +66,11 @@ pub(crate) fn shared_build_prelude() -> &'static SharedBuildPrelude {
 pub fn build_prelude() -> BuildPrelude {
     let shared = shared_build_prelude();
     BuildPrelude {
-        declarations: Arc::clone(&shared.declarations),
+        declarations: shared.declarations.clone(),
         modules: shared
             .modules
             .iter()
-            .map(|&(namespace, ref source)| (namespace, Arc::clone(source)))
+            .map(|&(namespace, ref source)| (namespace, source.clone()))
             .collect(),
     }
 }
@@ -107,18 +111,18 @@ mod shared_tests {
     fn shared_build_prelude_reuses_arc_buffers_and_matches_owned_copy() {
         let first = shared_build_prelude();
         let second = shared_build_prelude();
-        assert!(Arc::ptr_eq(&first.declarations, &second.declarations));
+        assert!(SlabStr::ptr_eq(&first.declarations, &second.declarations));
         assert_eq!(first.modules.len(), second.modules.len());
         for ((ln, ls), (rn, rs)) in first.modules.iter().zip(&second.modules) {
             assert_eq!(ln, rn);
-            assert!(Arc::ptr_eq(ls, rs));
+            assert!(SlabStr::ptr_eq(ls, rs));
         }
         let owned = build_prelude();
-        assert!(Arc::ptr_eq(&owned.declarations, &first.declarations));
+        assert!(SlabStr::ptr_eq(&owned.declarations, &first.declarations));
         assert_eq!(owned.modules.len(), first.modules.len());
         for ((on, os), (sn, ss)) in owned.modules.iter().zip(&first.modules) {
             assert_eq!(on, sn);
-            assert!(Arc::ptr_eq(os, ss));
+            assert!(SlabStr::ptr_eq(os, ss));
         }
     }
 

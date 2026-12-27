@@ -1,15 +1,17 @@
-// Package-relative immutable source tree (`CapturedSourceTree`) with explicit parent directories, contained symlink resolution, and lazily cached UTF-8 views.
+// Package-relative immutable source tree (`CapturedSourceTree`) with explicit parent directories, contained symlink resolution, and zero-copy `SlabBytes`/`SlabStr` views.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
+
+use platform_custody::source_slab::{SlabBytes, SlabStr};
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub enum CapturedSourceNode {
     Directory,
-    File { bytes: Arc<[u8]>, executable: bool },
+    File { bytes: SlabBytes, executable: bool },
     Symlink { target: PathBuf },
 }
 
@@ -26,9 +28,6 @@ impl VerifiedContentDigest {
 #[derive(Default)]
 pub struct CapturedSourceTree {
     entries: Vec<(PathBuf, CapturedSourceNode)>, // Strictly sorted unique canonical relative paths; every ancestor is an explicit `Directory`.
-    // Lazily validated UTF-8 views indexed alongside `entries` so repeated
-    // reads share one `Arc<str>` without re-validating or copying bytes.
-    utf8_views: Box<[OnceLock<Option<Arc<str>>>]>,
     // Inline BLAKE3 content digests indexed alongside `entries` (zero per-file Arc allocations).
     content_digests: Box<[OnceLock<[u8; 32]>]>,
     has_symlinks: bool, // Without links, a canonical spelling absent from `entries` names nothing.
@@ -97,14 +96,12 @@ impl record_storage::Record for CapturedSourceTree {
 impl CapturedSourceTree {
     fn from_sorted_entries(entries: Vec<(PathBuf, CapturedSourceNode)>) -> Self {
         let count = entries.len();
-        let utf8_views = std::iter::repeat_with(OnceLock::new).take(count).collect();
         let content_digests = std::iter::repeat_with(OnceLock::new).take(count).collect();
         let has_symlinks = entries
             .iter()
             .any(|(_, node)| matches!(node, CapturedSourceNode::Symlink { .. }));
         Self {
             entries,
-            utf8_views,
             content_digests,
             has_symlinks,
             tree_digest: OnceLock::new(),
@@ -244,12 +241,7 @@ impl CapturedSourceTree {
     }
 
     pub(crate) fn from_observed_entries_with_digest(
-        mut observed: Vec<(
-            PathBuf,
-            CapturedSourceNode,
-            Option<Arc<str>>,
-            Option<[u8; 32]>,
-        )>,
+        mut observed: Vec<(PathBuf, CapturedSourceNode, Option<[u8; 32]>)>,
         precomputed_digest: Option<[u8; 32]>,
     ) -> io::Result<Self> {
         let mut sorted = true;
@@ -271,21 +263,11 @@ impl CapturedSourceTree {
         }
         let count = observed.len();
         let mut entries = Vec::with_capacity(count);
-        let mut utf8_views = Vec::with_capacity(count);
         let mut content_digests = Vec::with_capacity(count);
         let mut has_symlinks = false;
-        for (path, node, text_view, shared_digest) in observed {
+        for (path, node, shared_digest) in observed {
             if matches!(node, CapturedSourceNode::Symlink { .. }) {
                 has_symlinks = true;
-            }
-            let view_slot = OnceLock::new();
-            if let Some(text) = text_view {
-                if let CapturedSourceNode::File { bytes, .. } = &node {
-                    assert!(std::ptr::eq(bytes.as_ref(), text.as_bytes()));
-                } else {
-                    unreachable!("retained text view must belong to a file entry");
-                }
-                let _ = view_slot.set(Some(text));
             }
             let digest_slot = OnceLock::new();
             if let Some(digest) = shared_digest {
@@ -293,7 +275,6 @@ impl CapturedSourceTree {
                 let _ = digest_slot.set(digest);
             }
             entries.push((path, node));
-            utf8_views.push(view_slot);
             content_digests.push(digest_slot);
         }
         if let Err(missing_parent_child) = verify_explicit_parent_directories(&entries) {
@@ -309,7 +290,6 @@ impl CapturedSourceTree {
         }
         Ok(Self {
             entries,
-            utf8_views: utf8_views.into_boxed_slice(),
             content_digests: content_digests.into_boxed_slice(),
             has_symlinks,
             tree_digest,
@@ -320,12 +300,7 @@ impl CapturedSourceTree {
         &self,
         prefix: &Path,
         include: impl Fn(&Path) -> bool,
-    ) -> Vec<(
-        PathBuf,
-        CapturedSourceNode,
-        Option<Arc<str>>,
-        Option<[u8; 32]>,
-    )> {
+    ) -> Vec<(PathBuf, CapturedSourceNode, Option<[u8; 32]>)> {
         let start = self.prefix_start(prefix);
         let mut observed = Vec::new();
         for index in start..self.entries.len() {
@@ -339,11 +314,8 @@ impl CapturedSourceTree {
             if relative.as_os_str().is_empty() || !include(relative) {
                 continue;
             }
-            let text_view = self.utf8_views[index]
-                .get()
-                .and_then(|value| value.as_ref().map(Arc::clone));
             let content_digest = self.content_digests[index].get().copied();
-            observed.push((relative.to_owned(), node.clone(), text_view, content_digest));
+            observed.push((relative.to_owned(), node.clone(), content_digest));
         }
         observed
     }
@@ -560,13 +532,13 @@ impl CapturedSourceTree {
             && self.file_bytes(path).is_ok_and(|bytes| bytes == expected)
     }
 
-    pub fn file_bytes(&self, path: &Path) -> io::Result<&[u8]> {
+    pub fn file_slab_bytes(&self, path: &Path) -> io::Result<&SlabBytes> {
         if let Some(node) = self.resolve_direct(path) {
-            return read_node_bytes(path, node);
+            return read_node_slab_bytes(path, node);
         }
         let resolved = self.canonicalize(path)?;
         match self.get(&resolved) {
-            Some(node) => read_node_bytes(path, node),
+            Some(node) => read_node_slab_bytes(path, node),
             None => Err(path_error(
                 io::ErrorKind::IsADirectory,
                 path,
@@ -575,23 +547,13 @@ impl CapturedSourceTree {
         }
     }
 
-    pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
-        let index = if let Some(index) = self.resolve_direct_index(path) {
-            index
-        } else {
-            let resolved = self.canonicalize(path)?;
-            self.get_index(&resolved).ok_or_else(|| {
-                path_error(
-                    io::ErrorKind::IsADirectory,
-                    path,
-                    "captured source is a directory",
-                )
-            })?
-        };
-        let bytes = read_node_bytes(path, &self.entries[index].1)?;
-        let text =
-            self.utf8_views[index].get_or_init(|| std::str::from_utf8(bytes).ok().map(Arc::from));
-        text.as_ref().map(Arc::clone).ok_or_else(|| {
+    pub fn file_bytes(&self, path: &Path) -> io::Result<&[u8]> {
+        self.file_slab_bytes(path).map(SlabBytes::as_slice)
+    }
+
+    pub fn read_to_string(&self, path: &Path) -> io::Result<SlabStr> {
+        let bytes = self.file_slab_bytes(path)?;
+        bytes.clone().try_into_str().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
@@ -600,9 +562,12 @@ impl CapturedSourceTree {
     }
 }
 
-fn read_node_bytes<'a>(path: &Path, node: &'a CapturedSourceNode) -> io::Result<&'a [u8]> {
+fn read_node_slab_bytes<'a>(
+    path: &Path,
+    node: &'a CapturedSourceNode,
+) -> io::Result<&'a SlabBytes> {
     match node {
-        CapturedSourceNode::File { bytes, .. } => Ok(bytes.as_ref()),
+        CapturedSourceNode::File { bytes, .. } => Ok(bytes),
         CapturedSourceNode::Directory | CapturedSourceNode::Symlink { .. } => Err(path_error(
             io::ErrorKind::IsADirectory,
             path,
@@ -911,12 +876,11 @@ mod tests {
     /// path; a linked parent must still be followed.
     #[test]
     fn absent_paths_are_refused_and_linked_parents_are_still_followed() {
-        use super::{CapturedSourceNode, CapturedSourceTree};
+        use super::{CapturedSourceNode, CapturedSourceTree, SlabBytes};
         use std::path::{Path, PathBuf};
-        use std::sync::Arc;
 
         let file = || CapturedSourceNode::File {
-            bytes: Arc::from(b"alpha".as_slice()),
+            bytes: SlabBytes::from(b"alpha".as_slice()),
             executable: false,
         };
         let plain = [
@@ -973,13 +937,12 @@ mod tests {
 
     #[test]
     fn unsorted_construction_direct_lookup_and_symlink_fallback_agree() {
-        use super::{CapturedSourceNode, CapturedSourceTree};
+        use super::{CapturedSourceNode, CapturedSourceTree, SlabBytes, SlabStr};
         use std::io::ErrorKind;
         use std::path::{Path, PathBuf};
-        use std::sync::Arc;
 
         let file = |text: &str| CapturedSourceNode::File {
-            bytes: Arc::from(text.as_bytes()),
+            bytes: SlabBytes::from(text),
             executable: false,
         };
         let tree = CapturedSourceTree::new([
@@ -1042,18 +1005,18 @@ mod tests {
         ]);
         assert_eq!(duplicate.unwrap_err().kind(), ErrorKind::AlreadyExists);
 
-        // Repeated reads (direct or through a symlink) share one UTF-8 Arc,
+        // Repeated reads (direct or through a symlink) share one zero-copy slab view,
         // while non-UTF-8 files still report InvalidData.
         let first_alpha = tree.read_to_string(Path::new("src/a.omg")).unwrap();
         let second_alpha = tree.read_to_string(Path::new("src/a.omg")).unwrap();
         let symlink_alpha = tree.read_to_string(Path::new("src/./link.omg")).unwrap();
-        assert!(Arc::ptr_eq(&first_alpha, &second_alpha));
-        assert!(Arc::ptr_eq(&first_alpha, &symlink_alpha));
+        assert!(SlabStr::ptr_eq(&first_alpha, &second_alpha));
+        assert!(SlabStr::ptr_eq(&first_alpha, &symlink_alpha));
 
         let binary_tree = CapturedSourceTree::new([(
             PathBuf::from("raw.bin"),
             CapturedSourceNode::File {
-                bytes: Arc::from(&[0xffu8, 0xfeu8][..]),
+                bytes: SlabBytes::from(&[0xffu8, 0xfeu8][..]),
                 executable: false,
             },
         )])
@@ -1076,17 +1039,16 @@ mod tests {
 
     #[test]
     fn canonicalize_enforces_trailing_directory_markers_on_files_and_symlink_targets() {
-        use super::{CapturedSourceNode, CapturedSourceTree};
+        use super::{CapturedSourceNode, CapturedSourceTree, SlabBytes};
         use std::io::ErrorKind;
         use std::path::{Path, PathBuf};
-        use std::sync::Arc;
 
         let tree = CapturedSourceTree::new([
             (PathBuf::from("src"), CapturedSourceNode::Directory),
             (
                 PathBuf::from("src/a.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"alpha".as_slice()),
+                    bytes: SlabBytes::from(b"alpha".as_slice()),
                     executable: false,
                 },
             ),
@@ -1130,30 +1092,29 @@ mod tests {
 
     #[test]
     fn tree_digest_uses_canonical_relative_path_byte_order() {
-        use super::{CapturedSourceNode, CapturedSourceTree};
+        use super::{CapturedSourceNode, CapturedSourceTree, SlabBytes};
         use std::path::PathBuf;
-        use std::sync::Arc;
 
         let tree = CapturedSourceTree::new([
             (PathBuf::from("foo"), CapturedSourceNode::Directory),
             (
                 PathBuf::from("foo/a.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"inside".as_slice()),
+                    bytes: SlabBytes::from(b"inside".as_slice()),
                     executable: false,
                 },
             ),
             (
                 PathBuf::from("foo.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"dot".as_slice()),
+                    bytes: SlabBytes::from(b"dot".as_slice()),
                     executable: false,
                 },
             ),
             (
                 PathBuf::from("foo-bar.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(b"dash".as_slice()),
+                    bytes: SlabBytes::from(b"dash".as_slice()),
                     executable: true,
                 },
             ),

@@ -6,7 +6,6 @@ use super::baseline_tree;
 use crate::build_output::empty;
 use crate::build_output::staged_output_tree::RetainedStagedOutputEntryKind;
 use crate::build_output::tree_from_entries::{OutputTreeEntry, from_entries};
-use std::sync::Arc;
 
 #[test]
 fn selects_only_requested_files_and_ancestors_in_canonical_order() {
@@ -61,7 +60,10 @@ fn selects_only_requested_files_and_ancestors_in_canonical_order() {
         else {
             panic!("original regular file")
         };
-        assert!(Arc::ptr_eq(selected_bytes, original_bytes));
+        assert!(platform_custody::source_slab::SlabBytes::ptr_eq(
+            selected_bytes,
+            original_bytes
+        ));
     }
 }
 

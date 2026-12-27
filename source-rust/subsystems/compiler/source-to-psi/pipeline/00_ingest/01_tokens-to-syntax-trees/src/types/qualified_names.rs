@@ -67,7 +67,6 @@ fn boolean_domain_indices_retain_literal_identity_and_span_in_qualifications_and
 #[test]
 fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
     use crate::token_input::cursor::Input;
-    use std::sync::Arc;
 
     for (authored, spelling) in [
         ("Packet::Header", "Packet::Header"),
@@ -77,7 +76,7 @@ fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
             "|wire|::Packet::Header::Tag",
         ),
     ] {
-        let source: Arc<str> = format!(" {authored} :: /* gap */ <u8>").into();
+        let source: tokens::SlabStr = format!(" {authored} :: /* gap */ <u8>").into();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let mut trees = SyntaxTrees::new(SourceId(17));
         let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());

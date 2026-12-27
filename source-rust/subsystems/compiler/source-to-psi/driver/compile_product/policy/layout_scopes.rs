@@ -176,7 +176,6 @@ mod tests {
     use semantic_vocabulary::source_selections::ProductTarget;
     use semantic_vocabulary::{ProgramEntrySchema, ProgramEntrySourceContract};
     use std::path::PathBuf;
-    use std::sync::Arc;
     use symbol_resolved_trees::side_table::SymbolId;
 
     #[test]
@@ -210,7 +209,7 @@ mod tests {
         source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
-            Arc::from(contract_source),
+            source_admission::SlabStr::from(contract_source),
             &lexed,
         )
         .expect("parse contract source");

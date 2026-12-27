@@ -446,7 +446,9 @@ mod tests {
                 source_id: product_id,
                 path: std::path::Path::new("service.omg").into(),
                 package_root: std::path::Path::new(".").into(),
-                source: Arc::from("boundary trait Clock { machine now() -> u64 reaches none; }"),
+                source: source_files::SlabStr::from(
+                    "boundary trait Clock { machine now() -> u64 reaches none; }",
+                ),
                 origin: source_admission::SourceOrigin::User,
                 package_identity: Some(pkg),
                 resolution_stratum: source_admission::SourceResolutionStratum::Base,
@@ -456,7 +458,9 @@ mod tests {
                 source_id: build_id,
                 path: std::path::Path::new("build.omg").into(),
                 package_root: std::path::Path::new(".").into(),
-                source: Arc::from("boundary trait BuildOnly { machine skip() reaches none; }"),
+                source: source_files::SlabStr::from(
+                    "boundary trait BuildOnly { machine skip() reaches none; }",
+                ),
                 origin: source_admission::SourceOrigin::User,
                 package_identity: Some(pkg),
                 resolution_stratum: source_admission::SourceResolutionStratum::Base,
@@ -471,7 +475,7 @@ mod tests {
             source_parser::parse_with_shared_source(
                 &mut syntax,
                 file.source_id,
-                Arc::clone(&file.source),
+                file.source.clone(),
                 &lexed,
             )
             .expect("parses");

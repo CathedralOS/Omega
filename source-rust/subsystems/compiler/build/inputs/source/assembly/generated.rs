@@ -6,7 +6,6 @@ use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_admission::{SourceContents, SourceOrigin};
 use source_compiler::SourceInput;
-use std::sync::Arc;
 
 pub(super) fn admit_generated_files(
     source_storage: &mut SourceStorage,
@@ -27,7 +26,7 @@ pub(super) fn admit_generated_files(
     let mut files = Vec::with_capacity(entries.len());
     for entry in entries {
         imports.mark_loaded(&entry.logical_path, entry.scope);
-        let source = Arc::from(entry.source_text()?);
+        let source = entry.source_slab()?;
         let admitted = source_storage.admit_source(
             SourceContents {
                 path: Box::from(&*entry.logical_path),

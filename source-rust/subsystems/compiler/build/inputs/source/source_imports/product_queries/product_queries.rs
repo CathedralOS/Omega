@@ -59,7 +59,9 @@ mod tests {
             CapturedSourceTree::new([(
                 PathBuf::from("main.omg"),
                 CapturedSourceNode::File {
-                    bytes: Arc::from(text.as_bytes()),
+                    bytes: build_consent::source_acquisition::capture::SlabBytes::from(
+                        text.as_bytes(),
+                    ),
                     executable: false,
                 },
             )])

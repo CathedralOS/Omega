@@ -20,28 +20,23 @@
 use arena::{Arena, HandleSpan};
 use source_text::SourceId;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
 
 mod file_set;
 mod project_pool;
 
 pub use file_set::{FileSet, FileSetIter};
+pub use platform_custody::source_slab::{SlabBytes, SlabStr};
 pub use project_pool::{
     DEFAULT_META_CAPACITY, DEFAULT_RETAINED_CAPACITY, PoolSpan, PooledFileEntry, ProjectPool,
     RetainedDeclaration, STREAM_READ_CHUNK_BYTES, STREAM_WINDOW_BYTES,
 };
 pub use source_provenance::DependencyScope;
 
-fn empty_source_text() -> Arc<str> {
-    static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
-    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedSource {
     pub source_id: SourceId,
     pub path: Box<Path>,
-    pub source: Arc<str>,
+    pub source: SlabStr,
     pub origin: Option<SourceOrigin>,
     pub scope: DependencyScope,
 }
@@ -51,7 +46,7 @@ impl Default for LoadedSource {
         Self {
             source_id: SourceId::default(),
             path: Box::from(Path::new("")),
-            source: empty_source_text(),
+            source: SlabStr::empty(),
             origin: None,
             scope: DependencyScope::Product,
         }
@@ -96,16 +91,15 @@ impl SourceOrigin {
 
 #[cfg(test)]
 mod tests {
-    use super::{DependencyScope, LoadedSource, LoadedSources, SourceOrigin};
+    use super::{DependencyScope, LoadedSource, LoadedSources, SlabStr, SourceOrigin};
     use source_text::SourceId;
     use std::path::Path;
-    use std::sync::Arc;
 
     #[test]
-    fn default_loaded_source_shares_empty_arc_storage() {
+    fn default_loaded_source_shares_empty_slab_storage() {
         let first = LoadedSource::default();
         let second = LoadedSource::default();
-        assert!(Arc::ptr_eq(&first.source, &second.source));
+        assert!(SlabStr::ptr_eq(&first.source, &second.source));
         assert!(first.source.is_empty());
         assert_eq!(first.origin, None);
         assert_eq!(first.scope, DependencyScope::Product);
@@ -122,14 +116,14 @@ mod tests {
             LoadedSource {
                 source_id: SourceId(1),
                 path: Path::new("main.omg").into(),
-                source: Arc::from("data"),
+                source: SlabStr::from("data"),
                 origin: Some(SourceOrigin::User),
                 scope: DependencyScope::Product,
             },
             LoadedSource {
                 source_id: SourceId(2),
                 path: Path::new("core.omg").into(),
-                source: Arc::from(""),
+                source: SlabStr::empty(),
                 origin: Some(SourceOrigin::ToolchainLibrary),
                 scope: DependencyScope::Build,
             },

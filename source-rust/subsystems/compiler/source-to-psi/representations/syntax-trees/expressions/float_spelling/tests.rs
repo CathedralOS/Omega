@@ -4,14 +4,13 @@
 use crate::SyntaxEquivalent;
 use crate::float_spelling::*;
 use source_text::{SourceId, Span};
-use std::sync::Arc;
 
 #[test]
 fn equality_uses_exact_spelling_across_owners_and_generated_provenance() {
     let mut left = SyntaxTextOwner::default();
     let mut right = SyntaxTextOwner::default();
-    let source = left.retain(Arc::from("1.25f32"));
-    let other = right.retain(Arc::from("xx1.25f32"));
+    let source = left.retain(source_files::SlabStr::from("1.25f32"));
+    let other = right.retain(source_files::SlabStr::from("xx1.25f32"));
     let span = SourceSpan {
         source_id: SourceId(7),
         span: Span { start: 0, end: 7 },
@@ -71,7 +70,7 @@ fn negating_a_materialized_float_keeps_the_nan_payload() {
 #[should_panic(expected = "does not belong to this forest")]
 fn another_owner_cannot_resolve_a_float_source_handle() {
     let mut owner = SyntaxTextOwner::default();
-    let source = owner.retain(Arc::from("1.0"));
+    let source = owner.retain(source_files::SlabStr::from("1.0"));
     let spelling = FloatSpelling::source_backed(
         source,
         SourceSpan {

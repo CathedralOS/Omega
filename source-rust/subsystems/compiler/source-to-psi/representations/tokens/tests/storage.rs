@@ -1,7 +1,6 @@
 // Integration tests verifying `TokenStream` scratch recycling, escaped `SourceBytes`
 // isolation, retained `Arc<str>` ownership, packed literal boundary rollback, and equality.
 
-use std::sync::Arc;
 use tokens::*;
 
 #[test]
@@ -134,7 +133,7 @@ fn retained_literals_share_storage_and_survive_token_mutation() {
 
 #[test]
 fn retained_stream_moves_records_and_owns_one_source_reference() {
-    let source: Arc<str> = Arc::from("alpha beta");
+    let source = tokens::SlabStr::from("alpha beta");
     let mut stream = TokenStream::with_capacity(&source, 3);
     stream.push_kind(TokenKind::Identifier, 0);
     stream.push_kind(TokenKind::Whitespace, 5);
@@ -143,9 +142,9 @@ fn retained_stream_moves_records_and_owns_one_source_reference() {
     let records = stream.kinds_ptr();
     let retained = stream.retain_source(source.clone());
     assert_eq!(retained.kinds_ptr(), records);
-    assert_eq!(Arc::strong_count(&source), 2);
+    assert_eq!(source.strong_count(), 2);
     let cloned = retained.clone();
-    assert_eq!(Arc::strong_count(&source), 3);
+    assert_eq!(source.strong_count(), 3);
     drop(source);
     drop(retained);
     assert_eq!(cloned.spelling(0), "alpha");
@@ -211,12 +210,12 @@ fn decoded_ranges_survive_growth_clone_and_empty_payloads() {
 #[should_panic(expected = "retained source must be the exact text")]
 fn cannot_retain_an_unrelated_equal_length_source() {
     let stream = TokenStream::with_capacity("alpha", 0);
-    let _ = stream.retain_source(Arc::from("other"));
+    let _ = stream.retain_source(tokens::SlabStr::from("other"));
 }
 
 #[test]
 fn stream_equality_observes_spelling_and_spans_not_source_ownership() {
-    let source: Arc<str> = Arc::from("alpha");
+    let source = tokens::SlabStr::from("alpha");
     let mut borrowed = TokenStream::with_capacity(&source, 1);
     borrowed.push_kind(TokenKind::Identifier, 0);
     borrowed.finish();

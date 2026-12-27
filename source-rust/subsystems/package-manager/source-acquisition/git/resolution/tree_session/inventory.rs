@@ -74,7 +74,7 @@ impl GitWorkspaceSession {
                             identity.add_file(&entry.relative_bytes, executable, payload)?;
                             file_count += 1;
                             crate::source_acquisition::capture::CapturedSourceNode::File {
-                                bytes: Arc::from(payload),
+                                bytes: crate::source_acquisition::capture::SlabBytes::from(payload),
                                 executable,
                             }
                         }

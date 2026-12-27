@@ -30,13 +30,14 @@ use crate::filesystem_authority::{
     canonical_filesystem_metadata_path_is_canonical,
 };
 use diagnostics::Diagnostic;
+use platform_custody::source_slab::SlabBytes;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CapturedSourceEntry {
     Directory,
     File {
-        bytes: Arc<[u8]>,
+        bytes: SlabBytes,
         digest: [u8; 32],
         executable: bool,
     },
@@ -77,7 +78,7 @@ impl record_storage::Record for CapturedSourceEntry {
         input.record(|input| match input.read_var_u32()? {
             0 => Ok(Self::Directory),
             1 => {
-                let bytes = Arc::<[u8]>::read(input)?;
+                let bytes = SlabBytes::read(input)?;
                 let digest = <[u8; 32]>::read(input)?;
                 let executable = bool::read(input)?;
                 if digest != crate::build_output::digest_encoder::content_identity(bytes.as_ref()) {
@@ -108,7 +109,7 @@ impl record_storage::Record for CapturedSourceEntry {
 }
 
 impl CapturedSourceEntry {
-    pub fn file(bytes: impl Into<Arc<[u8]>>, executable: bool) -> Self {
+    pub fn file(bytes: impl Into<SlabBytes>, executable: bool) -> Self {
         let bytes = bytes.into();
         Self::File {
             digest: crate::build_output::digest_encoder::content_identity(bytes.as_ref()),
@@ -120,7 +121,7 @@ impl CapturedSourceEntry {
     /// Construct a file entry reusing a BLAKE3 digest already computed and bound
     /// to these exact immutable bytes by `CapturedSourceTree::content_digest_at`.
     pub fn file_verified(
-        bytes: impl Into<Arc<[u8]>>,
+        bytes: impl Into<SlabBytes>,
         digest: crate::source_acquisition::capture::VerifiedContentDigest,
         executable: bool,
     ) -> Self {

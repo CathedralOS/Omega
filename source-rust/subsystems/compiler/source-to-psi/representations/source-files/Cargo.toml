@@ -10,5 +10,6 @@ path = "source_files.rs"
 [dependencies]
 source-provenance = { path = "../../../foundation/source-provenance" }
 arena = { path = "../../../../../foundation/arena" }
+platform-custody = { path = "../../../../../foundation/filesystem" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 source-text = { path = "../../../../../foundation/source-text" }

@@ -350,7 +350,8 @@ impl SourceMap {
                 || left.dependency_scope != right.dependency_scope
                 || left.resolution_stratum != right.resolution_stratum
                 || left.package_identity != right.package_identity
-                || (!Arc::ptr_eq(&left.source, &right.source) && left.source != right.source)
+                || (!source_admission::SlabStr::ptr_eq(&left.source, &right.source)
+                    && left.source != right.source)
             {
                 return false;
             }
@@ -437,7 +438,7 @@ impl SourceMap {
         let mut files = Vec::with_capacity(len);
         let mut kept_packages = Vec::new();
         let mut selected_ids = Vec::new();
-        let empty_source: Arc<str> = Arc::from("");
+        let empty_source = source_admission::SlabStr::empty();
         let empty_digest = source_provenance::source_content_digest(b"");
         let empty_root_hash = arena::BuildIndexHasher.hash_one(std::path::Path::new(""));
         let mut empty_logical_filename: Option<Result<Box<str>, Box<str>>> = None;
@@ -460,7 +461,7 @@ impl SourceMap {
                     dependency_scope: DependencyScope::Product,
                     origin: SourceOrigin::User,
                     resolution_stratum: SourceResolutionStratum::Base,
-                    source: Arc::clone(&empty_source),
+                    source: empty_source.clone(),
                 };
                 let logical_filename = empty_logical_filename
                     .get_or_insert_with(|| {

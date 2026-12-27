@@ -677,7 +677,6 @@ mod tests {
     use crate::text_owner::SyntaxTextOwner;
     use crate::{PageRelocation, SyntaxRelocate};
     use source_text::{SourceId, SourceSpan, Span};
-    use std::sync::Arc;
 
     #[test]
     fn identifier_fits_in_24_bytes_and_inlines_common_synthesized_names() {
@@ -702,7 +701,7 @@ mod tests {
     #[test]
     fn exact_paths_reuse_the_retained_source() {
         let mut owner = SyntaxTextOwner::default();
-        let source = owner.retain(Arc::from("catalog::Batch::encode"));
+        let source = owner.retain(source_files::SlabStr::from("catalog::Batch::encode"));
         let members = [(0, 7), (9, 14), (16, 22)].map(|(start, end)| {
             Identifier::source_backed(source, SourceSpan::new(SourceId(1), Span::new(start, end)))
         });
@@ -767,8 +766,8 @@ mod tests {
     #[test]
     fn normalized_paths_keep_the_authored_span_without_borrowing_unrelated_bytes() {
         let mut owner = SyntaxTextOwner::default();
-        let source = owner.retain(Arc::from("root::one..two"));
-        let other = owner.retain(Arc::from("root::two"));
+        let source = owner.retain(source_files::SlabStr::from("root::one..two"));
+        let other = owner.retain(source_files::SlabStr::from("root::two"));
         let root = SourceSpan::new(SourceId(1), Span::new(0, 4));
         let leaf = SourceSpan::new(SourceId(1), Span::new(6, 9));
         let first = Identifier::source_backed(source, root);

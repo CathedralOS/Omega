@@ -379,7 +379,6 @@ mod tests {
         ProgramStorageEntryRootRole,
     };
     use std::path::PathBuf;
-    use std::sync::Arc;
     use symbol_resolved_trees::side_table::SymbolId;
 
     fn parse_and_resolve(
@@ -393,7 +392,7 @@ mod tests {
             source_parser::parse_with_shared_source(
                 &mut syntax,
                 file.source_id,
-                Arc::from(file.source.as_ref()),
+                file.source.clone(),
                 &lexed,
             )
             .expect("parse test source");

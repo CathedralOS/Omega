@@ -329,7 +329,7 @@ fn admitted_rows_equal(left: &Arc<AdmittedSource>, right: &Arc<AdmittedSource>) 
         && left_file.package_identity == right_file.package_identity
         && left_file.path == right_file.path
         && left_file.package_root == right_file.package_root
-        && (Arc::ptr_eq(&left_file.source, &right_file.source)
+        && (source_admission::SlabStr::ptr_eq(&left_file.source, &right_file.source)
             || left_file.source == right_file.source)
 }
 
@@ -492,8 +492,8 @@ fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
 }
 
 #[inline]
-fn same_source(left: &Arc<str>, right: &Arc<str>) -> bool {
-    Arc::ptr_eq(left, right) || left == right
+fn same_source(left: &source_admission::SlabStr, right: &source_admission::SlabStr) -> bool {
+    source_admission::SlabStr::ptr_eq(left, right) || left == right
 }
 
 static NEXT_CATALOGUE_ID: AtomicU64 = AtomicU64::new(1);
@@ -523,7 +523,7 @@ struct SharedFileFacts {
     package_identity: Option<PackageKeyIdentity>,
     origin: SourceOrigin,
     resolution_stratum: SourceResolutionStratum,
-    source: Arc<str>,
+    source: source_admission::SlabStr,
     root_hash: u64,
     bundled: Option<AdmittedBundledFile>,
     logical_filename: Result<Box<str>, Box<str>>,

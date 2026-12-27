@@ -103,7 +103,7 @@ pub(super) fn append_build_prelude(
     let admitted = storage.admit_source(
         SourceContents {
             path: Path::new(source_admission::source_identity::BUILD_PRELUDE_ROOT).into(),
-            source: Arc::clone(&prelude.source.declarations),
+            source: prelude.source.declarations.clone(),
             scope: source_provenance::DependencyScope::Build,
         },
         Some(SourceOrigin::Toolchain),
@@ -131,7 +131,7 @@ pub(super) fn append_build_prelude(
                     .join(namespace)
                     .join("mod.omg")
                     .into_boxed_path(),
-                source: Arc::clone(text),
+                source: text.clone(),
                 scope: source_provenance::DependencyScope::Build,
             },
             Some(SourceOrigin::Toolchain),
