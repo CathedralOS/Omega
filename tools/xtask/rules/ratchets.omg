@@ -254,12 +254,7 @@ public machine read_baseline(
                     |byte_helpers|::U64ParseOutcome::Ok { value } ->
                         match path_slice.length > 0 {
                             false -> move map,
-                            true ->
-                                match |dyn|::string_map_insert_or_set(move map, path_slice, value) {
-                                    |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
-                                    |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
-                                    |dyn|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
-                                }
+                            true -> |dyn|::string_map_set_keep(move map, path_slice, value)
                         }
                 }
             }
@@ -689,9 +684,7 @@ public machine product_text(
         |byte_helpers|::BufferCreateOutcome::Failed -> move output_buffer_storage,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as stripped_storage } -> {
             let line_stripped: |byte_helpers|::DynamicBytes = strip_line_comments(text, move stripped_storage);
-            let stripped_view: @[u8] = |pages|::as_slice::<u8>(@line_stripped.run);
-            let safe_stripped_length: u64 = |byte_helpers|::min_u64(line_stripped.length, stripped_view.length);
-            let final_storage: |byte_helpers|::DynamicBytes = remove_test_modules(@stripped_view[0..safe_stripped_length], move output_buffer_storage);
+            let final_storage: |byte_helpers|::DynamicBytes = remove_test_modules(|dyn|::buffer_view(@line_stripped), move output_buffer_storage);
             |byte_helpers|::buffer_release(move line_stripped);
             move final_storage
         }
@@ -726,17 +719,11 @@ public machine product_text(
                 |byte_helpers|::FindOutcome::Found { index as comment_position } -> @line[0..comment_position],
                 |byte_helpers|::FindOutcome::NotFound -> line
             };
-            let buffer_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, keep) {
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-            };
+            let buffer_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, keep);
             transition nl_position < text.length {
                 false -> move buffer_step_one,
                 true -> {
-                    let buffer_step_two: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move buffer_step_one, 10) {
-                        |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                    };
+                    let buffer_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move buffer_step_one, 10);
                     step(text, nl_position + 1, move buffer_step_two)
                 }
             }
@@ -767,10 +754,7 @@ public machine product_text(
             transition |hygiene|::find_test_module(stripped, cursor) {
                 |byte_helpers|::FindOutcome::NotFound -> {
                     let safe_cursor: u64 = |byte_helpers|::min_u64(cursor, stripped.length);
-                    match |byte_helpers|::buffer_append_bytes(move output_buffer_storage, @stripped[safe_cursor..stripped.length]) {
-                        |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                    }
+                    |dyn|::append_bytes_keep(move output_buffer_storage, @stripped[safe_cursor..stripped.length])
                 },
                 |byte_helpers|::FindOutcome::Found { index as start } -> {
                     let open_after: u64 = |hygiene|::find_test_module_open_after(stripped, start);
@@ -905,9 +889,7 @@ public machine count_fail_open_patterns_rust_clean(
                 |byte_helpers|::BufferCreateOutcome::Failed -> 0,
                 |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
                     let masked_buffer: |byte_helpers|::DynamicBytes = |hygiene|::mask_rust_comments_and_literals(clean, move mask_storage);
-                    let masked_bytes: @[u8] = |pages|::as_slice::<u8>(@masked_buffer.run);
-                    let safe_masked_length: u64 = |byte_helpers|::min_u64(masked_buffer.length, masked_bytes.length);
-                    let masked_slice: @[u8] = @masked_bytes[0..safe_masked_length];
+                    let masked_slice: @[u8] = |dyn|::buffer_view(@masked_buffer);
                     let arrow_hits: u64 = scan_arrows(masked_slice, 0, 0);
                     let unwrap_hits: u64 = scan_unwrap_or(masked_slice, 0, 0);
                     |byte_helpers|::buffer_release(move masked_buffer);
@@ -1028,9 +1010,7 @@ public machine count_fail_open_patterns_rust(
         |byte_helpers|::BufferCreateOutcome::Failed -> 0,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as scratch_storage } -> {
             let clean_storage: |byte_helpers|::DynamicBytes = product_text(text, move scratch_storage);
-            let clean_bytes: @[u8] = |pages|::as_slice::<u8>(@clean_storage.run);
-            let safe_clean_length: u64 = |byte_helpers|::min_u64(clean_storage.length, clean_bytes.length);
-            let count: u64 = count_fail_open_patterns_rust_clean(@clean_bytes[0..safe_clean_length]);
+            let count: u64 = count_fail_open_patterns_rust_clean(|dyn|::buffer_view(@clean_storage));
             |byte_helpers|::buffer_release(move clean_storage);
             count
         }
@@ -1123,9 +1103,7 @@ public machine count_fail_open_is_none_or_rust_clean(
                 |byte_helpers|::BufferCreateOutcome::Failed -> 0,
                 |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
                     let masked_buffer: |byte_helpers|::DynamicBytes = |hygiene|::mask_rust_comments_and_literals(clean, move mask_storage);
-                    let masked_bytes: @[u8] = |pages|::as_slice::<u8>(@masked_buffer.run);
-                    let safe_masked_length: u64 = |byte_helpers|::min_u64(masked_buffer.length, masked_bytes.length);
-                    let hits: u64 = scan_is_none_or(@masked_bytes[0..safe_masked_length], 0, 0);
+                    let hits: u64 = scan_is_none_or(|dyn|::buffer_view(@masked_buffer), 0, 0);
                     |byte_helpers|::buffer_release(move masked_buffer);
                     hits
                 }
@@ -1169,9 +1147,7 @@ public machine count_fail_open_is_none_or_rust(
         |byte_helpers|::BufferCreateOutcome::Failed -> 0,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as scratch_storage } -> {
             let clean_storage: |byte_helpers|::DynamicBytes = product_text(text, move scratch_storage);
-            let clean_bytes: @[u8] = |pages|::as_slice::<u8>(@clean_storage.run);
-            let safe_clean_length: u64 = |byte_helpers|::min_u64(clean_storage.length, clean_bytes.length);
-            let count: u64 = count_fail_open_is_none_or_rust_clean(@clean_bytes[0..safe_clean_length]);
+            let count: u64 = count_fail_open_is_none_or_rust_clean(|dyn|::buffer_view(@clean_storage));
             |byte_helpers|::buffer_release(move clean_storage);
             count
         }
@@ -1476,14 +1452,8 @@ machine alloc_error_message(
     transition |byte_helpers|::buffer_allocate(part1.length +| part2.length +| 32) {
         |byte_helpers|::BufferCreateOutcome::Failed -> crash_mem_error(),
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-            let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer_step_zero, part1) {
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-            };
-            let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, part2) {
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-            };
+            let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, part1);
+            let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, part2);
             move message_step_one
         }
     }
@@ -1503,10 +1473,7 @@ machine push_str_violation(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_push(move violations, text) {
-        |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-        |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-    }
+    |dyn|::string_list_push_keep(move violations, text)
 }
 
 machine push_checking_violation(
@@ -1520,31 +1487,16 @@ machine push_checking_violation(
     transition |byte_helpers|::buffer_allocate(rel.length +| token.length +| 160) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-            let message_step_zero: |byte_helpers|::DynamicBytes = append_s(move buffer_step_zero, rel);
-            let message_step_one: |byte_helpers|::DynamicBytes = append_s(move message_step_zero, ": contains `");
-            let message_step_two: |byte_helpers|::DynamicBytes = append_s(move message_step_one, token);
-            let message_step_three: |byte_helpers|::DynamicBytes = append_s(
+            let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, rel);
+            let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, ": contains `");
+            let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_one, token);
+            let message_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(
                 move message_step_two,
                 "`. Checking holds no hidden mutable state (immutable_checking_input.rs): pass the state explicitly"
             );
-            let message_step_three_view: @[u8] = |pages|::as_slice::<u8>(@message_step_three.run);
-            let safe_msg3_length: u64 = |byte_helpers|::min_u64(message_step_three.length, message_step_three_view.length);
-            let next_v: |dyn|::StringList = push_str_violation(move violations, @message_step_three_view[0..safe_msg3_length]);
+            let next_v: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@message_step_three));
             |byte_helpers|::buffer_release(move message_step_three);
             move next_v
-        }
-    }
-
-    machine append_s(
-        buffer: |byte_helpers|::DynamicBytes,
-        slice: @[u8]
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
         }
     }
 }
@@ -1592,10 +1544,8 @@ public machine checking_interior_state_violations(
                                 GatherChecking { files: move files, violations: move violations }
                             },
                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                                let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
-                                let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                 let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-                                    @joined_view[0..safe_joined_length],
+                                    |dyn|::buffer_view(@joined),
                                     repo_root,
                                     ".rs",
                                     true,
@@ -1630,9 +1580,7 @@ public machine checking_interior_state_violations(
         transition entry_slot_index < files.count {
             false -> move violations,
             true -> {
-                let files_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_text_view.length);
-                let path: @[u8] = @files_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(path);
                 let name: @[u8] = @path[name_span.start..name_span.end_offset];
                 match |byte_helpers|::slice_equal(name, "immutable_checking_input.rs") {
@@ -1663,16 +1611,12 @@ public machine checking_interior_state_violations(
                     |dyn|::FileReadOutcome::Failed { buffer as failed_item } -> {
                         |byte_helpers|::buffer_release(move failed_item);
                         let failure_message: |byte_helpers|::DynamicBytes = alloc_error_message(path, ": cannot read file");
-                        let error_msg_view: @[u8] = |pages|::as_slice::<u8>(@failure_message.run);
-                        let safe_err_msg_length: u64 = |byte_helpers|::min_u64(failure_message.length, error_msg_view.length);
-                        let next_v: |dyn|::StringList = push_str_violation(move violations, @error_msg_view[0..safe_err_msg_length]);
+                        let next_v: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@failure_message));
                         |byte_helpers|::buffer_release(move failure_message);
                         move next_v
                     },
                     |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                        let ready_chk_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                        let safe_ready_chk_length: u64 = |byte_helpers|::min_u64(ready.length, ready_chk_view.length);
-                        let text: @[u8] = @ready_chk_view[0..safe_ready_chk_length];
+                        let text: @[u8] = |dyn|::buffer_view(@ready);
                         let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                         let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                         let violations_step_one: |dyn|::StringList = match has_subslice(text, "thread_local!") {
@@ -1734,10 +1678,8 @@ machine collect_contract_files(
                                             |dyn|::CollectFilesOutcome::Failed { files: move contract_files_step_one, errors: move error_list }
                                         },
                                         |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready_spec } -> {
-                                            let ready_spec_view: @[u8] = |pages|::as_slice::<u8>(@ready_spec.run);
-                                            let safe_spec_length: u64 = |byte_helpers|::min_u64(ready_spec.length, ready_spec_view.length);
                                             let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-                                                @ready_spec_view[0..safe_spec_length],
+                                                |dyn|::buffer_view(@ready_spec),
                                                 repo_root,
                                                 ".md",
                                                 true,
@@ -1779,9 +1721,7 @@ machine verify_dir_readable(
                     false
                 },
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                    let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
-                    let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
-                    let ok: bool8 = blocks? can_open_dir(@joined_view[0..safe_joined_length]);
+                    let ok: bool8 = blocks? can_open_dir(|dyn|::buffer_view(@joined));
                     |byte_helpers|::buffer_release(move joined);
                     ok
                 }
@@ -1830,11 +1770,9 @@ machine collect_one_ext_dir(
                     |dyn|::CollectFilesOutcome::Failed { files: move files, errors: move error_list }
                 },
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                    let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
-                    let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                     let skip_target: bool8 = !|byte_helpers|::slice_equal(extension, ".omg");
                     let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-                        @joined_view[0..safe_joined_length],
+                        |dyn|::buffer_view(@joined),
                         repo_root,
                         extension,
                         skip_target,
@@ -1881,9 +1819,7 @@ machine scan_contract_loop(
     transition entry_slot_index < files.count {
         false -> ContractScanOutcome::Ok { map: move status_phrases, read_storage: move read_storage },
         true -> {
-            let cfiles_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-            let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, cfiles_text_view.length);
-            let path: @[u8] = @cfiles_text_view[path_span.start..path_span.end_offset];
+            let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
             match blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
                 |dyn|::FileReadOutcome::Failed { buffer as file_storage_bytes } ->
                     ContractScanOutcome::Failed {
@@ -1892,9 +1828,7 @@ machine scan_contract_loop(
                         error_message: alloc_error_message(path, ": cannot read file")
                     },
                 |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                    let c_ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                    let safe_c_ready_length: u64 = |byte_helpers|::min_u64(ready.length, c_ready_view.length);
-                    let text: @[u8] = @c_ready_view[0..safe_c_ready_length];
+                    let text: @[u8] = |dyn|::buffer_view(@ready);
                     match |byte_obs|::valid_utf8(text) {
                         false ->
                             ContractScanOutcome::Failed {
@@ -1951,10 +1885,8 @@ public machine compute_all_ratchet_counts(
                                     AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                                 },
                                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready_rust_dir } -> {
-                                    let rust_dir_view: @[u8] = |pages|::as_slice::<u8>(@ready_rust_dir.run);
-                                    let safe_rust_dir_length: u64 = |byte_helpers|::min_u64(ready_rust_dir.length, rust_dir_view.length);
                                     let walk_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-                                        @rust_dir_view[0..safe_rust_dir_length],
+                                        |dyn|::buffer_view(@ready_rust_dir),
                                         repo_root,
                                         ".rs",
                                         true,
@@ -1989,9 +1921,7 @@ public machine compute_all_ratchet_counts(
             |dyn|::CollectFilesOutcome::Ok { files as rs_files, errors as walk_errs } ->
                 match walk_errs.count > 0 {
                     true -> {
-                        let walk_text_view: @[u8] = |pages|::as_slice::<u8>(@walk_errs.text.run);
-                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@walk_errs, 0, walk_text_view.length);
-                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@walk_text_view[message_span.start..message_span.end_offset], "");
+                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@walk_errs, 0), "");
                         |dyn|::string_list_release(move rs_files);
                         |dyn|::string_list_release(move walk_errs);
                         AllRatchetOutcome::Failed { error_message: move message_buffer }
@@ -2070,12 +2000,7 @@ public machine compute_all_ratchet_counts(
                             |dyn|::CollectFilesOutcome::Ok { files as omega_files, errors as omega_errs } ->
                                 match omega_errs.count > 0 {
                                     true -> {
-                                        let oe_text_view: @[u8] = |pages|::as_slice::<u8>(@omega_errs.text.run);
-                                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@omega_errs, 0, oe_text_view.length);
-                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                            @oe_text_view[message_span.start..message_span.end_offset],
-                                            ""
-                                        );
+                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@omega_errs, 0), "");
                                         |dyn|::string_list_release(move omega_files);
                                         |dyn|::string_list_release(move omega_errs);
                                         release_all_ratchet_maps(move maps);
@@ -2118,9 +2043,7 @@ public machine compute_all_ratchet_counts(
                     true -> move violations,
                     false -> {
                         let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(dir, ": cannot read directory");
-                        let message_view: @[u8] = |pages|::as_slice::<u8>(@message_buffer.run);
-                        let safe_msg_length: u64 = |byte_helpers|::min_u64(message_buffer.length, message_view.length);
-                        let pushed: |dyn|::StringList = push_str_violation(move violations, @message_view[0..safe_msg_length]);
+                        let pushed: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@message_buffer));
                         |byte_helpers|::buffer_release(move message_buffer);
                         move pushed
                     }
@@ -2218,12 +2141,7 @@ public machine compute_all_ratchet_counts(
                     |dyn|::CollectFilesOutcome::Ok { files as c_files, errors as c_errs } ->
                         match c_errs.count > 0 {
                             true -> {
-                                let ce_text_view: @[u8] = |pages|::as_slice::<u8>(@c_errs.text.run);
-                                let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@c_errs, 0, ce_text_view.length);
-                                let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                    @ce_text_view[message_span.start..message_span.end_offset],
-                                    ""
-                                );
+                                let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@c_errs, 0), "");
                                 |dyn|::string_list_release(move c_files);
                                 |dyn|::string_list_release(move c_errs);
                                 release_all_ratchet_maps(move maps);
@@ -2345,9 +2263,7 @@ public machine compute_all_ratchet_counts(
             false ->
                 blocks? add_extended_wildcard_counts(repo_root, move fail_open_patterns, move fail_open_silent_drops, move wildcard_defaults, move read_storage),
             true -> {
-                let omega_files_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, omega_files_text_view.length);
-                let path: @[u8] = @omega_files_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -2372,9 +2288,7 @@ public machine compute_all_ratchet_counts(
                                     error_message: alloc_error_message(path, ": cannot read file")
                                 },
                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                let omega_ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                let safe_omega_length: u64 = |byte_helpers|::min_u64(ready.length, omega_ready_view.length);
-                                let text: @[u8] = @omega_ready_view[0..safe_omega_length];
+                                let text: @[u8] = |dyn|::buffer_view(@ready);
                                 match |byte_obs|::valid_utf8(text) {
                                     false ->
                                         OmegaAllScanOutcome::Failed {
@@ -2503,12 +2417,7 @@ public machine compute_all_ratchet_counts(
                             |dyn|::CollectFilesOutcome::Ok { files as gathered_files, errors as gather_errs } ->
                                 match gather_errs.count > 0 {
                                     true -> {
-                                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@gather_errs.text.run);
-                                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@gather_errs, 0, errs_view.length);
-                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                            @errs_view[message_span.start..message_span.end_offset],
-                                            ""
-                                        );
+                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@gather_errs, 0), "");
                                         |dyn|::string_list_release(move gathered_files);
                                         |dyn|::string_list_release(move gather_errs);
                                         ContractScanOutcome::Failed {
@@ -2550,9 +2459,7 @@ public machine compute_all_ratchet_counts(
         transition entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move defaults_map, read_storage: move read_storage },
             true -> {
-                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_view.length);
-                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -2566,9 +2473,7 @@ public machine compute_all_ratchet_counts(
                                     error_message: alloc_error_message(path, ": cannot read file")
                                 },
                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
-                                let text: @[u8] = @ready_view[0..safe_ready_length];
+                                let text: @[u8] = |dyn|::buffer_view(@ready);
                                 match |byte_obs|::valid_utf8(text) {
                                     false ->
                                         ContractScanOutcome::Failed {
@@ -2622,9 +2527,7 @@ public machine compute_all_ratchet_counts(
                 blocks? add_omega_performance_fallbacks(repo_root, move maps, move sorted_v, move read_storage)
             },
             true -> {
-                let rfiles_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, rfiles_text_view.length);
-                let path: @[u8] = @rfiles_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 match blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
                     |dyn|::FileReadOutcome::Failed { buffer as file_storage_bytes } -> {
                         |byte_helpers|::buffer_release(move file_storage_bytes);
@@ -2636,9 +2539,7 @@ public machine compute_all_ratchet_counts(
                         }
                     },
                     |dyn|::FileReadOutcome::Ok { buffer as ready_read } -> {
-                        let ready_read_view: @[u8] = |pages|::as_slice::<u8>(@ready_read.run);
-                        let safe_ready_read_length: u64 = |byte_helpers|::min_u64(ready_read.length, ready_read_view.length);
-                        let text: @[u8] = @ready_read_view[0..safe_ready_read_length];
+                        let text: @[u8] = |dyn|::buffer_view(@ready_read);
                         match |byte_obs|::valid_utf8(text) {
                             false -> {
                                 |byte_helpers|::buffer_release(move ready_read);
@@ -2688,9 +2589,7 @@ public machine compute_all_ratchet_counts(
                                             performance_fallbacks
                                         } = move maps;
                                         let ready_clean: |byte_helpers|::DynamicBytes = product_text(text, move clean_storage);
-                                        let ready_clean_view: @[u8] = |pages|::as_slice::<u8>(@ready_clean.run);
-                                        let clamped_clean_length: u64 = |byte_helpers|::min_u64(ready_clean.length, ready_clean_view.length);
-                                        let clean: @[u8] = @ready_clean_view[0..clamped_clean_length];
+                                        let clean: @[u8] = |dyn|::buffer_view(@ready_clean);
                                         let in_compiler_or_interpreter: bool8 = path_under_dir(rel, fail_open_rust_root(0)) || path_under_dir(
                                             rel,
                                             fail_open_rust_root(1)
@@ -2870,9 +2769,7 @@ public machine compute_all_ratchet_counts(
             |dyn|::CollectFilesOutcome::Ok { files as gathered_files, errors as gather_errs } ->
                 match gather_errs.count > 0 {
                     true -> {
-                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@gather_errs.text.run);
-                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@gather_errs, 0, errs_view.length);
-                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@errs_view[message_span.start..message_span.end_offset], "");
+                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@gather_errs, 0), "");
                         |dyn|::string_list_release(move gathered_files);
                         |dyn|::string_list_release(move gather_errs);
                         ContractScanOutcome::Failed {
@@ -2906,9 +2803,7 @@ public machine compute_all_ratchet_counts(
         transition entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move perf_map, read_storage: move read_storage },
             true -> {
-                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_view.length);
-                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -2942,9 +2837,7 @@ public machine compute_all_ratchet_counts(
                     error_message: alloc_error_message(path, ": cannot read file")
                 },
             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
-                let text: @[u8] = @ready_view[0..safe_ready_length];
+                let text: @[u8] = |dyn|::buffer_view(@ready);
                 match |byte_obs|::valid_utf8(text) {
                     false ->
                         ContractScanOutcome::Failed {
@@ -3037,9 +2930,7 @@ public machine compute_ratchet_counts(
             |dyn|::CollectFilesOutcome::Ok { files as rust_files, errors as rust_errs } ->
                 match rust_errs.count > 0 {
                     true -> {
-                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@rust_errs.text.run);
-                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rust_errs, 0, errs_view.length);
-                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@errs_view[message_span.start..message_span.end_offset], "");
+                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@rust_errs, 0), "");
                         |dyn|::string_list_release(move rust_files);
                         |dyn|::string_list_release(move rust_errs);
                         SingleRatchetOutcome::Failed { error_message: move message_buffer }
@@ -3163,9 +3054,7 @@ public machine compute_ratchet_counts(
                 ContractScanOutcome::Ok { map: move counts, read_storage: move read_storage }
             },
             true -> {
-                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, scan_position, files_view.length);
-                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, scan_position);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -3202,9 +3091,7 @@ public machine compute_ratchet_counts(
                 }
             },
             |dyn|::FileReadOutcome::Ok { buffer as ready_read } -> {
-                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready_read.run);
-                let safe_length: u64 = |byte_helpers|::min_u64(ready_read.length, ready_view.length);
-                let text: @[u8] = @ready_view[0..safe_length];
+                let text: @[u8] = |dyn|::buffer_view(@ready_read);
                 match |byte_obs|::valid_utf8(text) {
                     false -> {
                         |byte_helpers|::buffer_release(move clean_storage);
@@ -3216,9 +3103,7 @@ public machine compute_ratchet_counts(
                     },
                     true -> {
                         let ready_clean: |byte_helpers|::DynamicBytes = product_text(text, move clean_storage);
-                        let clean_view: @[u8] = |pages|::as_slice::<u8>(@ready_clean.run);
-                        let clean_length: u64 = |byte_helpers|::min_u64(ready_clean.length, clean_view.length);
-                        let clean: @[u8] = @clean_view[0..clean_length];
+                        let clean: @[u8] = |dyn|::buffer_view(@ready_clean);
                         let hit_count: u64 = |fallbacks|::count_performance_fallbacks_rust_clean(clean);
                         let next_counts: |dyn|::StringMap = match hit_count > 0 {
                             false -> move counts,
@@ -3371,12 +3256,7 @@ public machine compute_ratchet_counts(
                             |dyn|::CollectFilesOutcome::Ok { files as gathered_files, errors as gather_errs } ->
                                 match gather_errs.count > 0 {
                                     true -> {
-                                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@gather_errs.text.run);
-                                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@gather_errs, 0, errs_view.length);
-                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                            @errs_view[message_span.start..message_span.end_offset],
-                                            ""
-                                        );
+                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@gather_errs, 0), "");
                                         |dyn|::string_list_release(move gathered_files);
                                         |dyn|::string_list_release(move gather_errs);
                                         ContractScanOutcome::Failed {
@@ -3420,9 +3300,7 @@ public machine compute_ratchet_counts(
         transition entry_slot_index < files.count {
             false -> ContractScanOutcome::Ok { map: move measures, read_storage: move read_storage },
             true -> {
-                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_view.length);
-                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, entry_slot_index);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -3436,9 +3314,7 @@ public machine compute_ratchet_counts(
                                     error_message: alloc_error_message(path, ": cannot read file")
                                 },
                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
-                                let text: @[u8] = @ready_view[0..safe_ready_length];
+                                let text: @[u8] = |dyn|::buffer_view(@ready);
                                 match |byte_obs|::valid_utf8(text) {
                                     false ->
                                         ContractScanOutcome::Failed {
@@ -3509,12 +3385,7 @@ public machine compute_ratchet_counts(
                             |dyn|::CollectFilesOutcome::Ok { files as rust_files, errors as rust_errs } ->
                                 match rust_errs.count > 0 {
                                     true -> {
-                                        let re_text_view: @[u8] = |pages|::as_slice::<u8>(@rust_errs.text.run);
-                                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rust_errs, 0, re_text_view.length);
-                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                            @re_text_view[message_span.start..message_span.end_offset],
-                                            ""
-                                        );
+                                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@rust_errs, 0), "");
                                         |dyn|::string_list_release(move rust_files);
                                         |dyn|::string_list_release(move rust_errs);
                                         SingleRatchetOutcome::Failed { error_message: move message_buffer }
@@ -3531,10 +3402,8 @@ public machine compute_ratchet_counts(
                                             |dyn|::CollectFilesOutcome::Ok { files as all_files, errors as all_errs } ->
                                                 match all_errs.count > 0 {
                                                     true -> {
-                                                        let ae_text_view: @[u8] = |pages|::as_slice::<u8>(@all_errs.text.run);
-                                                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@all_errs, 0, ae_text_view.length);
                                                         let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                                            @ae_text_view[message_span.start..message_span.end_offset],
+                                                            |dyn|::string_list_item(@all_errs, 0),
                                                             ""
                                                         );
                                                         |dyn|::string_list_release(move all_files);
@@ -3627,9 +3496,7 @@ public machine compute_ratchet_counts(
                 SingleRatchetOutcome::Ok { counts: move counts }
             },
             true -> {
-                let files_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, scan_position, files_text_view.length);
-                let path: @[u8] = @files_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(files, scan_position);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
@@ -3644,9 +3511,7 @@ public machine compute_ratchet_counts(
                                 }
                             },
                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
-                                let text: @[u8] = @ready_view[0..safe_ready_length];
+                                let text: @[u8] = |dyn|::buffer_view(@ready);
                                 match |byte_obs|::valid_utf8(text) {
                                     false -> {
                                         |byte_helpers|::buffer_release(move ready);
@@ -3711,12 +3576,7 @@ public machine compute_ratchet_counts(
                     |dyn|::CollectFilesOutcome::Ok { files as gathered_files, errors as gather_errs } ->
                         match gather_errs.count > 0 {
                             true -> {
-                                let ge_text_view: @[u8] = |pages|::as_slice::<u8>(@gather_errs.text.run);
-                                let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@gather_errs, 0, ge_text_view.length);
-                                let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(
-                                    @ge_text_view[message_span.start..message_span.end_offset],
-                                    ""
-                                );
+                                let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(|dyn|::string_list_item(@gather_errs, 0), "");
                                 |dyn|::string_list_release(move gathered_files);
                                 |dyn|::string_list_release(move gather_errs);
                                 SingleRatchetOutcome::Failed { error_message: move message_buffer }
@@ -3768,9 +3628,9 @@ public machine format_ratchet_file(
     mutable mut_out_cleared: |byte_helpers|::DynamicBytes = move output_buffer_storage;
     |byte_helpers|::buffer_clear(@mutable mut_out_cleared);
     let mut_out0: |byte_helpers|::DynamicBytes = append_header(index, move mut_out_cleared);
-    let mut_out1: |byte_helpers|::DynamicBytes = append_s(move mut_out0, "# Written by `./target/release/xtask check-rules --");
-    let mut_out2: |byte_helpers|::DynamicBytes = append_s(move mut_out1, ratchet_flag(index));
-    let mut_out: |byte_helpers|::DynamicBytes = append_s(move mut_out2, "`.\n");
+    let mut_out1: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out0, "# Written by `./target/release/xtask check-rules --");
+    let mut_out2: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out1, ratchet_flag(index));
+    let mut_out: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move mut_out2, "`.\n");
     transition |dyn|::string_map_sorted_indices(counts) {
         |dyn|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
             |dyn|::u64_list_release(move failed_item);
@@ -3783,19 +3643,6 @@ public machine format_ratchet_file(
         }
     }
 
-    machine append_s(
-        buffer: |byte_helpers|::DynamicBytes,
-        slice: @[u8]
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-        }
-    }
-
     machine append_header(
         index: u64,
         buffer: |byte_helpers|::DynamicBytes
@@ -3805,27 +3652,27 @@ public machine format_ratchet_file(
         reaches |vm_api|::OsPageMemory {
         transition index {
             0 ->
-                append_s(
+                |dyn|::append_bytes_keep(
                     move buffer,
                     "# Status phrasing (\"not yet\", \"now passes\", \"exits N on <host>\", an\n# \"Implementation status\" heading, ...) per contract file.\n# Counts may only fall: put open work on its TASKS.md item, not in the contract.\n"
                 ),
             1 ->
-                append_s(
+                |dyn|::append_bytes_keep(
                     move buffer,
                     "# Potential fail-open patterns (`None => true`/`Ok(`, `.unwrap_or(true)`,\n# `_ => true`/`Ok(` in Rust compiler/interpreter; `_ -> true` in Omega compiler)\n# per non-test file. Counts may only fall: match every valid variant exhaustively\n# and fail closed when unsure (AGENTS.md Law of completion).\n"
                 ),
             2 ->
-                append_s(
+                |dyn|::append_bytes_keep(
                     move buffer,
                     "# Potential fail-open silent drops (`.is_none_or(` in Rust checker/semantics/artifact/interpreter;\n# `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.\n# Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).\n"
                 ),
             3 ->
-                append_s(
+                |dyn|::append_bytes_keep(
                     move buffer,
                     "# Wildcard 0u8 in the Omega compiler, plus 0u8, true, success and empty defaults\n# in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.\n"
                 ),
             4 ->
-                append_s(
+                |dyn|::append_bytes_keep(
                     move buffer,
                     "# Silent performance-fallback patterns per non-test file in\n# source/**/*.omg, source-rust/subsystems/compiler/, and\n# source-rust/subsystems/interpreter/. Counts may only fall: pad SIMD lanes,\n# fix the owning stage, or fail closed.\n"
                 ),
@@ -3847,17 +3694,12 @@ public machine format_ratchet_file(
             false -> move buffer,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let c_text_view: @[u8] = |pages|::as_slice::<u8>(@counts.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(counts, map_entry_index, c_text_view.length);
-                let path: @[u8] = @c_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_map_key(counts, map_entry_index);
                 let count: u64 = |dyn|::string_map_value(counts, map_entry_index);
-                let buffer_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move buffer, count) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let buffer_step_two: |byte_helpers|::DynamicBytes = append_s(move buffer_step_one, " ");
-                let buffer_step_three: |byte_helpers|::DynamicBytes = append_s(move buffer_step_two, path);
-                let buffer_step_four: |byte_helpers|::DynamicBytes = append_s(move buffer_step_three, "\n");
+                let buffer_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move buffer, count);
+                let buffer_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_one, " ");
+                let buffer_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_two, path);
+                let buffer_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_three, "\n");
                 write_rows(counts, sorted, scan_position + 1, move buffer_step_four)
             }
         }
@@ -3891,7 +3733,7 @@ public machine ratchet_baseline_increase_violations(
                     let base_total: u64 = sum_values(base, 0, 0);
                     let head_total: u64 = sum_values(head, 0, 0);
                     match head_total > base_total {
-                        true -> emit_total_increase(index, base_total, head_total, move violations_step_one),
+                        true -> emit_increase_msg(index, false, "", base_total, head_total, move violations_step_one),
                         false -> move violations_step_one
                     }
                 }
@@ -3930,9 +3772,7 @@ public machine ratchet_baseline_increase_violations(
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let h_text_view: @[u8] = |pages|::as_slice::<u8>(@head.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(head, map_entry_index, h_text_view.length);
-                let path: @[u8] = @h_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_map_key(head, map_entry_index);
                 let head_allowed: u64 = |dyn|::string_map_value(head, map_entry_index);
                 let base_allowed: u64 = match |dyn|::string_map_lookup(base, path) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
@@ -3940,9 +3780,7 @@ public machine ratchet_baseline_increase_violations(
                         match |dyn|::string_map_lookup(renames_new_keys, path) {
                             |dyn|::MapLookupOutcome::NotFound -> 0,
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as old_index } -> {
-                                let ro_text_view: @[u8] = |pages|::as_slice::<u8>(@renames_old_list.text.run);
-                                let old_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(renames_old_list, old_index, ro_text_view.length);
-                                let old_path: @[u8] = @ro_text_view[old_span.start..old_span.end_offset];
+                                let old_path: @[u8] = |dyn|::string_list_item(renames_old_list, old_index);
                                 match |dyn|::string_map_lookup(base, old_path) {
                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
                                     |dyn|::MapLookupOutcome::NotFound -> 0
@@ -3951,7 +3789,7 @@ public machine ratchet_baseline_increase_violations(
                         }
                 };
                 let next_v: |dyn|::StringList = match head_allowed > base_allowed {
-                    true -> emit_file_increase(index, path, base_allowed, head_allowed, move violations),
+                    true -> emit_increase_msg(index, true, path, base_allowed, head_allowed, move violations),
                     false -> move violations
                 };
                 check_head_entries(index, base, head, renames_new_keys, renames_old_list, sorted, scan_position + 1, move next_v)
@@ -3959,8 +3797,9 @@ public machine ratchet_baseline_increase_violations(
         }
     }
 
-    machine emit_file_increase(
+    machine emit_increase_msg(
         index: u64,
+        has_path: bool8,
         path: @[u8],
         base_allowed: u64,
         head_allowed: u64,
@@ -3971,80 +3810,20 @@ public machine ratchet_baseline_increase_violations(
         reaches |vm_api|::OsPageMemory {
         transition |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = append_s(move buffer_step_zero, ratchet_baseline_path(index));
-                let message_step_one: |byte_helpers|::DynamicBytes = append_s(move message_step_zero, ": ceiling increased for `");
-                let message_step_two: |byte_helpers|::DynamicBytes = append_s(move message_step_one, path);
-                let message_step_three: |byte_helpers|::DynamicBytes = append_s(move message_step_two, "` from ");
-                let message_step_four: |byte_helpers|::DynamicBytes = append_u64(move message_step_three, base_allowed);
-                let message_step_five: |byte_helpers|::DynamicBytes = append_s(move message_step_four, " to ");
-                let message_step_six: |byte_helpers|::DynamicBytes = append_u64(move message_step_five, head_allowed);
-                let message_step_seven: |byte_helpers|::DynamicBytes = append_s(
-                    move message_step_six,
-                    " relative to base; ratchet baselines may only stay flat or move down"
-                );
-                let message_step_seven_view: @[u8] = |pages|::as_slice::<u8>(@message_step_seven.run);
-                let safe_msg7_length: u64 = |byte_helpers|::min_u64(message_step_seven.length, message_step_seven_view.length);
-                let next_v: |dyn|::StringList = push_str_violation(move violations, @message_step_seven_view[0..safe_msg7_length]);
-                |byte_helpers|::buffer_release(move message_step_seven);
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as buf0 } -> {
+                let b1: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buf0, ratchet_baseline_path(index));
+                let b2: |byte_helpers|::DynamicBytes = match has_path {
+                    true -> |dyn|::append_bytes_keep(|dyn|::append_bytes_keep(|dyn|::append_bytes_keep(move b1, ": ceiling increased for `"), path), "` from "),
+                    false -> |dyn|::append_bytes_keep(move b1, ": total ratchet ceiling increased from ")
+                };
+                let b3: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move b2, base_allowed);
+                let b4: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move b3, " to ");
+                let b5: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move b4, head_allowed);
+                let b6: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move b5, " relative to base; ratchet baselines may only stay flat or move down");
+                let next_v: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@b6));
+                |byte_helpers|::buffer_release(move b6);
                 move next_v
             }
-        }
-    }
-
-    machine emit_total_increase(
-        index: u64,
-        base_total: u64,
-        head_total: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = append_s(move buffer_step_zero, ratchet_baseline_path(index));
-                let message_step_one: |byte_helpers|::DynamicBytes = append_s(move message_step_zero, ": total ratchet ceiling increased from ");
-                let message_step_two: |byte_helpers|::DynamicBytes = append_u64(move message_step_one, base_total);
-                let message_step_three: |byte_helpers|::DynamicBytes = append_s(move message_step_two, " to ");
-                let message_step_four: |byte_helpers|::DynamicBytes = append_u64(move message_step_three, head_total);
-                let message_step_five: |byte_helpers|::DynamicBytes = append_s(
-                    move message_step_four,
-                    " relative to base; ratchet baselines may only stay flat or move down"
-                );
-                let message_step_five_view: @[u8] = |pages|::as_slice::<u8>(@message_step_five.run);
-                let safe_msg5_length: u64 = |byte_helpers|::min_u64(message_step_five.length, message_step_five_view.length);
-                let next_v: |dyn|::StringList = push_str_violation(move violations, @message_step_five_view[0..safe_msg5_length]);
-                |byte_helpers|::buffer_release(move message_step_five);
-                move next_v
-            }
-        }
-    }
-
-    machine append_s(
-        buffer: |byte_helpers|::DynamicBytes,
-        slice: @[u8]
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-        }
-    }
-
-    machine append_u64(
-        buffer: |byte_helpers|::DynamicBytes,
-        value: u64
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_u64(move buffer, value) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
         }
     }
 }
@@ -4092,14 +3871,8 @@ public machine ratchet_violations(
         transition scan_position < source_map.count {
             false -> move destination_map,
             true -> {
-                let sm_text_view: @[u8] = |pages|::as_slice::<u8>(@source_map.text.run);
-                let key_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(source_map, scan_position, sm_text_view.length);
-                let key: @[u8] = @sm_text_view[key_span.start..key_span.end_offset];
-                let next_destination: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move destination_map, key, 1) {
-                    |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
-                    |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
-                    |dyn|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
-                };
+                let key: @[u8] = |dyn|::string_map_key(source_map, scan_position);
+                let next_destination: |dyn|::StringMap = |dyn|::string_map_set_keep(move destination_map, key, 1);
                 add_all_keys(source_map, scan_position + 1, move next_destination)
             }
         }
@@ -4122,9 +3895,7 @@ public machine ratchet_violations(
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let uk_text_view: @[u8] = |pages|::as_slice::<u8>(@union_keys.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(union_keys, map_entry_index, uk_text_view.length);
-                let path: @[u8] = @uk_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_map_key(union_keys, map_entry_index);
                 let now: u64 = match |dyn|::string_map_lookup(counts, path) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
                     |dyn|::MapLookupOutcome::NotFound -> 0
@@ -4159,18 +3930,16 @@ public machine ratchet_violations(
         transition |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = append_s(move buffer_step_zero, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = append_s(move message_step_zero, ": ");
-                let message_step_two: |byte_helpers|::DynamicBytes = append_u64(move message_step_one, now);
-                let message_step_three: |byte_helpers|::DynamicBytes = append_s(move message_step_two, " ");
-                let message_step_four: |byte_helpers|::DynamicBytes = append_s(move message_step_three, ratchet_noun(index));
-                let message_step_five: |byte_helpers|::DynamicBytes = append_s(move message_step_four, ", baseline ");
-                let message_step_six: |byte_helpers|::DynamicBytes = append_u64(move message_step_five, allowed);
-                let message_step_seven: |byte_helpers|::DynamicBytes = append_s(move message_step_six, ". ");
-                let message_step_eight: |byte_helpers|::DynamicBytes = append_s(move message_step_seven, ratchet_advice(index));
-                let message_step_eight_prefix_view: @[u8] = |pages|::as_slice::<u8>(@message_step_eight.run);
-                let safe_msg8_g_length: u64 = |byte_helpers|::min_u64(message_step_eight.length, message_step_eight_prefix_view.length);
-                let next_v: |dyn|::StringList = push_str_violation(move violations, @message_step_eight_prefix_view[0..safe_msg8_g_length]);
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, ": ");
+                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, now);
+                let message_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_two, " ");
+                let message_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_three, ratchet_noun(index));
+                let message_step_five: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_four, ", baseline ");
+                let message_step_six: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_five, allowed);
+                let message_step_seven: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_six, ". ");
+                let message_step_eight: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_seven, ratchet_advice(index));
+                let next_v: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@message_step_eight));
                 |byte_helpers|::buffer_release(move message_step_eight);
                 move next_v
             }
@@ -4190,50 +3959,22 @@ public machine ratchet_violations(
         transition |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = append_s(move buffer_step_zero, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = append_s(move message_step_zero, ": ");
-                let message_step_two: |byte_helpers|::DynamicBytes = append_u64(move message_step_one, now);
-                let message_step_three: |byte_helpers|::DynamicBytes = append_s(move message_step_two, " ");
-                let message_step_four: |byte_helpers|::DynamicBytes = append_s(move message_step_three, ratchet_noun(index));
-                let message_step_five: |byte_helpers|::DynamicBytes = append_s(move message_step_four, ", baseline ");
-                let message_step_six: |byte_helpers|::DynamicBytes = append_u64(move message_step_five, allowed);
-                let message_step_seven: |byte_helpers|::DynamicBytes = append_s(
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, ": ");
+                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, now);
+                let message_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_two, " ");
+                let message_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_three, ratchet_noun(index));
+                let message_step_five: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_four, ", baseline ");
+                let message_step_six: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_five, allowed);
+                let message_step_seven: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(
                     move message_step_six,
                     ". Lower the baseline: ./target/release/xtask check-rules --"
                 );
-                let message_step_eight: |byte_helpers|::DynamicBytes = append_s(move message_step_seven, ratchet_flag(index));
-                let message_step_eight_suffix_view: @[u8] = |pages|::as_slice::<u8>(@message_step_eight.run);
-                let safe_msg8_s_length: u64 = |byte_helpers|::min_u64(message_step_eight.length, message_step_eight_suffix_view.length);
-                let next_v: |dyn|::StringList = push_str_violation(move violations, @message_step_eight_suffix_view[0..safe_msg8_s_length]);
+                let message_step_eight: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_seven, ratchet_flag(index));
+                let next_v: |dyn|::StringList = push_str_violation(move violations, |dyn|::buffer_view(@message_step_eight));
                 |byte_helpers|::buffer_release(move message_step_eight);
                 move next_v
             }
-        }
-    }
-
-    machine append_s(
-        buffer: |byte_helpers|::DynamicBytes,
-        slice: @[u8]
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-        }
-    }
-
-    machine append_u64(
-        buffer: |byte_helpers|::DynamicBytes,
-        value: u64
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_u64(move buffer, value) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
         }
     }
 }

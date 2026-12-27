@@ -175,10 +175,7 @@ machine push_masked_slice(
                     true -> 10,
                     false -> 32
                 };
-                let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move output, masked_byte) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let next_out: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move output, masked_byte);
                 step(move next_out, slice, index + 1, remaining - 1)
             }
         }
@@ -889,17 +886,10 @@ public machine diff_hygiene_violations(
         transition scan_position < statuses.length && scan_position < paths.count {
             false -> move map,
             true -> {
-                let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
-                let path: @[u8] = @paths_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
                 let next_map: |dyn|::StringMap = match statuses[scan_position] == 68 && |byte_helpers|::ends_with(path, ".py") {
                     false -> move map,
-                    true ->
-                        match |dyn|::string_map_insert_or_set(move map, path, 1) {
-                            |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
-                            |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
-                            |dyn|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
-                        }
+                    true -> |dyn|::string_map_set_keep(move map, path, 1)
                 };
                 collect_deleted_py(statuses, paths, scan_position + 1, move next_map)
             }
@@ -923,9 +913,7 @@ public machine diff_hygiene_violations(
                 let next_v: |dyn|::StringList = match statuses[scan_position] == 65 {
                     false -> move violations,
                     true -> {
-                        let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
-                        let added_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
-                        check_one_added(@paths_text_view[added_span.start..added_span.end_offset], deleted_py, move violations)
+                        check_one_added(|dyn|::string_list_item(paths, scan_position), deleted_py, move violations)
                     }
                 };
                 check_added(statuses, paths, scan_position + 1, deleted_py, move next_v)
@@ -982,14 +970,8 @@ public machine diff_hygiene_violations(
         transition |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, path) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, suffix) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, suffix);
                 let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
                     |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
                     |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
@@ -1029,9 +1011,7 @@ public machine measurement_violations(
         transition scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
-                let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
-                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
-                let path: @[u8] = @paths_text_view[path_span.start..path_span.end_offset];
+                let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
                 let next_v: |dyn|::StringList = match statuses[scan_position] == 65 && |byte_helpers|::starts_with(path, measurements_root()) {
                     false -> move violations,
                     true ->
@@ -1063,14 +1043,8 @@ public machine measurement_violations(
         transition |byte_helpers|::buffer_allocate(path.length +| 8) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_storage } -> {
-                let spec0: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move spec_storage, "HEAD:") {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let mut_spec: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move spec0, path) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let spec0: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec_storage, "HEAD:");
+                let mut_spec: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec0, path);
                 let git_outcome: MeasurementListHolder = match |byte_helpers|::buffer_allocate(4096) {
                     |byte_helpers|::BufferCreateOutcome::Failed -> {
                         |byte_helpers|::buffer_release(move mut_spec);
@@ -1084,9 +1058,7 @@ public machine measurement_violations(
                                 return_empty_fail(move violations)
                             },
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let spec_view: @[u8] = |pages|::as_slice::<u8>(@mut_spec.run);
-                                let safe_spec_length: u64 = |byte_helpers|::min_u64(mut_spec.length, spec_view.length);
-                                let args: [@[u8]; 2] = ["show", @spec_view[0..safe_spec_length]];
+                                let args: [@[u8]; 2] = ["show", |dyn|::buffer_view(@mut_spec)];
                                 let call_outcome: |dyn|::UnlimitedCommandResult = blocks? |dyn|::run_git_unlimited(
                                     repo_root,
                                     @args[..],
@@ -1096,9 +1068,7 @@ public machine measurement_violations(
                                 |byte_helpers|::buffer_release(move mut_spec);
                                 match call_outcome.succeeded {
                                     false -> {
-                                        let error_view: @[u8] = |pages|::as_slice::<u8>(@call_outcome.stderr.run);
-                                        let safe_err_length: u64 = |byte_helpers|::min_u64(call_outcome.stderr.length, error_view.length);
-                                        let error_text: @[u8] = @error_view[0..safe_err_length];
+                                        let error_text: @[u8] = |dyn|::buffer_view(@call_outcome.stderr);
                                         let next_v: |dyn|::StringList = match error_text.length > 0 {
                                             true -> emit_line_slice(error_text, move violations),
                                             false -> emit_plain(path, ": git show failed", move violations)
@@ -1107,9 +1077,7 @@ public machine measurement_violations(
                                         return_ok_list(move next_v)
                                     },
                                     true -> {
-                                        let out_view: @[u8] = |pages|::as_slice::<u8>(@call_outcome.stdout.run);
-                                        let safe_out_length: u64 = |byte_helpers|::min_u64(call_outcome.stdout.length, out_view.length);
-                                        let line_count: u64 = count_lines(@out_view[0..safe_out_length], 0, 0);
+                                        let line_count: u64 = count_lines(|dyn|::buffer_view(@call_outcome.stdout), 0, 0);
                                         |dyn|::release_unlimited_command_result(move call_outcome);
                                         let next_v: |dyn|::StringList = match line_count > MEASUREMENT_LINE_LIMIT {
                                             true -> emit_too_many_lines(path, line_count, move violations),
@@ -1183,14 +1151,8 @@ public machine measurement_violations(
         transition |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, path) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, suffix) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, suffix);
                 let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
                     |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
                     |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
@@ -1212,18 +1174,9 @@ public machine measurement_violations(
         transition |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, path) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, ": ") {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_two: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move message_step_one, lines) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, ": ");
+                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, lines);
                 let message_step_three: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(
                         move message_step_two,
                         " lines; a measurement summary is at most 300. Keep the numbers that decide something and link the raw data by a pinned commit"
@@ -1470,8 +1423,7 @@ public machine diff_anticheat_violations(
                                                         let added: @[u8] = @source_bytes[1..source_bytes.length];
                                                         let line_no: u64 = current_line;
                                                         let next_line: u64 = current_line +| 1;
-                                                        let file_view: @[u8] = |pages|::as_slice::<u8>(@current_file.run);
-                                                        let file_slice: @[u8] = @file_view[0..|byte_helpers|::min_u64(current_file.length, file_view.length)];
+                                                        let file_slice: @[u8] = |dyn|::buffer_view(@current_file);
                                                         match has_file && |byte_helpers|::ends_with(file_slice, ".rs") {
                                                             false ->
                                                                 blocks? scan_diff_lines(
@@ -1551,8 +1503,7 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
                 let clean_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(added, move mask_storage);
-                let clean_view: @[u8] = |pages|::as_slice::<u8>(@clean_storage.run);
-                let clean: @[u8] = @clean_view[0..|byte_helpers|::min_u64(clean_storage.length, clean_view.length)];
+                let clean: @[u8] = |dyn|::buffer_view(@clean_storage);
                 let call_outcome: CheckAddedOutcome = blocks? scan_attributes_on_line(
                     has_root,
                     repo_root,
@@ -1768,11 +1719,7 @@ public machine diff_anticheat_violations(
                     let current_byte: u8 = source_bytes[entry_slot_index];
                     let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::is_ascii_whitespace(current_byte) {
                         true -> move output_buffer_storage,
-                        false ->
-                            match |byte_helpers|::buffer_append_byte(move output_buffer_storage, current_byte) {
-                                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                            }
+                        false -> |dyn|::append_byte_keep(move output_buffer_storage, current_byte)
                     };
                     step(source_bytes, entry_slot_index + 1, rem_count - 1, move next_out)
                 }
@@ -1806,8 +1753,7 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as normalized_buffer } -> {
                 let cleaned_storage: |byte_helpers|::DynamicBytes = strip_all_ascii_ws(payload_view, move normalized_buffer);
-                let cleaned_view: @[u8] = |pages|::as_slice::<u8>(@cleaned_storage.run);
-                let attr: @[u8] = @cleaned_view[0..|byte_helpers|::min_u64(cleaned_storage.length, cleaned_view.length)];
+                let attr: @[u8] = |dyn|::buffer_view(@cleaned_storage);
                 let call_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(attr, "ignore") || |byte_helpers|::starts_with(attr, "ignore=") {
                     true -> {
                         let next_v: |dyn|::StringList = emit_line_violation(
@@ -2088,10 +2034,8 @@ public machine diff_anticheat_violations(
                                         move all_ranges
                                     },
                                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                                        let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
-                                        let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                         let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(
-                                            @joined_view[0..safe_joined_length],
+                                            |dyn|::buffer_view(@joined),
                                             move text_storage
                                         );
                                         |byte_helpers|::buffer_release(move joined);
@@ -2101,9 +2045,7 @@ public machine diff_anticheat_violations(
                                                 move all_ranges
                                             },
                                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                                                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
-                                                let next_ranges: |dyn|::U64List = test_module_line_ranges(@ready_view[0..safe_ready_length], move all_ranges);
+                                                let next_ranges: |dyn|::U64List = test_module_line_ranges(|dyn|::buffer_view(@ready), move all_ranges);
                                                 |byte_helpers|::buffer_release(move ready);
                                                 move next_ranges
                                             }
@@ -2122,11 +2064,7 @@ public machine diff_anticheat_violations(
                     |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
                     |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
-                let next_cache: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move range_cache, file_path, span_index) {
-                    |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
-                    |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
-                    |dyn|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
-                };
+                let next_cache: |dyn|::StringMap = |dyn|::string_map_set_keep(move range_cache, file_path, span_index);
                 CheckAddedOutcome {
                     range_cache: move next_cache,
                     all_ranges: move updated_ranges,
@@ -2149,26 +2087,11 @@ public machine diff_anticheat_violations(
         transition |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, file_path) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move message_step_zero, 58) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_two: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move message_step_one, line_no) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_three: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_two, ": ") {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_four: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_three, detail) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, file_path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move message_step_zero, 58);
+                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, line_no);
+                let message_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_two, ": ");
+                let message_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_three, detail);
                 let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_four) {
                     |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
                     |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
