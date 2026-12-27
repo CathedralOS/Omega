@@ -47,9 +47,9 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<TypeId> {
         let argument_handles = self.ast.expressions.expression_handles(call.arguments);
 
-        if let Some(route) = self
-            .resolved
-            .call_route_for_expression(self.dense_index, handle)
+        let call_slot = self.dense_index.expression_slot(handle);
+        let route = call_slot.and_then(|slot| self.resolved.call_route_for_slot(slot));
+        if let Some(route) = route
             && matches!(
                 route.kind,
                 CallRouteKind::Requires | CallRouteKind::Ensures | CallRouteKind::Holds
@@ -157,15 +157,19 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
-        let has_resolved_direct_callee = call.callee.is_valid()
-            && self
-                .resolved
-                .expression_symbol(self.dense_index, handle)
-                .or_else(|| {
-                    self.resolved
-                        .expression_symbol(self.dense_index, call.callee)
-                })
-                .is_some();
+        let direct_symbol = call_slot
+            .and_then(|slot| self.resolved.expr_syms.get_raw_slot(slot as usize))
+            .and_then(SymbolId::new)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })
+                    .flatten()
+            });
+        let has_resolved_direct_callee = call.callee.is_valid() && direct_symbol.is_some();
 
         // 1. Receiver method call (`receiver.method(args...)`).
         // Static qualified calls (e.g. `FloatSemantics::add(...)`, `F64::is_finite(...)`,
@@ -173,11 +177,7 @@ impl<'input> SideTableTyper<'input> {
         // `call.callee`; route those directly to branch 2.
         if call.receiver.is_valid() && !has_resolved_direct_callee && !call.target_is_static {
             // Build selection calls (`root.file(...)`, `product.executable(...)`)
-            if self
-                .resolved
-                .call_route_for_expression(self.dense_index, handle)
-                .is_some_and(|route| route.is_selection())
-            {
+            if route.is_some_and(|route| route.is_selection()) {
                 if call.is_runtime_invoke {
                     self.record_diagnostic(
                         TypeRefusalKind::NotCallable,
@@ -264,59 +264,57 @@ impl<'input> SideTableTyper<'input> {
                     let last = idents.last()?.as_str(self.ast);
                     language_core::atomic::MemoryOrdering::from_name(last)
                 };
-                match method_name {
-                    "load" if !argument_handles.is_empty() => {
-                        if let Some(ordering) = parse_memory_ordering(argument_handles[0])
-                            && !ordering.valid_for_load()
-                        {
-                            self.record_diagnostic(
-                                TypeRefusalKind::InvalidAtomicOrdering,
-                                self.ast.expressions.source_span(argument_handles[0]),
-                                None,
-                                None,
-                                format!("atomic load cannot use `{}` ordering", ordering.name()),
-                            );
-                        }
-                    }
-                    "store" if argument_handles.len() >= 2 => {
-                        if let Some(ordering) = parse_memory_ordering(argument_handles[1])
-                            && !ordering.valid_for_store()
-                        {
-                            self.record_diagnostic(
-                                TypeRefusalKind::InvalidAtomicOrdering,
-                                self.ast.expressions.source_span(argument_handles[1]),
-                                None,
-                                None,
-                                format!("atomic store cannot use `{}` ordering", ordering.name()),
-                            );
-                        }
-                    }
+                let compare_exchange = matches!(
+                    method_name,
                     "compare_exchange"
-                    | "compare_exchange_weak"
-                    | "compare_exchange_once"
-                    | "try_exchange"
-                    | "try_exchange_once"
-                        if argument_handles.len() >= 4 =>
-                    {
-                        if let (Some(success), Some(failure)) = (
-                            parse_memory_ordering(argument_handles[2]),
-                            parse_memory_ordering(argument_handles[3]),
-                        ) && !failure.valid_compare_exchange_failure(success)
-                        {
-                            self.record_diagnostic(
-                                TypeRefusalKind::InvalidAtomicOrdering,
-                                self.ast.expressions.source_span(argument_handles[3]),
-                                None,
-                                None,
-                                format!(
-                                    "atomic `{method_name}` failure ordering `{}` is invalid for success ordering `{}`: failure cannot publish or be stronger than success",
-                                    failure.name(),
-                                    success.name()
-                                ),
-                            );
-                        }
-                    }
-                    _ => {}
+                        | "compare_exchange_weak"
+                        | "compare_exchange_once"
+                        | "try_exchange"
+                        | "try_exchange_once"
+                );
+                if method_name == "load"
+                    && !argument_handles.is_empty()
+                    && let Some(ordering) = parse_memory_ordering(argument_handles[0])
+                    && !ordering.valid_for_load()
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidAtomicOrdering,
+                        self.ast.expressions.source_span(argument_handles[0]),
+                        None,
+                        None,
+                        format!("atomic load cannot use `{}` ordering", ordering.name()),
+                    );
+                } else if method_name == "store"
+                    && argument_handles.len() >= 2
+                    && let Some(ordering) = parse_memory_ordering(argument_handles[1])
+                    && !ordering.valid_for_store()
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidAtomicOrdering,
+                        self.ast.expressions.source_span(argument_handles[1]),
+                        None,
+                        None,
+                        format!("atomic store cannot use `{}` ordering", ordering.name()),
+                    );
+                } else if compare_exchange
+                    && argument_handles.len() >= 4
+                    && let (Some(success), Some(failure)) = (
+                        parse_memory_ordering(argument_handles[2]),
+                        parse_memory_ordering(argument_handles[3]),
+                    )
+                    && !failure.valid_compare_exchange_failure(success)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidAtomicOrdering,
+                        self.ast.expressions.source_span(argument_handles[3]),
+                        None,
+                        None,
+                        format!(
+                            "atomic `{method_name}` failure ordering `{}` is invalid for success ordering `{}`: failure cannot publish or be stronger than success",
+                            failure.name(),
+                            success.name()
+                        ),
+                    );
                 }
                 let atomic_domain = match self.ast.expressions.expression(call.receiver) {
                     ExpressionNode::Name { .. } => self
@@ -364,21 +362,11 @@ impl<'input> SideTableTyper<'input> {
                                 );
                             }
                         };
-                    match method_name {
-                        "store" | "swap" if !argument_handles.is_empty() => {
-                            check_atomic_operand_domain(self, argument_handles[0]);
-                        }
-                        "compare_exchange"
-                        | "compare_exchange_weak"
-                        | "compare_exchange_once"
-                        | "try_exchange"
-                        | "try_exchange_once"
-                            if argument_handles.len() >= 2 =>
-                        {
-                            check_atomic_operand_domain(self, argument_handles[0]);
-                            check_atomic_operand_domain(self, argument_handles[1]);
-                        }
-                        _ => {}
+                    if matches!(method_name, "store" | "swap") && !argument_handles.is_empty() {
+                        check_atomic_operand_domain(self, argument_handles[0]);
+                    } else if compare_exchange && argument_handles.len() >= 2 {
+                        check_atomic_operand_domain(self, argument_handles[0]);
+                        check_atomic_operand_domain(self, argument_handles[1]);
                     }
                 }
                 use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
@@ -442,9 +430,7 @@ impl<'input> SideTableTyper<'input> {
                 let method_symbol = method.method_symbol;
                 let signature_type = method.signature_type;
                 let generic_owner_symbol = method.generic_owner_symbol;
-                if let (Some(expr_slot), Some(method_sym)) =
-                    (self.dense_index.expression_slot(handle), method_symbol)
-                {
+                if let (Some(expr_slot), Some(method_sym)) = (call_slot, method_symbol) {
                     self.write_call_target(expr_slot, method_sym.raw());
                 }
                 let mut bindings = Vec::new();
@@ -572,18 +558,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         // 2. Direct / qualified / overloaded / generic / sibling-state call.
-        let mut target_symbol = self
-            .resolved
-            .expression_symbol(self.dense_index, handle)
-            .or_else(|| {
-                call.callee
-                    .is_valid()
-                    .then(|| {
-                        self.resolved
-                            .expression_symbol(self.dense_index, call.callee)
-                    })
-                    .flatten()
-            });
+        let mut target_symbol = direct_symbol;
 
         if target_symbol.is_some_and(|symbol| self.resolved.variant_owner(symbol).is_some()) {
             self.record_diagnostic(
@@ -601,9 +576,7 @@ impl<'input> SideTableTyper<'input> {
                 Some(self.select_direct_call(target, argument_handles, destination, span)?);
         }
 
-        if let (Some(expression_slot), Some(symbol)) =
-            (self.dense_index.expression_slot(handle), target_symbol)
-        {
+        if let (Some(expression_slot), Some(symbol)) = (call_slot, target_symbol) {
             self.write_call_target(expression_slot, symbol.raw());
         }
 
@@ -801,15 +774,12 @@ impl<'input> SideTableTyper<'input> {
 
         // Designated compiler-owned `Build::service::<Service>(builder)` always returns
         // `BoundaryServiceReference` even when another module defines a machine named `service`.
-        let build_service = self
-            .resolved
-            .call_route_for_expression(self.dense_index, handle)
-            .is_some_and(|route| {
-                matches!(
-                    route.kind,
-                    CallRouteKind::DesignatedBuild(BuildCall::Service)
-                )
-            });
+        let build_service = route.is_some_and(|route| {
+            matches!(
+                route.kind,
+                CallRouteKind::DesignatedBuild(BuildCall::Service)
+            )
+        });
         if build_service && argument_handles.len() == 1 {
             for &arg_handle in argument_handles {
                 let _ = self.type_expression(arg_handle, None);
@@ -887,7 +857,7 @@ impl<'input> SideTableTyper<'input> {
             trait_method_generic_owner = Some(method_gen_owner);
             if let Some(member_sym) = self.resolved.boundary_member(sig_handle) {
                 target_symbol = Some(member_sym);
-                if let Some(slot) = self.dense_index.expression_slot(handle) {
+                if let Some(slot) = call_slot {
                     self.write_call_target(slot, member_sym.raw());
                 }
             }
@@ -1166,9 +1136,7 @@ impl<'input> SideTableTyper<'input> {
                     let _ = self.type_expression(arg, None);
                 }
                 if matches!(
-                    self.resolved
-                        .call_route_for_expression(self.dense_index, handle)
-                        .map(|route| route.kind),
+                    route.map(|route| route.kind),
                     Some(CallRouteKind::DataLayout(_))
                 ) {
                     let arguments = if call.machine_arguments.is_empty()
@@ -1187,7 +1155,7 @@ impl<'input> SideTableTyper<'input> {
                             let _ = self.lower_type_reference(argument.type_reference, span);
                         } else if let Some(ty) = self.lower_static_machine_argument(argument, span)
                         {
-                            if let Some(slot) = self.dense_index.expression_slot(handle) {
+                            if let Some(slot) = call_slot {
                                 self.write_applied_call_argument(slot, ordinal as u32, ty);
                             }
                             if let Some(slot) = self.dense_index.expression_slot(call.callee) {
@@ -1331,7 +1299,7 @@ impl<'input> SideTableTyper<'input> {
 
         if let Some(method) = selected_trait_method
             && method.trait_symbol != 0
-            && let Some(slot) = self.dense_index.expression_slot(handle)
+            && let Some(slot) = call_slot
         {
             self.write_trait_method(slot, method);
         }
@@ -1363,7 +1331,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         if let Some((conformance_symbol, method)) = inherited_method
-            && let Some(expression_slot) = self.dense_index.expression_slot(handle)
+            && let Some(expression_slot) = call_slot
         {
             // Close the supplier in its defining scope, before the method can shadow it.
             let trait_application =

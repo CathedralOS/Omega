@@ -7,6 +7,31 @@ use super::{
 };
 use syntax_trees::{SyntaxTrees, identifier::Identifier};
 
+// Keep the first operand in a register. Only branching walks need arena
+// storage. No handles escape a walk, including an early positive verdict.
+struct CustodyWalk<'walk> {
+    next: Option<(ExpressionHandle, bool)>,
+    spill: std::cell::RefMut<'walk, arena::Arena<(ExpressionHandle, bool)>>,
+}
+
+impl CustodyWalk<'_> {
+    fn push(&mut self, operand: (ExpressionHandle, bool)) {
+        if let Some(previous) = self.next.replace(operand) {
+            self.spill.insert(previous);
+        }
+    }
+
+    fn pop(&mut self) -> Option<(ExpressionHandle, bool)> {
+        let operand = self.next.take()?;
+        if let Some(&previous) = self.spill.storage_slice().last() {
+            self.next = Some(previous);
+            let remaining = self.spill.len() - 1;
+            self.spill.rewind_appended(remaining);
+        }
+        Some(operand)
+    }
+}
+
 struct CustodyInput<'input> {
     name: &'input str,           // Parameter spelling used in diagnostic messages.
     borrowed: bool, // True for `@T` or any type carrying a lifetime argument (holds a loan, not owned content).
@@ -24,6 +49,17 @@ struct CustodyOutput {
 const FIELD_DEPTH: usize = 8;
 
 impl<'input> SideTableTyper<'input> {
+    fn custody_walk(&self, expression: ExpressionHandle, outer: bool) -> CustodyWalk<'_> {
+        let mut spill = self.custody_work.borrow_mut();
+        if !spill.storage_slice().is_empty() {
+            spill.rewind_appended(0);
+        }
+        CustodyWalk {
+            next: Some((expression, outer)),
+            spill,
+        }
+    }
+
     /// Reject any boundary trait requirement whose result declares content-bearing
     /// custody that no owned input carries and no result lifetime ties to the
     /// borrowed input it can only come from.
@@ -691,24 +727,25 @@ impl<'input> SideTableTyper<'input> {
         &self,
         expression: ExpressionHandle,
     ) -> Vec<ExpressionHandle> {
-        let mut pending = vec![expression];
+        let mut pending = self.custody_walk(expression, false);
         let mut sources = Vec::new();
         let mut result_lifetimes: Vec<&str> = Vec::new();
         let mut param_lifetimes: Vec<&str> = Vec::new();
-        while let Some(expr) = pending.pop() {
+        while let Some((expr, _)) = pending.pop() {
             let expr = self.unwrap_transparent_return_expr(expr);
             if let ExpressionNode::StructLiteral(literal_handle) =
                 self.ast.expressions.expression(expr)
             {
                 let literal = self.ast.expressions.struct_literal(*literal_handle);
-                pending.extend(
-                    self.ast
-                        .expressions
-                        .struct_fields(literal.fields)
-                        .iter()
-                        .rev()
-                        .map(|field| field.value),
-                );
+                for field in self
+                    .ast
+                    .expressions
+                    .struct_fields(literal.fields)
+                    .iter()
+                    .rev()
+                {
+                    pending.push((field.value, false));
+                }
                 continue;
             }
             let ExpressionNode::Call(call) = self.ast.expressions.expression(expr) else {
@@ -750,7 +787,7 @@ impl<'input> SideTableTyper<'input> {
                     .iter()
                     .any(|name| result_lifetimes.contains(name))
                 {
-                    pending.push(actual);
+                    pending.push((actual, false));
                 }
             }
         }
@@ -860,7 +897,8 @@ impl<'input> SideTableTyper<'input> {
         &[syntax_trees::item::StateParameterHandle],
         TypeReferenceHandle,
     )> {
-        if let Some(slot) = self.dense_index.expression_slot(call_handle)
+        let call_slot = self.dense_index.expression_slot(call_handle);
+        if let Some(slot) = call_slot
             && let Some(method_id) = self.read_trait_method(slot)
             && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
@@ -874,8 +912,7 @@ impl<'input> SideTableTyper<'input> {
         let symbol = resolved_owner
             .and_then(SymbolId::new)
             .or_else(|| {
-                self.dense_index
-                    .expression_slot(call_handle)
+                call_slot
                     .and_then(|slot| self.read_call_target(slot))
                     .and_then(SymbolId::new)
             })
@@ -901,11 +938,34 @@ impl<'input> SideTableTyper<'input> {
         ))
     }
 
+    pub(super) fn initializer_custody(
+        &self,
+        initializer: ExpressionHandle,
+        reference: TypeReferenceHandle,
+        binding_type: TypeId,
+    ) -> (bool, Vec<LifetimeBinding>) {
+        if !initializer.is_valid() {
+            return (false, Vec::new());
+        }
+        // Both walks follow actual arguments exclusively through lifetimes
+        // written on the selected result. Resolve that shared edge once.
+        if let ExpressionNode::Call(call) = self.ast.expressions.expression(initializer)
+            && let Some((_, result)) = self.callee_signature_refs(initializer, call.callee, None)
+            && !self.has_any_written_lifetime(result)
+        {
+            return (false, Vec::new());
+        }
+        (
+            self.expression_borrows_local(initializer),
+            self.carried_lifetimes_for_binding(initializer, reference, binding_type),
+        )
+    }
+
     pub(super) fn expression_borrows_local(&self, expression: ExpressionHandle) -> bool {
-        let mut pending = vec![expression];
+        let mut pending = self.custody_walk(expression, false);
         let mut result_lifetimes: Vec<&str> = Vec::new();
         let mut param_lifetimes: Vec<&str> = Vec::new();
-        while let Some(expr) = pending.pop() {
+        while let Some((expr, _)) = pending.pop() {
             let expr = self.unwrap_transparent_return_expr(expr);
             match self.ast.expressions.expression(expr) {
                 ExpressionNode::Borrow(borrow) => {
@@ -931,7 +991,7 @@ impl<'input> SideTableTyper<'input> {
                             && self
                                 .local_borrow_bindings
                                 .iter()
-                                .any(|(b_idx, b_name)| *b_idx == index && b_name.as_ref() == name)
+                                .any(|(b_idx, b_name)| *b_idx == index && *b_name == name)
                         {
                             return true;
                         }
@@ -939,14 +999,15 @@ impl<'input> SideTableTyper<'input> {
                 }
                 ExpressionNode::StructLiteral(literal_handle) => {
                     let literal = self.ast.expressions.struct_literal(*literal_handle);
-                    pending.extend(
-                        self.ast
-                            .expressions
-                            .struct_fields(literal.fields)
-                            .iter()
-                            .rev()
-                            .map(|field| field.value),
-                    );
+                    for field in self
+                        .ast
+                        .expressions
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .rev()
+                    {
+                        pending.push((field.value, false));
+                    }
                 }
                 ExpressionNode::Call(call) => {
                     let Some((params, result)) =
@@ -971,7 +1032,7 @@ impl<'input> SideTableTyper<'input> {
                             .iter()
                             .any(|name| result_lifetimes.contains(name))
                         {
-                            pending.push(actual);
+                            pending.push((actual, false));
                         }
                     }
                 }
@@ -1053,7 +1114,8 @@ impl<'input> SideTableTyper<'input> {
         callee_handle: ExpressionHandle,
         resolved_owner: Option<u32>,
     ) -> Option<&[Identifier]> {
-        if let Some(slot) = self.dense_index.expression_slot(call_handle)
+        let call_slot = self.dense_index.expression_slot(call_handle);
+        if let Some(slot) = call_slot
             && let Some(method_id) = self.read_trait_method(slot)
             && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
@@ -1064,8 +1126,7 @@ impl<'input> SideTableTyper<'input> {
         let symbol = resolved_owner
             .and_then(SymbolId::new)
             .or_else(|| {
-                self.dense_index
-                    .expression_slot(call_handle)
+                call_slot
                     .and_then(|slot| self.read_call_target(slot))
                     .and_then(SymbolId::new)
             })
@@ -1725,7 +1786,7 @@ impl<'input> SideTableTyper<'input> {
         on_outer_reference: bool,
         out: &mut Vec<LifetimeBinding>,
     ) {
-        let mut pending = vec![(expression, on_outer_reference)];
+        let mut pending = self.custody_walk(expression, on_outer_reference);
         let mut result_lifetimes: Vec<&str> = Vec::new();
         let mut param_inner_lifetimes: Vec<&str> = Vec::new();
         let mut steps = 0usize;

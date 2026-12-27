@@ -52,7 +52,7 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(slot) = expression_slot {
                     self.write_expression_type(slot, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
             (Some(TypeKind::GenericInstance), Some(TypeKind::GenericInstance))
                 if self.is_open_boolean(expected) && self.is_open_boolean(actual) =>
@@ -64,7 +64,7 @@ impl<'input> SideTableTyper<'input> {
                     Some(expected),
                     Some(actual),
                 );
-                return None;
+                None
             }
             (Some(TypeKind::Int), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
@@ -77,7 +77,7 @@ impl<'input> SideTableTyper<'input> {
                     });
                     self.land_numeric_arms(expression, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
             (_, Some(TypeKind::UntypedInt))
                 if self.is_generic_width_integer(expected).is_some() =>
@@ -92,7 +92,7 @@ impl<'input> SideTableTyper<'input> {
                     });
                     self.land_numeric_arms(expression, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
             (Some(TypeKind::Int), Some(TypeKind::UntypedFloat))
                 if self.is_exact_integer_float_literal(expression) =>
@@ -107,13 +107,13 @@ impl<'input> SideTableTyper<'input> {
                     });
                     self.land_numeric_arms(expression, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
             (Some(TypeKind::UntypedFloat), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
                     self.write_expression_type(slot, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
             (Some(TypeKind::Float), Some(TypeKind::UntypedFloat | TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
@@ -126,11 +126,26 @@ impl<'input> SideTableTyper<'input> {
                     });
                     self.land_numeric_arms(expression, expected);
                 }
-                return Some(expected);
+                Some(expected)
             }
-            _ => {}
+            _ => self.check_structural_destination(
+                expression,
+                expression_slot,
+                expected,
+                actual,
+                destination,
+            ),
         }
+    }
 
+    fn check_structural_destination(
+        &mut self,
+        expression: ExpressionHandle,
+        expression_slot: Option<u32>,
+        expected: TypeId,
+        actual: TypeId,
+        destination: Destination,
+    ) -> Option<TypeId> {
         // Read-only byte-pool string literal `"..."` coerces to `@[u8]` / `@'a [u8]` or `[u8; N]`.
         if actual == TypeId::STR && self.byte_literal_destination(expected) {
             if let Some(slot) = expression_slot {

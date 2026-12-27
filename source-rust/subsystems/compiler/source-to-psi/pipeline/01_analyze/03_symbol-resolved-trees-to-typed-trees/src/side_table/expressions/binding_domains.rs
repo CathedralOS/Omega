@@ -186,7 +186,7 @@ impl<'input> SideTableTyper<'input> {
     fn domain_operand(
         &self,
         mut value: ExpressionHandle,
-        visited: &mut Vec<SymbolId>,
+        visited: &mut arena::EpochMarks,
     ) -> Option<DomainOperand<'_>> {
         while value.is_valid() {
             if !matches!(
@@ -199,16 +199,16 @@ impl<'input> SideTableTyper<'input> {
                 return Some(DomainOperand::Binding(binding));
             }
             let symbol = self.resolved.expression_symbol(self.dense_index, value)?;
-            if visited.contains(&symbol) {
-                return None;
-            }
             let Item::Const(constant) = self.root_declaration(symbol)? else {
                 return None;
             };
             if constant.type_reference.is_valid() {
                 return Some(DomainOperand::DeclaredConstant(constant.type_reference));
             }
-            visited.push(symbol);
+            let index = symbol.raw() - 1;
+            if index as usize >= visited.len() || !visited.mark(index) {
+                return None;
+            }
             value = constant.value();
         }
         None
@@ -220,7 +220,12 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<Option<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
-        let value = match self.domain_operand(value, &mut Vec::new())? {
+        let operand = {
+            let mut visited = self.domain_visits.borrow_mut();
+            visited.clear_and_resize(self.const_values_by_symbol.len());
+            self.domain_operand(value, &mut visited)?
+        };
+        let value = match operand {
             DomainOperand::Binding(binding) => {
                 if binding.domain_unknown
                     || self.binding_has_compound_domain(binding)
@@ -549,7 +554,8 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<Vec<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
-        let mut visited = Vec::new();
+        let mut visited = self.domain_visits.borrow_mut();
+        visited.clear_and_resize(self.const_values_by_symbol.len());
         let mut entries = Vec::new();
         let mut domains = loop {
             value = match self.domain_operand(value, &mut visited)? {

@@ -308,17 +308,11 @@ impl<'input> SideTableTyper<'input> {
                         .retain(|(index, _)| *index < binding_index);
                     self.local_carried_lifetimes
                         .retain(|(index, _)| *index < binding_index);
-                    let borrows_local = local.initial_value.is_valid()
-                        && self.expression_borrows_local(local.initial_value);
-                    let carried_lifetimes = if local.initial_value.is_valid() {
-                        self.carried_lifetimes_for_binding(
-                            local.initial_value,
-                            local.type_reference,
-                            local_type,
-                        )
-                    } else {
-                        Vec::new()
-                    };
+                    let (borrows_local, carried_lifetimes) = self.initializer_custody(
+                        local.initial_value,
+                        local.type_reference,
+                        local_type,
+                    );
                     if local.type_reference.is_valid()
                         && local.initial_value.is_valid()
                         && !carried_lifetimes.is_empty()
@@ -360,8 +354,7 @@ impl<'input> SideTableTyper<'input> {
                         is_parameter: false,
                     });
                     if borrows_local {
-                        self.local_borrow_bindings
-                            .push((binding_index, std::sync::Arc::from(local_name)));
+                        self.local_borrow_bindings.push((binding_index, local_name));
                     }
                     if !carried_lifetimes.is_empty() {
                         self.local_carried_lifetimes

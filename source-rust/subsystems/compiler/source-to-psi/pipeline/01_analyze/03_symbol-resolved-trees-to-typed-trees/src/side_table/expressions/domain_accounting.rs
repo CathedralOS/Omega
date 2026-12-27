@@ -353,13 +353,16 @@ impl<'input> SideTableTyper<'input> {
         ) {
             return;
         }
-        if self.check_call_parameterized_result_domains(carrier, expected_ref, value) {
+        // Calls expose only parameterized result domains here. Other call
+        // qualifications are checked on the lowered form, as in known_supplied_domains.
+        if let ExpressionNode::Call(call) = self.ast.expressions.expression(value) {
+            self.check_call_parameterized_result_domains(carrier, expected_ref, value, call);
             return;
         }
-        let Some(expected) = self.binding_domains(expected_ref) else {
+        let Some(supplied) = self.known_supplied_domains(value) else {
             return;
         };
-        let Some(supplied) = self.known_supplied_domains(value) else {
+        let Some(expected) = self.binding_domains(expected_ref) else {
             return;
         };
         if expected != supplied {
@@ -580,15 +583,13 @@ impl<'input> SideTableTyper<'input> {
         Some((Vec::new(), false))
     }
 
-    pub(super) fn check_call_parameterized_result_domains(
+    fn check_call_parameterized_result_domains(
         &mut self,
         carrier: TypeId,
         expected_ref: TypeReferenceHandle,
         value: ExpressionHandle,
-    ) -> bool {
-        let ExpressionNode::Call(call) = self.ast.expressions.expression(value) else {
-            return false;
-        };
+        call: &TableCallExpression,
+    ) {
         let Some(callee_sym) = self
             .dense_index
             .expression_slot(value)
@@ -604,32 +605,32 @@ impl<'input> SideTableTyper<'input> {
                     .map(SymbolId::raw)
             })
         else {
-            return false;
+            return;
         };
         let Some(machine) =
             SymbolId::new(callee_sym).and_then(|symbol| self.find_machine_for_symbol(symbol))
         else {
-            return false;
+            return;
         };
         if !machine.type_parameters.is_empty() || machine.spelling.is_some() {
-            return false;
+            return;
         }
         let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() else {
-            return false;
+            return;
         };
         let entry_state = self.ast.items.state(entry_handle);
         let Some((actual_set, actual_param)) =
             self.normalized_parameterized_domain_set(entry_state.return_type)
         else {
-            return false;
+            return;
         };
         let Some((expected_set, expected_param)) =
             self.normalized_parameterized_domain_set(expected_ref)
         else {
-            return false;
+            return;
         };
         if !actual_param && !expected_param {
-            return false;
+            return;
         }
         if actual_set != expected_set {
             let actual_text = actual_set.join(" & ");
@@ -643,9 +644,7 @@ impl<'input> SideTableTyper<'input> {
                     "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set (declared result domains `{actual_text}`; expected `{expected_text}`)"
                 ),
             );
-            return true;
         }
-        true
     }
 
     pub(super) fn check_binding_domain(
