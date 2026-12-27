@@ -115,13 +115,6 @@ fn stage_adapter_operations(project: &Project, library: &Path) {
             ][..],
         ),
         (
-            "filesystem/platforms/windows/raw/directory_entry.omg",
-            &[
-                "machine windows_directory_copy_entry(",
-                "machine windows_directory_copy_name(",
-            ][..],
-        ),
-        (
             "filesystem/platforms/windows/adapter/directory.omg",
             &[
                 "machine windows_filesystem_directory_entry(",
@@ -139,7 +132,9 @@ fn stage_adapter_operations(project: &Project, library: &Path) {
                 continue;
             };
             let path = import.trim_end_matches(';').split_whitespace().next();
-            if files.iter().any(|(name, _)| Some(*name) == path) {
+            if files.iter().any(|(name, _)| Some(*name) == path)
+                || path == Some("{omega}/language/core/collections/byte_observation.omg")
+            {
                 staged.push_str(line);
                 staged.push('\n');
             }
@@ -258,10 +253,10 @@ fn windows_adapter_values_preserve_counts_timestamps_and_whole_names() {
     project.write("build.omg", &build());
     check_program(&project, "build.omg", None);
 
-    // Only the requested extent changes: the same copy must refuse byte 766.
+    // Only the requested offset changes: the same reader must refuse offset 1021.
     let invalid = main.replacen(
-        "windows_directory_copy_entry(@source, 765, 16)",
-        "windows_directory_copy_entry(@source, 766, 16)",
+        "windows_directory_u32(@page, 1020)",
+        "windows_directory_u32(@page, 1021)",
         1,
     );
     assert_ne!(invalid, main);
@@ -270,7 +265,7 @@ fn windows_adapter_values_preserve_counts_timestamps_and_whole_names() {
     let text = report(&output);
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains("windows_directory_copy_entry") && text.contains("766 <= 765"),
+        text.contains("windows_directory_u32") && text.contains("1021 <= 1020"),
         "{text}"
     );
 }
