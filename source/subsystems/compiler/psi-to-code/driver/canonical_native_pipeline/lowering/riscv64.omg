@@ -786,6 +786,313 @@ machine emit_minmax_op(
     }
 }
 
+machine emit_clear_upper_32(
+    state: @mutable RvState,
+    register: u8,
+    site: u64
+) -> bool8 {
+    let shl_ok: bool8 = emit_word(state, slli_word(register, register, 32i64), site);
+    let shr_word: u32 = srli_word(register, register, 32i64);
+    transition shl_ok {
+        false -> false,
+        true -> emit_word(state, shr_word, site)
+    }
+}
+
+machine emit_scalar_float_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let has_right: bool8 = op.right_value_id != 0u64;
+    let valid: bool8 = |ir|::valid_scalar_float_op(op.immediate_magnitude, op.result_scalar_type, has_right) && op.register_class == |ir|::REG_CLASS_GPR64
+        && !op.has_immediate && op.result_value_id != 0u64;
+    transition !valid {
+        true -> fail_invalid_float(state, site),
+        false -> dispatch_float_sub_op(state, op, (op.immediate_magnitude & 255u64) as u8, site)
+    }
+
+    machine fail_invalid_float(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine dispatch_float_sub_op(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        sub_op: u8,
+        site: u64
+    ) -> bool8 {
+        transition {
+            sub_op == |ir|::FLOAT_OP_ADD_F32 -> emit_fp_binary(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_BIN_ADD, site),
+            sub_op == |ir|::FLOAT_OP_ADD_F64 -> emit_fp_binary(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_BIN_ADD, site),
+            sub_op == |ir|::FLOAT_OP_SUB_F32 -> emit_fp_binary(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_BIN_SUB, site),
+            sub_op == |ir|::FLOAT_OP_SUB_F64 -> emit_fp_binary(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_BIN_SUB, site),
+            sub_op == |ir|::FLOAT_OP_MUL_F32 -> emit_fp_binary(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_BIN_MUL, site),
+            sub_op == |ir|::FLOAT_OP_MUL_F64 -> emit_fp_binary(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_BIN_MUL, site),
+            sub_op == |ir|::FLOAT_OP_DIV_F32 -> emit_fp_binary(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_BIN_DIV, site),
+            sub_op == |ir|::FLOAT_OP_DIV_F64 -> emit_fp_binary(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_BIN_DIV, site),
+            sub_op == |ir|::FLOAT_OP_CMP_EQ_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_EQ, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_EQ_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_EQ, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_NE_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_EQ, false, true, site),
+            sub_op == |ir|::FLOAT_OP_CMP_NE_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_EQ, false, true, site),
+            sub_op == |ir|::FLOAT_OP_CMP_LT_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_LT, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_LT_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_LT, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_LE_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_LE, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_LE_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_LE, false, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_GT_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_LT, true, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_GT_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_LT, true, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_GE_F32 -> emit_fp_compare(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CMP_LE, true, false, site),
+            sub_op == |ir|::FLOAT_OP_CMP_GE_F64 -> emit_fp_compare(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CMP_LE, true, false, site),
+            sub_op == |ir|::FLOAT_OP_FROM_I32_F32 -> emit_fp_from_int(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CVT_S_W, site),
+            sub_op == |ir|::FLOAT_OP_FROM_I32_F64 -> emit_fp_from_int(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CVT_D_W, site),
+            sub_op == |ir|::FLOAT_OP_FROM_I64_F32 -> emit_fp_from_int(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CVT_S_L, site),
+            sub_op == |ir|::FLOAT_OP_FROM_I64_F64 -> emit_fp_from_int(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CVT_D_L, site),
+            sub_op == |ir|::FLOAT_OP_TO_I32_SAT_F32 -> emit_fp_to_int_sat(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CVT_W_S, site),
+            sub_op == |ir|::FLOAT_OP_TO_I32_SAT_F64 -> emit_fp_to_int_sat(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CVT_W_D, site),
+            sub_op == |ir|::FLOAT_OP_TO_I64_SAT_F32 -> emit_fp_to_int_sat(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CVT_L_S, site),
+            sub_op == |ir|::FLOAT_OP_TO_I64_SAT_F64 -> emit_fp_to_int_sat(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CVT_L_D, site),
+            sub_op == |ir|::FLOAT_OP_F32_TO_F64 -> emit_fp_to_fp(state, op, |rv_enc|::FP_SINGLE, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_CVT_D_S, site),
+            sub_op == |ir|::FLOAT_OP_F64_TO_F32 -> emit_fp_to_fp(state, op, |rv_enc|::FP_DOUBLE, |rv_enc|::FP_SINGLE, |rv_enc|::FP_CVT_S_D, site),
+            _ -> fail_invalid_float(state, site)
+        }
+    }
+
+    machine move_to_fp_op(
+        precision: u8
+    ) -> u8 {
+        transition precision == |rv_enc|::FP_SINGLE {
+            true -> |rv_enc|::FP_MV_W_X,
+            false -> |rv_enc|::FP_MV_D_X
+        }
+    }
+
+    machine move_from_fp_op(
+        precision: u8
+    ) -> u8 {
+        transition precision == |rv_enc|::FP_SINGLE {
+            true -> |rv_enc|::FP_MV_X_W,
+            false -> |rv_enc|::FP_MV_X_D
+        }
+    }
+
+    machine emit_store_fp_result(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        precision: u8,
+        site: u64
+    ) -> bool8 {
+        let mv_out: u32 = |rv_enc|::rv_float_move(move_from_fp_op(precision), |rv_enc|::RV_T2, |rv_enc|::RV_FT4);
+        let mv_ok: bool8 = emit_word(state, mv_out, site);
+        let mask_ok: bool8 = mv_ok && match precision == |rv_enc|::FP_SINGLE {
+            true -> emit_clear_upper_32(state, |rv_enc|::RV_T2, site),
+            false -> true
+        };
+        transition mask_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_fp_binary(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        precision: u8,
+        fp_op: u8,
+        site: u64
+    ) -> bool8 {
+        let to_fp: u8 = move_to_fp_op(precision);
+        let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let mv_left_ok: bool8 = left_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT0, |rv_enc|::RV_T0), site);
+        let right_ok: bool8 = mv_left_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        let mv_right_ok: bool8 = right_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT3, |rv_enc|::RV_T1), site);
+        let fp_word: u32 = |rv|::riscv64_float_binary_word(precision, fp_op, |rv_enc|::RM_NEAREST_EVEN, |rv_enc|::RV_FT4, |rv_enc|::RV_FT0, |rv_enc|::RV_FT3);
+        let fp_ok: bool8 = mv_right_ok && emit_word(state, fp_word, site);
+        transition fp_ok {
+            false -> false,
+            true -> emit_store_fp_result(state, op, precision, site)
+        }
+    }
+
+    machine emit_fp_compare(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        precision: u8,
+        cmp_op: u8,
+        swap_operands: bool8,
+        invert_result: bool8,
+        site: u64
+    ) -> bool8 {
+        let to_fp: u8 = move_to_fp_op(precision);
+        let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let mv_left_ok: bool8 = left_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT0, |rv_enc|::RV_T0), site);
+        let right_ok: bool8 = mv_left_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        let mv_right_ok: bool8 = right_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT3, |rv_enc|::RV_T1), site);
+        let cmp_word: u32 = match swap_operands {
+            true -> |rv_enc|::rv_float_compare(precision, cmp_op, |rv_enc|::RV_T2, |rv_enc|::RV_FT3, |rv_enc|::RV_FT0),
+            false -> |rv_enc|::rv_float_compare(precision, cmp_op, |rv_enc|::RV_T2, |rv_enc|::RV_FT0, |rv_enc|::RV_FT3)
+        };
+        let cmp_ok: bool8 = mv_right_ok && emit_word(state, cmp_word, site);
+        let inv_ok: bool8 = cmp_ok && match invert_result {
+            true -> emit_word(state, xori_word(|rv_enc|::RV_T2, |rv_enc|::RV_T2, 1i64), site),
+            false -> true
+        };
+        transition inv_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+
+    machine emit_fp_from_int(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        dest_precision: u8,
+        cvt_op: u8,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let cvt_word: u32 = |rv_enc|::rv_float_convert(cvt_op, |rv_enc|::RM_NEAREST_EVEN, |rv_enc|::RV_FT4, |rv_enc|::RV_T0);
+        let cvt_ok: bool8 = load_ok && emit_word(state, cvt_word, site);
+        transition cvt_ok {
+            false -> false,
+            true -> emit_store_fp_result(state, op, dest_precision, site)
+        }
+    }
+
+    machine emit_fp_to_fp(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        src_precision: u8,
+        dest_precision: u8,
+        cvt_op: u8,
+        site: u64
+    ) -> bool8 {
+        let to_fp: u8 = move_to_fp_op(src_precision);
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let mv_ok: bool8 = load_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT0, |rv_enc|::RV_T0), site);
+        let cvt_word: u32 = |rv_enc|::rv_float_convert(cvt_op, |rv_enc|::RM_NEAREST_EVEN, |rv_enc|::RV_FT4, |rv_enc|::RV_FT0);
+        let cvt_ok: bool8 = mv_ok && emit_word(state, cvt_word, site);
+        transition cvt_ok {
+            false -> false,
+            true -> emit_store_fp_result(state, op, dest_precision, site)
+        }
+    }
+
+    // RV64FD fcvt.[wl].[sd] saturates out-of-range finite values and infinities
+    // to MIN/MAX, but produces MAX on NaN; mask by -(ft0 == ft0) so NaN maps to 0.
+    machine emit_fp_to_int_sat(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        src_precision: u8,
+        cvt_op: u8,
+        site: u64
+    ) -> bool8 {
+        let to_fp: u8 = move_to_fp_op(src_precision);
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let mv_ok: bool8 = load_ok && emit_word(state, |rv_enc|::rv_float_move(to_fp, |rv_enc|::RV_FT0, |rv_enc|::RV_T0), site);
+        let non_nan_word: u32 = |rv_enc|::rv_float_compare(src_precision, |rv_enc|::FP_CMP_EQ, |rv_enc|::RV_T1, |rv_enc|::RV_FT0, |rv_enc|::RV_FT0);
+        let non_nan_ok: bool8 = mv_ok && emit_word(state, non_nan_word, site);
+        let cvt_word: u32 = |rv_enc|::rv_float_convert(cvt_op, |rv_enc|::RM_TOWARD_ZERO, |rv_enc|::RV_T2, |rv_enc|::RV_FT0);
+        let cvt_ok: bool8 = non_nan_ok && emit_word(state, cvt_word, site);
+        let mask_word: u32 = |rv|::riscv64_binary_word(|rv_enc|::ALU_SUB, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, |rv_enc|::RV_T1);
+        let mask_ok: bool8 = cvt_ok && emit_word(state, mask_word, site);
+        let apply_word: u32 = |rv|::riscv64_binary_word(|rv_enc|::ALU_AND, |rv_enc|::RV_T2, |rv_enc|::RV_T2, |rv_enc|::RV_T1);
+        let apply_ok: bool8 = mask_ok && emit_word(state, apply_word, site);
+        transition apply_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine emit_load_field_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let bytes: u8 = op.storage_access_bytes;
+    let width_ok: bool8 = bytes == 1u8 || bytes == 2u8 || bytes == 4u8 || bytes == 8u8;
+    let offset_ok: bool8 = op.storage_byte_offset <= 2047u32;
+    transition {
+        op.result_value_id == 0u64 -> fail_field_operand(state, site),
+        !width_ok || !offset_ok -> fail_field_unsupported(state, site),
+        _ -> emit_checked_load_field(state, op, (bytes as u16) * 8u16, site)
+    }
+
+    machine fail_field_operand(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, site);
+        false
+    }
+
+    machine fail_field_unsupported(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_checked_load_field(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let base_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let access: u8 = |rv|::riscv64_scalar_load_access(bits, |ir|::signed_integer(op.result_scalar_type));
+        let load_word: u32 = |rv_enc|::rv_load(access, |rv_enc|::RV_T2, |rv_enc|::RV_T0, op.storage_byte_offset as i64);
+        let load_ok: bool8 = base_ok && emit_word(state, load_word, site);
+        transition load_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine emit_store_field_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let bytes: u8 = op.storage_access_bytes;
+    let width_ok: bool8 = bytes == 1u8 || bytes == 2u8 || bytes == 4u8 || bytes == 8u8;
+    let offset_ok: bool8 = op.storage_byte_offset <= 2047u32;
+    transition !width_ok || !offset_ok {
+        true -> fail_store_unsupported(state, site),
+        false -> emit_checked_store_field(state, op, (bytes as u16) * 8u16, site)
+    }
+
+    machine fail_store_unsupported(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_checked_store_field(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        bits: u16,
+        site: u64
+    ) -> bool8 {
+        let base_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let value_ok: bool8 = base_ok && emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site);
+        let access: u8 = |rv|::riscv64_scalar_store_access(bits);
+        let store_word: u32 = |rv_enc|::rv_store(access, |rv_enc|::RV_T0, |rv_enc|::RV_T1, op.storage_byte_offset as i64);
+        transition value_ok {
+            false -> false,
+            true -> emit_word(state, store_word, site)
+        }
+    }
+}
+
 machine emit_op(
     state: @mutable RvState,
     op: |ir|::AdmittedOpInput,
@@ -810,6 +1117,9 @@ machine emit_op(
         kind == |ir|::ADMIT_OP_ZEXT || kind == |ir|::ADMIT_OP_SEXT -> emit_copy(state, op, site),
         kind == |ir|::ADMIT_OP_MIN -> emit_minmax_op(state, op, true, site),
         kind == |ir|::ADMIT_OP_MAX -> emit_minmax_op(state, op, false, site),
+        kind == |ir|::ADMIT_OP_SCALAR_FLOAT -> emit_scalar_float_op(state, op, site),
+        kind == |ir|::ADMIT_OP_LOAD_FIELD -> emit_load_field_op(state, op, site),
+        kind == |ir|::ADMIT_OP_STORE_FIELD -> emit_store_field_op(state, op, site),
         kind == |ir|::ADMIT_OP_CPU_PAUSE -> emit_nop(state, site),
         _ -> fail_unsupported_op(state, site)
     }
