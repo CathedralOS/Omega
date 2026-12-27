@@ -65,19 +65,40 @@ struct RetainedSourceInputEntry {
     input: CapturedBuildSourceInput,
 }
 
-const MAX_RETAINED_SOURCE_INPUT_CACHE: usize = 4096;
+struct RetainedSourceInputCache {
+    entries: Vec<RetainedSourceInputEntry>,
+    sweep_threshold: usize,
+}
+
+impl RetainedSourceInputCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            sweep_threshold: 64,
+        }
+    }
+
+    fn sweep_dead_entries_if_needed(&mut self) {
+        if self.entries.len() >= self.sweep_threshold {
+            self.entries.retain(|entry| entry.tree.strong_count() > 0);
+            self.sweep_threshold = self.entries.len().saturating_mul(2).max(64);
+        }
+    }
+}
 
 pub(crate) fn retained_source_input_cached(
     tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 ) -> Result<CapturedBuildSourceInput, String> {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<Vec<RetainedSourceInputEntry>>> =
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<RetainedSourceInputCache>> =
         std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(Vec::new()));
+    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(RetainedSourceInputCache::new()));
     let tree_ptr = Arc::as_ptr(tree) as usize;
     {
         let guard = cache.read().unwrap_or_else(|error| error.into_inner());
-        let start = guard.partition_point(|entry| entry.tree_ptr < tree_ptr);
-        for entry in &guard[start..] {
+        let start = guard
+            .entries
+            .partition_point(|entry| entry.tree_ptr < tree_ptr);
+        for entry in &guard.entries[start..] {
             if entry.tree_ptr != tree_ptr {
                 break;
             }
@@ -88,19 +109,16 @@ pub(crate) fn retained_source_input_cached(
     }
     let input = retained_source_input(tree)?;
     let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-    if guard.len() >= MAX_RETAINED_SOURCE_INPUT_CACHE {
-        guard.retain(|entry| entry.tree.strong_count() > 0);
-        if guard.len() >= MAX_RETAINED_SOURCE_INPUT_CACHE {
-            guard.clear();
-        }
-    }
-    let insert_at = guard.partition_point(|entry| entry.tree_ptr < tree_ptr);
-    let already_present = guard[insert_at..]
+    guard.sweep_dead_entries_if_needed();
+    let insert_at = guard
+        .entries
+        .partition_point(|entry| entry.tree_ptr < tree_ptr);
+    let already_present = guard.entries[insert_at..]
         .iter()
         .take_while(|entry| entry.tree_ptr == tree_ptr)
         .any(|entry| entry.tree.strong_count() > 0);
     if !already_present {
-        guard.insert(
+        guard.entries.insert(
             insert_at,
             RetainedSourceInputEntry {
                 tree_ptr,
