@@ -11310,37 +11310,32 @@ public machine byte_field_set_single_field(
                 false -> {}
             };
             let views: @[ByteFieldCell] = |dyn|::as_slice::<ByteFieldCell>(@vm.byte_fields);
-            match count <= views.length {
-                false -> false,
+            let slots: @[u32] = opt_as_slice::<u32>(@vm.byte_field_slots);
+            let found: IndexLookupResult = match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count
+                    && slots.length >= MIN_HASH_SLOTS && is_power_of_two(slots.length) {
                 true -> {
-                    let slots: @[u32] = opt_as_slice::<u32>(@vm.byte_field_slots);
-                    let found: IndexLookupResult = match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count
-                            && slots.length >= MIN_HASH_SLOTS && is_power_of_two(slots.length) {
-                        true -> {
-                            let h0: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), (SEG_KIND_FIELD as u64) ^ 256u64);
-                            let slot_pos: u64 = mix_u64_limbs(h0, field_ident) & (slots.length - 1u64);
-                            byte_field_probe_single_field_loop(views, slots, root_id, field_ident, count, slot_pos, 0u64)
-                        },
-                        false -> {
-                            let span: FieldRange = root_view_span(vm, root_id, count);
-                            byte_field_find_single_field_loop(views, root_id, field_ident, span.start, span.end)
-                        }
-                    };
-                    match found.found {
-                        true -> {
-                            let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
-                            match found.index < views_mut.length {
-                                false -> false,
-                                true -> {
-                                    views_mut[found.index].binding = $binding;
-                                    vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
-                                    true
-                                }
-                            }
-                        },
-                        false -> append_view(vm, ByteFieldCell { root_id: root_id, path: single_seg_path(SEG_KIND_FIELD, field_ident), binding: $binding })
-                    }
+                    let h0: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), (SEG_KIND_FIELD as u64) ^ 256u64);
+                    let slot_pos: u64 = mix_u64_limbs(h0, field_ident) & (slots.length - 1u64);
+                    byte_field_probe_single_field_loop(views, slots, root_id, field_ident, count, slot_pos, 0u64)
+                },
+                false -> {
+                    let span: FieldRange = root_view_span(vm, root_id, count);
+                    byte_field_find_single_field_loop(views, root_id, field_ident, span.start, span.end)
                 }
+            };
+            match found.found {
+                true -> {
+                    let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
+                    match found.index < views_mut.length {
+                        false -> false,
+                        true -> {
+                            views_mut[found.index].binding = $binding;
+                            vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
+                            true
+                        }
+                    }
+                },
+                false -> append_view(vm, ByteFieldCell { root_id: root_id, path: single_seg_path(SEG_KIND_FIELD, field_ident), binding: $binding })
             }
         }
     };

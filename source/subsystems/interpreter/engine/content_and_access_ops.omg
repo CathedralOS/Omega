@@ -1,0 +1,345 @@
+// Live execution for opcodes 120 (`EstablishAccessReference`) and
+// 125 (`TransformContent`).
+//
+// Opcode 125 mirrors `source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs`
+// (`execute_move_structural_value` / `TransformContent`) and `encoding.md:1417`:
+// parses `source_count == 1` + owned `source`, counted owned `parents`, and
+// counted `ContentTransformationDerivation` entries strictly to
+// `site.payload_end`. When both `parents` and `derivations` are empty, moves
+// the owned payload identically to `MoveStructuralValue`; when exactly one is
+// empty, fails closed as `Malformed`; when both are non-empty, validates every
+// owned parent and derivation wire row to `site.payload_end` and fails closed
+// as `Unavailable` because `omega_interpreter` does not yet track
+// `structural_domains` or per-value content-transformation claim conservation.
+//
+// Opcode 120 mirrors `source-rust/subsystems/interpreter/memory/references/placed/placed.rs`
+// (`establish_access_reference`) and `encoding.md:1412`: parses `source` +
+// `u8` resident flag (`0` or `1`; `1` carries four nonzero identity fields)
+// strictly to `site.payload_end`, validates result contract, borrow access
+// admittance (`StructuralAccess::admits`), and unique `access_view_plans`
+// carrier/schema correspondence. Rejects `resident_flag == 1` as `Malformed`
+// (no live original resident claim, matching Rust) and fails closed as
+// `Unavailable` on valid `resident_flag == 0` because `omega_interpreter` does
+// not yet track `AccessReference` carriers for downstream access-boundary calls.
+use engine.omg as eng;
+use engine/indexing.omg as idx;
+use engine/paths_and_views.omg as paths;
+use engine/structural_ops.omg as struct_ops;
+use {interpreter_memory_references}/placed/placed.omg as mref_placed;
+use {interpreter_memory_references}/views/capture.omg as mref_capture;
+use memory/storage.omg as st;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_cat;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/content_and_cleanup.omg as content_wire;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+
+data AccessPlanMatch [copy] {
+    match_count: u64;
+    matched_schema: u64;
+}
+
+machine is_borrow_access(
+    access: u8
+) -> bool8 {
+    access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+}
+
+machine access_admits(
+    result_access: u8,
+    source_access: u8
+) -> bool8 {
+    is_borrow_access(result_access) && is_borrow_access(source_access) && (result_access == |tags|::ACCESS_SHARED_BORROW || source_access == |tags|::ACCESS_MUTABLE_BORROW)
+}
+
+machine validate_owned_parents_loop(
+    reader: @mutable |wire|::WireReader,
+    bounded: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    remaining_parents: u64
+) -> bool8
+    terminates by remaining_parents
+{
+    let outcome: bool8 = match remaining_parents == 0u64 {
+        true -> true,
+        false -> {
+            mutable parent_source: |paths|::ArgumentSource;
+            mutable parent_binding: |st|::PlaceBinding = |st|::empty_place();
+            let parent_status: u8 = |paths|::read_argument_into(
+                reader,
+                bounded,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                @mutable parent_source,
+                @mutable parent_binding
+            );
+            match parent_status == |codec|::CODEC_OK {
+                false -> false,
+                true -> validate_owned_parents_loop(reader, bounded, stypes, vm, remaining_parents - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine move_transform_source(
+    vm: @mutable |st|::InterpreterState,
+    source: @|paths|::ArgumentSource,
+    source_value: |st|::PlaceBinding,
+    result_place: u64,
+    result_type: u64,
+    multiplicity: u8
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 });
+    let outcome: |eng|::OpOutcome = match source.path_length == 0u64 {
+        true ->
+            match source_value.owned_multiplicity != 0u8 && source_value.owned_multiplicity != multiplicity {
+                true -> invalid,
+                false -> {
+                    mutable moved_value: |st|::PlaceBinding = source_value;
+                    moved_value.owned_multiplicity = multiplicity;
+                    match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result_place, moved_value) {
+                        true -> |eng|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            },
+        false -> {
+            let owner: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.place);
+            match {
+                !owner.found || owner.binding.kind != |st|::PLACE_HOME || source_value.kind != |st|::PLACE_HOME -> invalid,
+                owner.binding.root_id != source_value.root_id || source_value.path.len <= owner.binding.path.len -> invalid,
+                _ -> |struct_ops|::move_selected(vm, source_value.root_id, source_value.path, result_place, result_type, multiplicity)
+            }
+        }
+    };
+    outcome
+}
+
+// Opcode 125 (`TransformContent`).
+machine exec_transform_content(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 });
+    let outcome: |eng|::OpOutcome = match {
+        site.place == 0u64 || site.structural_type == 0u64 || site.scalar.identity != 0u64 -> invalid,
+        |st|::frame_get_place(vm, site.place).found -> invalid,
+        site.multiplicity != |tags|::MULTIPLICITY_AFFINE && site.multiplicity != |tags|::MULTIPLICITY_LINEAR -> invalid,
+        site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> invalid,
+        _ -> {
+            let bounded: @[u8] = @semantic[..site.payload_end];
+            let source_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bounded);
+            match source_count.status != |codec|::CODEC_OK || source_count.value != 1u32 {
+                true -> invalid,
+                false -> {
+                    mutable source_arg: |paths|::ArgumentSource;
+                    mutable source_binding: |st|::PlaceBinding = |st|::empty_place();
+                    let source_status: u8 = |paths|::read_argument_into(
+                        reader,
+                        bounded,
+                        stypes,
+                        vm,
+                        |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                        @mutable source_arg,
+                        @mutable source_binding
+                    );
+                    let source_ok: bool8 = source_status == |codec|::CODEC_OK && (source_binding.kind != |st|::PLACE_HOME || source_binding.type_id == site.structural_type);
+                    match source_ok {
+                        false -> invalid,
+                        true -> {
+                            let parent_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bounded);
+                            match parent_count.status != |codec|::CODEC_OK {
+                                true -> invalid,
+                                false -> {
+                                    let parents_ok: bool8 = validate_owned_parents_loop(reader, bounded, stypes, vm, parent_count.value as u64);
+                                    match parents_ok {
+                                        false -> invalid,
+                                        true -> {
+                                            let derivations_offset: u64 = reader.offset;
+                                            let derivation_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bounded);
+                                            reader.offset = derivations_offset;
+                                            let derivations_status: u8 = match derivation_count.status == |codec|::CODEC_OK {
+                                                true -> |content_wire|::skip_content_derivations(reader, bounded),
+                                                false -> derivation_count.status
+                                            };
+                                            match {
+                                                derivations_status != |codec|::CODEC_OK || reader.offset != site.payload_end -> invalid,
+                                                parent_count.value == 0u32 && derivation_count.value == 0u32 ->
+                                                    move_transform_source(vm, @source_arg, source_binding, site.place, site.structural_type, site.multiplicity),
+                                                parent_count.value == 0u32 || derivation_count.value == 0u32 -> invalid,
+                                                _ -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_access_plan_loop(
+    plans: @[|access_cat|::AccessViewPlanRow],
+    plan_count: u64,
+    plan_index: u64,
+    carrier_type: u64,
+    acc: AccessPlanMatch
+) -> AccessPlanMatch
+    requires plan_count <= plans.length && plan_index <= plan_count
+    terminates by plan_count - plan_index
+{
+    let outcome: AccessPlanMatch = match plan_index == plan_count || acc.match_count >= 2u64 {
+        true -> acc,
+        false -> {
+            let row: |access_cat|::AccessViewPlanRow = plans[plan_index];
+            match row.carrier == carrier_type {
+                true ->
+                    find_access_plan_loop(
+                        plans,
+                        plan_count,
+                        plan_index + 1u64,
+                        carrier_type,
+                        AccessPlanMatch {
+                            match_count: acc.match_count + 1u64,
+                            matched_schema: row.schema
+                        }
+                    ),
+                false -> find_access_plan_loop(plans, plan_count, plan_index + 1u64, carrier_type, acc)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_nonzero_resident_ids(
+    reader: @mutable |wire|::WireReader,
+    bounded: @[u8],
+    remaining_ids: u64
+) -> bool8
+    terminates by remaining_ids
+{
+    let outcome: bool8 = match remaining_ids == 0u64 {
+        true -> true,
+        false -> {
+            let next_id: |wire|::ReadU64Result = |wire|::read_id(reader, bounded);
+            match next_id.status == |codec|::CODEC_OK && next_id.value != 0u64 {
+                false -> false,
+                true -> read_nonzero_resident_ids(reader, bounded, remaining_ids - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Opcode 120 (`EstablishAccessReference`).
+machine exec_establish_access_reference(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 });
+    let local_multiplicity: u8 = match site.multiplicity {
+        |tags|::MULTIPLICITY_UNRESTRICTED -> |mref_capture|::MULTIPLICITY_UNRESTRICTED,
+        |tags|::MULTIPLICITY_AFFINE -> |mref_capture|::MULTIPLICITY_AFFINE,
+        |tags|::MULTIPLICITY_LINEAR -> |mref_capture|::MULTIPLICITY_LINEAR,
+        _ -> 255u8
+    };
+    let result_status: u8 = |mref_placed|::validate_establish_access_reference_result(
+        local_multiplicity,
+        site.qualification_start != 0u64,
+        false,
+        site.claims.count != 0u64,
+        |st|::frame_get_place(vm, site.place).found,
+        false
+    );
+    let ref_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, site.structural_type, 0u64);
+    let outcome: |eng|::OpOutcome = match {
+        site.place == 0u64 || site.structural_type == 0u64 || site.scalar.identity != 0u64 -> invalid,
+        result_status != |mref_placed|::PLACED_ERR_OK -> invalid,
+        !ref_row.found || ref_row.index >= stypes.length -> invalid,
+        stypes[ref_row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE -> invalid,
+        site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> invalid,
+        _ -> {
+            let bounded: @[u8] = @semantic[..site.payload_end];
+            let result_access: u8 = stypes[ref_row.index].target_access;
+            let referent_type: u64 = stypes[ref_row.index].target_type;
+            let arg_start: u64 = reader.offset;
+            let peek_place: |wire|::ReadU64Result = |wire|::read_id(reader, bounded);
+            let peek_access: |wire|::ReadU8Result = match peek_place.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, bounded),
+                false -> |wire|::ReadU8Result { status: peek_place.status, value: 0u8 }
+            };
+            reader.offset = arg_start;
+            match peek_access.status != |codec|::CODEC_OK || !access_admits(result_access, peek_access.value) {
+                true -> invalid,
+                false -> {
+                    mutable source_arg: |paths|::ArgumentSource;
+                    mutable backing: |st|::PlaceBinding = |st|::empty_place();
+                    let source_status: u8 = |paths|::read_argument_into(
+                        reader,
+                        bounded,
+                        stypes,
+                        vm,
+                        |paths|::ArgumentPolicy { required_access: peek_access.value, .. },
+                        @mutable source_arg,
+                        @mutable backing
+                    );
+                    let resident_flag: |wire|::ReadU8Result = match source_status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u8(reader, bounded),
+                        false -> |wire|::ReadU8Result { status: source_status, value: 255u8 }
+                    };
+                    match {
+                        source_status != |codec|::CODEC_OK || backing.kind != |st|::PLACE_HOME || backing.root_id == 0u64 || backing.type_id == 0u64 -> invalid,
+                        resident_flag.status != |codec|::CODEC_OK -> invalid,
+                        resident_flag.value == 1u8 -> {
+                            // Rust `placed.rs:575`: resident reference has no live original resident claim.
+                            // Validate all four nonzero identity fields to exact `payload_end`, then fail closed.
+                            _ = read_nonzero_resident_ids(reader, bounded, 4u64);
+                            invalid
+                        },
+                        resident_flag.value != 0u8 || reader.offset != site.payload_end -> invalid,
+                        _ -> {
+                            let plan_count: u64 = summary.counts.access_view_plan_count;
+                            match plan_count > tables.access_view_plans.length {
+                                true -> invalid,
+                                false -> {
+                                    let found_plan: AccessPlanMatch = find_access_plan_loop(
+                                        @tables.access_view_plans[..],
+                                        plan_count,
+                                        0u64,
+                                        referent_type,
+                                        AccessPlanMatch { match_count: 0u64, matched_schema: 0u64 }
+                                    );
+                                    match found_plan.match_count != 1u64 || found_plan.matched_schema != backing.type_id {
+                                        true -> invalid,
+                                        false -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

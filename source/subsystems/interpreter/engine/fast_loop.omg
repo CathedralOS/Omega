@@ -613,73 +613,56 @@ machine push_fast_callee_frame(
                             let dir_epoch: u32 = |st|::alloc_frame_dir_epoch(vm);
                             commit_unit_charge(vm);
                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                            match fidx < frames_mut.length && next_fidx < frames_mut.length {
-                                false -> false,
-                                true -> {
-                                    frames_mut[fidx].block_slot = block_slot as u32;
-                                    frames_mut[fidx].op_offset = next_off;
-                                    frames_mut[fidx].op_index = op_index +% 1u64;
-                                    frames_mut[fidx].ops_remaining = ops_remaining -| 1u64;
-                                    frames_mut[fidx].has_scalar_result = fast.b != 0u64;
-                                    frames_mut[fidx].result_value_id = fast.b;
-                                    frames_mut[fidx].has_struct_result = fast.c != 0u64;
-                                    frames_mut[fidx].result_place_id = fast.c;
-                                    frames_mut[fidx].result_qualification_start = 0u64;
-                                    frames_mut[next_fidx].machine_idx = fast.a;
-                                    frames_mut[next_fidx].machine_id = callee_id;
-                                    frames_mut[next_fidx].blocks_start = callee_bstart;
-                                    frames_mut[next_fidx].blocks_end = callee_bend;
-                                    frames_mut[next_fidx].block_id = blk_id;
-                                    frames_mut[next_fidx].block_offset = blk_off;
-                                    frames_mut[next_fidx].block_slot = sig.entry_block_slot;
-                                    frames_mut[next_fidx].op_offset = body_offset;
-                                    frames_mut[next_fidx].op_index = op_start;
-                                    frames_mut[next_fidx].ops_remaining = op_count;
-                                    frames_mut[next_fidx].term_tag = term_tag;
-                                    frames_mut[next_fidx].no_normal = false;
-                                    frames_mut[next_fidx].has_scalar_result = false;
-                                    frames_mut[next_fidx].result_value_id = 0u64;
-                                    frames_mut[next_fidx].has_struct_result = false;
-                                    frames_mut[next_fidx].result_place_id = 0u64;
-                                    frames_mut[next_fidx].root_base = vm.next_root_id;
-                                    frames_mut[next_fidx].cell_base = vm.cell_count;
-                                    frames_mut[next_fidx].case_base = vm.case_count;
-                                    frames_mut[next_fidx].byte_field_base = vm.byte_field_count;
-                                    frames_mut[next_fidx].cell_epoch = vm.cell_compaction_epoch;
-                                    frames_mut[next_fidx].case_epoch = vm.case_compaction_epoch;
-                                    frames_mut[next_fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
-                                    frames_mut[next_fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
-                                    frames_mut[next_fidx].scalar_base = vm.scalar_top;
-                                    frames_mut[next_fidx].scalar_count = 0u64;
-                                    frames_mut[next_fidx].max_scalar_id = 0u64;
-                                    frames_mut[next_fidx].place_base = vm.place_top;
-                                    frames_mut[next_fidx].place_count = 0u64;
-                                    frames_mut[next_fidx].max_place_id = 0u64;
-                                    frames_mut[next_fidx].dir_epoch = dir_epoch;
-                                    frames_mut[next_fidx].cleanup_mode = |st|::CLEANUP_NONE;
-                                    frames_mut[next_fidx].cleanup_offset = 0u64;
-                                    frames_mut[next_fidx].cleanup_remaining = 0u64;
-                                    frames_mut[next_fidx].cleanup_invoked_owned = false;
-                                    vm.frame_depth = next_fidx + 1u64;
-                                    let bsc0: bool8 = fast.aux_a < 1u8 || |st|::frame_set_scalar(vm, sig.sc0_id, s0_val);
-                                    let bsc1: bool8 = bsc0 && (fast.aux_a < 2u8 || |st|::frame_set_scalar(vm, sig.sc1_id, s1_val));
-                                    let bst0: bool8 = bsc1 && (fast.aux_b < 1u8 || |st|::frame_copy_place_slot_fast(
-                                        vm,
-                                        a0.slot,
-                                        sig.st0_place,
-                                        a0.eff_type,
-                                        a0.req_acc
-                                    ));
-                                    let bst1: bool8 = bst0 && (fast.aux_b < 2u8 || |st|::frame_copy_place_slot_fast(
-                                        vm,
-                                        a1.slot,
-                                        sig.st1_place,
-                                        a1.eff_type,
-                                        a1.req_acc
-                                    ));
-                                    bst1 && (fast.aux_b < 3u8 || |st|::frame_copy_place_slot_fast(vm, a2.slot, sig.st2_place, a2.eff_type, a2.req_acc))
-                                }
-                            }
+                            frames_mut[fidx].block_slot = block_slot as u32;
+                            frames_mut[fidx].op_offset = next_off;
+                            frames_mut[fidx].op_index = op_index +% 1u64;
+                            frames_mut[fidx].ops_remaining = ops_remaining -| 1u64;
+                            frames_mut[fidx].has_scalar_result = fast.b != 0u64;
+                            frames_mut[fidx].result_value_id = fast.b;
+                            frames_mut[fidx].has_struct_result = fast.c != 0u64;
+                            frames_mut[fidx].result_place_id = fast.c;
+                            frames_mut[fidx].result_qualification_start = 0u64;
+                            frames_mut[next_fidx].machine_idx = fast.a;
+                            frames_mut[next_fidx].machine_id = callee_id;
+                            frames_mut[next_fidx].blocks_start = callee_bstart;
+                            frames_mut[next_fidx].blocks_end = callee_bend;
+                            frames_mut[next_fidx].block_id = blk_id;
+                            frames_mut[next_fidx].block_offset = blk_off;
+                            frames_mut[next_fidx].block_slot = sig.entry_block_slot;
+                            frames_mut[next_fidx].op_offset = body_offset;
+                            frames_mut[next_fidx].op_index = op_start;
+                            frames_mut[next_fidx].ops_remaining = op_count;
+                            frames_mut[next_fidx].term_tag = term_tag;
+                            frames_mut[next_fidx].no_normal = false;
+                            frames_mut[next_fidx].has_scalar_result = false;
+                            frames_mut[next_fidx].result_value_id = 0u64;
+                            frames_mut[next_fidx].has_struct_result = false;
+                            frames_mut[next_fidx].result_place_id = 0u64;
+                            frames_mut[next_fidx].root_base = vm.next_root_id;
+                            frames_mut[next_fidx].cell_base = vm.cell_count;
+                            frames_mut[next_fidx].case_base = vm.case_count;
+                            frames_mut[next_fidx].byte_field_base = vm.byte_field_count;
+                            frames_mut[next_fidx].cell_epoch = vm.cell_compaction_epoch;
+                            frames_mut[next_fidx].case_epoch = vm.case_compaction_epoch;
+                            frames_mut[next_fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
+                            frames_mut[next_fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
+                            frames_mut[next_fidx].scalar_base = vm.scalar_top;
+                            frames_mut[next_fidx].scalar_count = 0u64;
+                            frames_mut[next_fidx].max_scalar_id = 0u64;
+                            frames_mut[next_fidx].place_base = vm.place_top;
+                            frames_mut[next_fidx].place_count = 0u64;
+                            frames_mut[next_fidx].max_place_id = 0u64;
+                            frames_mut[next_fidx].dir_epoch = dir_epoch;
+                            frames_mut[next_fidx].cleanup_mode = |st|::CLEANUP_NONE;
+                            frames_mut[next_fidx].cleanup_offset = 0u64;
+                            frames_mut[next_fidx].cleanup_remaining = 0u64;
+                            frames_mut[next_fidx].cleanup_invoked_owned = false;
+                            vm.frame_depth = next_fidx + 1u64;
+                            let bsc0: bool8 = fast.aux_a < 1u8 || |st|::frame_set_scalar(vm, sig.sc0_id, s0_val);
+                            let bsc1: bool8 = bsc0 && (fast.aux_a < 2u8 || |st|::frame_set_scalar(vm, sig.sc1_id, s1_val));
+                            let bst0: bool8 = bsc1 && (fast.aux_b < 1u8 || |st|::frame_copy_place_slot_fast(vm, a0.slot, sig.st0_place, a0.eff_type, a0.req_acc));
+                            let bst1: bool8 = bst0 && (fast.aux_b < 2u8 || |st|::frame_copy_place_slot_fast(vm, a1.slot, sig.st1_place, a1.eff_type, a1.req_acc));
+                            bst1 && (fast.aux_b < 3u8 || |st|::frame_copy_place_slot_fast(vm, a2.slot, sig.st2_place, a2.eff_type, a2.req_acc))
                         }
                     }
                 }
