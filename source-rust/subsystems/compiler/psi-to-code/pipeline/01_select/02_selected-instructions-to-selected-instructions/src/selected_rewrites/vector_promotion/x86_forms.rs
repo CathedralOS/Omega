@@ -369,7 +369,9 @@ fn apply_x86_forms_to_function(
                         bump_def(operand.virtual_register);
                     }
                 }
-                for succ in selected_instructions::terminator_successors(&block.terminator) {
+                for succ in
+                    crate::selected_rewrites::successors::terminator_successors(&block.terminator)
+                {
                     for binding in &succ.bindings {
                         if let selected_instructions::SelectedValueTransport::Registers {
                             argument,

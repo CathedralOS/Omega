@@ -513,6 +513,35 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
         }
     };
 
+    // Reuse IDs across functions with opposite flag liveness. Stale facts
+    // can either suppress the fold or clobber flags read by the successor.
+    let mut fold = AddressFoldScratch::default();
+    let mut dce = cleanup::DceScratch::default();
+    let inputs = cleanup::DceInputs {
+        slot_sizes: &SlotMap::new(),
+        non_escaping_slots: &FlatSet::new(),
+        structural_edge_read_slots: &FlatMap::new(),
+        allow_store_forwarding: true,
+    };
+    for live in [false, true, false] {
+        let mut reused = make_cross_block_flags_fn(live);
+        let mut fresh = reused.clone();
+        assert_eq!(
+            fold.fold_load_store_addressing_modes(&mut reused, &env, &keys, gpr, &|_| false, true),
+            !live
+        );
+        assert_eq!(
+            fold_load_store_addressing_modes(&mut fresh, &env, &keys, gpr, |_| false),
+            !live
+        );
+        assert_eq!(reused.blocks, fresh.blocks);
+        assert_eq!(
+            dce.run(&mut reused, inputs, &|_| false, &|_| false),
+            cleanup::DceScratch::default().run(&mut fresh, inputs, &|_| false, &|_| false)
+        );
+        assert_eq!(reused.blocks, fresh.blocks);
+    }
+
     // 1a. Live flags in successor block must prevent folding Load64 -> Load64Frame on x86-64.
     let mut func_live = make_cross_block_flags_fn(true);
     assert!(

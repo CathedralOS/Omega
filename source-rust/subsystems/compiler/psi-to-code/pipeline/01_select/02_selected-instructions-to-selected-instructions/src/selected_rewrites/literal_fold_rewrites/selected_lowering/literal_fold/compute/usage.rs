@@ -5,7 +5,7 @@
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::RegisterOperandAccess;
 
-use crate::selected_rewrites::rewrites::block_edges::terminator_successors;
+use crate::selected_rewrites::successors::terminator_successors;
 use crate::selected_rewrites::{
     FunctionLiteralFold, LiteralFoldError, PairUnitDefRelation, ValidatedSelectedAnalysis,
 };
@@ -17,7 +17,8 @@ fn successor_sites(function: &selected_instructions::SelectedFunction) -> u64 {
         .blocks
         .iter()
         .flat_map(|block| {
-            selected_instructions::terminator_successors(&block.terminator).into_iter()
+            crate::selected_rewrites::successors::terminator_successors(&block.terminator)
+                .into_iter()
         })
         .map(|successor| {
             successor.structural_bindings.len()

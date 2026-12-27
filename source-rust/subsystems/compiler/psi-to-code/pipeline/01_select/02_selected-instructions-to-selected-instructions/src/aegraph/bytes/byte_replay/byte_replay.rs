@@ -849,11 +849,11 @@ fn compare_production_traces() {
             coverage.require_image(image.into());
         }
         let mut failures = 0;
-        enum TraceLines {
-            Memory(std::io::Lines<std::io::Cursor<String>>),
+        enum TraceLines<'trace> {
+            Memory(std::io::Lines<std::io::Cursor<&'trace [u8]>>),
             File(std::io::Lines<BufReader<std::fs::File>>),
         }
-        impl Iterator for TraceLines {
+        impl Iterator for TraceLines<'_> {
             type Item = std::io::Result<String>;
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
@@ -863,16 +863,16 @@ fn compare_production_traces() {
             }
         }
         let file = std::fs::File::open(path).unwrap();
+        let mut text = String::new();
         let lines = if fixture {
             use std::io::Read;
             const LIMIT: u64 = 16 * 1024 * 1024;
-            let mut text = String::new();
             flate2::read::MultiGzDecoder::new(file)
                 .take(LIMIT + 1)
                 .read_to_string(&mut text)
                 .unwrap();
             assert!(text.len() as u64 <= LIMIT, "oversized dot product trace");
-            TraceLines::Memory(std::io::Cursor::new(text).lines())
+            TraceLines::Memory(std::io::Cursor::new(text.as_bytes()).lines())
         } else {
             TraceLines::File(BufReader::new(file).lines())
         };

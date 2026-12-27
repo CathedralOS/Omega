@@ -50,7 +50,20 @@ pub(super) fn lookup_block_pos(
 
 #[derive(Default)]
 pub(super) struct PressureScratch {
+    exit_seen: ScratchArena<bool>,
+    active_blocks: ScratchArena<usize>,
+    worklist: ScratchArena<usize>,
+    block_to_local: ScratchArena<usize>,
+    block_params: ScratchArena<u64>,
+    use_sets: ScratchArena<u64>,
+    def_sets: ScratchArena<u64>,
+    edge_out_uses: ScratchArena<u64>,
+    live_in: ScratchArena<u64>,
+    live_out: ScratchArena<u64>,
+    live: ScratchArena<u64>,
+
     local_vreg_ord: StampMap<usize>,
+    solver: PressureWorklist,
 }
 
 pub(super) struct LoopPressureInputs<'a> {
@@ -94,10 +107,11 @@ impl PressureScratch {
 
         // Collect every outside-loop block reachable from loop exits, then solve
         // backward liveness over `active_blocks = ordered ++ exit_reachable`.
-        let mut exit_seen = vec![false; num_blocks];
-        let mut active_blocks = Vec::with_capacity(ordered.len());
+        let exit_seen = scratch.exit_seen.filled(num_blocks, false);
+        let active_blocks = scratch.active_blocks.reset();
+        active_blocks.reserve(ordered.len());
         active_blocks.extend_from_slice(ordered);
-        let mut worklist = Vec::new();
+        let worklist = scratch.worklist.reset();
         for &b in ordered {
             for &s in succs.neighbors(b) {
                 if !in_loop[s] && !exit_seen[s] {
@@ -118,7 +132,7 @@ impl PressureScratch {
         }
 
         let active_count = active_blocks.len();
-        let mut block_to_local = vec![usize::MAX; num_blocks];
+        let block_to_local = scratch.block_to_local.filled(num_blocks, usize::MAX);
         for (loc, &b) in active_blocks.iter().enumerate() {
             block_to_local[b] = loc;
         }
@@ -163,7 +177,7 @@ impl PressureScratch {
 
         let words = num_local_vregs.div_ceil(64);
         let table_words = active_count * words;
-        let mut block_params = vec![0u64; table_words];
+        let block_params = scratch.block_params.filled(table_words, 0u64);
         if let Some((offsets, params)) = block_params_csr {
             for (loc, &b) in active_blocks.iter().enumerate() {
                 let start = offsets[b];
@@ -188,9 +202,9 @@ impl PressureScratch {
             }
         }
 
-        let mut use_sets = vec![0u64; table_words];
-        let mut def_sets = vec![0u64; table_words];
-        let mut edge_out_uses = vec![0u64; table_words];
+        let use_sets = scratch.use_sets.filled(table_words, 0u64);
+        let def_sets = scratch.def_sets.filled(table_words, 0u64);
+        let edge_out_uses = scratch.edge_out_uses.filled(table_words, 0u64);
 
         for (loc, &b) in active_blocks.iter().enumerate() {
             let block = &function.blocks[b];
@@ -242,28 +256,29 @@ impl PressureScratch {
             }
         }
 
-        let mut live_in = vec![0u64; table_words];
-        let mut live_out = vec![0u64; table_words];
+        let live_in = scratch.live_in.filled(table_words, 0u64);
+        let live_out = scratch.live_out.filled(table_words, 0u64);
         solve_loop_pressure_liveness_worklist(
             active_count,
             words,
             LocalBlockGraph {
-                ordered: &active_blocks,
-                block_to_local: &block_to_local,
+                ordered: active_blocks,
+                block_to_local,
                 succs,
             },
             LivenessBitsets {
-                block_params: &block_params,
-                edge_out_uses: &edge_out_uses,
-                use_sets: &use_sets,
-                def_sets: &def_sets,
+                block_params,
+                edge_out_uses,
+                use_sets,
+                def_sets,
             },
-            &mut live_in,
-            &mut live_out,
+            live_in,
+            live_out,
+            &mut scratch.solver,
         );
 
         let mut peak = 0usize;
-        let mut live = vec![0u64; words];
+        let live = scratch.live.filled(words, 0u64);
         for (loc, &b) in ordered.iter().enumerate() {
             let block = &function.blocks[b];
             live.copy_from_slice(&live_out[loc * words..(loc + 1) * words]);
@@ -271,34 +286,34 @@ impl PressureScratch {
                 if !matches!(op.access, RegisterOperandAccess::Def)
                     && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 {
-                    bit_set(&mut live, ord);
+                    bit_set(live, ord);
                 }
             }
-            peak = peak.max(bit_count(&live));
+            peak = peak.max(bit_count(live));
             for inst in block.instructions.iter().rev() {
                 for op in &inst.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
-                        bit_set(&mut live, ord);
+                        bit_set(live, ord);
                     }
                 }
-                peak = peak.max(bit_count(&live));
+                peak = peak.max(bit_count(live));
                 for op in &inst.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
-                        bit_clear(&mut live, ord);
+                        bit_clear(live, ord);
                     }
                 }
                 for op in &inst.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
-                        bit_set(&mut live, ord);
+                        bit_set(live, ord);
                     }
                 }
-                peak = peak.max(bit_count(&live));
+                peak = peak.max(bit_count(live));
             }
         }
         peak
@@ -349,18 +364,38 @@ impl<'a> FlatBlockGraph<'a> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DominatorScratch {
+    visited: ScratchArena<bool>,
+    stack: ScratchArena<(usize, bool)>,
+    idom: ScratchArena<usize>,
+    child_counts: ScratchArena<u32>,
+    child_offsets: ScratchArena<u32>,
+    child_targets: ScratchArena<usize>,
+    dom_tin: ScratchArena<u32>,
+    euler_stack: ScratchArena<(usize, usize)>,
+}
+
 pub(super) fn compute_dominators_if_cyclic(
     num_blocks: usize,
     entry_idx: usize,
     preds: &FlatBlockGraph<'_>,
     succs: &FlatBlockGraph<'_>,
 ) -> Option<Dominators> {
+    let mut scratch = DominatorScratch::default();
     let mut rpo = Vec::new();
     let mut rpo_pos = Vec::new();
-    if !has_backedge_rpo(num_blocks, entry_idx, succs, &mut rpo, &mut rpo_pos) {
+    if !has_backedge_rpo(
+        num_blocks,
+        entry_idx,
+        succs,
+        &mut rpo,
+        &mut rpo_pos,
+        &mut scratch,
+    ) {
         return None;
     }
-    compute_dominators_from_rpo(num_blocks, entry_idx, preds, &rpo, &rpo_pos)
+    compute_dominators_from_rpo(num_blocks, entry_idx, preds, &rpo, &rpo_pos, &mut scratch)
 }
 
 /// Computes DFS reverse postorder into `rpo` and `rpo_pos`, returning `true` iff
@@ -371,15 +406,17 @@ pub(super) fn has_backedge_rpo(
     succs: &FlatBlockGraph<'_>,
     rpo: &mut Vec<usize>,
     rpo_pos: &mut Vec<usize>,
+    scratch: &mut DominatorScratch,
 ) -> bool {
     if num_blocks == 0 || entry_idx >= num_blocks {
         rpo.clear();
         rpo_pos.clear();
         return false;
     }
-    let mut visited = vec![false; num_blocks];
+    let visited = scratch.visited.filled(num_blocks, false);
     rpo.clear();
-    let mut stack = Vec::with_capacity(num_blocks.min(64));
+    let stack = scratch.stack.reset();
+    stack.reserve(num_blocks.min(64));
     stack.push((entry_idx, false));
     while let Some((u, expanded)) = stack.pop() {
         if expanded {
@@ -419,6 +456,7 @@ pub(super) fn compute_dominators_from_rpo(
     preds: &FlatBlockGraph<'_>,
     rpo: &[usize],
     rpo_pos: &[usize],
+    scratch: &mut DominatorScratch,
 ) -> Option<Dominators> {
     if rpo.len() <= 1 {
         let mut intervals = StampMap::with_capacity(num_blocks);
@@ -428,7 +466,7 @@ pub(super) fn compute_dominators_from_rpo(
     }
 
     // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
-    let mut idom = vec![usize::MAX; num_blocks];
+    let idom = scratch.idom.filled(num_blocks, usize::MAX);
     idom[entry_idx] = entry_idx;
     let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
         while a != b {
@@ -451,7 +489,7 @@ pub(super) fn compute_dominators_from_rpo(
                     new_idom = if new_idom == usize::MAX {
                         p
                     } else {
-                        intersect(p, new_idom, &idom)
+                        intersect(p, new_idom, idom)
                     };
                 }
             }
@@ -463,18 +501,20 @@ pub(super) fn compute_dominators_from_rpo(
     }
 
     // Flat CSR dominator-tree children + iterative Euler tour for O(1) dominance queries.
-    let mut child_counts = vec![0u32; num_blocks];
+    let child_counts = scratch.child_counts.filled(num_blocks, 0u32);
     for (block_index, &dom) in idom.iter().enumerate() {
         if block_index != entry_idx && dom != usize::MAX {
             child_counts[dom] += 1;
         }
     }
-    let mut child_offsets = vec![0u32; num_blocks + 1];
+    let child_offsets = scratch.child_offsets.filled(num_blocks + 1, 0u32);
     for block_index in 0..num_blocks {
         child_offsets[block_index + 1] = child_offsets[block_index] + child_counts[block_index];
     }
     child_counts.copy_from_slice(&child_offsets[..num_blocks]);
-    let mut child_targets = vec![0usize; child_offsets[num_blocks] as usize];
+    let child_targets = scratch
+        .child_targets
+        .filled(child_offsets[num_blocks] as usize, 0usize);
     for (block_index, &dom) in idom.iter().enumerate() {
         if block_index != entry_idx && dom != usize::MAX {
             let write_pos = child_counts[dom] as usize;
@@ -483,11 +523,12 @@ pub(super) fn compute_dominators_from_rpo(
         }
     }
 
-    let mut dom_tin = vec![0u32; num_blocks];
+    let dom_tin = scratch.dom_tin.filled(num_blocks, 0u32);
     let mut intervals = StampMap::with_capacity(num_blocks);
     intervals.prepare_len(num_blocks);
     let mut timer = 0u32;
-    let mut euler_stack: Vec<(usize, usize)> = Vec::with_capacity(num_blocks.min(64));
+    let euler_stack = scratch.euler_stack.reset();
+    euler_stack.reserve(num_blocks.min(64));
     euler_stack.push((entry_idx, 0));
     while let Some((node, next_child)) = euler_stack.pop() {
         if next_child == 0 {
@@ -526,6 +567,18 @@ pub(super) struct LivenessBitsets<'a> {
     pub(super) def_sets: &'a [u64],
 }
 
+#[derive(Default)]
+pub(super) struct PressureWorklist {
+    local_succ_offsets: ScratchArena<usize>,
+    local_succ_targets: ScratchArena<usize>,
+    local_pred_counts: ScratchArena<usize>,
+    local_pred_offsets: ScratchArena<usize>,
+    local_pred_targets: ScratchArena<usize>,
+    scratch_out: ScratchArena<u64>,
+    worklist: ScratchArena<usize>,
+    in_worklist: ScratchArena<bool>,
+}
+
 pub(super) fn solve_loop_pressure_liveness_worklist(
     local_count: usize,
     words_per_block: usize,
@@ -533,6 +586,7 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
     sets: LivenessBitsets<'_>,
     live_in: &mut [u64],
     live_out: &mut [u64],
+    scratch: &mut PressureWorklist,
 ) {
     let LocalBlockGraph {
         ordered,
@@ -548,9 +602,10 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
     if local_count == 0 || words_per_block == 0 {
         return;
     }
-    let mut local_succ_offsets = Vec::with_capacity(local_count + 1);
-    let mut local_succ_targets = Vec::new();
-    let mut local_pred_counts = vec![0usize; local_count];
+    let local_succ_offsets = scratch.local_succ_offsets.reset();
+    local_succ_offsets.reserve(local_count + 1);
+    let local_succ_targets = scratch.local_succ_targets.reset();
+    let local_pred_counts = scratch.local_pred_counts.filled(local_count, 0usize);
     for &block_index in ordered {
         local_succ_offsets.push(local_succ_targets.len());
         for &succ_block in succs.neighbors(block_index) {
@@ -563,15 +618,17 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
     }
     local_succ_offsets.push(local_succ_targets.len());
 
-    let mut local_pred_offsets = Vec::with_capacity(local_count + 1);
+    let local_pred_offsets = scratch.local_pred_offsets.reset();
+    local_pred_offsets.reserve(local_count + 1);
     let mut running_offset = 0usize;
-    for &count in &local_pred_counts {
+    for &count in local_pred_counts.iter() {
         local_pred_offsets.push(running_offset);
         running_offset += count;
     }
     local_pred_offsets.push(running_offset);
-    let mut local_pred_targets = vec![0usize; running_offset];
-    let mut write_cursors = local_pred_offsets[..local_count].to_vec();
+    let local_pred_targets = scratch.local_pred_targets.filled(running_offset, 0usize);
+    let write_cursors = local_pred_counts;
+    write_cursors.copy_from_slice(&local_pred_offsets[..local_count]);
     for local_block in 0..local_count {
         for &succ_local in &local_succ_targets
             [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
@@ -582,10 +639,11 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
         }
     }
 
-    let mut scratch_out = vec![0u64; words_per_block];
+    let scratch_out = scratch.scratch_out.filled(words_per_block, 0u64);
     // Seed 0..local_count so LIFO pops visit reverse order first.
-    let mut worklist: Vec<usize> = (0..local_count).collect();
-    let mut in_worklist = vec![true; local_count];
+    let worklist = scratch.worklist.reset();
+    worklist.extend(0..local_count);
+    let in_worklist = scratch.in_worklist.filled(local_count, true);
     while let Some(local_block) = worklist.pop() {
         in_worklist[local_block] = false;
         scratch_out.fill(0);
@@ -602,7 +660,7 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
         for word_index in 0..words_per_block {
             scratch_out[word_index] |= edge_out_uses[local_base + word_index];
         }
-        live_out[local_base..local_base + words_per_block].copy_from_slice(&scratch_out);
+        live_out[local_base..local_base + words_per_block].copy_from_slice(scratch_out);
 
         let mut live_in_changed = false;
         for word_index in 0..words_per_block {

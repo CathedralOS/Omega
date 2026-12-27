@@ -72,6 +72,10 @@ impl<T> Default for VregMap<T> {
 }
 
 impl<T> VregMap<T> {
+    pub(super) fn clear(&mut self) {
+        self.inner.clear();
+    }
+
     pub(super) fn new() -> Self {
         Self::default()
     }
@@ -170,12 +174,57 @@ impl<T> InstMap<T> {
     pub(super) fn insert(&mut self, key: SelectedInstructionId, value: T) {
         self.inner.insert(key, value);
     }
+}
 
-    pub(super) fn entry(
-        &mut self,
-        key: SelectedInstructionId,
-    ) -> FlatMapEntry<'_, SelectedInstructionId, T> {
-        self.inner.entry(key)
+/// Associative rows whose backing storage belongs to a worker. A new
+/// function or memory barrier forgets the keys. Reinitialize each row only
+/// when the current analysis claims it, retaining its high-water capacity.
+pub(super) struct ScratchRows<Key, Value> {
+    indices: FlatMap<Key, usize>,
+    rows: ScratchArena<ScratchArena<Value>>,
+}
+
+impl<Key, Value> Default for ScratchRows<Key, Value> {
+    fn default() -> Self {
+        Self {
+            indices: FlatMap::default(),
+            rows: ScratchArena::default(),
+        }
+    }
+}
+
+impl<Key: Ord, Value: Copy> ScratchRows<Key, Value> {
+    pub(super) fn clear(&mut self) {
+        self.indices.clear();
+    }
+
+    pub(super) fn get(&self, key: &Key) -> Option<&[Value]> {
+        self.indices
+            .get(key)
+            .map(|&index| self.rows.entries[index].entries.as_slice())
+    }
+
+    pub(super) fn get_mut(&mut self, key: &Key) -> Option<&mut Vec<Value>> {
+        let index = *self.indices.get(key)?;
+        Some(&mut self.rows.entries[index].entries)
+    }
+
+    pub(super) fn row(&mut self, key: Key) -> &mut Vec<Value> {
+        let next = self.indices.entries.len();
+        let index = *self.indices.entry(key).or_insert(next);
+        if index == next {
+            if index == self.rows.entries.len() {
+                self.rows.entries.push(ScratchArena::default());
+            }
+            return self.rows.entries[index].reset();
+        }
+        &mut self.rows.entries[index].entries
+    }
+
+    pub(super) fn clear_row(&mut self, key: &Key) {
+        if let Some(row) = self.get_mut(key) {
+            row.clear();
+        }
     }
 }
 
@@ -434,15 +483,54 @@ impl<K: Ord, V> std::ops::Index<&K> for FlatMap<K, V> {
     }
 }
 
+/// Worker-owned contiguous storage. Reset the append offset before each
+/// use, retaining capacity and dropping any unconsumed records.
+#[derive(Clone)]
+pub(in crate::selected_rewrites) struct ScratchArena<T> {
+    entries: Vec<T>,
+}
+
+impl<T> Default for ScratchArena<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> ScratchArena<T> {
+    pub(super) fn as_slice(&self) -> &[T] {
+        &self.entries
+    }
+
+    pub(super) fn into_entries(self) -> Vec<T> {
+        self.entries
+    }
+
+    pub(in crate::selected_rewrites) fn reset(&mut self) -> &mut Vec<T> {
+        self.entries.clear();
+        &mut self.entries
+    }
+
+    pub(super) fn filled(&mut self, len: usize, value: T) -> &mut [T]
+    where
+        T: Copy,
+    {
+        let entries = self.reset();
+        entries.resize(len, value);
+        entries
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct FlatSet<K> {
-    entries: Vec<K>,
+    storage: ScratchArena<K>,
 }
 
 impl<K> Default for FlatSet<K> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            storage: ScratchArena::default(),
         }
     }
 }
@@ -453,42 +541,47 @@ impl<K: Ord> FlatSet<K> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.storage.entries.is_empty()
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries.clear();
+        self.storage.entries.clear();
     }
 
     pub(super) fn contains(&self, key: &K) -> bool {
-        self.entries.binary_search(key).is_ok()
+        self.storage.entries.binary_search(key).is_ok()
     }
 
     pub(super) fn insert(&mut self, key: K) -> bool {
-        if self.entries.last().is_none_or(|last_key| *last_key < key) {
-            self.entries.push(key);
+        if self
+            .storage
+            .entries
+            .last()
+            .is_none_or(|last_key| *last_key < key)
+        {
+            self.storage.entries.push(key);
             return true;
         }
-        match self.entries.binary_search(&key) {
+        match self.storage.entries.binary_search(&key) {
             Ok(_) => false,
             Err(insert_index) => {
-                self.entries.insert(insert_index, key);
+                self.storage.entries.insert(insert_index, key);
                 true
             }
         }
     }
 
     pub(super) fn iter(&self) -> std::slice::Iter<'_, K> {
-        self.entries.iter()
+        self.storage.entries.iter()
     }
 
     pub(super) fn extend<I: IntoIterator<Item = K>>(&mut self, iter: I) {
-        self.entries.extend(iter);
-        if self.entries.len() > 1 {
-            if !self.entries.is_sorted() {
-                self.entries.sort_unstable();
+        self.storage.entries.extend(iter);
+        if self.storage.entries.len() > 1 {
+            if !self.storage.entries.is_sorted() {
+                self.storage.entries.sort_unstable();
             }
-            self.entries.dedup();
+            self.storage.entries.dedup();
         }
     }
 }
@@ -502,7 +595,9 @@ impl<K: Ord> FromIterator<K> for FlatSet<K> {
             }
             entries.dedup();
         }
-        Self { entries }
+        Self {
+            storage: ScratchArena { entries },
+        }
     }
 }
 
@@ -511,7 +606,7 @@ impl<K> IntoIterator for FlatSet<K> {
     type IntoIter = std::vec::IntoIter<K>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
+        self.storage.entries.into_iter()
     }
 }
 
@@ -520,6 +615,29 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
     type IntoIter = std::slice::Iter<'a, K>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter()
+        self.storage.entries.iter()
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::ScratchRows;
+
+    #[test]
+    fn reused_rows_do_not_leak_across_barriers_or_reordered_keys() {
+        let mut rows = ScratchRows::default();
+        rows.row(9).extend([1, 2]);
+        rows.row(3).push(4);
+        let capacity = rows.row(9).capacity();
+        rows.clear_row(&3);
+        assert!(rows.row(3).is_empty());
+        assert_eq!(rows.get(&9), Some([1, 2].as_slice()));
+        rows.clear();
+        assert!(rows.get(&9).is_none());
+        assert!(rows.row(3).is_empty());
+        assert_eq!(rows.row(3).capacity(), capacity);
+        rows.row(3).push(7);
+        assert!(rows.row(9).is_empty());
+        assert_eq!(rows.get(&3), Some([7].as_slice()));
     }
 }

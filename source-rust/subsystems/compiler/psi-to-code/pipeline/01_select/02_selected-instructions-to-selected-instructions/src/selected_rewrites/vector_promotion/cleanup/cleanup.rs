@@ -27,9 +27,7 @@ pub(super) use super::cleanup_passes::{
 #[cfg(test)]
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
 pub(super) use super::scalar_immediates::{ScalarImmScratch, fold_scalar_immediates_with_scratch};
-use super::strength_reduce::{
-    compute_flags_live_on_entry, flags_dead_into_successors, spill_register_of_memory_access,
-};
+use super::strength_reduce::{flags_dead_into_successors, spill_register_of_memory_access};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
@@ -40,7 +38,7 @@ mod dce;
 
 #[cfg(test)]
 pub(super) use analysis::dead_local_stores::eliminate_dead_local_stores_cfg;
-pub(super) use analysis::dead_local_stores::eliminate_entry_block_dead_zero_init;
+use analysis::dead_local_stores::eliminate_entry_block_dead_zero_init;
 use analysis::dead_local_stores::{DseFacts, DseScratch, collect_const_u64_into};
 use analysis::liveness::{
     build_predecessor_csr_into, solve_dead_store_liveness_worklist,
@@ -130,14 +128,23 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
 }
 
 pub(super) fn collect_settled_blocks(function: &SelectedFunction) -> (bool, StampSet) {
-    let has_settlements = !function.boundary_settlements.is_empty();
     let mut settled_blocks = StampSet::new();
+    let has_settlements = collect_settled_blocks_into(function, &mut settled_blocks);
+    (has_settlements, settled_blocks)
+}
+
+pub(super) fn collect_settled_blocks_into(
+    function: &SelectedFunction,
+    settled_blocks: &mut StampSet,
+) -> bool {
+    settled_blocks.clear();
+    let has_settlements = !function.boundary_settlements.is_empty();
     if has_settlements {
         for settlement in &function.boundary_settlements {
             settled_blocks.insert(settlement.block.0);
         }
     }
-    (has_settlements, settled_blocks)
+    has_settlements
 }
 
 /// Collect every `OperationId` pinned by a `NormalizedForeignCall` in
@@ -233,10 +240,16 @@ pub(crate) fn is_protected_foreign_instruction(
 pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
     function: &SelectedFunction,
 ) -> Vec<SelectedInstructionId> {
-    if function.normalized_foreign_calls.is_empty() {
-        return Vec::new();
-    }
     let mut ids = Vec::new();
+    collect_foreign_transport_into(function, &mut ids);
+    ids
+}
+
+fn collect_foreign_transport_into(
+    function: &SelectedFunction,
+    ids: &mut Vec<SelectedInstructionId>,
+) {
+    ids.clear();
     for record in &function.normalized_foreign_calls {
         ids.push(record.instruction);
         let Some(block_index) = function.blocks.instruction_block(record.instruction) else {
@@ -258,7 +271,6 @@ pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
     }
     ids.sort_unstable();
     ids.dedup();
-    ids
 }
 
 pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {

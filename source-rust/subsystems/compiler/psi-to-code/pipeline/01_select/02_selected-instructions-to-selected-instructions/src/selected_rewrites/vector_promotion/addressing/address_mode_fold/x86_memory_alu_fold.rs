@@ -6,7 +6,8 @@ use super::*;
 /// Fuses single-use same-block `Load64`/`Load8` instructions directly into
 /// x86-64 memory-source `CompareMemI64`, `CompareMemI64Immediate`, and `AddMemI64`
 /// instructions when no intervening memory effect, trap, or live flag conflict exists.
-pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu_operands(
+pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu_operands_in(
+    scratch: &mut AddressFoldScratch,
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -51,15 +52,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
         units.iter().any(|unit| flags_units.contains(unit))
     };
 
-    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
-    let flags_live_on_entry =
-        super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flags_units);
-    let use_counts = cleanup::collect_vreg_use_counts(function);
-    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
+    let settled_blocks = &mut scratch.settled_blocks;
+    let has_settlements = cleanup::collect_settled_blocks_into(function, settled_blocks);
+    let flags_live_on_entry = scratch.flags.compute(&function.blocks, flags_units);
+    let use_counts = &mut scratch.use_counts;
+    cleanup::collect_vreg_use_counts_into(function, use_counts);
+    let protected_foreign_ops = scratch.foreign_operations.reset();
+    cleanup::collect_protected_foreign_ops_into(function, protected_foreign_ops);
     let has_protected_foreign_ops = !protected_foreign_ops.is_empty();
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
-    let mut protected_structural_obs_insts = StampSet::new();
+    let protected_structural_obs_insts = &mut scratch.protected_structural_obs_insts;
+    protected_structural_obs_insts.clear();
     for register in &function.virtual_registers {
         if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = register.origin {
             protected_structural_obs_insts.insert(instruction.0);
@@ -113,7 +117,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
     };
 
     let mut changed = false;
-    let mut removed: Vec<bool> = Vec::new();
+    let removed = scratch.removed.reset();
     for block in &mut function.blocks {
         let len = block.instructions.len();
         if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
@@ -344,7 +348,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                                             | SelectedInstructionKind::ConditionalBranchU64GreaterThan
                                     ) && super::strength_reduce::flags_dead_into_successors(
                                         &block.terminator,
-                                        &flags_live_on_entry,
+                                        flags_live_on_entry,
                                     );
                                 }
                             }

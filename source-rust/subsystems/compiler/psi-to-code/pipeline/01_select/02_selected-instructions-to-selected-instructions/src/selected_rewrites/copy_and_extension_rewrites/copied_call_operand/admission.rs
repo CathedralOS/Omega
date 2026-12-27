@@ -5,6 +5,7 @@
 use crate::selected_rewrites::rewrites::operand_probes::{
     effect_declaration, last_definition_before,
 };
+use crate::selected_rewrites::successors::terminator_successors;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -17,9 +18,7 @@ use super::CopiedCallOperandError;
 use super::pair::{copied_call_operand_for, declared_consumer};
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
-use crate::selected_rewrites::rewrites::block_edges::{
-    block_instructions, successor_mentions, terminator_successors,
-};
+use crate::selected_rewrites::rewrites::block_edges::{block_instructions, successor_mentions};
 
 pub(crate) struct AdmittedPair<'source> {
     pub(crate) function: &'source SelectedFunction,

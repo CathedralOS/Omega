@@ -3,9 +3,7 @@
 // duplicate or off-by-one compares left dead after folding.
 
 use super::if_convert::merge_provenance_data;
-use super::strength_reduce::{
-    compute_flags_live_on_entry, flags_dead_into_successors, spill_register_of_memory_access,
-};
+use super::strength_reduce::{flags_dead_into_successors, spill_register_of_memory_access};
 use super::*;
 use selected_instructions::SelectI64Condition;
 
@@ -333,6 +331,7 @@ fn can_swap_live_compare_for_branch(
 /// into `cmp; sub; csel hs; csel hs`.
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct FlagReuseScratch {
+    flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
     mem_access_insts: StampSet,
     settled_blocks: StampSet,
     vreg_accounting: VregAccounting,
@@ -443,7 +442,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         &mut scratch.block_entry_param_seen,
     );
     let vreg_accounting = &mut scratch.vreg_accounting;
-    let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
+    let flags_live_on_entry = scratch.flags.compute(&function.blocks, nzcv_units);
     let global_const_01 = &mut scratch.global_const_01;
     global_const_01.clear();
     for block in &function.blocks {
@@ -485,7 +484,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         let term_reads_nzcv = inst_reads_nzcv(term_inst, nzcv_units);
         let term_writes_nzcv = inst_writes_nzcv(term_inst, nzcv_units);
         let succ_reads_nzcv = !term_writes_nzcv
-            && !flags_dead_into_successors(&block.terminator, &flags_live_on_entry);
+            && !flags_dead_into_successors(&block.terminator, flags_live_on_entry);
         const_01.clear();
         bool_producers.clear();
         saved_bool_compares.clear();
@@ -1155,199 +1154,187 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         }
                         map.insert(dst.0, saved);
                     };
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Only tracks boolean/constant producers; unrelated instructions are already invalidated above.
-                match inst.kind {
-                    SelectedInstructionKind::MaterializeI64 { value }
-                        if inst.operands.len() == 1
-                            && inst.operands[0].access == RegisterOperandAccess::Def =>
-                    {
-                        match value {
-                            IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
-                                const_01.insert(inst.operands[0].virtual_register.0, 0);
-                            }
-                            IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
-                                const_01.insert(inst.operands[0].virtual_register.0, 1);
-                            }
-                            IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
+                if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                    && inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                {
+                    match value {
+                        IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
+                            const_01.insert(inst.operands[0].virtual_register.0, 0);
                         }
-                    }
-                    kind if inst.operands.len() == 1
-                        && inst.operands[0].access == RegisterOperandAccess::Def
-                        && inst_reads_nzcv(inst, nzcv_units) =>
-                    {
-                        if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
-                            let dst = inst.operands[0].virtual_register;
-                            bool_producers.insert(dst.0, cond);
-                            if kind == SelectedInstructionKind::MaterializeBooleanEqual
-                                && let Some(neg_saved) = live_negated_bool
-                            {
-                                record_saved(
-                                    dst,
-                                    neg_saved,
-                                    saved_bool_compares,
-                                    &mut saved_bool_keys,
-                                );
-                            } else if let Some((cmp_idx, cmp)) = live_cmp {
-                                record_saved(
-                                    dst,
-                                    SavedBoolCompare { cmp_idx, cmp, cond },
-                                    saved_bool_compares,
-                                    &mut saved_bool_keys,
-                                );
-                            }
+                        IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
+                            const_01.insert(inst.operands[0].virtual_register.0, 1);
                         }
+                        IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                     }
-                    SelectedInstructionKind::SelectI64 { condition }
-                        if inst.operands.len() == 3
-                            && inst.operands[0].access == RegisterOperandAccess::Use
-                            && inst.operands[1].access == RegisterOperandAccess::Use
-                            && inst.operands[2].access == RegisterOperandAccess::Def
-                            && inst_reads_nzcv(inst, nzcv_units) =>
-                    {
-                        let true_vreg = inst.operands[0].virtual_register;
-                        let false_vreg = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        let inst_id = inst.id;
-                        let t_class = inst.operands[0].class;
-                        let dst_class = inst.operands[2].class;
-                        let pure_flags = inst.implicit_defs.is_empty() && inst.clobbers.is_empty();
-                        if pure_flags
-                            && true_vreg == false_vreg
-                            && let Some(crow) = copy_row
-                            && t_class == crow.operands[0].class
-                            && dst_class == crow.operands[1].class
+                } else if inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && inst_reads_nzcv(inst, nzcv_units)
+                {
+                    let kind = inst.kind;
+                    if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
+                        let dst = inst.operands[0].virtual_register;
+                        bool_producers.insert(dst.0, cond);
+                        if kind == SelectedInstructionKind::MaterializeBooleanEqual
+                            && let Some(neg_saved) = live_negated_bool
                         {
-                            let inst_mut = &mut block.instructions[i];
-                            inst_mut.kind = SelectedInstructionKind::CopyI64;
-                            inst_mut.constraint = keys.copy_i64;
-                            inst_mut.operands =
-                                super::cleanup::make_operands(crow, &[true_vreg, dst]).into();
-                            inst_mut.implicit_uses = (crow.implicit_uses.as_slice()).into();
-                            inst_mut.implicit_defs = (crow.implicit_defs.as_slice()).into();
-                            inst_mut.clobbers = (crow.clobbers.as_slice()).into();
-                            vreg_accounting.dec_use(true_vreg);
-                            rehomed_origins.push((dst, inst_id, 1));
-                            block_changed = true;
-                        } else {
-                            let t = const_01
-                                .get(true_vreg.0)
-                                .or_else(|| global_const_01.get(true_vreg.0))
-                                .copied();
-                            let f = const_01
-                                .get(false_vreg.0)
-                                .or_else(|| global_const_01.get(false_vreg.0))
-                                .copied();
-                            let eff_cond = match (t, f) {
-                                (Some(1), Some(0)) => Some(condition),
-                                (Some(0), Some(1)) => Some(condition.invert()),
-                                _ => None,
-                            };
-                            if let Some(mut eff_cond) = eff_cond {
-                                if pure_flags
-                                    && let Some(mrow) = mat_bool_row
-                                    && dst_class == mrow.operands[0].class
-                                    && block.instructions[i].implicit_uses == mrow.implicit_uses
+                            record_saved(dst, neg_saved, saved_bool_compares, &mut saved_bool_keys);
+                        } else if let Some((cmp_idx, cmp)) = live_cmp {
+                            record_saved(
+                                dst,
+                                SavedBoolCompare { cmp_idx, cmp, cond },
+                                saved_bool_compares,
+                                &mut saved_bool_keys,
+                            );
+                        }
+                    }
+                } else if let SelectedInstructionKind::SelectI64 { condition } = inst.kind
+                    && inst.operands.len() == 3
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Use
+                    && inst.operands[2].access == RegisterOperandAccess::Def
+                    && inst_reads_nzcv(inst, nzcv_units)
+                {
+                    let true_vreg = inst.operands[0].virtual_register;
+                    let false_vreg = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    let inst_id = inst.id;
+                    let t_class = inst.operands[0].class;
+                    let dst_class = inst.operands[2].class;
+                    let pure_flags = inst.implicit_defs.is_empty() && inst.clobbers.is_empty();
+                    if pure_flags
+                        && true_vreg == false_vreg
+                        && let Some(crow) = copy_row
+                        && t_class == crow.operands[0].class
+                        && dst_class == crow.operands[1].class
+                    {
+                        let inst_mut = &mut block.instructions[i];
+                        inst_mut.kind = SelectedInstructionKind::CopyI64;
+                        inst_mut.constraint = keys.copy_i64;
+                        inst_mut.operands =
+                            super::cleanup::make_operands(crow, &[true_vreg, dst]).into();
+                        inst_mut.implicit_uses = (crow.implicit_uses.as_slice()).into();
+                        inst_mut.implicit_defs = (crow.implicit_defs.as_slice()).into();
+                        inst_mut.clobbers = (crow.clobbers.as_slice()).into();
+                        vreg_accounting.dec_use(true_vreg);
+                        rehomed_origins.push((dst, inst_id, 1));
+                        block_changed = true;
+                    } else {
+                        let t = const_01
+                            .get(true_vreg.0)
+                            .or_else(|| global_const_01.get(true_vreg.0))
+                            .copied();
+                        let f = const_01
+                            .get(false_vreg.0)
+                            .or_else(|| global_const_01.get(false_vreg.0))
+                            .copied();
+                        let eff_cond = match (t, f) {
+                            (Some(1), Some(0)) => Some(condition),
+                            (Some(0), Some(1)) => Some(condition.invert()),
+                            _ => None,
+                        };
+                        if let Some(mut eff_cond) = eff_cond {
+                            if pure_flags
+                                && let Some(mrow) = mat_bool_row
+                                && dst_class == mrow.operands[0].class
+                                && block.instructions[i].implicit_uses == mrow.implicit_uses
+                            {
+                                let lowered_kind = if let Some(mat_kind) =
+                                    materialize_boolean_for_cond(eff_cond)
                                 {
-                                    let lowered_kind = if let Some(mat_kind) =
-                                        materialize_boolean_for_cond(eff_cond)
+                                    Some(mat_kind)
+                                } else if let Some((cmp_idx, LiveCompare::Pair(..))) = live_cmp
+                                    && !delete.contains(cmp_idx as u32)
+                                    && let Some(swapped_kind) =
+                                        materialize_boolean_for_cond(eff_cond.swap_operands())
+                                {
+                                    // Safe to swap `CompareI64(a, b)` -> `CompareI64(b, a)` iff
+                                    // this `SelectI64` is the sole flag reader of `cmp_idx`.
+                                    let mut other_reader = false;
+                                    let mut flags_overwritten = false;
+                                    for (k, scan) in
+                                        block.instructions.iter().enumerate().skip(cmp_idx + 1)
                                     {
-                                        Some(mat_kind)
-                                    } else if let Some((cmp_idx, LiveCompare::Pair(..))) = live_cmp
-                                        && !delete.contains(cmp_idx as u32)
-                                        && let Some(swapped_kind) =
-                                            materialize_boolean_for_cond(eff_cond.swap_operands())
+                                        if delete.contains(k as u32) || k == i {
+                                            continue;
+                                        }
+                                        if inst_reads_nzcv(scan, nzcv_units) {
+                                            other_reader = true;
+                                            break;
+                                        }
+                                        if inst_writes_nzcv(scan, nzcv_units) {
+                                            flags_overwritten = true;
+                                            break;
+                                        }
+                                    }
+                                    if !other_reader
+                                        && (flags_overwritten
+                                            || (!term_reads_nzcv && !succ_reads_nzcv))
                                     {
-                                        // Safe to swap `CompareI64(a, b)` -> `CompareI64(b, a)` iff
-                                        // this `SelectI64` is the sole flag reader of `cmp_idx`.
-                                        let mut other_reader = false;
-                                        let mut flags_overwritten = false;
-                                        for (k, scan) in
-                                            block.instructions.iter().enumerate().skip(cmp_idx + 1)
-                                        {
-                                            if delete.contains(k as u32) || k == i {
-                                                continue;
-                                            }
-                                            if inst_reads_nzcv(scan, nzcv_units) {
-                                                other_reader = true;
-                                                break;
-                                            }
-                                            if inst_writes_nzcv(scan, nzcv_units) {
-                                                flags_overwritten = true;
-                                                break;
-                                            }
-                                        }
-                                        if !other_reader
-                                            && (flags_overwritten
-                                                || (!term_reads_nzcv && !succ_reads_nzcv))
-                                        {
-                                            swap_compare_pair_operands(
-                                                &mut block.instructions[cmp_idx],
-                                            );
-                                            bool_producers.clear();
-                                            live_negated_bool = None;
-                                            live_cmp =
-                                                extract_live_compare(&block.instructions[cmp_idx])
-                                                    .map(|c| (cmp_idx, c));
-                                            eff_cond = eff_cond.swap_operands();
-                                            Some(swapped_kind)
-                                        } else {
-                                            None
-                                        }
+                                        swap_compare_pair_operands(
+                                            &mut block.instructions[cmp_idx],
+                                        );
+                                        bool_producers.clear();
+                                        live_negated_bool = None;
+                                        live_cmp =
+                                            extract_live_compare(&block.instructions[cmp_idx])
+                                                .map(|c| (cmp_idx, c));
+                                        eff_cond = eff_cond.swap_operands();
+                                        Some(swapped_kind)
                                     } else {
                                         None
-                                    };
-                                    if let Some(mat_kind) = lowered_kind {
-                                        let inst_mut = &mut block.instructions[i];
-                                        inst_mut.kind = mat_kind;
-                                        inst_mut.constraint = keys.materialize_boolean;
-                                        inst_mut.operands =
-                                            super::cleanup::make_operands(mrow, &[dst]).into();
-                                        inst_mut.implicit_uses =
-                                            (mrow.implicit_uses.as_slice()).into();
-                                        inst_mut.implicit_defs =
-                                            (mrow.implicit_defs.as_slice()).into();
-                                        inst_mut.clobbers = (mrow.clobbers.as_slice()).into();
-                                        vreg_accounting.dec_use(true_vreg);
-                                        vreg_accounting.dec_use(false_vreg);
-                                        rehomed_origins.push((dst, inst_id, 0));
-                                        block_changed = true;
                                     }
+                                } else {
+                                    None
+                                };
+                                if let Some(mat_kind) = lowered_kind {
+                                    let inst_mut = &mut block.instructions[i];
+                                    inst_mut.kind = mat_kind;
+                                    inst_mut.constraint = keys.materialize_boolean;
+                                    inst_mut.operands =
+                                        super::cleanup::make_operands(mrow, &[dst]).into();
+                                    inst_mut.implicit_uses = (mrow.implicit_uses.as_slice()).into();
+                                    inst_mut.implicit_defs = (mrow.implicit_defs.as_slice()).into();
+                                    inst_mut.clobbers = (mrow.clobbers.as_slice()).into();
+                                    vreg_accounting.dec_use(true_vreg);
+                                    vreg_accounting.dec_use(false_vreg);
+                                    rehomed_origins.push((dst, inst_id, 0));
+                                    block_changed = true;
                                 }
-                                bool_producers.insert(dst.0, eff_cond);
-                                if let Some((cmp_idx, cmp)) = live_cmp {
-                                    record_saved(
-                                        dst,
-                                        SavedBoolCompare {
-                                            cmp_idx,
-                                            cmp,
-                                            cond: eff_cond,
-                                        },
-                                        saved_bool_compares,
-                                        &mut saved_bool_keys,
-                                    );
-                                }
+                            }
+                            bool_producers.insert(dst.0, eff_cond);
+                            if let Some((cmp_idx, cmp)) = live_cmp {
+                                record_saved(
+                                    dst,
+                                    SavedBoolCompare {
+                                        cmp_idx,
+                                        cmp,
+                                        cond: eff_cond,
+                                    },
+                                    saved_bool_compares,
+                                    &mut saved_bool_keys,
+                                );
                             }
                         }
                     }
-                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU8
-                        if inst.operands.len() == 2
-                            && inst.operands[0].access == RegisterOperandAccess::Use
-                            && inst.operands[1].access == RegisterOperandAccess::Def =>
-                    {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&cond) = bool_producers.get(src.0) {
-                            bool_producers.insert(dst.0, cond);
-                        }
-                        if let Some(&saved) = saved_bool_compares.get(src.0) {
-                            record_saved(dst, saved, saved_bool_compares, &mut saved_bool_keys);
-                        }
-                        if let Some(&c) = const_01.get(src.0) {
-                            const_01.insert(dst.0, c);
-                        }
+                } else if let SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::ZeroExtendU8 = inst.kind
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if let Some(&cond) = bool_producers.get(src.0) {
+                        bool_producers.insert(dst.0, cond);
                     }
-                    _ => {}
+                    if let Some(&saved) = saved_bool_compares.get(src.0) {
+                        record_saved(dst, saved, saved_bool_compares, &mut saved_bool_keys);
+                    }
+                    if let Some(&c) = const_01.get(src.0) {
+                        const_01.insert(dst.0, c);
+                    }
                 }
             }
         }

@@ -83,8 +83,8 @@ use selected_instructions::{SelectedFunction, SelectedInstructionId, SelectedIns
 use semantic_vocabulary::WorkScheduleIdentity;
 
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::block_edges::terminator_successors;
 use crate::selected_rewrites::rewrites::sealed;
+use crate::selected_rewrites::successors::terminator_successors;
 
 pub(crate) use equivalent::{
     EquivalentCompareError, ValidatedEquivalentCompare, remove_equivalent_compare,

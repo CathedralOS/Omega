@@ -79,6 +79,20 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
     multi
 }
 
+#[derive(Default)]
+pub(super) struct SlotScratch {
+    result: SlotAnalysis,
+    touched_slots_buf: ScratchArena<LocalStorageSlotId>,
+    escaped_buf: ScratchArena<LocalStorageSlotId>,
+    escaped: FlatSet<LocalStorageSlotId>,
+    ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
+    ptr_roots: ScratchArena<VirtualRegisterId>,
+    ptr_edges: ScratchArena<(usize, VirtualRegisterId, VirtualRegisterId, u32)>,
+    block_id_to_idx: StampMap<usize>,
+    const_vregs: StampMap<u64>,
+}
+
+#[derive(Default)]
 pub(super) struct SlotAnalysis {
     pub(super) non_escaping_slots: FlatSet<LocalStorageSlotId>, // local slots whose addresses never escape and stay within slot bounds
     pub(super) structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>, // block_idx -> local slots read by outgoing direct structural edges
@@ -110,231 +124,230 @@ fn lookup_block_pos(
     None
 }
 
+#[cfg(test)]
 pub(super) fn analyze_non_escaping_slots(
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
 ) -> SlotAnalysis {
-    if function.local_storage_slots.is_empty() {
-        return SlotAnalysis {
-            non_escaping_slots: FlatSet::new(),
-            structural_edge_read_slots: FlatMap::new(),
-        };
-    }
-    let mut touched_slots_buf: Vec<LocalStorageSlotId> = Vec::new();
-    let mut escaped_buf: Vec<LocalStorageSlotId> = Vec::new();
-    let mut structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
-        FlatMap::new();
-    let mut structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
-        FlatMap::new();
-    let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
-    let mut block_id_to_idx: StampMap<usize> = StampMap::new();
-    if !blocks_sorted {
-        for (block_index, block) in function.blocks.iter().enumerate() {
-            block_id_to_idx.insert(block.id.0, block_index);
-        }
-    }
+    let mut scratch = SlotScratch::default();
+    scratch.analyze(function, slot_sizes, multi_def_vregs);
+    scratch.result
+}
 
-    for (&slot, &size) in slot_sizes.iter() {
-        let candidate = matches!(
-            slot,
-            LocalStorageSlotId::Structural { .. }
-                | LocalStorageSlotId::StructuralParameter { .. }
-                | LocalStorageSlotId::Inlined { .. }
-                | LocalStorageSlotId::StructuralBlockParameter { .. }
-                | LocalStorageSlotId::EdgeSnapshot { .. }
-        );
-        // After call inlining a 128-bit scalar may be used only as two
-        // independent 64-bit lanes. Subject those slots to the same pointer
-        // escape and edge checks before forwarding their virtual registers.
-        let candidate =
-            candidate || (size == 16 && matches!(slot, LocalStorageSlotId::WideScalar { .. }));
-        if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
-            escaped_buf.push(slot);
+impl SlotScratch {
+    pub(super) fn analyze(
+        &mut self,
+        function: &SelectedFunction,
+        slot_sizes: &SlotMap<usize>,
+        multi_def_vregs: &VregSet,
+    ) -> &mut SlotAnalysis {
+        self.result.non_escaping_slots.clear();
+        self.result.structural_edge_read_slots.clear();
+        if function.local_storage_slots.is_empty() {
+            return &mut self.result;
         }
-    }
-
-    // A foreign call's result home is checked store-for-store against its
-    // evaluated plan when frames are built (`structural_result_capture`), so
-    // even a descriptor half the block never reads, such as a scalar
-    // reference's codec forwarded only as an address, must stay written.
-    for record in &function.normalized_foreign_calls {
-        if let Some((operation, result)) = record
-            .call
-            .result
-            .structural_home()
-            .and_then(|home| home.operation_result())
-        {
-            escaped_buf.push(LocalStorageSlotId::Structural {
-                operation,
-                place: result.place,
-            });
-        }
-    }
-
-    // Track slots referenced directly, record structural_bindings boundary
-    // reads/writes, and disallow terminator/hosted slot uses.
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        for inst in &block.instructions {
-            match inst.kind.slot_ref() {
-                Some(selected_instructions::InstructionSlotRef::Frame(
-                    selected_instructions::FrameSlotAccess {
-                        slot: FrameStorageSlotId::Local(s),
-                        byte_offset,
-                        access: selected_instructions::FrameSlotAccessKind::Address,
-                    },
-                )) => {
-                    touched_slots_buf.push(s);
-                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                    if (byte_offset as usize) > size
-                        || inst.operands.len() != 1
-                        || multi_def_vregs.contains(&inst.operands[0].virtual_register)
-                    {
-                        escaped_buf.push(s);
-                    }
-                }
-                Some(selected_instructions::InstructionSlotRef::Frame(
-                    selected_instructions::FrameSlotAccess {
-                        slot: FrameStorageSlotId::Local(s),
-                        byte_offset,
-                        access:
-                            selected_instructions::FrameSlotAccessKind::Load { byte_width }
-                            | selected_instructions::FrameSlotAccessKind::Store { byte_width },
-                    },
-                )) => {
-                    touched_slots_buf.push(s);
-                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                    if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
-                        escaped_buf.push(s);
-                    }
-                }
-                Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
-                    slot, ..
-                }) => {
-                    escaped_buf.push(slot);
-                }
-                Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
+        let touched_slots_buf = self.touched_slots_buf.reset();
+        let escaped_buf = self.escaped_buf.reset();
+        let structural_edge_read_slots = &mut self.result.structural_edge_read_slots;
+        let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
+        let block_id_to_idx = &mut self.block_id_to_idx;
+        block_id_to_idx.clear();
+        if !blocks_sorted {
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                block_id_to_idx.insert(block.id.0, block_index);
             }
         }
-        let term = terminator_instruction(&block.terminator);
-        if let Some(s) = term.kind.local_slot() {
-            escaped_buf.push(s);
-        }
-        for succ in terminator_successors(&block.terminator) {
-            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
-                // EdgeTransfer blocks have already materialized their structural_bindings
-                // and structural_case loads as explicit instructions in the block body.
-                continue;
-            }
-            if let Some(case) = &succ.structural_case
-                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
-                    case.source
-            {
-                // A direct structural_case edge reads the dispatched sum from `slot`
-                // without explicit loads in the predecessor block body.
+
+        for (&slot, &size) in slot_sizes.iter() {
+            let candidate = matches!(
+                slot,
+                LocalStorageSlotId::Structural { .. }
+                    | LocalStorageSlotId::StructuralParameter { .. }
+                    | LocalStorageSlotId::Inlined { .. }
+                    | LocalStorageSlotId::StructuralBlockParameter { .. }
+                    | LocalStorageSlotId::EdgeSnapshot { .. }
+            );
+            // After call inlining a 128-bit scalar may be used only as two
+            // independent 64-bit lanes. Subject those slots to the same pointer
+            // escape and edge checks before forwarding their virtual registers.
+            let candidate =
+                candidate || (size == 16 && matches!(slot, LocalStorageSlotId::WideScalar { .. }));
+            if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
                 escaped_buf.push(slot);
             }
-            if succ.structural_bindings.is_empty() {
-                continue;
+        }
+
+        // A foreign call's result home is checked store-for-store against its
+        // evaluated plan when frames are built (`structural_result_capture`), so
+        // even a descriptor half the block never reads, such as a scalar
+        // reference's codec forwarded only as an address, must stay written.
+        for record in &function.normalized_foreign_calls {
+            if let Some((operation, result)) = record
+                .call
+                .result
+                .structural_home()
+                .and_then(|home| home.operation_result())
+            {
+                escaped_buf.push(LocalStorageSlotId::Structural {
+                    operation,
+                    place: result.place,
+                });
             }
-            let target_idx = lookup_block_pos(
-                &function.blocks,
-                blocks_sorted,
-                &block_id_to_idx,
-                succ.block,
-            );
-            for sb in &succ.structural_bindings {
-                match sb.transport {
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(s),
-                        destination,
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(s),
-                        destination,
-                        ..
-                    } => {
-                        // Direct Address/ScalarReference bindings publish `s`'s address into
-                        // `destination` (or read its descriptor), so successor blocks may
-                        // alias `s` through `destination`.
-                        escaped_buf.push(s);
-                        structural_edge_read_slots
-                            .entry(block_idx)
-                            .or_default()
-                            .insert(s);
-                        if let Some(t) = target_idx {
-                            structural_edge_written_slots
-                                .entry(t)
-                                .or_default()
-                                .insert(destination);
-                        } else {
-                            escaped_buf.push(destination);
+        }
+
+        // Track slots referenced directly, record structural_bindings boundary
+        // reads/writes, and disallow terminator/hosted slot uses.
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            for inst in &block.instructions {
+                match inst.kind.slot_ref() {
+                    Some(selected_instructions::InstructionSlotRef::Frame(
+                        selected_instructions::FrameSlotAccess {
+                            slot: FrameStorageSlotId::Local(s),
+                            byte_offset,
+                            access: selected_instructions::FrameSlotAccessKind::Address,
+                        },
+                    )) => {
+                        touched_slots_buf.push(s);
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        if (byte_offset as usize) > size
+                            || inst.operands.len() != 1
+                            || multi_def_vregs.contains(&inst.operands[0].virtual_register)
+                        {
+                            escaped_buf.push(s);
                         }
                     }
-                    selected_instructions::SelectedStructuralTransport::WholeValue {
-                        destination,
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::Address {
-                        destination,
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        destination,
-                        ..
-                    } => {
-                        if let Some(t) = target_idx {
-                            structural_edge_written_slots
-                                .entry(t)
-                                .or_default()
-                                .insert(destination);
-                        } else {
-                            escaped_buf.push(destination);
+                    Some(selected_instructions::InstructionSlotRef::Frame(
+                        selected_instructions::FrameSlotAccess {
+                            slot: FrameStorageSlotId::Local(s),
+                            byte_offset,
+                            access:
+                                selected_instructions::FrameSlotAccessKind::Load { byte_width }
+                                | selected_instructions::FrameSlotAccessKind::Store { byte_width },
+                        },
+                    )) => {
+                        touched_slots_buf.push(s);
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
+                            escaped_buf.push(s);
                         }
                     }
-                    selected_instructions::SelectedStructuralTransport::Unused => {}
+                    Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                        slot,
+                        ..
+                    }) => {
+                        escaped_buf.push(slot);
+                    }
+                    Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            if let Some(s) = term.kind.local_slot() {
+                escaped_buf.push(s);
+            }
+            for succ in terminator_successors(&block.terminator) {
+                if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+                    // EdgeTransfer blocks have already materialized their structural_bindings
+                    // and structural_case loads as explicit instructions in the block body.
+                    continue;
+                }
+                if let Some(case) = &succ.structural_case
+                    && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                        case.source
+                {
+                    // A direct structural_case edge reads the dispatched sum from `slot`
+                    // without explicit loads in the predecessor block body.
+                    escaped_buf.push(slot);
+                }
+                if succ.structural_bindings.is_empty() {
+                    continue;
+                }
+                let target_idx =
+                    lookup_block_pos(&function.blocks, blocks_sorted, block_id_to_idx, succ.block);
+                for sb in &succ.structural_bindings {
+                    match sb.transport {
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(s),
+                            destination,
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Local(s),
+                            destination,
+                            ..
+                        } => {
+                            // Direct Address/ScalarReference bindings publish `s`'s address into
+                            // `destination` (or read its descriptor), so successor blocks may
+                            // alias `s` through `destination`.
+                            escaped_buf.push(s);
+                            structural_edge_read_slots
+                                .entry(block_idx)
+                                .or_default()
+                                .insert(s);
+                            if target_idx.is_none() {
+                                escaped_buf.push(destination);
+                            }
+                        }
+                        selected_instructions::SelectedStructuralTransport::WholeValue {
+                            destination,
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::Address {
+                            destination,
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            destination,
+                            ..
+                        } => {
+                            if target_idx.is_none() {
+                                escaped_buf.push(destination);
+                            }
+                        }
+                        selected_instructions::SelectedStructuralTransport::Unused => {}
+                    }
                 }
             }
         }
-    }
 
-    let mut escaped: FlatSet<LocalStorageSlotId> = escaped_buf.into_iter().collect();
-    let mut escaped_tail_buf: Vec<LocalStorageSlotId> = Vec::new();
-    // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
-    // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
-    let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
-    let mut ptr_roots: Vec<VirtualRegisterId> = Vec::new();
-    let mut ptr_edges: Vec<(usize, VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
-    let mut needs_const_vregs = false;
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Single pass collects FrameAddress roots, CopyI64/AddressOffset edges, and checks whether const_vregs is needed.
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
+        let escaped = &mut self.escaped;
+        escaped.clear();
+        escaped.extend(escaped_buf.drain(..));
+        let escaped_tail_buf = escaped_buf;
+        // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
+        // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
+        let ptr_to_slot_global = &mut self.ptr_to_slot_global;
+        ptr_to_slot_global.clear();
+        let ptr_roots = self.ptr_roots.reset();
+        let ptr_edges = self.ptr_edges.reset();
+        let mut needs_const_vregs = false;
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            for inst in &block.instructions {
+                // Single pass collects FrameAddress roots, CopyI64/AddressOffset edges, and checks whether const_vregs is needed.
+                if let SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(s),
                     byte_offset,
-                } if !escaped.contains(s)
+                } = &inst.kind
+                    && !escaped.contains(s)
                     && inst.operands.len() == 1
-                    && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
+                    && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
                 {
                     let dst = inst.operands[0].virtual_register;
                     if ptr_to_slot_global.get(&dst).is_none() {
                         ptr_roots.push(dst);
                     }
                     ptr_to_slot_global.insert(dst, (block_idx, *s, *byte_offset));
-                }
-                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                } else if let SelectedInstructionKind::CopyI64 = &inst.kind
+                    && inst.operands.len() == 2
+                {
                     ptr_edges.push((
                         block_idx,
                         inst.operands[0].virtual_register,
                         inst.operands[1].virtual_register,
                         0,
                     ));
-                }
-                SelectedInstructionKind::AddressOffset { byte_offset }
-                    if inst.operands.len() == 2 =>
+                } else if let SelectedInstructionKind::AddressOffset { byte_offset } = &inst.kind
+                    && inst.operands.len() == 2
                 {
                     ptr_edges.push((
                         block_idx,
@@ -342,157 +355,154 @@ pub(super) fn analyze_non_escaping_slots(
                         inst.operands[1].virtual_register,
                         *byte_offset,
                     ));
-                }
-                SelectedInstructionKind::ZeroBytes
+                } else if let SelectedInstructionKind::ZeroBytes
                 | SelectedInstructionKind::LoadEncodedScalar
-                | SelectedInstructionKind::StoreEncodedScalar => {
+                | SelectedInstructionKind::StoreEncodedScalar = &inst.kind
+                {
                     needs_const_vregs = true;
                 }
-                _ => {}
             }
         }
-    }
 
-    if !ptr_roots.is_empty() {
-        propagate_local_ptr_edges_worklist(
-            ptr_roots,
-            &mut ptr_edges,
-            slot_sizes,
-            multi_def_vregs,
-            &mut ptr_to_slot_global,
-            &mut escaped,
-        );
+        if !ptr_roots.is_empty() {
+            propagate_local_ptr_edges_worklist(
+                ptr_roots,
+                ptr_edges,
+                slot_sizes,
+                multi_def_vregs,
+                ptr_to_slot_global,
+                escaped,
+            );
 
-        let mut const_vregs: StampMap<u64> = StampMap::new();
-        if needs_const_vregs {
-            for block in &function.blocks {
-                for inst in &block.instructions {
-                    if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                        && let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
-                        && !multi_def_vregs.contains(&dst)
-                        && let Some(c) = match value {
-                            IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
-                            IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
+            let const_vregs = &mut self.const_vregs;
+            const_vregs.clear();
+            if needs_const_vregs {
+                for block in &function.blocks {
+                    for inst in &block.instructions {
+                        if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                            && let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
+                            && !multi_def_vregs.contains(&dst)
+                            && let Some(c) = match value {
+                                IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
+                                IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
+                            }
+                        {
+                            const_vregs.insert(dst.0, c);
                         }
-                    {
-                        const_vregs.insert(dst.0, c);
                     }
                 }
             }
-        }
 
-        // Verify EVERY use of every local pointer across all blocks & terminators.
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                for (op_pos, op) in inst.operands.iter().enumerate() {
-                    let vreg = op.virtual_register;
-                    if matches!(op.access, RegisterOperandAccess::Def) {
-                        continue;
-                    }
-                    let Some(&(_, s, off)) = ptr_to_slot_global.get(&vreg) else {
-                        continue;
-                    };
-                    let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                    #[allow(clippy::wildcard_enum_match_arm)]
-                    // Escape verifier checks known non-escaping pointer uses and delegates to exhaustive pointer_access/packed_op_spec; unknown uses fail closed (`false`).
-                    let ok = match &inst.kind {
-                        SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. } => op_pos == 0,
-                        SelectedInstructionKind::ZeroBytes
-                            if op_pos == 0 && inst.operands.len() == 3 =>
-                        {
-                            const_vregs
-                                .get(inst.operands[1].virtual_register.0)
-                                .copied()
-                                .is_some_and(|len| {
-                                    len > 0
+            // Verify EVERY use of every local pointer across all blocks & terminators.
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    for (op_pos, op) in inst.operands.iter().enumerate() {
+                        let vreg = op.virtual_register;
+                        if matches!(op.access, RegisterOperandAccess::Def) {
+                            continue;
+                        }
+                        let Some(&(_, s, off)) = ptr_to_slot_global.get(&vreg) else {
+                            continue;
+                        };
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Escape verifier checks known non-escaping pointer uses and delegates to exhaustive pointer_access/packed_op_spec; unknown uses fail closed (`false`).
+                        let ok = match &inst.kind {
+                            SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. } => op_pos == 0,
+                            SelectedInstructionKind::ZeroBytes
+                                if op_pos == 0 && inst.operands.len() == 3 =>
+                            {
+                                const_vregs
+                                    .get(inst.operands[1].virtual_register.0)
+                                    .copied()
+                                    .is_some_and(|len| {
+                                        len > 0
+                                            && (off as usize)
+                                                .checked_add(len as usize)
+                                                .is_some_and(|end| end <= size)
+                                    })
+                            }
+                            SelectedInstructionKind::LoadEncodedScalar
+                            | SelectedInstructionKind::StoreEncodedScalar
+                                if op_pos == 0 && inst.operands.len() == 6 =>
+                            {
+                                const_vregs
+                                    .get(inst.operands[1].virtual_register.0)
+                                    .copied()
+                                    .and_then(|codec| {
+                                        let width = codec & 0xff;
+                                        matches!(width, 1 | 2 | 4 | 8).then_some(
+                                            (off as usize)
+                                                .checked_add(width as usize)
+                                                .is_some_and(|end| end <= size),
+                                        )
+                                    })
+                                    .unwrap_or(false)
+                            }
+                            _ => {
+                                if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
+                                    op_pos == 0
+                                        && width > 0
                                         && (off as usize)
-                                            .checked_add(len as usize)
+                                            .checked_add(byte_offset as usize)
+                                            .and_then(|start| start.checked_add(width))
                                             .is_some_and(|end| end <= size)
-                                })
-                        }
-                        SelectedInstructionKind::LoadEncodedScalar
-                        | SelectedInstructionKind::StoreEncodedScalar
-                            if op_pos == 0 && inst.operands.len() == 6 =>
-                        {
-                            const_vregs
-                                .get(inst.operands[1].virtual_register.0)
-                                .copied()
-                                .and_then(|codec| {
-                                    let width = codec & 0xff;
-                                    matches!(width, 1 | 2 | 4 | 8).then_some(
+                                } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                                    if op_pos < spec.in_count {
                                         (off as usize)
-                                            .checked_add(width as usize)
-                                            .is_some_and(|end| end <= size),
-                                    )
-                                })
-                                .unwrap_or(false)
-                        }
-                        _ => {
-                            if let Some((_, byte_offset, width)) = pointer_access(&inst.kind) {
-                                op_pos == 0
-                                    && width > 0
-                                    && (off as usize)
-                                        .checked_add(byte_offset as usize)
-                                        .and_then(|start| start.checked_add(width))
-                                        .is_some_and(|end| end <= size)
-                            } else if let Some(spec) = packed_op_spec(&inst.kind) {
-                                if op_pos < spec.in_count {
-                                    (off as usize)
-                                        .checked_add(spec.in_widths[op_pos] as usize)
-                                        .is_some_and(|end| end <= size)
-                                } else if op_pos == spec.in_count {
-                                    (off as usize)
-                                        .checked_add(spec.out_bytes as usize)
-                                        .is_some_and(|end| end <= size)
+                                            .checked_add(spec.in_widths[op_pos] as usize)
+                                            .is_some_and(|end| end <= size)
+                                    } else if op_pos == spec.in_count {
+                                        (off as usize)
+                                            .checked_add(spec.out_bytes as usize)
+                                            .is_some_and(|end| end <= size)
+                                    } else {
+                                        false
+                                    }
                                 } else {
                                     false
                                 }
-                            } else {
-                                false
                             }
+                        };
+                        if !ok {
+                            escaped_tail_buf.push(s);
                         }
-                    };
-                    if !ok {
-                        escaped_tail_buf.push(s);
                     }
                 }
-            }
 
-            let term = terminator_instruction(&block.terminator);
-            for op in &term.operands {
-                if let Some(&(_, s, _)) = ptr_to_slot_global.get(&op.virtual_register) {
-                    escaped_tail_buf.push(s);
-                }
-            }
-            for succ in terminator_successors(&block.terminator) {
-                let is_et_cont =
-                    matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
-                successor_registers(succ, |role, register| {
-                    let escapes = match role {
-                        EdgeRegister::Argument | EdgeRegister::Case => true,
-                        EdgeRegister::Structural => !is_et_cont,
-                        EdgeRegister::Parameter | EdgeRegister::CaseParameter => false,
-                    };
-                    if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
+                let term = terminator_instruction(&block.terminator);
+                for op in &term.operands {
+                    if let Some(&(_, s, _)) = ptr_to_slot_global.get(&op.virtual_register) {
                         escaped_tail_buf.push(s);
                     }
-                });
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    let is_et_cont =
+                        matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
+                    successor_registers(succ, |role, register| {
+                        let escapes = match role {
+                            EdgeRegister::Argument | EdgeRegister::Case => true,
+                            EdgeRegister::Structural => !is_et_cont,
+                            EdgeRegister::Parameter | EdgeRegister::CaseParameter => false,
+                        };
+                        if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
+                            escaped_tail_buf.push(s);
+                        }
+                    });
+                }
             }
         }
-    }
 
-    if !escaped_tail_buf.is_empty() {
-        escaped.extend(escaped_tail_buf);
-    }
-    let non_escaping_slots: FlatSet<LocalStorageSlotId> = touched_slots_buf
-        .into_iter()
-        .filter(|slot| !escaped.contains(slot))
-        .collect();
-
-    SlotAnalysis {
-        non_escaping_slots,
-        structural_edge_read_slots,
+        if !escaped_tail_buf.is_empty() {
+            escaped.extend(escaped_tail_buf.drain(..));
+        }
+        self.result.non_escaping_slots.extend(
+            touched_slots_buf
+                .drain(..)
+                .filter(|slot| !escaped.contains(slot)),
+        );
+        &mut self.result
     }
 }
 
@@ -688,7 +698,9 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
     let accessed_slots_slice = accessed_slots_buf.as_slice();
     let mut changed = false;
     for block in &mut function.blocks {
-        for succ in selected_instructions::terminator_successors_mut(&mut block.terminator) {
+        for succ in
+            crate::selected_rewrites::successors::terminator_successors_mut(&mut block.terminator)
+        {
             if !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
                 continue;
             }
@@ -772,7 +784,7 @@ pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
 }
 
 fn propagate_local_ptr_edges_worklist(
-    mut worklist: Vec<VirtualRegisterId>,
+    worklist: &mut Vec<VirtualRegisterId>,
     ptr_edges: &mut [(usize, VirtualRegisterId, VirtualRegisterId, u32)],
     slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
@@ -869,7 +881,7 @@ mod ptr_escape_worklist_tests {
 
         let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
         propagate_local_ptr_edges_worklist(
-            vec![
+            &mut vec![
                 VirtualRegisterId(0),
                 VirtualRegisterId(10),
                 VirtualRegisterId(15),

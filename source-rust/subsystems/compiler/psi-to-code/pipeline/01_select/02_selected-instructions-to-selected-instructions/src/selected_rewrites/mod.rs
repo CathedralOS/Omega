@@ -33,6 +33,7 @@ use selected_instruction_analyses as analyses;
 use selected_instruction_analyses::work_accounting;
 
 mod selected_input;
+mod successors;
 pub use selected_instruction_analyses::SelectedProgramView;
 pub use selected_instruction_analyses::ValidatedSelectedAnalysis;
 #[macro_use]

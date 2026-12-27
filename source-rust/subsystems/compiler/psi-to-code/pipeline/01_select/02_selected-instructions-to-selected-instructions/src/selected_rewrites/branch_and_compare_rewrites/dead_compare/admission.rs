@@ -1,6 +1,7 @@
 // Support module for `dead_compare`: shared canonical-compare recognition,
 // forward dead-flag audit, backward shadowed-compare/stable-path audit, and
 // instruction deletion with `boundary_settlements` index shifting.
+use crate::selected_rewrites::successors::terminator_successors;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterOperandAccess, RegisterUnitId};
@@ -12,9 +13,7 @@ use selected_instructions::{
 
 use super::DeadCompareError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::block_edges::{
-    block_instructions, member_position, terminator_successors,
-};
+use crate::selected_rewrites::rewrites::block_edges::{block_instructions, member_position};
 use crate::selected_rewrites::rewrites::condition_state::{
     BlockAdjacency, ConditionStateError, ConditionWork, EventSite, adjacency, adjacency_and_cone,
     entry_index, instruction_at, reaching_events, same_block_reaching_event,

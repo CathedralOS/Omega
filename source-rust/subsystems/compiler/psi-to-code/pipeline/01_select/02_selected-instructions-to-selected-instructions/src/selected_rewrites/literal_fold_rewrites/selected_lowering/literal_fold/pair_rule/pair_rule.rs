@@ -15,6 +15,7 @@
 // Supporting CFG/unit/alternative predicates live in `predicates.rs` and the
 // concrete rule table lives in `rules.rs`.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
     RegisterOperandConstraint, RegisterUnitId, TargetRegisterEnvironmentConstraintKeys,
@@ -29,7 +30,7 @@ use selected_instructions::{
 use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
 
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
-use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
+use crate::selected_rewrites::rewrites::block_edges::block_instructions;
 use crate::selected_rewrites::rewrites::operand_probes::isolated_declaration;
 
 pub(crate) mod predicates;

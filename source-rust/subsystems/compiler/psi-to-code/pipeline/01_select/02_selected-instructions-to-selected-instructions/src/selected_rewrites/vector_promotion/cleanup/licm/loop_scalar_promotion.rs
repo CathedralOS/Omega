@@ -29,12 +29,12 @@ use super::{
     PtrOriginInfo, SmallSet, VregStampMap, analyze_loop_writes_with_scratch, build_pointer_origins,
     collect_borrowed_view_places, compute_dominators_if_cyclic, dominates, lookup_block_pos,
 };
+use crate::selected_rewrites::successors::terminator_successors_mut;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
     SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport,
-    terminator_successors_mut,
 };
 use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralAccess;

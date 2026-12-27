@@ -4,9 +4,8 @@
 // rewrite to verify determinism, and checks call-reachability and reference postconditions.
 
 use super::*;
-use selected_instructions::{
-    InlinedCalleeRecord, SelectedCallTarget, VirtualRegisterOrigin, terminator_successors,
-};
+use crate::selected_rewrites::successors::terminator_successors;
+use selected_instructions::{InlinedCalleeRecord, SelectedCallTarget, VirtualRegisterOrigin};
 use semantic_vocabulary::MachineId;
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 

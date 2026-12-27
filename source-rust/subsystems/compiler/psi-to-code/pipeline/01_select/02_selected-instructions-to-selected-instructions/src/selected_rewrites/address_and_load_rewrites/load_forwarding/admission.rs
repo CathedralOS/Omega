@@ -2,6 +2,7 @@
 // alias/barrier interference checks, block-parameter merging, and copy/zero-extend
 // lowering for an individual load candidate.
 use super::{ForwardingIndex, work::ForwardingWork};
+use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
@@ -16,7 +17,7 @@ use terminal_psi::StructuralPlaceDeclaration;
 
 use super::StoredLoadForwardingError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
-use crate::selected_rewrites::rewrites::block_edges::{edge_surface, terminator_successors};
+use crate::selected_rewrites::rewrites::block_edges::edge_surface;
 use crate::selected_rewrites::rewrites::place_storage::{
     extent_intersects, extent_reached_by, local_slot_is_place_storage,
     structural_place_declarations,

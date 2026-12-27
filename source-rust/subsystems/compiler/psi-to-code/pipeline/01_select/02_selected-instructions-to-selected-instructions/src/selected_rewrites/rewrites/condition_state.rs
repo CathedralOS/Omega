@@ -1,9 +1,10 @@
 // Resolves constant compare operands and tracks reaching flag/condition-unit writes across
 // the selected CFG under a bounded `ConditionWork` step budget.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use std::collections::VecDeque;
 
-use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
+use crate::selected_rewrites::rewrites::block_edges::block_instructions;
 use register_model::{RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionKind,

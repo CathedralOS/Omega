@@ -138,6 +138,32 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn can_transfer_work
 
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion::cleanup) struct DseScratch {
+    forbidden_slots: FlatSet<LocalStorageSlotId>,
+    entry_inst_ids: StampSet,
+    entry_local_access_slots: ScratchRows<SelectedInstructionId, LocalStorageSlotId>,
+    first_escape: SlotMap<usize>,
+    overwritten: ScratchRows<LocalStorageSlotId, (usize, usize)>,
+    clipped: ScratchArena<(usize, usize)>,
+    candidate_slots: ScratchArena<(LocalStorageSlotId, usize)>,
+    slot_has_store: ScratchArena<bool>,
+    slot_endpoints_flat: ScratchArena<(usize, usize)>,
+    flat_endpoints: ScratchArena<usize>,
+    succ_offsets: ScratchArena<usize>,
+    succ_targets: ScratchArena<usize>,
+    removed: ScratchArena<bool>,
+    transferred_provs: ScratchArena<SelectedInstructionProvenance>,
+    protected_foreign_ops: ScratchArena<semantic_vocabulary::OperationId>,
+    protected_foreign_return_insts: ScratchArena<SelectedInstructionId>,
+    live_in: ScratchArena<u64>,
+    live_out: ScratchArena<u64>,
+    block_gen: ScratchArena<u64>,
+    block_not_kill: ScratchArena<u64>,
+    block_edge_reads: ScratchArena<u64>,
+    current_bits: ScratchArena<u64>,
+
+    settled_blocks: StampSet,
+    obligation_mem_insts: StampSet,
+    worklist: analysis::liveness::DeadStoreWorklist,
     active_slot_index: SlotMap<usize>,
     slot_base: SlotMap<CompressedSlotLayout>,
     id_to_idx: StampMap<usize>,
@@ -212,7 +238,7 @@ impl DseScratch {
 
         let active_slot_index = &mut dse_scratch.active_slot_index;
         active_slot_index.clear();
-        let mut candidate_slots: Vec<(LocalStorageSlotId, usize)> = Vec::new();
+        let candidate_slots = dse_scratch.candidate_slots.reset();
         for &slot in local_slots {
             let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
             if slot_size > 0 {
@@ -224,8 +250,10 @@ impl DseScratch {
         if candidate_slots.is_empty() {
             return false;
         }
-        let mut slot_has_store: Vec<bool> = vec![false; candidate_slots.len()];
-        let mut slot_endpoints_flat: Vec<(usize, usize)> = Vec::new();
+        let slot_has_store = dse_scratch
+            .slot_has_store
+            .filled(candidate_slots.len(), false);
+        let slot_endpoints_flat = dse_scratch.slot_endpoints_flat.reset();
         let mut record_interval = |slot_idx: usize, lower: usize, upper: usize| {
             slot_endpoints_flat.push((slot_idx, lower));
             slot_endpoints_flat.push((slot_idx, upper));
@@ -342,7 +370,7 @@ impl DseScratch {
 
         let slot_base = &mut dse_scratch.slot_base;
         slot_base.clear();
-        let mut flat_endpoints: Vec<usize> = Vec::new();
+        let flat_endpoints = dse_scratch.flat_endpoints.reset();
         let mut total_bits = 0usize;
         let mut cursor = 0usize;
         while cursor < slot_endpoints_flat.len() {
@@ -397,8 +425,9 @@ impl DseScratch {
 
         let block_count = function.blocks.len();
         let words = total_bits.div_ceil(64);
-        let mut succ_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
-        let mut succ_targets: Vec<usize> = Vec::new();
+        let succ_offsets = dse_scratch.succ_offsets.reset();
+        succ_offsets.reserve(block_count + 1);
+        let succ_targets = dse_scratch.succ_targets.reset();
         if block_count == 1 {
             let single_id = function.blocks[0].id;
             succ_offsets.push(0);
@@ -589,15 +618,15 @@ impl DseScratch {
                 }
             };
 
-        let mut live_out = vec![0u64; block_count * words];
-        let mut current_bits = vec![0u64; words];
+        let live_out = dse_scratch.live_out.filled(block_count * words, 0u64);
+        let current_bits = dse_scratch.current_bits.filled(words, 0u64);
 
         if block_count == 1 && succ_targets.is_empty() {
             if let Some(read_slots) = structural_edge_read_slots.get(&0) {
                 for slot in read_slots {
                     if let Some(&layout) = slot_base.get(slot) {
                         bitset_set_range(
-                            &mut live_out,
+                            live_out,
                             layout.bit_base,
                             layout.bit_base + layout.bit_len,
                         );
@@ -606,9 +635,13 @@ impl DseScratch {
             }
         } else {
             // Summarize each block's gen/not-kill bitsets once before the CFG fixpoint.
-            let mut block_gen = vec![0u64; block_count * words];
-            let mut block_not_kill = vec![!0u64; block_count * words];
-            let mut block_edge_reads = vec![0u64; block_count * words];
+            let block_gen = dse_scratch.block_gen.filled(block_count * words, 0u64);
+            let block_not_kill = dse_scratch
+                .block_not_kill
+                .filled(block_count * words, !0u64);
+            let block_edge_reads = dse_scratch
+                .block_edge_reads
+                .filled(block_count * words, 0u64);
             for b_idx in 0..block_count {
                 let range = b_idx * words..(b_idx + 1) * words;
                 if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
@@ -630,40 +663,39 @@ impl DseScratch {
                 }
             }
 
-            let mut live_in = vec![0u64; block_count * words];
+            let live_in = dse_scratch.live_in.filled(block_count * words, 0u64);
             solve_dead_store_liveness_worklist(
                 block_count,
                 words,
-                &succ_offsets,
-                &succ_targets,
-                &block_edge_reads,
-                &block_gen,
-                &block_not_kill,
-                &mut live_in,
-                &mut live_out,
-                &mut current_bits,
+                succ_offsets,
+                succ_targets,
+                block_edge_reads,
+                block_gen,
+                block_not_kill,
+                live_in,
+                live_out,
+                current_bits,
+                &mut dse_scratch.worklist,
             );
         }
 
-        let (has_settlements, settled_blocks) = collect_settled_blocks(function);
-        let mut obligation_mem_insts = StampSet::new();
+        let settled_blocks = &mut dse_scratch.settled_blocks;
+        let has_settlements = collect_settled_blocks_into(function, settled_blocks);
+        let obligation_mem_insts = &mut dse_scratch.obligation_mem_insts;
+        obligation_mem_insts.clear();
         for access in &function.memory_accesses {
             if is_obligation_memory_role(&access.role) {
                 obligation_mem_insts.insert(access.instruction.0);
             }
         }
-        let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
-            Vec::new()
-        } else {
-            collect_protected_foreign_ops(function)
-        };
-        let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
-            Vec::new()
-        } else {
-            collect_protected_foreign_return_transport_inst_ids(function)
-        };
+        let protected_foreign_ops = dse_scratch.protected_foreign_ops.reset();
+        let protected_foreign_return_insts = dse_scratch.protected_foreign_return_insts.reset();
+        if !function.normalized_foreign_calls.is_empty() {
+            collect_protected_foreign_ops_into(function, protected_foreign_ops);
+            collect_foreign_transport_into(function, protected_foreign_return_insts);
+        }
         let mut any_removed = false;
-        let mut removed: Vec<bool> = Vec::new();
+        let removed = dse_scratch.removed.reset();
         for b_idx in 0..block_count {
             if has_settlements && settled_blocks.contains(function.blocks[b_idx].id.0) {
                 continue;
@@ -699,8 +731,8 @@ impl DseScratch {
                     .rposition(|inst| {
                         is_provenance_transfer_host(
                             inst,
-                            &protected_foreign_ops,
-                            &protected_foreign_return_insts,
+                            protected_foreign_ops,
+                            protected_foreign_return_insts,
                         ) && inst.kind != SelectedInstructionKind::ZeroBytes
                             && !matches!(
                                 direct_frame_access(&inst.kind),
@@ -773,47 +805,37 @@ impl DseScratch {
                                 && !inst.provenance.has_any_obligations()
                                 && (inst.provenance.edges.is_empty()
                                     || can_transfer_edges_to_term));
-                        if !bitset_any_in_range(&current_bits, bit_lo, bit_hi)
+                        if !bitset_any_in_range(current_bits, bit_lo, bit_hi)
                             && prov_ok
                             && inst.implicit_defs.is_empty()
                             && !is_protected(inst.id)
                             && !obligation_mem_insts.contains(inst.id.0)
-                            && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                            && !has_protected_foreign_op(inst, protected_foreign_ops)
                         {
                             removed[inst_index] = true;
                             continue;
                         }
                     }
                 }
-                apply_inst_backward_bits(inst, &mut current_bits, None);
+                apply_inst_backward_bits(inst, current_bits, None);
             }
 
             if removed.iter().any(|&is_removed| is_removed) {
                 any_removed = true;
-                let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
-                let mut keep = Vec::with_capacity(insts.len());
-                for (inst_index, inst) in std::mem::take(insts).into_iter().enumerate() {
-                    if removed[inst_index] {
-                        if !is_pure_provenance(&inst.provenance) {
-                            transferred_provs.push(inst.provenance);
-                        }
-                    } else {
-                        keep.push(inst);
-                    }
-                }
-                *insts = keep;
+                let transferred_provs = dse_scratch.transferred_provs.reset();
+                retain_live_instructions(insts, removed, transferred_provs);
                 if !transferred_provs.is_empty() {
                     if can_transfer_to_term {
                         let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
-                        merge_transfers(tp, transferred_provs);
+                        merge_transfers(tp, transferred_provs.drain(..));
                     } else if let Some(host) = insts.iter_mut().rev().find(|inst| {
                         is_provenance_transfer_host(
                             inst,
-                            &protected_foreign_ops,
-                            &protected_foreign_return_insts,
+                            protected_foreign_ops,
+                            protected_foreign_return_insts,
                         )
                     }) {
-                        merge_transfers(&mut host.provenance, transferred_provs);
+                        merge_transfers(&mut host.provenance, transferred_provs.drain(..));
                     }
                 }
             }
@@ -822,7 +844,30 @@ impl DseScratch {
     }
 }
 
-fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize) -> bool {
+fn retain_live_instructions(
+    insts: &mut Vec<SelectedInstruction>,
+    removed: &[bool],
+    transferred_provs: &mut Vec<SelectedInstructionProvenance>,
+) {
+    debug_assert_eq!(insts.len(), removed.len());
+    let mut decisions = removed.iter();
+    insts.retain_mut(|instruction| {
+        let remove = *decisions
+            .next()
+            .expect("removal decision for every instruction");
+        if remove && !is_pure_provenance(&instruction.provenance) {
+            transferred_provs.push(std::mem::take(&mut instruction.provenance));
+        }
+        !remove
+    });
+}
+
+fn intervals_cover_range(
+    clipped: &mut ScratchArena<(usize, usize)>,
+    intervals: &[(usize, usize)],
+    start: usize,
+    end: usize,
+) -> bool {
     if start >= end || intervals.is_empty() {
         return false;
     }
@@ -845,16 +890,14 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
             covered = next_covered;
         }
     }
-    let mut clipped: Vec<(usize, usize)> = intervals
-        .iter()
-        .filter_map(|&(lower, upper)| {
-            if upper <= start || lower >= end {
-                None
-            } else {
-                Some((lower.max(start), upper.min(end)))
-            }
-        })
-        .collect();
+    let clipped = clipped.reset();
+    clipped.extend(intervals.iter().filter_map(|&(lower, upper)| {
+        if upper <= start || lower >= end {
+            None
+        } else {
+            Some((lower.max(start), upper.min(end)))
+        }
+    }));
     if clipped.is_empty() {
         return false;
     }
@@ -862,7 +905,7 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
         clipped.sort_unstable();
     }
     let mut covered = start;
-    for (lower, upper) in clipped {
+    for &(lower, upper) in clipped.iter() {
         if lower > covered {
             return false;
         }
@@ -880,7 +923,8 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
 /// read, call, or barrier, any store (`ZeroBytes`, `PackedStore128`, `Store`,
 /// `Store64`, `PackedStore128Frame`, etc.) whose entire byte range is unconditionally
 /// overwritten by subsequent stores in the same entry block is dead and removed.
-pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead_zero_init(
+pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_block_dead_zero_init(
+    scratch: &mut DseScratch,
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
@@ -967,7 +1011,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         return false;
     }
 
-    let mut forbidden_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
+    let forbidden_slots = &mut scratch.forbidden_slots;
+    forbidden_slots.clear();
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call
@@ -1016,13 +1061,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
             && slot_sizes.get(&slot).copied().unwrap_or(0) > 0
     };
 
-    let mut entry_inst_ids = StampSet::new();
+    let entry_inst_ids = &mut scratch.entry_inst_ids;
+    entry_inst_ids.clear();
     for inst in &entry_block.instructions {
         entry_inst_ids.insert(inst.id.0);
     }
-    let mut obligation_mem_insts = StampSet::new();
-    let mut entry_local_access_slots: FlatMap<SelectedInstructionId, Vec<LocalStorageSlotId>> =
-        FlatMap::new();
+    let obligation_mem_insts = &mut scratch.obligation_mem_insts;
+    obligation_mem_insts.clear();
+    let entry_local_access_slots = &mut scratch.entry_local_access_slots;
+    entry_local_access_slots.clear();
     for access in &function.memory_accesses {
         if !entry_inst_ids.contains(access.instruction.0) {
             continue;
@@ -1033,25 +1080,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         if let SelectedMemoryAccessRole::ReadLocal { slot }
         | SelectedMemoryAccessRole::WriteLocal { slot } = access.role
         {
-            entry_local_access_slots
-                .entry(access.instruction)
-                .or_default()
-                .push(slot);
+            entry_local_access_slots.row(access.instruction).push(slot);
         }
     }
-    let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
-        Vec::new()
-    } else {
-        collect_protected_foreign_ops(function)
-    };
-    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
-        Vec::new()
-    } else {
-        collect_protected_foreign_return_transport_inst_ids(function)
-    };
+    let protected_foreign_ops = scratch.protected_foreign_ops.reset();
+    let protected_foreign_return_insts = scratch.protected_foreign_return_insts.reset();
+    if !function.normalized_foreign_calls.is_empty() {
+        collect_protected_foreign_ops_into(function, protected_foreign_ops);
+        collect_foreign_transport_into(function, protected_foreign_return_insts);
+    }
 
     // Forward scan in the entry block to find each slot's earliest escape point.
-    let mut first_escape: SlotMap<usize> = SlotMap::new();
+    let first_escape = &mut scratch.first_escape;
+    first_escape.clear();
     for (i_pos, inst) in entry_block.instructions.iter().enumerate() {
         let mut is_recognized_entry_access = matches!(
             inst.kind,
@@ -1194,11 +1235,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         None
     } else {
         entry_block.instructions.iter().position(|inst| {
-            is_provenance_transfer_host(
-                inst,
-                &protected_foreign_ops,
-                &protected_foreign_return_insts,
-            ) && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+            is_provenance_transfer_host(inst, protected_foreign_ops, protected_foreign_return_insts)
+                && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
         })
     };
     let can_transfer_work = can_transfer_to_term || host_pos.is_some();
@@ -1219,8 +1257,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         false
     };
 
-    let mut overwritten: SlotMap<Vec<(usize, usize)>> = SlotMap::new();
-    let mut removed = vec![false; inst_count];
+    let overwritten = &mut scratch.overwritten;
+    overwritten.clear();
+    let removed = scratch.removed.filled(inst_count, false);
 
     for (i_pos, inst) in entry_block.instructions.iter().enumerate().rev() {
         if inst.kind.effect().call_or_barrier {
@@ -1236,7 +1275,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
             let src_slot = slot_ptr(inst.operands[0].virtual_register);
             let dst_slot = slot_ptr(inst.operands[1].virtual_register);
             if let Some((FrameStorageSlotId::Local(s_src), _)) = src_slot {
-                overwritten.remove(&s_src);
+                overwritten.clear_row(&s_src);
             }
             if let Some((FrameStorageSlotId::Local(s_dst), dst_off)) = dst_slot
                 && src_slot.map(|(slot, _)| slot) != Some(FrameStorageSlotId::Local(s_dst))
@@ -1247,10 +1286,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                 && let Some(end) = (dst_off as usize).checked_add(len)
                 && end <= slot_sizes[&s_dst]
             {
-                overwritten
-                    .entry(s_dst)
-                    .or_default()
-                    .push((dst_off as usize, end));
+                overwritten.row(s_dst).push((dst_off as usize, end));
             }
             continue;
         }
@@ -1270,9 +1306,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             ranges.retain(|&(w_s, w_e)| !(w_s < end && start < w_e));
                         }
                     } else {
-                        let covered = overwritten
-                            .get(&slot)
-                            .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                        let covered = overwritten.get(&slot).is_some_and(|ranges| {
+                            intervals_cover_range(&mut scratch.clipped, ranges, start, end)
+                        });
                         let work_ok = inst.provenance.work.is_empty()
                             || (can_transfer_work
                                 && target_work_claim_ok
@@ -1293,15 +1329,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             && inst.implicit_uses.is_empty()
                             && !is_protected(inst.id)
                             && !obligation_mem_insts.contains(inst.id.0)
-                            && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                            && !has_protected_foreign_op(inst, protected_foreign_ops)
                         {
                             removed[i_pos] = true;
                             continue;
                         }
-                        overwritten.entry(slot).or_default().push((start, end));
+                        overwritten.row(slot).push((start, end));
                     }
                 } else {
-                    overwritten.remove(&slot);
+                    overwritten.clear_row(&slot);
                 }
             }
             continue;
@@ -1324,9 +1360,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             ranges.retain(|&(w_s, w_e)| !(w_s < end && start < w_e));
                         }
                     } else {
-                        let covered = overwritten
-                            .get(&slot)
-                            .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                        let covered = overwritten.get(&slot).is_some_and(|ranges| {
+                            intervals_cover_range(&mut scratch.clipped, ranges, start, end)
+                        });
                         let work_ok = inst.provenance.work.is_empty()
                             || (can_transfer_work
                                 && target_work_claim_ok
@@ -1347,15 +1383,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             && inst.implicit_uses.is_empty()
                             && !is_protected(inst.id)
                             && !obligation_mem_insts.contains(inst.id.0)
-                            && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                            && !has_protected_foreign_op(inst, protected_foreign_ops)
                         {
                             removed[i_pos] = true;
                             continue;
                         }
-                        overwritten.entry(slot).or_default().push((start, end));
+                        overwritten.row(slot).push((start, end));
                     }
                 } else {
-                    overwritten.remove(&slot);
+                    overwritten.clear_row(&slot);
                 }
             }
             continue;
@@ -1374,9 +1410,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                     && end <= slot_sizes[&slot]
                 {
                     let start = slot_offset as usize;
-                    let covered = overwritten
-                        .get(&slot)
-                        .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                    let covered = overwritten.get(&slot).is_some_and(|ranges| {
+                        intervals_cover_range(&mut scratch.clipped, ranges, start, end)
+                    });
                     let work_ok = inst.provenance.work.is_empty()
                         || (can_transfer_work
                             && target_work_claim_ok
@@ -1397,14 +1433,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                         && inst.implicit_uses.is_empty()
                         && !is_protected(inst.id)
                         && !obligation_mem_insts.contains(inst.id.0)
-                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                        && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
                         removed[i_pos] = true;
                         continue;
                     }
-                    overwritten.entry(slot).or_default().push((start, end));
+                    overwritten.row(slot).push((start, end));
                 } else {
-                    overwritten.remove(&slot);
+                    overwritten.clear_row(&slot);
                 }
             }
             continue;
@@ -1427,7 +1463,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                     && let Some((FrameStorageSlotId::Local(slot), _)) =
                         slot_ptr(operand.virtual_register)
                 {
-                    overwritten.remove(&slot);
+                    overwritten.clear_row(&slot);
                 }
             }
         }
@@ -1438,31 +1474,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     }
 
     let insts = &mut function.blocks[entry_idx].instructions;
-    let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
-    let mut keep = Vec::with_capacity(insts.len());
-    for (inst_index, inst) in std::mem::take(insts).into_iter().enumerate() {
-        if removed[inst_index] {
-            if !is_pure_provenance(&inst.provenance) {
-                transferred_provs.push(inst.provenance);
-            }
-        } else {
-            keep.push(inst);
-        }
-    }
-    *insts = keep;
+    let transferred_provs = scratch.transferred_provs.reset();
+    retain_live_instructions(insts, removed, transferred_provs);
     if !transferred_provs.is_empty() {
         if can_transfer_to_term {
             let tp = term_prov_mut(&mut function.blocks[entry_idx].terminator);
-            merge_transfers(tp, transferred_provs);
+            merge_transfers(tp, transferred_provs.drain(..));
         } else if let Some(host) = insts.iter_mut().find(|inst| {
             matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
                 && !is_protected_foreign_instruction(
                     inst,
-                    &protected_foreign_ops,
-                    &protected_foreign_return_insts,
+                    protected_foreign_ops,
+                    protected_foreign_return_insts,
                 )
         }) {
-            merge_transfers(&mut host.provenance, transferred_provs);
+            merge_transfers(&mut host.provenance, transferred_provs.drain(..));
         }
     }
     true

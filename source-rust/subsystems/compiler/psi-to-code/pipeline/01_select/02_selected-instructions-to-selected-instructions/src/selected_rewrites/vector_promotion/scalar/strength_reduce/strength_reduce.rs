@@ -27,6 +27,7 @@
 // counts, cross-block flag liveness, and branch range-check settlement guards.
 
 use super::cleanup;
+use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId,
@@ -37,7 +38,7 @@ use selected_instructions::{
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
     SelectedTerminator, SelectedValueBinding, ShiftDirection, ShiftedAluOp, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 
@@ -593,84 +594,105 @@ pub(super) fn compute_flags_live_on_entry(
     blocks: &SelectedBlocks,
     flag_units: &[RegisterUnitId],
 ) -> Vec<bool> {
-    let block_count = blocks.len();
-    if flag_units.is_empty() {
-        return vec![false; block_count];
-    }
-    if blocks
-        .iter()
-        .enumerate()
-        .any(|(block_index, block)| block_index != block.id.0 as usize)
-    {
-        return vec![true; block_count];
-    }
-    let mut live_in = vec![false; block_count];
-    let mut passes = vec![false; block_count];
-    let mut pending: Vec<u32> = Vec::new();
-    for (block_index, block) in blocks.iter().enumerate() {
-        let mut reads_before_write = false;
-        let mut block_passes = true;
-        for inst in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            if inst_reads_flags(inst, flag_units) {
-                reads_before_write = true;
-                block_passes = false;
-                break;
-            }
-            if inst_writes_flags(inst, flag_units) {
-                block_passes = false;
-                break;
-            }
+    let mut scratch = FlagLivenessScratch::default();
+    scratch.compute(blocks, flag_units);
+    scratch.live_in.into_entries()
+}
+
+#[derive(Default)]
+pub(super) struct FlagLivenessScratch {
+    live_in: super::ScratchArena<bool>,
+    passes: super::ScratchArena<bool>,
+    pending: super::ScratchArena<u32>,
+    pred_head: super::ScratchArena<u32>,
+    pred_nodes: super::ScratchArena<(u32, u32)>,
+}
+
+impl FlagLivenessScratch {
+    pub(super) fn compute(
+        &mut self,
+        blocks: &SelectedBlocks,
+        flag_units: &[RegisterUnitId],
+    ) -> &[bool] {
+        let block_count = blocks.len();
+        if flag_units.is_empty() {
+            return self.live_in.filled(block_count, false);
         }
-        if block_passes {
-            for succ in terminator_successors(&block.terminator) {
-                if (succ.block.0 as usize) >= block_count {
+        if blocks
+            .iter()
+            .enumerate()
+            .any(|(block_index, block)| block_index != block.id.0 as usize)
+        {
+            return self.live_in.filled(block_count, true);
+        }
+        let live_in = self.live_in.filled(block_count, false);
+        let passes = self.passes.filled(block_count, false);
+        let pending = self.pending.reset();
+        for (block_index, block) in blocks.iter().enumerate() {
+            let mut reads_before_write = false;
+            let mut block_passes = true;
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                if inst_reads_flags(inst, flag_units) {
                     reads_before_write = true;
                     block_passes = false;
                     break;
                 }
+                if inst_writes_flags(inst, flag_units) {
+                    block_passes = false;
+                    break;
+                }
+            }
+            if block_passes {
+                for succ in terminator_successors(&block.terminator) {
+                    if (succ.block.0 as usize) >= block_count {
+                        reads_before_write = true;
+                        block_passes = false;
+                        break;
+                    }
+                }
+            }
+            live_in[block_index] = reads_before_write;
+            passes[block_index] = block_passes;
+            if reads_before_write {
+                pending.push(block_index as u32);
             }
         }
-        live_in[block_index] = reads_before_write;
-        passes[block_index] = block_passes;
-        if reads_before_write {
-            pending.push(block_index as u32);
-        }
-    }
-    if !pending.is_empty() {
-        const NONE_PRED: u32 = u32::MAX;
-        let mut pred_head = vec![NONE_PRED; block_count];
-        let mut pred_nodes: Vec<(u32, u32)> = Vec::new();
-        for (block_index, block) in blocks.iter().enumerate() {
-            if !passes[block_index] {
-                continue;
+        if !pending.is_empty() {
+            const NONE_PRED: u32 = u32::MAX;
+            let pred_head = self.pred_head.filled(block_count, NONE_PRED);
+            let pred_nodes = self.pred_nodes.reset();
+            for (block_index, block) in blocks.iter().enumerate() {
+                if !passes[block_index] {
+                    continue;
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    let target = succ.block.0 as usize;
+                    if target < block_count {
+                        let node_idx = pred_nodes.len() as u32;
+                        pred_nodes.push((block_index as u32, pred_head[target]));
+                        pred_head[target] = node_idx;
+                    }
+                }
             }
-            for succ in terminator_successors(&block.terminator) {
-                let target = succ.block.0 as usize;
-                if target < block_count {
-                    let node_idx = pred_nodes.len() as u32;
-                    pred_nodes.push((block_index as u32, pred_head[target]));
-                    pred_head[target] = node_idx;
+            while let Some(block_index) = pending.pop() {
+                let mut edge_index = pred_head[block_index as usize];
+                while edge_index != NONE_PRED {
+                    let (pred_u32, next) = pred_nodes[edge_index as usize];
+                    let pred = pred_u32 as usize;
+                    if !live_in[pred] {
+                        live_in[pred] = true;
+                        pending.push(pred_u32);
+                    }
+                    edge_index = next;
                 }
             }
         }
-        while let Some(block_index) = pending.pop() {
-            let mut edge_index = pred_head[block_index as usize];
-            while edge_index != NONE_PRED {
-                let (pred_u32, next) = pred_nodes[edge_index as usize];
-                let pred = pred_u32 as usize;
-                if !live_in[pred] {
-                    live_in[pred] = true;
-                    pending.push(pred_u32);
-                }
-                edge_index = next;
-            }
-        }
+        live_in
     }
-    live_in
 }
 
 pub(super) fn flags_dead_into_successors(

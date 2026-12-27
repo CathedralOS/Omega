@@ -1,9 +1,8 @@
 // Strict post-promotion check. Intent comes from the requester, never from
 // the presence of packed instructions (which may have disappeared entirely).
+use crate::selected_rewrites::successors::terminator_successors;
 use selected_instructions::VectorWidthBits;
-use selected_instructions::{
-    MemoryEffect, SelectedFunction, SelectedInstructionPlan, terminator_successors,
-};
+use selected_instructions::{MemoryEffect, SelectedFunction, SelectedInstructionPlan};
 use semantic_vocabulary::MachineId;
 use target::{Aarch64FeatureSet, Architecture, NativeTarget, X86FeatureSet};
 
