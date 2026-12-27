@@ -13,23 +13,46 @@
 
 use super::super::SelectedInstructionError;
 
-/// A typed bump slab. Vec length is the allocation offset. Keep up to
-/// 256 KiB between functions and let larger graphs grow on demand.
+use crate::graph_scratch::Slab;
+
 #[derive(Default)]
-pub(crate) struct BlockScratch(Vec<u32>);
+pub(crate) struct BlockScratch {
+    words: Slab<u32>,
+    traversal: Traversal,
+}
+
+#[derive(Default)]
+struct Traversal {
+    pending: Slab<(u32, bool)>,
+    ready: std::collections::BinaryHeap<std::cmp::Reverse<u32>>,
+    order: Slab<usize>,
+    positions: Slab<usize>,
+}
 
 impl BlockScratch {
-    fn reset(&mut self) -> &mut Vec<u32> {
-        self.0.clear();
-        self.0.shrink_to((256 * 1024) / size_of::<u32>());
-        &mut self.0
+    pub(crate) fn reset(&mut self) -> usize {
+        self.words.reset();
+        let traversal = &mut self.traversal;
+        traversal.pending.reset();
+        traversal.ready.clear();
+        traversal.order.reset();
+        let bytes = self.words.bytes()
+            + traversal.pending.bytes()
+            + traversal.ready.capacity() * size_of::<std::cmp::Reverse<u32>>()
+            + traversal.order.bytes()
+            + traversal.positions.bytes();
+        if bytes > crate::graph_scratch::SCRATCH_BYTES {
+            *self = Self::default();
+            return 0;
+        }
+        bytes
     }
 }
 
-pub(crate) fn derive(
-    scratch: &mut BlockScratch,
+pub(crate) fn derive<'scratch>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-) -> Result<Vec<usize>, SelectedInstructionError> {
+    scratch: &'scratch mut BlockScratch,
+) -> Result<(&'scratch [usize], &'scratch [usize]), SelectedInstructionError> {
     let block_count = source.blocks.len();
     if block_count >= u32::MAX as usize {
         return Err(SelectedInstructionError::custody());
@@ -37,7 +60,7 @@ pub(crate) fn derive(
     let entry = source
         .block_index(source.entry_block)
         .ok_or(SelectedInstructionError::custody())?;
-    let words = scratch.reset();
+    let words = &mut scratch.words;
     words.resize(block_count + 1, 0);
     let edge_start = words.len();
     for (index, block) in source.blocks.iter().enumerate() {
@@ -54,8 +77,10 @@ pub(crate) fn derive(
     words.resize(graph_end + 3 * block_count, 0);
     let (graph, workspace) = words.split_at_mut(graph_end);
     let (offsets, targets) = graph.split_at(edge_start);
-    order_in(block_count, offsets, targets, entry, workspace)
-        .ok_or_else(SelectedInstructionError::custody)
+    let traversal = &mut scratch.traversal;
+    order_in(block_count, offsets, targets, entry, workspace, traversal)
+        .ok_or_else(SelectedInstructionError::custody)?;
+    Ok((&traversal.order, &traversal.positions))
 }
 
 #[cfg(test)]
@@ -65,13 +90,16 @@ fn ordered_blocks_csr(
     targets: &[u32],
     entry: usize,
 ) -> Option<Vec<usize>> {
+    let mut traversal = Traversal::default();
     order_in(
         block_count,
         offsets,
         targets,
         entry,
         &mut vec![0; 3 * block_count],
-    )
+        &mut traversal,
+    )?;
+    Some(traversal.order.to_vec())
 }
 
 // Keep the existing preference for the lowest ready block. Cycles still use
@@ -82,7 +110,8 @@ fn order_in(
     out_targets: &[u32],
     entry: usize,
     workspace: &mut [u32],
-) -> Option<Vec<usize>> {
+    traversal: &mut Traversal,
+) -> Option<()> {
     if block_count == 0
         || block_count >= u32::MAX as usize
         || entry >= block_count
@@ -98,7 +127,7 @@ fn order_in(
         *slot = slot.checked_add(1)?;
     }
 
-    let mut pending: Vec<(u32, bool)> = Vec::with_capacity(block_count.min(64));
+    let pending = &mut traversal.pending;
     pending.push((entry as u32, false));
     let mut finished = 0;
     while let Some((block_u32, expanded)) = pending.pop() {
@@ -118,29 +147,30 @@ fn order_in(
         if start > end || end > out_targets.len() {
             return None;
         }
-        pending.extend(
-            out_targets[start..end]
-                .iter()
-                .rev()
-                .map(|&target_block| (target_block, false)),
-        );
+        for &target in out_targets[start..end].iter().rev() {
+            pending.push((target, false));
+        }
     }
     if finished != block_count {
         return None;
     }
     postorder.reverse();
-    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<u32>> = remaining
-        .iter()
-        .enumerate()
-        .filter_map(|(block, &count)| (count == 0).then_some(std::cmp::Reverse(block as u32)))
-        .collect();
+    let ready = &mut traversal.ready;
+    ready.extend(
+        remaining
+            .iter()
+            .enumerate()
+            .filter_map(|(block, &count)| (count == 0).then_some(std::cmp::Reverse(block as u32))),
+    );
     let selected = visited;
     selected.fill(0);
-    let mut order = Vec::with_capacity(block_count);
+    let order = &mut traversal.order;
+    let positions = traversal.positions.zeroed(block_count);
     let mut fallback_position = 0usize;
     let mut next = entry;
     loop {
         selected[next] = 1;
+        positions[next] = order.len();
         order.push(next);
         // Count and retire parallel edges together. A predecessor is done
         // only after all of its outgoing edges have been accounted for.
@@ -154,7 +184,7 @@ fn order_in(
             }
         }
         if order.len() == block_count {
-            return Some(order);
+            return Some(());
         }
         let mut next_ready = None;
         while let Some(std::cmp::Reverse(block_u32)) = ready.pop() {

@@ -2030,7 +2030,11 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
             },
         ],
     };
-    let cfg = CfgDominance::compute(&function).unwrap();
+    let mut cfg = CfgDominance::default();
+    cfg.rebuild(&function).unwrap();
+    let first_order = cfg.tin.to_vec();
+    cfg.rebuild(&function).unwrap();
+    assert_eq!(cfg.tin, first_order);
     let mut candidates = DenseIdMap::new();
     candidates.insert(
         p_cand,
@@ -2256,7 +2260,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             },
         ],
     };
-    let cfg = CfgDominance::compute(&function).unwrap();
+    let mut cfg = CfgDominance::default();
+    cfg.rebuild(&function).unwrap();
     let mut value_defs = DenseIdMap::new();
     value_defs.insert(v_root, (1, u64_ty()));
 

@@ -437,7 +437,7 @@ pub(crate) struct LiveDefinitions<'a> {
         ValueId,
         (
             PlaceId,
-            Box<[terminal_psi::StructuralPathSegment]>,
+            &'a [terminal_psi::StructuralPathSegment],
             semantic_vocabulary::StructuralFieldId,
         ),
     >, // Length values established by StructuralByteSequenceFieldLength.
@@ -872,9 +872,36 @@ struct PendingControlBlock {
     terminator: target_operations::TargetControlTerminator,
 }
 
+use crate::graph_scratch::Slab;
+
+/// Forward and reverse CSR indexed by dense block position.
+#[derive(Default)]
+pub(crate) struct GraphScratch {
+    out_offsets: Slab<u32>,
+    out_targets: Slab<u32>,
+    seen: Slab<u32>,
+    in_offsets: Slab<usize>,
+    in_targets: Slab<usize>,
+}
+
+impl GraphScratch {
+    pub(super) fn reset(&mut self) {
+        self.out_targets.reset();
+        let bytes = self.out_offsets.bytes()
+            + self.out_targets.bytes()
+            + self.seen.bytes()
+            + self.in_offsets.bytes()
+            + self.in_targets.bytes();
+        if bytes > crate::graph_scratch::SCRATCH_BYTES {
+            *self = Self::default();
+        }
+    }
+}
+
 pub(crate) fn lower(
     header: &AbstractFunction,
     function: &optimization_unit::PsiOptimizationFunction,
+    scratch: &mut GraphScratch,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
@@ -970,7 +997,7 @@ pub(crate) fn lower(
         ValueId,
         (
             PlaceId,
-            Box<[terminal_psi::StructuralPathSegment]>,
+            &[terminal_psi::StructuralPathSegment],
             semantic_vocabulary::StructuralFieldId,
         ),
     > = DenseIdMap::new();
@@ -1017,10 +1044,7 @@ pub(crate) fn lower(
             ..
         } = operation
         {
-            byte_field_lengths.insert(
-                result.value,
-                (*source, path.clone().into_boxed_slice(), *field),
-            );
+            byte_field_lengths.insert(result.value, (*source, path.as_slice(), *field));
         }
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -1088,16 +1112,15 @@ pub(crate) fn lower(
     if block_count >= dominance::NO_DOMINATOR as usize {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let mut out_offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
-    out_offsets.push(0);
-    let mut out_targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
-    let mut in_offsets: Vec<usize> = vec![0usize; block_count + 1];
-    let mut seen_target_stamp = vec![0u32; block_count];
+    let out_offsets = scratch.out_offsets.zeroed(block_count + 1);
+    let out_targets = &mut scratch.out_targets;
+    let in_offsets = scratch.in_offsets.zeroed(block_count + 1);
+    let seen_target_stamp = scratch.seen.zeroed(block_count);
     let mut entry_position = None;
     let add_edge = |position: usize,
                     target_block,
                     seen_target_stamp: &mut [u32],
-                    out_targets: &mut Vec<u32>,
+                    out_targets: &mut Slab<u32>,
                     in_offsets: &mut [usize]|
      -> Result<(), LoweringError> {
         let target_position = entries
@@ -1145,9 +1168,9 @@ pub(crate) fn lower(
                 add_edge(
                     position,
                     *target,
-                    &mut seen_target_stamp,
-                    &mut out_targets,
-                    &mut in_offsets,
+                    seen_target_stamp,
+                    out_targets,
+                    in_offsets,
                 )?;
             }
             AbstractOperation::Conditional {
@@ -1158,16 +1181,16 @@ pub(crate) fn lower(
                 add_edge(
                     position,
                     when_true.target,
-                    &mut seen_target_stamp,
-                    &mut out_targets,
-                    &mut in_offsets,
+                    seen_target_stamp,
+                    out_targets,
+                    in_offsets,
                 )?;
                 add_edge(
                     position,
                     when_false.target,
-                    &mut seen_target_stamp,
-                    &mut out_targets,
-                    &mut in_offsets,
+                    seen_target_stamp,
+                    out_targets,
+                    in_offsets,
                 )?;
             }
             AbstractOperation::StructuralCase { cases, .. } => {
@@ -1175,9 +1198,9 @@ pub(crate) fn lower(
                     add_edge(
                         position,
                         case.target,
-                        &mut seen_target_stamp,
-                        &mut out_targets,
-                        &mut in_offsets,
+                        seen_target_stamp,
+                        out_targets,
+                        in_offsets,
                     )?;
                 }
             }
@@ -1185,7 +1208,7 @@ pub(crate) fn lower(
         }
         let end_offset = u32::try_from(out_targets.len())
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
-        out_offsets.push(end_offset);
+        out_offsets[position + 1] = end_offset;
     }
     let entry_position =
         entry_position.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
@@ -1195,26 +1218,28 @@ pub(crate) fn lower(
     for block_pos in 0..block_count {
         in_offsets[block_pos + 1] += in_offsets[block_pos];
     }
-    let mut in_targets = vec![0usize; out_targets.len()];
-    let mut in_cursors = in_offsets[..block_count].to_vec();
-    for source_block in 0..block_count {
+    let in_targets = scratch.in_targets.zeroed(out_targets.len());
+    // Fill from the end of each predecessor range in reverse source order.
+    // This leaves the range starts in slots 1.., avoiding a cursor allocation.
+    for source_block in (0..block_count).rev() {
         let start = out_offsets[source_block] as usize;
         let end = out_offsets[source_block + 1] as usize;
         for &target_block in &out_targets[start..end] {
             let dst_idx = target_block as usize;
-            let slot = in_cursors[dst_idx];
-            in_targets[slot] = source_block;
-            in_cursors[dst_idx] = slot + 1;
+            in_offsets[dst_idx + 1] -= 1;
+            in_targets[in_offsets[dst_idx + 1]] = source_block;
         }
     }
+    in_offsets.copy_within(1.., 0);
+    in_offsets[block_count] = out_targets.len();
     let dom_tree = if block_count == 1 && out_targets.is_empty() && entry_position == 0 {
         dominance::DominatorTree::single_block()
     } else {
         dominance::DominatorTree::compute(
-            &in_offsets,
-            &in_targets,
-            &out_offsets,
-            &out_targets,
+            in_offsets,
+            in_targets,
+            out_offsets,
+            out_targets,
             entry_position,
         )
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?

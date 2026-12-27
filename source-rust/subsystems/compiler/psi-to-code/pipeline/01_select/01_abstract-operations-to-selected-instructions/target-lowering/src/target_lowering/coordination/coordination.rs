@@ -214,6 +214,7 @@ pub(crate) fn lower_to_target_operations<
     let empty_borrowed_sources: super::control_flow::references::BorrowedSources =
         std::sync::Arc::new(DenseIdMap::new());
     let lower_one = |types: &StructuralTypeLookup<'_>,
+                     scratch: &mut super::control_flow::GraphScratch,
                      (function, optimized): (
         &abstract_operations::AbstractFunction,
         &optimization_unit::PsiOptimizationFunction,
@@ -227,6 +228,7 @@ pub(crate) fn lower_to_target_operations<
         let mut lowered = lower_function(
             function,
             optimized,
+            scratch,
             target,
             profile,
             &functions_by_machine,
@@ -290,8 +292,17 @@ pub(crate) fn lower_to_target_operations<
         plan.functions.len(),
         |range| {
             let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+            let mut scratch = super::control_flow::GraphScratch::default();
             range
-                .map(|index| lower_one(&types, (&plan.functions[index], &unit.functions[index])))
+                .map(|index| {
+                    let result = lower_one(
+                        &types,
+                        &mut scratch,
+                        (&plan.functions[index], &unit.functions[index]),
+                    );
+                    scratch.reset();
+                    result
+                })
                 .collect::<Result<Vec<_>, _>>()
         },
     );

@@ -5,15 +5,11 @@
 // structural type catalog, then projects each block's instructions (skipping
 // `CleanupCall` rows, which are materialized on terminator edges rather than block
 // bodies), scalar block parameters, and terminators. When enabled, it runs
-// `invariant_block_parameters::eliminate` on each projected function and collects
+// `invariant_block_parameters::CfgDominance::eliminate` on each projected function and collects
 // the resulting scalar substitutions.
 //
-// When `worker_budget::current_workers() > 1` and the plan has at least two
-// functions, we validate `build_geometries()` once on the calling thread before
-// fanning out with `par_iter().map_init(...)` so any custody error surfaces
-// deterministically rather than racing across worker threads. We then sort
-// `invariant_scalar_parameters` by `(machine, parameter)` to keep the roster
-// order independent of parallel completion order.
+// Ranges own independent layout caches. Joining them in input order keeps
+// both the projected roster and the first failing machine deterministic.
 //
 // Scope boundary: custody validation across plans lives in `custody`, invariant
 // block-parameter canonicalization lives in `invariant_block_parameters`, and
@@ -108,6 +104,7 @@ fn project_function_borrowed(
     function: &target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
+    dominance: &mut invariant_block_parameters::CfgDominance,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
     let geometry = geometries
         .get(
@@ -210,7 +207,7 @@ fn project_function_borrowed(
         blocks,
     };
     let eliminated = if eliminate_invariant_block_parameters {
-        invariant_block_parameters::eliminate(&mut legalized)
+        dominance.eliminate(&mut legalized)
     } else {
         Vec::new()
     };
@@ -225,6 +222,7 @@ fn project_function_taking(
     function: &mut target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
+    dominance: &mut invariant_block_parameters::CfgDominance,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
     let Some(blocks_mut) = std::sync::Arc::get_mut(&mut function.graph.blocks) else {
         return project_function_borrowed(
@@ -235,6 +233,7 @@ fn project_function_taking(
             function,
             eliminate_invariant_block_parameters,
             validation,
+            dominance,
         );
     };
     let geometry = geometries
@@ -384,7 +383,7 @@ fn project_function_taking(
         blocks,
     };
     let eliminated = if eliminate_invariant_block_parameters {
-        invariant_block_parameters::eliminate(&mut legalized)
+        dominance.eliminate(&mut legalized)
     } else {
         Vec::new()
     };
@@ -398,7 +397,7 @@ pub(crate) fn derive_target_function_rosters(
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<SourceFunctionRosters, LegalizationError> {
-    derive_target_function_rosters_validated(
+    derive_target_function_rosters_validated::<legalized_operations::function_ranges::SingleRange>(
         target,
         evidence,
         types,
@@ -408,7 +407,9 @@ pub(crate) fn derive_target_function_rosters(
     .map(|(rosters, _)| rosters)
 }
 
-pub(crate) fn derive_target_function_rosters_validated(
+pub(crate) fn derive_target_function_rosters_validated<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     target: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
@@ -422,24 +423,32 @@ pub(crate) fn derive_target_function_rosters_validated(
     LegalizationError,
 > {
     let catalogs = collect_unique_catalogs(&target.functions);
-    let projected = {
-        let geometries = build_geometries_from(&catalogs, target.target)?;
-        target
-            .functions
-            .iter()
-            .map(|function| {
-                project_function_borrowed(
-                    target,
-                    evidence,
-                    types,
-                    &geometries,
-                    function,
-                    eliminate_invariant_block_parameters,
-                    validation,
-                )
-            })
-            .collect::<Result<Vec<_>, LegalizationError>>()?
-    };
+    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+        target.functions.len(),
+        |range| {
+            let geometries = build_geometries_from(&catalogs, target.target)?;
+            let mut dominance = invariant_block_parameters::CfgDominance::default();
+            target.functions[range]
+                .iter()
+                .map(|function| {
+                    project_function_borrowed(
+                        target,
+                        evidence,
+                        types,
+                        &geometries,
+                        function,
+                        eliminate_invariant_block_parameters,
+                        validation,
+                        &mut dominance,
+                    )
+                })
+                .collect::<Result<Vec<_>, LegalizationError>>()
+        },
+    );
+    let mut projected = Vec::with_capacity(target.functions.len());
+    for part in parts {
+        projected.extend(part?);
+    }
     finalize_rosters(super::OperationUses::collect(target), projected)
 }
 
@@ -470,6 +479,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated<
         &mut owned_functions,
         |functions| {
             let geometries = build_geometries_from(&catalogs, target.target)?;
+            let mut dominance = invariant_block_parameters::CfgDominance::default();
             let mut projected = Vec::with_capacity(functions.len());
             let mut summary = super::OperationUseSummary::default();
             for function in functions {
@@ -482,6 +492,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated<
                     function,
                     eliminate_invariant_block_parameters,
                     validation,
+                    &mut dominance,
                 )?);
                 // No replay archive owns this input. Keep the signature for ABI
                 // preparation, but release the blocks before projecting the next function.

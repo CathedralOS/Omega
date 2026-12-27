@@ -15,6 +15,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+#[path = "../../graph_scratch.rs"]
+mod graph_scratch;
+
 mod input;
 mod installation_resources;
 mod instruction_selection;

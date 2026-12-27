@@ -111,13 +111,47 @@ fn ordered_blocks_csr_rejects_malformed_csr_and_matches_valid_graphs() {
 fn scratch_rewinds_after_a_giant_function() {
     let mut scratch = super::BlockScratch::default();
     let hot_words = (256 * 1024) / size_of::<u32>();
-    scratch.reset().resize(hot_words + 1, 99);
-    let words = scratch.reset();
-    assert!(words.is_empty());
-    assert!(words.capacity() <= hot_words);
-    words.resize(6, 0);
-    assert_eq!(
-        super::order_in(2, &[0, 1, 1], &[1], 0, words),
-        Some(vec![0, 1])
-    );
+    scratch.words.resize(hot_words + 1, 99);
+    scratch.reset();
+    assert!(scratch.words.is_empty());
+    assert!(scratch.words.bytes() <= crate::graph_scratch::SCRATCH_BYTES);
+    super::order_in(
+        2,
+        &[0, 1, 1],
+        &[1],
+        0,
+        scratch.words.zeroed(6),
+        &mut scratch.traversal,
+    )
+    .unwrap();
+    assert_eq!(&*scratch.traversal.order, &[0, 1]);
+}
+
+#[test]
+fn reused_traversal_forgets_cycles_and_preserves_inverse_positions() {
+    let mut scratch = super::BlockScratch::default();
+    super::order_in(
+        3,
+        &[0, 1, 2, 3],
+        &[2, 0, 1],
+        0,
+        scratch.words.zeroed(9),
+        &mut scratch.traversal,
+    )
+    .unwrap();
+    assert_eq!(&*scratch.traversal.order, &[0, 2, 1]);
+    let storage = scratch.traversal.order.as_ptr();
+    scratch.reset();
+    super::order_in(
+        2,
+        &[0, 1, 1],
+        &[1],
+        0,
+        scratch.words.zeroed(6),
+        &mut scratch.traversal,
+    )
+    .unwrap();
+    assert_eq!(&*scratch.traversal.order, &[0, 1]);
+    assert_eq!(&*scratch.traversal.positions, &[0, 1]);
+    assert_eq!(scratch.traversal.order.as_ptr(), storage);
 }

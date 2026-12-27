@@ -86,7 +86,7 @@ pub(crate) fn lower<'a>(
                     || !live.byte_field_lengths.get(length).is_some_and(
                         |(measured, path, measured_field)| {
                             *measured == source.place
-                                && path.as_ref() == source.path.as_slice()
+                                && *path == source.path.as_slice()
                                 && measured_field == field
                         },
                     )

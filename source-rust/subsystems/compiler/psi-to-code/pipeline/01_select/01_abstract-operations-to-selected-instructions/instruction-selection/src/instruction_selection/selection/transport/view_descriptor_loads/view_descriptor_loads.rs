@@ -156,6 +156,7 @@ fn effective_callee_saved_fp_registers(
 /// so multi-thousand-function builds avoid reallocating index vectors per function.
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
+    pub(crate) values: crate::instruction_selection::selection::scalar_graph::DefinitionScratch,
     pub(crate) blocks: super::super::block_order::BlockScratch,
     shared_indexes: Option<SharedCleanupIndexes>,
     reusable_cfg: Option<CfgDominators>,
