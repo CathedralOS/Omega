@@ -747,7 +747,7 @@ public machine inspect_program_with_tables(
                             },
                         summary.counts.callable_contract_count > callable_contracts.length || summary.counts.callable_descriptor_count > callable_descriptors.length ->
                             HostedInspectOutcome::Retry,
-                        !match native_admission { true -> |report|::matches_execution_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
+                        !match native_admission { true -> |report|::matches_native_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
                             HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
                         _ -> {
                             scratch.summary.identity = summary.identity;
@@ -2834,7 +2834,7 @@ machine close_scalar_with_sites(
         module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
         module.counts.callable_contract_count > callable_contracts.length || module.counts.callable_descriptor_count > callable_descriptors.length ->
             InspectionStatus::UnsupportedShape,
-        !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
+        !match native_admission { true -> |report|::matches_native_calls_with_exits(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, callable_descriptors, catalog_machines, scratch.graph.boundary_call_count) } ->
             InspectionStatus::UnsupportedShape,
         _ -> {
             scratch.summary.identity = module.identity;

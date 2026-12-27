@@ -3059,6 +3059,32 @@ public machine test_atomic_rows_are_local_only_for_execution(
     require_ok(!|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
 }
 
+public machine test_only_native_review_discharges_plain_pause(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary;
+    summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    summary.counts.machine_count = 1;
+    mutable sync: |body|::MachineSyncSummary;
+    |body|::record_sync_op_tag(@mutable sync, 126u8, false);
+    |body|::record_sync_term_tag(@mutable sync, 0u8);
+    bufs.slices.machines[0].body.machine_id = 1;
+    bufs.slices.machines[0].body.sync = sync;
+    require_ok(!|report|::matches_native_calls_with_exits("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0, 0, false));
+    mutable row: [u8; 6] = [0u8, 0u8, 0u8, 126u8, 6u8, 5u8];
+    require_ok(|body|::plain_cpu_pause(@row[..], 0, 3, 0, false));
+    require_ok(!|body|::plain_cpu_pause(@row[..], 0, 3, 1, false));
+    require_ok(!|body|::plain_cpu_pause(@row[..], 0, 3, 0, true));
+    row[4] = 8;
+    require_ok(!|body|::plain_cpu_pause(@row[..], 0, 3, 0, false));
+    bufs.slices.machines[0].body.sync.cpu_pause_rows = 1;
+    require_ok(|report|::matches_native_calls_with_exits("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0, 0, false));
+    require_ok(!|report|::matches_execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0));
+}
+
 public machine test_execution_with_providers_and_exit(
     bufs: @mutable ModuleReportTestBufs
 )

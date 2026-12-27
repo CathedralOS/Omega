@@ -821,7 +821,7 @@ public machine execution_review(
     classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, 0u64, allow_process_exits, CallReview::Execution)
 }
 
-public machine matches_execution_calls_with_exits(
+public machine matches_native_calls_with_exits(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
@@ -830,13 +830,14 @@ public machine matches_execution_calls_with_exits(
     expected_exits: u64,
     allow_process_exits: bool8
 ) -> bool8 {
-    classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, expected_exits, allow_process_exits, CallReview::Execution).dispatch in ExecutionCalls::Ready
+    classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, expected_exits, allow_process_exits, CallReview::Native).dispatch in ExecutionCalls::Ready
 }
 
 data CallReview [copy] {
     case NoEffects;
     case Direct;
     case Execution;
+    case Native;
 }
 
 machine classify_calls(
@@ -884,6 +885,7 @@ machine sum_machines_sync_stats(
             state.rows = state.rows +| sync.rows;
             state.obligations = state.obligations +| sync.obligations;
             state.atomic_rows = state.atomic_rows +| sync.atomic_rows;
+            state.cpu_pause_rows = state.cpu_pause_rows +| sync.cpu_pause_rows;
             state.boundary_calls = state.boundary_calls +| sync.boundary_calls;
             state.boundary_exits = state.boundary_exits +| sync.boundary_exits;
             match local_catalog {
@@ -926,7 +928,7 @@ machine classify_calls_with_exits(
 ) -> ExecutionReview {
     // The scan includes dormant bodies. A local descriptor call can
     // coexist with a provider slot elsewhere in the same inventory.
-    let allow_catalog: bool8 = review in CallReview::Execution;
+    let allow_catalog: bool8 = (review in CallReview::Execution) || (review in CallReview::Native);
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     let refused: ExecutionReview = ExecutionReview { dispatch: ExecutionCalls::Refused, can_exit: false };
@@ -944,10 +946,12 @@ machine classify_calls_with_exits(
                 true -> sum_machines_sync_stats(machines, local, @mutable stats, 0u64),
                 false -> |blk_w|::scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64)
             };
+            let execution_rows: u64 = stats.catalog_calls +| stats.may_block_rows +| stats.atomic_rows;
             let reviewed: u64 = match review {
                 CallReview::NoEffects -> 0,
                 CallReview::Direct -> stats.may_block_rows,
-                CallReview::Execution -> stats.catalog_calls +| stats.may_block_rows +| stats.atomic_rows
+                CallReview::Execution -> execution_rows,
+                CallReview::Native -> execution_rows +| stats.cpu_pause_rows
             };
             let outstanding: u64 = stats.obligations -| reviewed;
             let dispatch: ExecutionCalls = match {

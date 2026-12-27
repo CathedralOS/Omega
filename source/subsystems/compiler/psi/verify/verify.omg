@@ -1712,7 +1712,8 @@ machine count_catalog_blocks(
     total: u64
 ) -> u64
     requires index <= count && count <= machines.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         true -> count_catalog_blocks(machines, count, index + 1u64, total +| machines[index].body.block_count),
         false -> total
@@ -2109,6 +2110,7 @@ machine operation_is_admitted(
     let kind: u8 = operation.kind;
     transition {
         operation.obligation != 0 -> native_admission && |scalar_body|::native_checked_integer(kind),
+        |scalar_body|::cpu_pause(operation) -> native_admission,
         |scalar_body|::direct_call(kind) || |scalar_body|::local_record_operation(kind) -> true,
         _ ->
             match |scalar_body|::leaf_operands(kind) {
@@ -2135,7 +2137,8 @@ machine ordered_machine_rows(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition {
         index == machines.length -> true,
         index >= graph_rows.length || graph_rows[index].decl.machine != machines[index].id -> false,
@@ -2155,7 +2158,8 @@ machine audit_machine_operations(
     native_admission: bool8
 ) -> |refusals|::AspectVerifyOutcome
     requires operation_offset <= operation_count
-    terminates by operation_count - operation_offset {
+    terminates by operation_count - operation_offset
+{
     transition operation_offset == operation_count {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> {
@@ -2221,7 +2225,8 @@ machine audit_machine_cfg(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             index > 0 && rows[index - 1].id >= rows[index].id -> false,
@@ -2239,7 +2244,8 @@ machine audit_machine_cfg(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition index < rows.length {
             false -> true,
             true -> {
@@ -2276,7 +2282,8 @@ machine audit_machine_cfg(
         first_arm: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             first_arm >= blocks.cases.count || first_arm >= blocks.cases.arms.length -> false,
@@ -2351,7 +2358,8 @@ machine audit_all_machines(
         machine_row: @mutable |scalar_inspection|::LoadedMachine
     ) -> BodyAudit
         requires machine_index <= machine_count
-        terminates by machine_count - machine_index {
+        terminates by machine_count - machine_index
+    {
         transition machine_index == machine_count {
             true -> BodyAudit::Checked {
                     machine_count: machine_count,
