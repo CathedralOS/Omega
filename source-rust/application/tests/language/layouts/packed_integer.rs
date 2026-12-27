@@ -6945,62 +6945,92 @@ public machine store_u32_le(
     dst: @mutable [u8],
     offset: u64,
     src: @[u8],
-    src_off: u64
+    src_off: u64,
+    steps: u64
 )
 requires dst.length >= 16u64 && offset <= dst.length - 16u64
-    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    && src.length >= 16u64 && src_off <= src.length - 16u64
+terminates by steps {
     let v: |simd|::Lanes<u32, 4> = |u32x4|::from_slice_le(src, src_off);
     let doubled: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@v, @v);
     |u32x4|::store_slice_le(dst, offset, @doubled);
+    transition steps > 1u64 {
+        true -> store_u32_le(dst, offset, src, src_off, steps - 1u64),
+        false -> {}
+    }
 }
 
 public machine store_i32_le(
     dst: @mutable [u8],
     offset: u64,
     src: @[u8],
-    src_off: u64
+    src_off: u64,
+    steps: u64
 )
 requires dst.length >= 16u64 && offset <= dst.length - 16u64
-    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    && src.length >= 16u64 && src_off <= src.length - 16u64
+terminates by steps {
     let v: |simd|::Lanes<i32, 4> = |i32x4|::from_le_bytes(src, src_off);
     let doubled: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@v, @v);
     |i32x4|::store_le_bytes(dst, offset, @doubled);
+    transition steps > 1u64 {
+        true -> store_i32_le(dst, offset, src, src_off, steps - 1u64),
+        false -> {}
+    }
 }
 
 public machine store_f32_le(
     dst: @mutable [u8],
     offset: u64,
     src: @[u8],
-    src_off: u64
+    src_off: u64,
+    steps: u64
 )
 requires dst.length >= 16u64 && offset <= dst.length - 16u64
-    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    && src.length >= 16u64 && src_off <= src.length - 16u64
+terminates by steps {
     let v: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(src, src_off);
     let doubled: |simd|::Lanes<f32, 4> = |f32x4|::add(@v, @v);
     |f32x4|::store_le_bytes(dst, offset, @doubled);
+    transition steps > 1u64 {
+        true -> store_f32_le(dst, offset, src, src_off, steps - 1u64),
+        false -> {}
+    }
 }
 
 public machine store_i16_le(
     dst: @mutable [u8],
     offset: u64,
     src: @[u8],
-    src_off: u64
+    src_off: u64,
+    steps: u64
 )
 requires dst.length >= 16u64 && offset <= dst.length - 16u64
-    && src.length >= 16u64 && src_off <= src.length - 16u64 {
+    && src.length >= 16u64 && src_off <= src.length - 16u64
+terminates by steps {
     let v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(src, src_off);
     let doubled: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v, @v);
     |i16x8|::store_le_bytes(dst, offset, @doubled);
+    transition steps > 1u64 {
+        true -> store_i16_le(dst, offset, src, src_off, steps - 1u64),
+        false -> {}
+    }
 }
 
 public machine reverse_f32x4_helper(
     src: @[f32; 4],
-    dst: @mutable [f32; 4]
-) {
+    dst: @mutable [f32; 4],
+    steps: u64
+)
+terminates by steps {
     let v: |simd|::Lanes<f32, 4> = |f32x4|::load(src);
     let doubled: |simd|::Lanes<f32, 4> = |f32x4|::add(@v, @v);
     let rev: |simd|::Lanes<f32, 4> = |f32x4|::reverse(@doubled);
     |f32x4|::store(dst, @rev);
+    transition steps > 1u64 {
+        true -> reverse_f32x4_helper(src, dst, steps - 1u64),
+        false -> {}
+    }
 }
 
 public machine main() crashes? Trap {
@@ -7011,7 +7041,7 @@ public machine main() crashes? Trap {
         4u8, 0u8, 0u8, 0u8
     ];
     mutable dst: [u8; 16];
-    store_u32_le(@mutable dst[..], 0u64, @src_u32[..], 0u64);
+    store_u32_le(@mutable dst[..], 0u64, @src_u32[..], 0u64, 1u64);
     let u_ok: bool8 = dst[0] == 2u8 && dst[4] == 4u8 && dst[8] == 6u8 && dst[12] == 8u8;
 
     let src_i32: [u8; 16] = [
@@ -7020,14 +7050,14 @@ public machine main() crashes? Trap {
         10u8, 0u8, 0u8, 0u8,
         20u8, 0u8, 0u8, 0u8
     ];
-    store_i32_le(@mutable dst[..], 0u64, @src_i32[..], 0u64);
+    store_i32_le(@mutable dst[..], 0u64, @src_i32[..], 0u64, 1u64);
     let i_ok: bool8 = dst[0] == 254u8 && dst[3] == 255u8 && dst[4] == 10u8 && dst[8] == 20u8 && dst[12] == 40u8;
 
     mutable f_in: [u8; 16];
     let vf_arr: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
     let vf_init: |simd|::Lanes<f32, 4> = |f32x4|::load(@vf_arr);
     |f32x4|::store_le_bytes(@mutable f_in[..], 0u64, @vf_init);
-    store_f32_le(@mutable dst[..], 0u64, @f_in[..], 0u64);
+    store_f32_le(@mutable dst[..], 0u64, @f_in[..], 0u64, 1u64);
     let f_loaded: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@dst[..], 0u64);
     let f_ok: bool8 = f_loaded.values[0] == 2.0f32
         && f_loaded.values[1] == -4.0f32
@@ -7038,12 +7068,12 @@ public machine main() crashes? Trap {
         1u8, 0u8, 255u8, 255u8, 3u8, 0u8, 4u8, 0u8,
         5u8, 0u8, 6u8, 0u8, 7u8, 0u8, 8u8, 0u8
     ];
-    store_i16_le(@mutable dst[..], 0u64, @src_i16[..], 0u64);
+    store_i16_le(@mutable dst[..], 0u64, @src_i16[..], 0u64, 1u64);
     let i16_ok: bool8 = dst[0] == 2u8 && dst[2] == 254u8 && dst[3] == 255u8 && dst[14] == 16u8;
 
     let rev_in: [f32; 4] = [1.0f32, -2.0f32, 3.0f32, 4.0f32];
     mutable rev_out: [f32; 4];
-    reverse_f32x4_helper(@rev_in, @mutable rev_out);
+    reverse_f32x4_helper(@rev_in, @mutable rev_out, 1u64);
     let rev: |simd|::Lanes<f32, 4> = |f32x4|::load(@rev_out);
     let splat2: |simd|::Lanes<f32, 4> = |f32x4|::splat_lane::<2>(@rev);
     let rot_l: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_left_const::<1>(@rev);
@@ -7073,7 +7103,11 @@ public machine main() crashes? Trap {
     // separate so each store and its own stack frame can be inspected.
     let scratch = selected_project_source(source, &["SelectedPackedVectorPromotion"]);
     let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap();
+    let base = fs::read_to_string(&build).unwrap().replacen(
+        "    Optimizations::enable(",
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Optimizations::enable(",
+        1,
+    );
     for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
         let build_source = base
             .lines()
@@ -8250,16 +8284,19 @@ public machine main() crashes? Trap {
 "#;
     assert_silent_return_under_each_selection(source);
 
+    // Keep the inspected loop helpers as separate functions (SIMD leaves still
+    // inline under `SelectedPackedVectorPromotion`) after #29116 prunes
+    // unreachable inlined callees; full inlining is already checked above.
     let scratch = selected_project_source(
         source,
-        &[
-            "TargetScalarCleanup",
-            "SelectedAcyclicCallInlining",
-            "SelectedPackedVectorPromotion",
-        ],
+        &["TargetScalarCleanup", "SelectedPackedVectorPromotion"],
     );
     let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap();
+    let base = fs::read_to_string(&build).unwrap().replacen(
+        "    Optimizations::enable(",
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Optimizations::enable(",
+        1,
+    );
     for target in [
         "linux_x86_64",
         "linux_arm64",
