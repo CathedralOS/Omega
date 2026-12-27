@@ -336,9 +336,9 @@ public machine test_compound_guard_establishes_each_projection_edge()
     let selected: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
     check(|workspace|::workspace_prepare_machine(@mutable scratch, 1u64, program.inst_count as u64, program.local_count as u64));
-    check(|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @selected, @empty));
-    check(!|projection_order|::at_most(@program, @scratch.history, chain.high, low, false, @guard[..], @selected, @empty));
-    check(!|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @empty, @selected));
+    check(|projection_order|::at_most(@program, @scratch.history, 1u32, low, chain.high, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, 1u32, chain.high, low, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, 1u32, low, chain.high, false, @guard[..], @empty, @selected));
     |workspace|::workspace_release(move scratch);
     |ir|::lowered_program_release(move program);
 }
@@ -693,5 +693,71 @@ public machine test_growing_dominance_uses_only_common_incoming_edges()
         let row: |dominance|::Row = |dominance|::row_at(table, 8193u64);
         let blocks: |bounds|::BlockSet = |dominance|::view(table, row.blocks);
         row.effect == 29u32 && |bounds|::has_block(@blocks, 8193u64) && !|bounds|::has_block(@blocks, 4096u64)
+    }
+}
+
+public machine test_entry_order_follows_long_chains_and_stops_at_cycles()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let low: |ir|::GuardSubject = |ir|::GuardSubject {
+        local: |ir|::append_local(@mutable program, 41u32, |types|::TYPE_U64, true, false),
+        ..
+    };
+    let high: |ir|::GuardSubject = chain(@mutable program, low, 40u32);
+    let other: |ir|::GuardSubject = |ir|::GuardSubject {
+        local: |ir|::append_local(@mutable program, 42u32, |types|::TYPE_U64, true, false),
+        ..
+    };
+    edge(@mutable program, high, low);
+    // No machine index is available yet. The scan must still filter by owner.
+    check(|projection_order|::guard_subject_le(@program, 1u32, low, high));
+    check(!|projection_order|::guard_subject_le(@program, 2u32, low, high));
+    check(!|projection_order|::guard_subject_le(@program, 1u32, low, other));
+    |ir|::lowered_program_release(move program);
+
+    machine chain(
+        program: @mutable |ir|::LoweredProgram,
+        lower: |ir|::GuardSubject,
+        remaining: u32
+    ) -> |ir|::GuardSubject
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+        terminates by remaining
+    {
+        transition remaining == 0u32 {
+            true -> lower,
+            false -> {
+                let upper: |ir|::GuardSubject = |ir|::GuardSubject {
+                    local: |ir|::append_local(program, remaining, |types|::TYPE_U64, true, false),
+                    ..
+                };
+                edge(program, lower, upper);
+                chain(program, upper, remaining - 1u32)
+            }
+        }
+    }
+
+    machine edge(
+        program: @mutable |ir|::LoweredProgram,
+        lower: |ir|::GuardSubject,
+        upper: |ir|::GuardSubject
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+    {
+        check(|ir|::append_guard(
+            program,
+            |ir|::EntryGuard {
+                machine_id: 1u32,
+                carrier: |types|::TYPE_U64,
+                predicate: |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0u32 }
+            },
+            1u32
+        ));
     }
 }

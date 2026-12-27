@@ -1,6 +1,7 @@
 // Each dominating comparison can contribute a different endpoint. Compound
 // branches can establish several comparisons in the same block.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/structural/record_limits.omg as records;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -158,10 +159,348 @@ machine expand_conditions(
     }
 }
 
+machine field_or_param_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> |ir|::GuardSubject {
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let slot: u64 = (unwrapped as u64) -| 1u64;
+    transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+        true -> |ir|::GuardSubject { .. },
+        false -> {
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+            transition {
+                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 && inst.arg_b < 4294967295u32 -> {
+                    let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
+                    let ref_rec: u32 = match direct_rec != 0u32 {
+                        true -> direct_rec,
+                        false -> {
+                            let loc: u32 = |bounds|::stable_local(program, inst.arg_a);
+                            let lid: u64 = loc as u64;
+                            match lid > 0u64 && lid <= (program.local_count as u64) && lid <= program.locals.length {
+                                false -> 0u32,
+                                true -> {
+                                    let lty: u32 = |ir|::locals_at(program, lid - 1u64).type_id as u32;
+                                    let carrier: u32 = |types|::reference_carrier(@facts.pool, lty);
+                                    let ckind: u8 = |types|::type_kind(@facts.pool, carrier);
+                                    let shared_ref: bool8 = |types|::type_kind(@facts.pool, lty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                        @facts.pool,
+                                        lty
+                                    ) == |types|::REF_ACCESS_SHARED;
+                                    match shared_ref && (ckind == |types|::TY_KIND_DATA || ckind == |types|::TY_KIND_GENERIC_INSTANCE) {
+                                        true -> loc,
+                                        false -> 0u32
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match ref_rec != 0u32 {
+                        true -> |ir|::GuardSubject { local: ref_rec, field: inst.arg_b + 1u32, is_length: false },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                inst.op == |ir|::OP_COLLECTION_LENGTH -> {
+                    let col: u32 = |bounds|::stable_collection_local(program, facts, inst.arg_a);
+                    match col != 0u32 {
+                        true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                _ -> |ir|::GuardSubject {
+                        local: |bounds|::stable_local(program, value),
+                        field: 0u32,
+                        is_length: false
+                    }
+            }
+        }
+    }
+}
+
+machine same_guard_subject(
+    left: |ir|::GuardSubject,
+    right: |ir|::GuardSubject
+) -> bool8 {
+    left.local != 0u32 && left.local == right.local && left.field == right.field && left.is_length == right.is_length
+}
+
+machine peel_collection_borrow(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    depth: u64
+) -> u32
+    terminates by depth
+{
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let slot: u64 = (unwrapped as u64) -| 1u64;
+    transition depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+        true -> unwrapped,
+        false -> {
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+            transition (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && inst.arg_a < unwrapped {
+                true -> peel_collection_borrow(program, inst.arg_a, depth - 1u64),
+                false -> unwrapped
+            }
+        }
+    }
+}
+
+machine collection_length_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    collection_val: u32,
+    collection_local: u32
+) -> |ir|::GuardSubject {
+    transition collection_local != 0u32 {
+        true -> |ir|::GuardSubject { local: collection_local, field: 0u32, is_length: true },
+        false -> {
+            let unwrapped: u32 = peel_collection_borrow(program, collection_val, 4u64);
+            let slot: u64 = (unwrapped as u64) -| 1u64;
+            transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+                true -> |ir|::GuardSubject { .. },
+                false -> {
+                    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+                    let field_off: u32 = inst.arg_b;
+                    transition inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && field_off < 4294967295u32 {
+                        false -> |ir|::GuardSubject { .. },
+                        true -> {
+                            let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
+                            let ref_rec: u32 = match direct_rec != 0u32 {
+                                true -> direct_rec,
+                                false -> {
+                                    let loc: u32 = |bounds|::stable_local(program, inst.arg_a);
+                                    let lid: u64 = loc as u64;
+                                    match lid > 0u64 && lid <= (program.local_count as u64) && lid <= program.locals.length {
+                                        false -> 0u32,
+                                        true -> {
+                                            let lty: u32 = |ir|::locals_at(program, lid - 1u64).type_id as u32;
+                                            let carrier: u32 = |types|::reference_carrier(@facts.pool, lty);
+                                            let ckind: u8 = |types|::type_kind(@facts.pool, carrier);
+                                            let shared_ref: bool8 = |types|::type_kind(@facts.pool, lty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                                @facts.pool,
+                                                lty
+                                            ) == |types|::REF_ACCESS_SHARED;
+                                            match shared_ref && (ckind == |types|::TY_KIND_DATA || ckind == |types|::TY_KIND_GENERIC_INSTANCE) {
+                                                true -> loc,
+                                                false -> 0u32
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match ref_rec != 0u32 {
+                                true -> |ir|::GuardSubject { local: ref_rec, field: field_off + 1u32, is_length: true },
+                                false -> |ir|::GuardSubject { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine guard_edge_upper(
+    guard: |ir|::EntryGuard,
+    machine_idx: u32,
+    lhs: |ir|::GuardSubject
+) -> |ir|::GuardSubject {
+    transition guard.machine_id != machine_idx || guard.carrier != |types|::TYPE_U64 {
+        true -> |ir|::GuardSubject { .. },
+        false ->
+            match guard.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                    match upper_prefix == 0u32 && same_guard_subject(lower, lhs) {
+                        true -> upper,
+                        false -> |ir|::GuardSubject { .. }
+                    },
+                // value <= upper - delta implies the non-strict edge too.
+                // This includes the strict comparison encoded with delta = 1.
+                |ir|::ScalarGuard::SubConstUpper { value, upper,.. } ->
+                    match same_guard_subject(value, lhs) {
+                        true -> upper,
+                        false -> |ir|::GuardSubject { .. }
+                    },
+                |ir|::ScalarGuard::LengthBound { value, collection,.. } ->
+                    match !collection.is_length && collection.local != 0u32 && same_guard_subject(value, lhs) {
+                        true -> |ir|::GuardSubject {
+                                local: collection.local,
+                                field: collection.field,
+                                is_length: true
+                            },
+                        false -> |ir|::GuardSubject { .. }
+                    },
+                _ -> |ir|::GuardSubject { .. }
+            }
+    }
+}
+
+// Branches refer to SSA values, while entry guards name stable parameter
+// projections. Keep the SSA identity for history checks. A guard can reach
+// a subject with no read in this block, which has value zero.
+data Endpoint [copy] {
+    value: u32;
+    subject: |ir|::GuardSubject;
+}
+
+machine endpoint(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> Endpoint {
+    let subject: |ir|::GuardSubject = match program.guard_count > 0u64 && count(program, value) {
+        true -> field_or_param_subject(program, @program.types, value),
+        false -> |ir|::GuardSubject { .. }
+    };
+    Endpoint { value: value, subject: subject }
+}
+
+machine contains_subject(
+    values: @[Endpoint],
+    candidate: |ir|::GuardSubject,
+    slot: u64
+) -> bool8
+    requires slot <= values.length
+    terminates by values.length - slot
+{
+    transition {
+        slot == values.length -> false,
+        same_guard_subject(values[slot].subject, candidate) -> true,
+        _ -> contains_subject(values, candidate, slot + 1u64)
+    }
+}
+
+machine extend_guards(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    subject: |ir|::GuardSubject,
+    pending: @mutable |dyn|::DynamicBuffer<Endpoint>
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let indexed: bool8 = |ir|::guard_index_ready(program);
+    let first: u64 = match indexed {
+        true -> |ir|::first_guard_for_machine(program, machine_idx),
+        false -> program.guard_count
+    };
+    machine_idx == 0u32 || subject.local == 0u32 || scan(program, machine_idx, subject, pending, indexed, first, program.guard_count)
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        subject: |ir|::GuardSubject,
+        pending: @mutable |dyn|::DynamicBuffer<Endpoint>,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by remaining
+    {
+        transition {
+            slot == 0u64 -> true,
+            remaining == 0u64 || slot > program.guard_count || slot > program.guards.length -> false,
+            _ -> {
+                let upper: |ir|::GuardSubject = guard_edge_upper(|ir|::guards_at(program, slot - 1u64), machine_idx, subject);
+                let next: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1u64
+                };
+                transition upper.local == 0u32 || contains_subject(|dyn|::as_slice::<Endpoint>(pending), upper, 0u64) || |dyn|::push_in_place::<Endpoint>(
+                        pending,
+                        Endpoint { subject: upper, .. }
+                    ) {
+                    true -> scan(program, machine_idx, subject, pending, indexed, next, remaining - 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Index checks and constant extents can ask about entry subjects directly.
+machine guard_subject_le(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    lhs: |ir|::GuardSubject,
+    rhs: |ir|::GuardSubject
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    transition {
+        machine_idx == 0u32 || lhs.local == 0u32 || rhs.local == 0u32 -> false,
+        same_guard_subject(lhs, rhs) -> true,
+        program.guard_count == 0u64 -> false,
+        _ -> {
+            transition |dyn|::allocate::<Endpoint>(0u64) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable pending: |dyn|::DynamicBuffer<Endpoint> = move buffer;
+                    let proved: bool8 = prove(program, machine_idx, lhs, rhs, @mutable pending);
+                    |dyn|::release::<Endpoint>(move pending);
+                    proved
+                }
+            }
+        }
+    }
+
+    machine prove(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        lhs: |ir|::GuardSubject,
+        rhs: |ir|::GuardSubject,
+        pending: @mutable |dyn|::DynamicBuffer<Endpoint>
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+    {
+        transition |dyn|::push_in_place::<Endpoint>(pending, Endpoint { subject: lhs,.. }) {
+            true -> search(program, machine_idx, rhs, pending, 0u64, program.guard_count +| 1u64),
+            false -> false
+        }
+    }
+
+    machine search(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        rhs: |ir|::GuardSubject,
+        pending: @mutable |dyn|::DynamicBuffer<Endpoint>,
+        cursor: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by remaining
+    {
+        let values: @[Endpoint] = |dyn|::as_slice::<Endpoint>(pending);
+        transition remaining == 0u64 || cursor >= values.length {
+            true -> false,
+            false -> {
+                let subject: |ir|::GuardSubject = values[cursor].subject;
+                transition {
+                    same_guard_subject(subject, rhs) -> true,
+                    !extend_guards(program, machine_idx, subject, pending) -> false,
+                    _ -> search(program, machine_idx, rhs, pending, cursor + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine matches_count(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    node: Endpoint,
+    value: u32
+) -> bool8 {
+    match node.value != 0u32 {
+        true -> same_count(program, history, node.value, value),
+        false -> same_guard_subject(node.subject, endpoint(program, value).subject)
+    }
+}
+
 machine contains_value(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
-    values: @[u32],
+    values: @[Endpoint],
     candidate: u32,
     slot: u64
 ) -> bool8
@@ -170,7 +509,7 @@ machine contains_value(
 {
     transition {
         slot == values.length -> false,
-        values[slot] == candidate || same_count(program, history, candidate, values[slot]) -> true,
+        values[slot].value == candidate || (values[slot].value != 0u32 && same_count(program, history, candidate, values[slot].value)) -> true,
         _ -> contains_value(program, history, values, candidate, slot + 1u64)
     }
 }
@@ -178,9 +517,9 @@ machine contains_value(
 machine extend(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
-    value: u32,
+    value: Endpoint,
     conditions: @[Condition],
-    pending: @mutable |dyn|::DynamicBuffer<u32>,
+    pending: @mutable |dyn|::DynamicBuffer<Endpoint>,
     slot: u64
 ) -> bool8
     requires slot <= conditions.length
@@ -196,13 +535,13 @@ machine extend(
             let order: |bounds|::Order = |bounds|::order(condition.operation, condition.positive, true);
             let next: u32 = match {
                 !count(program, left) || !count(program, right) -> 0u32,
-                !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
-                !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
+                !order.greater && (order.less || order.equal) && matches_count(program, history, value, left) -> right,
+                !order.less && (order.greater || order.equal) && matches_count(program, history, value, right) -> left,
                 _ -> 0u32
             };
-            transition next == 0u32 || contains_value(program, history, |dyn|::as_slice::<u32>(pending), next, 0u64) || |dyn|::push_in_place::<u32>(
+            transition next == 0u32 || contains_value(program, history, |dyn|::as_slice::<Endpoint>(pending), next, 0u64) || |dyn|::push_in_place::<Endpoint>(
                     pending,
-                    next
+                    endpoint(program, next)
                 ) {
                 true -> extend(program, history, value, conditions, pending, slot + 1u64),
                 false -> false
@@ -214,29 +553,32 @@ machine extend(
 machine visit(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
-    high: u32,
+    machine_idx: u32,
+    high: Endpoint,
     high_is_collection: bool8,
     conditions: @[Condition],
-    pending: @mutable |dyn|::DynamicBuffer<u32>,
+    pending: @mutable |dyn|::DynamicBuffer<Endpoint>,
     cursor: u64,
     remaining: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
-    let values: @[u32] = |dyn|::as_slice::<u32>(pending);
+    let values: @[Endpoint] = |dyn|::as_slice::<Endpoint>(pending);
     transition remaining == 0u64 || cursor >= values.length {
         true -> false,
         false -> {
-            let value: u32 = values[cursor];
-            let matched: bool8 = match high_is_collection {
-                true -> same_collection_length(program, history, |bounds|::measured_collection(program, value), high),
-                false -> same_count(program, history, value, high)
+            let value: Endpoint = values[cursor];
+            let matched: bool8 = match {
+                value.value == 0u32 -> same_guard_subject(value.subject, high.subject),
+                high_is_collection -> same_collection_length(program, history, |bounds|::measured_collection(program, value.value), high.value),
+                _ -> same_count(program, history, value.value, high.value)
             };
             transition {
                 matched -> true,
+                value.subject.local != 0u32 && !extend_guards(program, machine_idx, value.subject, pending) -> false,
                 !extend(program, history, value, conditions, pending, 0u64) -> false,
-                _ -> visit(program, history, high, high_is_collection, conditions, pending, cursor + 1u64, remaining - 1u64)
+                _ -> visit(program, history, machine_idx, high, high_is_collection, conditions, pending, cursor + 1u64, remaining - 1u64)
             }
         }
     }
@@ -247,6 +589,7 @@ machine visit(
 machine prove_order(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
+    machine_idx: u32,
     low: u32,
     high: u32,
     high_is_collection: bool8,
@@ -254,23 +597,44 @@ machine prove_order(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
     conditions: @mutable |dyn|::DynamicBuffer<Condition>,
-    pending: @mutable |dyn|::DynamicBuffer<u32>
+    pending: @mutable |dyn|::DynamicBuffer<Endpoint>
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
     let instructions: u64 = program.inst_count as u64;
+    let goal: Endpoint = match high_is_collection {
+        true ->
+            Endpoint {
+                value: high,
+                subject: collection_length_subject(program, @program.types, high, |bounds|::stable_collection_local(program, @program.types, high))
+            },
+        false -> endpoint(program, high)
+    };
     let limit: u64 = branches.length +| (instructions * 2u64);
     transition {
         !collect_branches(branches, positive, negative, conditions, 0u64) -> false,
         !expand_conditions(program, conditions, 0u64, limit) -> false,
-        !|dyn|::push_in_place::<u32>(pending, low) -> false,
-        _ -> visit(program, history, high, high_is_collection, |dyn|::as_slice::<Condition>(conditions), pending, 0u64, instructions)
+        !|dyn|::push_in_place::<Endpoint>(pending, endpoint(program, low)) -> false,
+        _ ->
+            visit(
+                program,
+                history,
+                machine_idx,
+                goal,
+                high_is_collection,
+                |dyn|::as_slice::<Condition>(conditions),
+                pending,
+                0u64,
+                // Each branch enqueues an instruction, each guard at most one subject.
+                instructions +| program.guard_count
+            )
     }
 }
 
 machine at_most(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
+    machine_idx: u32,
     low: u32,
     high: u32,
     high_is_collection: bool8,
@@ -286,17 +650,18 @@ machine at_most(
             transition |dyn|::allocate::<Condition>(0u64) {
                 |dyn|::CreateOutcome::Failed -> false,
                 |dyn|::CreateOutcome::Ok { buffer as created } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    transition |dyn|::allocate::<Endpoint>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<Condition>(move created);
                             false
                         },
                         |dyn|::CreateOutcome::Ok { buffer as values } -> {
                             mutable conditions: |dyn|::DynamicBuffer<Condition> = move created;
-                            mutable pending: |dyn|::DynamicBuffer<u32> = move values;
+                            mutable pending: |dyn|::DynamicBuffer<Endpoint> = move values;
                             let proved: bool8 = prove_order(
                                 program,
                                 history,
+                                machine_idx,
                                 low,
                                 high,
                                 high_is_collection,
@@ -306,7 +671,7 @@ machine at_most(
                                 @mutable conditions,
                                 @mutable pending
                             );
-                            |dyn|::release::<u32>(move pending);
+                            |dyn|::release::<Endpoint>(move pending);
                             |dyn|::release::<Condition>(move conditions);
                             proved
                         }

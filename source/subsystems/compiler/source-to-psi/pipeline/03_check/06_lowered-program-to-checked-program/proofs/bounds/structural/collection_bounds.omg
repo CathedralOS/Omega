@@ -1979,15 +1979,8 @@ public machine window(
         positive,
         negative,
         4u64
-    ) || |projection_order|::at_most(program, history, branch_diff_any.upper_val, instruction.arg_a, true, branches, positive, negative) || guard_bounds_stop_length(
-        program,
-        facts,
-        machine_idx,
-        branch_diff_any.upper_val,
-        instruction.arg_a,
-        length.local,
-        extent
-    ));
+    ) || |projection_order|::at_most(program, history, machine_idx, branch_diff_any.upper_val, instruction.arg_a, true, branches, positive, negative)
+        || guard_bounds_stop_length(program, facts, machine_idx, branch_diff_any.upper_val, instruction.arg_a, length.local, extent));
     let branch_diff_field_ok: bool8 = branch_diff_any.proved && branch_diff_any.upper_field != 0u32 && branch_diff_any.upper_is_length && matches_field_collection(
         program,
         facts,
@@ -2167,7 +2160,8 @@ public machine window(
         branches,
         positive,
         negative
-    ) || |projection_order|::at_most(program, history, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative) || branch_stop_at_most_length(
+    ) || |projection_order|::at_most(program, history, machine_idx, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative)
+        || branch_stop_at_most_length(
         program,
         facts,
         history,
@@ -2292,7 +2286,8 @@ public machine window(
                 branches,
                 positive,
                 negative
-            ) || |projection_order|::at_most(program, history, start_unwrapped, instruction.arg_a, true, branches, positive, negative) || branch_stop_at_most_length(
+            ) || |projection_order|::at_most(program, history, machine_idx, start_unwrapped, instruction.arg_a, true, branches, positive, negative)
+                || branch_stop_at_most_length(
                 program,
                 facts,
                 history,
@@ -2310,6 +2305,7 @@ public machine window(
                 || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
                 program,
                 history,
+                machine_idx,
                 instruction.arg_b,
                 stop_unwrapped as u32,
                 false,
@@ -2317,14 +2313,14 @@ public machine window(
                 positive,
                 negative
             ) || branch_start_at_most_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32, branches, positive, negative, 0u64)
-                || guard_orders_endpoints(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32) || call_result_field_relates_to_arg(
+                || call_result_field_relates_to_arg(program, facts, history, instruction.arg_b, stop_unwrapped as u32, true) || call_result_field_relates_to_arg(
                 program,
                 facts,
                 history,
-                instruction.arg_b,
                 stop_unwrapped as u32,
-                true
-            ) || call_result_field_relates_to_arg(program, facts, history, stop_unwrapped as u32, instruction.arg_b, false);
+                instruction.arg_b,
+                false
+            );
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
@@ -3554,347 +3550,6 @@ public machine window_sum(
     )
 }
 
-machine field_or_param_subject(
-    program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    value: u32
-) -> |ir|::GuardSubject {
-    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
-    let slot: u64 = (unwrapped as u64) -| 1u64;
-    transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
-        true -> |ir|::GuardSubject { .. },
-        false -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition {
-                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 && inst.arg_b < 4294967295u32 -> {
-                    let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
-                    let ref_rec: u32 = match direct_rec != 0u32 {
-                        true -> direct_rec,
-                        false -> {
-                            let loc: u32 = |bounds|::stable_local(program, inst.arg_a);
-                            let lid: u64 = loc as u64;
-                            match lid > 0u64 && lid <= (program.local_count as u64) && lid <= program.locals.length {
-                                false -> 0u32,
-                                true -> {
-                                    let lty: u32 = |ir|::locals_at(program, lid - 1u64).type_id as u32;
-                                    let carrier: u32 = |types|::reference_carrier(@facts.pool, lty);
-                                    let ckind: u8 = |types|::type_kind(@facts.pool, carrier);
-                                    let shared_ref: bool8 = |types|::type_kind(@facts.pool, lty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
-                                        @facts.pool,
-                                        lty
-                                    ) == |types|::REF_ACCESS_SHARED;
-                                    match shared_ref && (ckind == |types|::TY_KIND_DATA || ckind == |types|::TY_KIND_GENERIC_INSTANCE) {
-                                        true -> loc,
-                                        false -> 0u32
-                                    }
-                                }
-                            }
-                        }
-                    };
-                    match ref_rec != 0u32 {
-                        true -> |ir|::GuardSubject { local: ref_rec, field: inst.arg_b + 1u32, is_length: false },
-                        false -> |ir|::GuardSubject { .. }
-                    }
-                },
-                inst.op == |ir|::OP_COLLECTION_LENGTH -> {
-                    let col: u32 = |bounds|::stable_collection_local(program, facts, inst.arg_a);
-                    match col != 0u32 {
-                        true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
-                        false -> |ir|::GuardSubject { .. }
-                    }
-                },
-                _ -> |ir|::GuardSubject {
-                        local: |bounds|::stable_local(program, value),
-                        field: 0u32,
-                        is_length: false
-                    }
-            }
-        }
-    }
-}
-
-machine same_guard_subject(
-    left: |ir|::GuardSubject,
-    right: |ir|::GuardSubject
-) -> bool8 {
-    left.local != 0u32 && left.local == right.local && left.field == right.field && left.is_length == right.is_length
-}
-
-machine peel_collection_borrow(
-    program: @|ir|::LoweredProgram,
-    value: u32,
-    depth: u64
-) -> u32
-    terminates by depth
-{
-    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
-    let slot: u64 = (unwrapped as u64) -| 1u64;
-    transition depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
-        true -> unwrapped,
-        false -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && inst.arg_a < unwrapped {
-                true -> peel_collection_borrow(program, inst.arg_a, depth - 1u64),
-                false -> unwrapped
-            }
-        }
-    }
-}
-
-machine collection_length_subject(
-    program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    collection_val: u32,
-    collection_local: u32
-) -> |ir|::GuardSubject {
-    transition collection_local != 0u32 {
-        true -> |ir|::GuardSubject { local: collection_local, field: 0u32, is_length: true },
-        false -> {
-            let unwrapped: u32 = peel_collection_borrow(program, collection_val, 4u64);
-            let slot: u64 = (unwrapped as u64) -| 1u64;
-            transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
-                true -> |ir|::GuardSubject { .. },
-                false -> {
-                    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-                    let field_off: u32 = inst.arg_b;
-                    transition inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && field_off < 4294967295u32 {
-                        false -> |ir|::GuardSubject { .. },
-                        true -> {
-                            let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
-                            let ref_rec: u32 = match direct_rec != 0u32 {
-                                true -> direct_rec,
-                                false -> {
-                                    let loc: u32 = |bounds|::stable_local(program, inst.arg_a);
-                                    let lid: u64 = loc as u64;
-                                    match lid > 0u64 && lid <= (program.local_count as u64) && lid <= program.locals.length {
-                                        false -> 0u32,
-                                        true -> {
-                                            let lty: u32 = |ir|::locals_at(program, lid - 1u64).type_id as u32;
-                                            let carrier: u32 = |types|::reference_carrier(@facts.pool, lty);
-                                            let ckind: u8 = |types|::type_kind(@facts.pool, carrier);
-                                            let shared_ref: bool8 = |types|::type_kind(@facts.pool, lty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
-                                                @facts.pool,
-                                                lty
-                                            ) == |types|::REF_ACCESS_SHARED;
-                                            match shared_ref && (ckind == |types|::TY_KIND_DATA || ckind == |types|::TY_KIND_GENERIC_INSTANCE) {
-                                                true -> loc,
-                                                false -> 0u32
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            match ref_rec != 0u32 {
-                                true -> |ir|::GuardSubject { local: ref_rec, field: field_off + 1u32, is_length: true },
-                                false -> |ir|::GuardSubject { .. }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine guard_edge_upper(
-    guard: |ir|::EntryGuard,
-    machine_idx: u32,
-    lhs: |ir|::GuardSubject
-) -> |ir|::GuardSubject {
-    transition guard.machine_id != machine_idx || guard.carrier != |types|::TYPE_U64 {
-        true -> |ir|::GuardSubject { .. },
-        false ->
-            match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                    match upper_prefix == 0u32 && same_guard_subject(lower, lhs) {
-                        true -> upper,
-                        false -> |ir|::GuardSubject { .. }
-                    },
-                |ir|::ScalarGuard::LengthBound { value, collection,.. } ->
-                    match !collection.is_length && collection.local != 0u32 && same_guard_subject(value, lhs) {
-                        true -> |ir|::GuardSubject {
-                                local: collection.local,
-                                field: collection.field,
-                                is_length: true
-                            },
-                        false -> |ir|::GuardSubject { .. }
-                    },
-                _ -> |ir|::GuardSubject { .. }
-            }
-    }
-}
-
-machine guard_subject_le_1(
-    program: @|ir|::LoweredProgram,
-    machine_idx: u32,
-    lhs: |ir|::GuardSubject,
-    rhs: |ir|::GuardSubject
-) -> bool8 {
-    let indexed: bool8 = |ir|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |ir|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    let budget: u64 = match indexed {
-        true -> |ir|::MAX_ENTRY_GUARDS,
-        false -> program.guard_count
-    };
-    machine_idx != 0u32 && lhs.local != 0u32 && rhs.local != 0u32 && (same_guard_subject(lhs, rhs) || scan(
-        program,
-        machine_idx,
-        lhs,
-        rhs,
-        indexed,
-        first,
-        budget
-    ))
-
-    machine scan(
-        program: @|ir|::LoweredProgram,
-        machine_idx: u32,
-        lhs: |ir|::GuardSubject,
-        rhs: |ir|::GuardSubject,
-        indexed: bool8,
-        slot: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
-            true -> false,
-            false -> {
-                let mid: |ir|::GuardSubject = guard_edge_upper(|ir|::guards_at(program, slot - 1u64), machine_idx, lhs);
-                let next: u64 = match indexed {
-                    true -> |ir|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
-                transition same_guard_subject(mid, rhs) {
-                    true -> true,
-                    false -> scan(program, machine_idx, lhs, rhs, indexed, next, remaining - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine guard_subject_le_2(
-    program: @|ir|::LoweredProgram,
-    machine_idx: u32,
-    lhs: |ir|::GuardSubject,
-    rhs: |ir|::GuardSubject
-) -> bool8 {
-    let indexed: bool8 = |ir|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |ir|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    let budget: u64 = match indexed {
-        true -> |ir|::MAX_ENTRY_GUARDS,
-        false -> program.guard_count
-    };
-    machine_idx != 0u32 && lhs.local != 0u32 && rhs.local != 0u32 && (guard_subject_le_1(program, machine_idx, lhs, rhs) || scan(
-        program,
-        machine_idx,
-        lhs,
-        rhs,
-        indexed,
-        first,
-        budget
-    ))
-
-    machine scan(
-        program: @|ir|::LoweredProgram,
-        machine_idx: u32,
-        lhs: |ir|::GuardSubject,
-        rhs: |ir|::GuardSubject,
-        indexed: bool8,
-        slot: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
-            true -> false,
-            false -> {
-                let mid: |ir|::GuardSubject = guard_edge_upper(|ir|::guards_at(program, slot - 1u64), machine_idx, lhs);
-                let next: u64 = match indexed {
-                    true -> |ir|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
-                transition mid.local != 0u32 && guard_subject_le_1(program, machine_idx, mid, rhs) {
-                    true -> true,
-                    false -> scan(program, machine_idx, lhs, rhs, indexed, next, remaining - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine guard_subject_le_3(
-    program: @|ir|::LoweredProgram,
-    machine_idx: u32,
-    lhs: |ir|::GuardSubject,
-    rhs: |ir|::GuardSubject
-) -> bool8 {
-    let indexed: bool8 = |ir|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |ir|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    let budget: u64 = match indexed {
-        true -> |ir|::MAX_ENTRY_GUARDS,
-        false -> program.guard_count
-    };
-    machine_idx != 0u32 && lhs.local != 0u32 && rhs.local != 0u32 && (guard_subject_le_2(program, machine_idx, lhs, rhs) || scan(
-        program,
-        machine_idx,
-        lhs,
-        rhs,
-        indexed,
-        first,
-        budget
-    ))
-
-    machine scan(
-        program: @|ir|::LoweredProgram,
-        machine_idx: u32,
-        lhs: |ir|::GuardSubject,
-        rhs: |ir|::GuardSubject,
-        indexed: bool8,
-        slot: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
-            true -> false,
-            false -> {
-                let mid: |ir|::GuardSubject = guard_edge_upper(|ir|::guards_at(program, slot - 1u64), machine_idx, lhs);
-                let next: u64 = match indexed {
-                    true -> |ir|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
-                transition mid.local != 0u32 && guard_subject_le_2(program, machine_idx, mid, rhs) {
-                    true -> true,
-                    false -> scan(program, machine_idx, lhs, rhs, indexed, next, remaining - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine guard_orders_endpoints(
-    program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    machine_idx: u32,
-    start_val: u32,
-    stop_val: u32
-) -> bool8 {
-    let a_subj: |ir|::GuardSubject = field_or_param_subject(program, facts, start_val);
-    let b_subj: |ir|::GuardSubject = field_or_param_subject(program, facts, stop_val);
-    guard_subject_le_3(program, machine_idx, a_subj, b_subj)
-}
-
 machine guard_bounds_stop_length(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -3904,9 +3559,9 @@ machine guard_bounds_stop_length(
     collection_local: u32,
     extent: |checks|::Interval
 ) -> bool8 {
-    let s_subj: |ir|::GuardSubject = field_or_param_subject(program, facts, stop_val);
-    let col_subj: |ir|::GuardSubject = collection_length_subject(program, facts, collection_val, collection_local);
-    let direct_or_transitive: bool8 = guard_subject_le_3(program, machine_idx, s_subj, col_subj);
+    let s_subj: |ir|::GuardSubject = |projection_order|::field_or_param_subject(program, facts, stop_val);
+    let col_subj: |ir|::GuardSubject = |projection_order|::collection_length_subject(program, facts, collection_val, collection_local);
+    let direct_or_transitive: bool8 = |projection_order|::guard_subject_le(program, machine_idx, s_subj, col_subj);
     let indexed: bool8 = |ir|::guard_index_ready(program);
     let first: u64 = match indexed {
         true -> |ir|::first_guard_for_machine(program, machine_idx),
@@ -3955,7 +3610,7 @@ machine guard_bounds_stop_length(
             false -> {
                 let pfb: |ir|::ParameterFieldBound = |ir|::param_field_bounds_at(program, slot - 1u64);
                 let held: bool8 = pfb.owner == owner && pfb.upper && !pfb.has_index && pfb.depth == 1u64 && pfb.offsets[0] < 4294967295u32 && (pfb.endpoint as i128) <= extent_min
-                    && guard_subject_le_3(
+                    && |projection_order|::guard_subject_le(
                     program,
                     machine_idx,
                     s_subj,
@@ -3994,14 +3649,8 @@ machine guard_bounds_stop_length(
                 let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
                 let held: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
                     |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                        upper_prefix == 0u32 && same_guard_subject(lower, s_subj) && upper.field == 0u32 && !upper.is_length && ordered(parameter_order(
-                            program,
-                            machine_idx,
-                            upper.local,
-                            false,
-                            collection_local,
-                            true
-                        )),
+                        upper_prefix == 0u32 && |projection_order|::same_guard_subject(lower, s_subj) && upper.field == 0u32 && !upper.is_length
+                            && ordered(parameter_order(program, machine_idx, upper.local, false, collection_local, true)),
                     _ -> false
                 };
                 let next: u64 = match indexed {

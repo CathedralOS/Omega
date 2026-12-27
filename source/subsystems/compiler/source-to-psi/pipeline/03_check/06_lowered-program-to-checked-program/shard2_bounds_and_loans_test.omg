@@ -5796,3 +5796,107 @@ public machine test_field_slice_across_immutable_let_twins()
     require_ok(run_field_slice_across_immutable_let_case(false) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_field_slice_across_immutable_let_case(true) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// first < end <= subject.count is known on entry. Only the selected edge
+// proves subject.count <= bytes.length. Re-read both endpoints at the use.
+machine checked_field_window(
+    include_first: bool8,
+    count_field: u32,
+    use_safe_edge: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    let bytes: u32 = init_bytes_slice_type(@mutable program.types);
+    let pair: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 100u32, 0u32, 0u32);
+    _ = |types|::set_sym_type_at(@mutable program.types, 99, test_type_u16(pair));
+    _ = |types|::set_sym_type_at(@mutable program.types, 199, test_type_u16(|types|::TYPE_U64));
+    _ = |types|::set_sym_type_at(@mutable program.types, 200, test_type_u16(|types|::TYPE_U64));
+    |ir|::init_lowered_program(@mutable program);
+    |ir|::set_record_at(@mutable program, 99u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: 200u32, type_id: |types|::TYPE_U64,.. });
+    _ = |ir|::set_fields_at(@mutable program, 1, |ir|::SourceField { symbol: 201u32, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+    let xs: u32 = |ir|::append_local(@mutable program, 1u32, bytes, true, false);
+    let subject: u32 = |ir|::append_local(@mutable program, 2u32, pair, true, false);
+    let range: u32 = |ir|::append_local(@mutable program, 3u32, pair, true, false);
+    let first: |ir|::GuardSubject = |ir|::GuardSubject { local: range, field: 1u32, .. };
+    let end: |ir|::GuardSubject = |ir|::GuardSubject { local: range, field: 2u32, .. };
+    let count: |ir|::GuardSubject = |ir|::GuardSubject { local: subject, field: count_field, .. };
+    match include_first {
+        true -> {
+            require_ok(|ir|::append_guard(
+                @mutable program,
+                |ir|::EntryGuard {
+                    machine_id: 1u32,
+                    carrier: |types|::TYPE_U64,
+                    predicate: |ir|::ScalarGuard::SubConstUpper { value: first, upper: end, delta: 1u64 }
+                },
+                1u32
+            ));
+        },
+        false -> {}
+    };
+    require_ok(|ir|::append_guard(
+        @mutable program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered { lower: end, upper: count, upper_prefix: 0u32 }
+        },
+        1u32
+    ));
+
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let read: u32 = |ir|::append_block(@mutable program);
+    let skip: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    let buffer: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, bytes, xs, 0u32, 0u64);
+    let owner: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, pair, subject, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, pair, range, 0u32, 0u64);
+    let used: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, owner, 0u32, 0u64);
+    let capacity: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, buffer, 0u32, 0u64);
+    let op: u8 = match use_safe_edge {
+        true -> |ir|::OP_GT,
+        false -> |ir|::OP_LE
+    };
+    let test: u32 = |ir|::append_inst(@mutable program, entry, op, |types|::TYPE_BOOL, used, capacity, 0u64);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, test, 0u32, skip, read);
+
+    |ir|::begin_block_insts(@mutable program, read);
+    let base: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_LOAD_LOCAL, bytes, xs, 0u32, 0u64);
+    let bounds: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_LOAD_LOCAL, pair, range, 0u32, 0u64);
+    let low: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_FIELD_READ, |types|::TYPE_U64, bounds, 0u32, 0u64);
+    let high: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_FIELD_READ, |types|::TYPE_U64, bounds, 1u32, 0u64);
+    let view: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_COLLECTION_WINDOW, bytes, base, low, high as u64);
+    let size: u32 = |ir|::append_inst(@mutable program, read, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, view, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, read, |ir|::TERM_RETURN, size, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(@mutable program, skip);
+    let zero: u32 = |ir|::append_inst(@mutable program, skip, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, skip, |ir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry, 3u32))
+    );
+    program.machine_count = 1u32;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let result_kind: u8 = verdict.refusal.kind;
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+    result_kind
+}
+
+public machine test_checked_field_window_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(checked_field_window(true, 1u32, true) == |checks|::CHECK_REFUSAL_NONE);
+    require_ok(checked_field_window(false, 1u32, true) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(checked_field_window(true, 2u32, true) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(checked_field_window(true, 1u32, false) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
