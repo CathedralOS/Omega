@@ -256,21 +256,15 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "clockslib"));
     buffers.host.used = 9;
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0] = |requests|::Dependency {
-                source: |requests|::Source::Path,
-                alias: |views|::FieldSpan { offset: 0, length: 6 },
-                locator: |views|::FieldSpan { offset: 6, length: 3 },
-                ..
-            };
-        },
-        false -> {
-            crash Trap;
-        }
+    let deps_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u1.length >= 1u64);
+    deps_mut_u1[0] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 0, length: 6 },
+        locator: |views|::FieldSpan { offset: 6, length: 3 },
+        ..
     };
+
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -291,18 +285,12 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
     buffers.host.roots.service_bytes = 4;
     check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read"));
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
-            let sids_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
-            check(deps_mut.length >= 1u64 && sids_mut.length >= 1u64);
-            deps_mut[0].service_count = 1;
-            sids_mut[0] = 3;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u2: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    let sids_mut_u2: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+    check(deps_mut_u2.length >= 1u64 && sids_mut_u2.length >= 1u64);
+    deps_mut_u2[0].service_count = 1;
+    sids_mut_u2[0] = 3;
+
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, false);
     // The nested issuer is timing. Its own registration binds clocks
@@ -479,18 +467,12 @@ machine registered_package(
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "../system"));
     buffers.host.used = 9;
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0].source = |requests|::Source::Path;
-            deps_mut[0].locator.length = 9;
-            deps_mut[0].deferred_count = buffers.host.roots.deferred_count;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u3: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u3.length >= 1u64);
+    deps_mut_u3[0].source = |requests|::Source::Path;
+    deps_mut_u3[0].locator.length = 9;
+    deps_mut_u3[0].deferred_count = buffers.host.roots.deferred_count;
+
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -700,28 +682,16 @@ public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_
     crashes? Trap {
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0].source = |requests|::Source::Path;
-            deps_mut[0].deferred_count = 1;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u4: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u4.length >= 1u64);
+    deps_mut_u4[0].source = |requests|::Source::Path;
+    deps_mut_u4[0].deferred_count = 1;
+
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, false);
-    match true {
-        true -> {
-            let deps_mut2: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut2.length >= 1u64);
-            deps_mut2[0].deferred_count = 0;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut2_u5: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut2_u5.length >= 1u64);
+    deps_mut2_u5[0].deferred_count = 0;
+
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, true);
     check(buffers.packages.requires_admission);
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
@@ -878,21 +848,15 @@ public machine test_root_service_paths_survive_the_issuing_build(
     buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
     buffers.host.roots.service_bytes = 13;
     check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read|t|::Time"));
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
-            let sids_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
-            let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
-            check(deps_mut.length >= 1u64 && sids_mut.length >= 1u64 && def_mut.length >= 1u64);
-            deps_mut[0].service_count = 1;
-            deps_mut[0].deferred_count = 1;
-            sids_mut[0] = 3;
-            def_mut[0] = |paths|::PathSpan { offset: 4, len: 9 };
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u6: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    let sids_mut_u6: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+    let def_mut_u6: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    check(deps_mut_u6.length >= 1u64 && sids_mut_u6.length >= 1u64 && def_mut_u6.length >= 1u64);
+    deps_mut_u6[0].service_count = 1;
+    deps_mut_u6[0].deferred_count = 1;
+    sids_mut_u6[0] = 3;
+    def_mut_u6[0] = |paths|::PathSpan { offset: 4, len: 9 };
+
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, true);
     check(!buffers.packages.requires_admission);
@@ -1036,16 +1000,10 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     |children|::reset(@mutable buffers.work);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 6, "clocks"));
     buffers.host.used = 12;
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0].alias = |views|::FieldSpan { offset: 6, length: 6 };
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u7: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u7.length >= 1u64);
+    deps_mut_u7[0].alias = |views|::FieldSpan { offset: 6, length: 6 };
+
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 6, "broken"));
     check(|supplied|::select(@plan, @buffers.plan_buffers, @input, 0) in |supplied|::Selection::Missing);
@@ -1093,18 +1051,12 @@ public machine test_successor_keeps_child_alias_and_permitted_services_after_reu
     buffers.host.roots.catalog.count = 1;
     buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
     buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
-            let sids_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
-            check(deps_mut.length >= 1u64 && sids_mut.length >= 1u64);
-            deps_mut[0].service_count = 1;
-            sids_mut[0] = 3;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u8: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    let sids_mut_u8: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+    check(deps_mut_u8.length >= 1u64 && sids_mut_u8.length >= 1u64);
+    deps_mut_u8[0].service_count = 1;
+    sids_mut_u8[0] = 3;
+
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::InvalidReturn);
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
@@ -1160,16 +1112,10 @@ public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
     check(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1);
     |children|::reset(@mutable buffers.work);
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0].locator.length = 3;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u9: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u9.length >= 1u64);
+    deps_mut_u9[0].locator.length = 3;
+
     buffers.host.used = 3;
     match plan_next(buffers, 3, "linux_x86_64", @mutable plan) {
         |successor|::Result::Children { reason } -> check(reason in |children|::Result::InvalidRegistration),
@@ -1226,16 +1172,10 @@ public machine test_plain_registration_still_requires_valid_target_and_issued_ch
     check(plan.bundled_dependency_count == 1 && plan.service_count == 0);
     check_unprepared0(@buffers.host_bufs);
     |children|::reset(@mutable buffers.work);
-    match true {
-        true -> {
-            let iss_mut: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(@mutable buffers.host_bufs);
-            check(iss_mut.length >= 1u64);
-            iss_mut[0].prepared = true;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let iss_mut_u10: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(@mutable buffers.host_bufs);
+    check(iss_mut_u10.length >= 1u64);
+    iss_mut_u10[0].prepared = true;
+
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Children);
     check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && buffers.work.pending == 0);
 }
@@ -1249,17 +1189,11 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
     issue(@mutable buffers.host, @mutable buffers.host_bufs);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "clocksystem"));
     buffers.host.used = 11;
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0].alias = |views|::FieldSpan { offset: 0, length: 5 };
-            deps_mut[0].locator.offset = 5;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u11: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u11.length >= 1u64);
+    deps_mut_u11[0].alias = |views|::FieldSpan { offset: 0, length: 5 };
+    deps_mut_u11[0].locator.offset = 5;
+
     let marker: |handles|::MintedMarker = marker0(@buffers.host_bufs);
     // The catalog directory, declared package and importing alias differ.
     let bytes: @[u8] = "liblib/build.omgmachine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: \"system\" }; }lib/time_host.omgpublic data Clock { n: u64; }lib/virtual_memory.omgpublic data Memory { n: u64; }packages.tsvsystem\tlib\n";
@@ -2053,19 +1987,13 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
     let written: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.host.roots.service_paths[..], 0, "|time_host|::TimeHost");
     check(written.ok);
     buffers.host.roots.service_bytes = written.next_pos;
-    match true {
-        true -> {
-            let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
-            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
-            check(def_mut.length >= 1u64 && deps_mut.length >= 1u64);
-            def_mut[0] = |paths|::PathSpan { offset: 0, len: written.next_pos };
-            deps_mut[0].deferred_start = 0;
-            deps_mut[0].deferred_count = 1;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let def_mut_u12: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    let deps_mut_u12: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    check(def_mut_u12.length >= 1u64 && deps_mut_u12.length >= 1u64);
+    def_mut_u12[0] = |paths|::PathSpan { offset: 0, len: written.next_pos };
+    deps_mut_u12[0].deferred_start = 0;
+    deps_mut_u12[0].deferred_count = 1;
+
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     // Positive 1: child packages with accounted deferred services (committed == 0) are retained.
     buffers.host.roots.committed = 0;
@@ -2103,36 +2031,24 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
     check(|db|::resize_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable buffers.closure_bufs.packages, 1u64));
     check(|db|::resize_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable buffers.closure_bufs.edges, 1u64));
     check(|db|::resize_zeroed_in_place::<u8>(@mutable buffers.closure_bufs.aliases, 6u64));
-    match true {
-        true -> {
-            let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |closure|::packages_mut_slice(@mutable buffers.closure_bufs);
-            check(pkgs_mut.length >= 1u64);
-            pkgs_mut[0] = target_key;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let pkgs_mut_u13: @mutable [|graph|::PackageKeyDigest] = |closure|::packages_mut_slice(@mutable buffers.closure_bufs);
+    check(pkgs_mut_u13.length >= 1u64);
+    pkgs_mut_u13[0] = target_key;
+
     buffers.packages.count = 1;
     let alias_write: |codec|::WriteResult = |codec|::write_bytes(|db|::as_mut_slice::<u8>(@mutable buffers.closure_bufs.aliases), 0, "system");
     check(alias_write.ok);
     buffers.packages.used = alias_write.next_pos;
-    match true {
-        true -> {
-            let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |closure|::edges_mut_slice(@mutable buffers.closure_bufs);
-            check(edges_mut.length >= 1u64);
-            edges_mut[0] = |graph|::PackageDependencyEdge {
-                requester: buffers.packages.root,
-                target: target_key,
-                purpose: |graph|::PURPOSE_PRODUCT,
-                alias_offset: 0,
-                alias_len: alias_write.next_pos
-            };
-        },
-        false -> {
-            crash Trap;
-        }
+    let edges_mut_u14: @mutable [|graph|::PackageDependencyEdge] = |closure|::edges_mut_slice(@mutable buffers.closure_bufs);
+    check(edges_mut_u14.length >= 1u64);
+    edges_mut_u14[0] = |graph|::PackageDependencyEdge {
+        requester: buffers.packages.root,
+        target: target_key,
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: alias_write.next_pos
     };
+
     buffers.packages.length = 1;
     mutable files: |authored|::EntryImports;
     check(|local|::begin("main.omg", @mutable files));
@@ -2168,17 +2084,11 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
     buffers.packages.ceilings.count = 1;
     buffers.packages.ceilings.bound = 1;
     buffers.packages.ceilings.used = 19u64;
-    match true {
-        true -> {
-            let svcs_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable buffers.closure_bufs.ceilings);
-            check(svcs_mut.length >= 1u64);
-            svcs_mut[0].name = |views|::FieldSpan { offset: 0, length: 19 };
-            svcs_mut[0].identity = |ceilings|::Identity::Deferred;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let svcs_mut_u15: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable buffers.closure_bufs.ceilings);
+    check(svcs_mut_u15.length >= 1u64);
+    svcs_mut_u15[0].name = |views|::FieldSpan { offset: 0, length: 19 };
+    svcs_mut_u15[0].identity = |ceilings|::Identity::Deferred;
+
     check(!capture_time_import(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings));
     let svcs_v: @[|ceilings|::Service] = |ceilings|::services_slice(@buffers.closure_bufs.ceilings);
     check(svcs_v.length >= 1u64 && svcs_v[0].identity in |ceilings|::Identity::Deferred);

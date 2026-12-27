@@ -69,20 +69,14 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     check(buffers.host.registrations.count == 1);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "system"));
     buffers.host.used = 6;
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            check(deps_mut.length >= 1u64);
-            deps_mut[0] = |requests|::Dependency {
-                source: |requests|::Source::Bundled,
-                locator: |views|::FieldSpan { offset: 0, length: 6 },
-                ..
-            };
-        },
-        false -> {
-            crash Trap;
-        }
+    let deps_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(deps_mut_u1.length >= 1u64);
+    deps_mut_u1[0] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        locator: |views|::FieldSpan { offset: 0, length: 6 },
+        ..
     };
+
     let issued_view0: @[|registrations|::Registration] = |requests|::issued_slice(@buffers.host_bufs);
     check(issued_view0.length >= 1u64);
     let marker: |handles|::MintedMarker = issued_view0[0].marker;

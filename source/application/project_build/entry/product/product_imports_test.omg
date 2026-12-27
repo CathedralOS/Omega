@@ -357,78 +357,54 @@ public machine test_service_import_belongs_to_the_returning_build()
     pkg2.bytes[31] = 3;
     mutable pkg3: |graph|::PackageKeyDigest;
     pkg3.bytes[31] = 4;
-    match true {
-        true -> {
-            let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(@mutable closure_bufs);
-            check(pkgs_mut.length >= 4u64);
-            pkgs_mut[0] = pkg0;
-            pkgs_mut[1] = pkg1;
-            pkgs_mut[2] = pkg2;
-            pkgs_mut[3] = pkg3;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let pkgs_mut_u1: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(@mutable closure_bufs);
+    check(pkgs_mut_u1.length >= 4u64);
+    pkgs_mut_u1[0] = pkg0;
+    pkgs_mut_u1[1] = pkg1;
+    pkgs_mut_u1[2] = pkg2;
+    pkgs_mut_u1[3] = pkg3;
+
     closure.root = pkg0;
     closure.length = 2;
     closure.used = 6;
     check(|codec|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable closure_bufs.aliases), 0, "syssys"));
-    match true {
-        true -> {
-            let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(@mutable closure_bufs);
-            check(edges_mut.length >= 2u64);
-            edges_mut[0] = |graph|::PackageDependencyEdge {
-                requester: closure.root,
-                target: pkg2,
-                purpose: |graph|::PURPOSE_PRODUCT,
-                alias_offset: 3,
-                alias_len: 3
-            };
-            edges_mut[1] = |graph|::PackageDependencyEdge {
-                requester: pkg1,
-                target: pkg3,
-                purpose: |graph|::PURPOSE_PRODUCT,
-                alias_offset: 0,
-                alias_len: 3
-            };
-        },
-        false -> {
-            crash Trap;
-        }
+    let edges_mut_u2: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(@mutable closure_bufs);
+    check(edges_mut_u2.length >= 2u64);
+    edges_mut_u2[0] = |graph|::PackageDependencyEdge {
+        requester: closure.root,
+        target: pkg2,
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 3,
+        alias_len: 3
     };
+    edges_mut_u2[1] = |graph|::PackageDependencyEdge {
+        requester: pkg1,
+        target: pkg3,
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: 3
+    };
+
     closure.ceilings.count = 1;
     closure.ceilings.used = 9;
-    match true {
-        true -> {
-            let svcs_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
-            check(svcs_mut.length >= 2u64);
-            svcs_mut[0] = |ceilings|::Service {
-                identity: |ceilings|::Identity::Deferred,
-                name: |views|::FieldSpan { offset: 0, length: 9 },
-                ..
-            };
-        },
-        false -> {
-            crash Trap;
-        }
+    let svcs_mut_u3: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+    check(svcs_mut_u3.length >= 2u64);
+    svcs_mut_u3[0] = |ceilings|::Service {
+        identity: |ceilings|::Identity::Deferred,
+        name: |views|::FieldSpan { offset: 0, length: 9 },
+        ..
     };
+
     check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
     check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 0));
     // The child returns before the root, and reuses the same qualifier.
-    match true {
-        true -> {
-            let svcs_mut: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
-            check(svcs_mut.length >= 2u64);
-            svcs_mut[0].bound = true;
-            svcs_mut[1] = svcs_mut[0];
-            svcs_mut[1].alias_offset = 3;
-            svcs_mut[1].identity = |ceilings|::Identity::Deferred;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let svcs_mut_u4: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable closure_bufs.ceilings);
+    check(svcs_mut_u4.length >= 2u64);
+    svcs_mut_u4[0].bound = true;
+    svcs_mut_u4[1] = svcs_mut_u4[0];
+    svcs_mut_u4[1].alias_offset = 3;
+    svcs_mut_u4[1].identity = |ceilings|::Identity::Deferred;
+
     closure.ceilings.count = 2;
     closure.ceilings.bound = 2;
     check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, @mutable closure_bufs.ceilings, 1));

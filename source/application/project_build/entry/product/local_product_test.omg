@@ -641,16 +641,10 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     ) in |local|::Admission::Accepted);
     let pr1: @[|providers|::Selection] = |providers|::rows_slice(@policy_bufs);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && pr1.length >= 1u64 && !|providers|::applies(pr1[0], policy.target));
-    match true {
-        true -> {
-            let sr: @mutable [|providers|::Selection] = |providers|::rows_mut_slice(@mutable storage.session_buffers.returned_providers);
-            |fixture|::check(sr.length >= 1u64);
-            sr[0].request.provider.written.end = 72;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let sr_u1: @mutable [|providers|::Selection] = |providers|::rows_mut_slice(@mutable storage.session_buffers.returned_providers);
+    |fixture|::check(sr_u1.length >= 1u64);
+    sr_u1[0].request.provider.written.end = 72;
+
     |fixture|::check(|local|::admit(
         result,
         @storage.session,
@@ -907,16 +901,10 @@ machine check_provider_package_with_work(
     |packages|::retain_requests(graph, host, host_bufs, act_bufs, false);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
     |packages|::reset(graph, graph_bufs);
-    match true {
-        true -> {
-            let deps_mut: @mutable [|adapter|::Dependency] = |adapter|::dependencies_mut_slice(host_bufs);
-            |fixture|::check(deps_mut.length >= 1u64);
-            deps_mut[0].deferred_count = 1;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u2: @mutable [|adapter|::Dependency] = |adapter|::dependencies_mut_slice(host_bufs);
+    |fixture|::check(deps_mut_u2.length >= 1u64);
+    deps_mut_u2[0].deferred_count = 1;
+
     |packages|::retain_requests(graph, host, host_bufs, act_bufs, true);
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
 

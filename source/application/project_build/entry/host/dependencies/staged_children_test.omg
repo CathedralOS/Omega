@@ -506,23 +506,17 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     buffers.host.roots.catalog.names[1] = |paths|::PathSpan { offset: 4, len: 5 };
     require_ok(|db|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.host_bufs.service_ids, 2u64));
     require_ok(|db|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred, 1u64));
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
-            let sids_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
-            let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
-            require_ok(deps_mut.length >= 2u64 && sids_mut.length >= 2u64 && def_mut.length >= 1u64);
-            deps_mut[0].service_count = 2;
-            sids_mut[0] = 5;
-            sids_mut[1] = 3;
-            deps_mut[1].service_start = 2;
-            deps_mut[1].deferred_count = 1;
-            def_mut[0] = |paths|::PathSpan { offset: 9, len: 11 };
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u1: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    let sids_mut_u1: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+    let def_mut_u1: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    require_ok(deps_mut_u1.length >= 2u64 && sids_mut_u1.length >= 2u64 && def_mut_u1.length >= 1u64);
+    deps_mut_u1[0].service_count = 2;
+    sids_mut_u1[0] = 5;
+    sids_mut_u1[1] = 3;
+    deps_mut_u1[1].service_start = 2;
+    deps_mut_u1[1].deferred_count = 1;
+    def_mut_u1[0] = |paths|::PathSpan { offset: 9, len: 11 };
+
     collect(buffers, "system");
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
@@ -750,16 +744,10 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
 
     let member: @[u8] = "source/subsystems/compiler/psi";
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    match true {
-        true -> {
-            let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            require_ok(deps_mut.length >= 2u64);
-            deps_mut[1].source = |requests|::Source::Bundled;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut_u2: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    require_ok(deps_mut_u2.length >= 2u64);
+    deps_mut_u2[1].source = |requests|::Source::Bundled;
+
     require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
@@ -772,16 +760,10 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
     require_ok(|children|::check(@buffers.host, @buffers.host_bufs, @mutable buffers.work) in |children|::Result::DuplicateAlias);
     local_second(@mutable buffers.host, @mutable buffers.host_bufs, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
-    match true {
-        true -> {
-            let deps_mut2: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            require_ok(deps_mut2.length >= 2u64);
-            deps_mut2[1].service_count = 1;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut2_u3: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    require_ok(deps_mut2_u3.length >= 2u64);
+    deps_mut2_u3[1].service_count = 1;
+
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
     require_ok(|planned|::apply(@buffers.host, @buffers.host_bufs, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
@@ -839,16 +821,10 @@ public machine test_returned_external_child_retains_its_issued_locator(
     let written: |codec|::WriteResult = |codec|::write_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 14, location);
     require_ok(written.ok);
     buffers.host.used = written.next_pos;
-    match true {
-        true -> {
-            let deps_mut3: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-            require_ok(deps_mut3.length >= 2u64);
-            deps_mut3[1].locator.length = location.length;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let deps_mut3_u4: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    require_ok(deps_mut3_u4.length >= 2u64);
+    deps_mut3_u4[1].locator.length = location.length;
+
     require_ok(external(buffers, member, member) in |children|::Result::InvalidRegistration);
     require_ok(external(buffers, requester, member) in |children|::Result::Retained);
     require_ok(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 14, "/some"));
@@ -891,16 +867,10 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
         @mutable buffers.packages,
         @mutable buffers.closure_bufs
     ) in |scope|::Step::Cycle);
-    match true {
-        true -> {
-            let txt_mut: @mutable [u8] = |requests|::text_mut_slice(@mutable buffers.host_bufs);
-            require_ok(txt_mut.length >= 1u64);
-            txt_mut[0] = 0;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let txt_mut_u5: @mutable [u8] = |requests|::text_mut_slice(@mutable buffers.host_bufs);
+    require_ok(txt_mut_u5.length >= 1u64);
+    txt_mut_u5[0] = 0;
+
     buffers.host.registrations.count = 0;
     require_ok(|scope|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
     let txt_proj: @[u8] = |requests|::text_slice(@buffers.host_bufs);
