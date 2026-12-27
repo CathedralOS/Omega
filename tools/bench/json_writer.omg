@@ -587,7 +587,7 @@ public machine jw_raw_reindented(
         blocks?
         terminates?
             requires jw.ok && index < end
-                    requires nl < end {
+                    requires index <= nl && nl < end {
                         blocks? jw_bytes(jw, @source[index..(nl + 1)]);
                         let after_old: u64 = skip_up_to(source, nl + 1, end, old_indent);
                         blocks? jw_indent(jw, target_indent);

@@ -488,7 +488,7 @@ public machine object_get(
         requires position <= obj_end && obj_end <= source.length
         ensures (!result.ok) || (result.start < result.end && result.end <= obj_end)
         terminates?
-            requires kv.ok {
+            requires kv.ok && kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= obj_end && kv.val_start < kv.val_end && kv.val_end <= obj_end && kv.next_pos <= obj_end {
                 let selected_branch: bool8 = string_eq(source, kv.key_start, kv.key_end, key);
                 transition selected_branch {
                     true -> Span { ok: true, start: kv.val_start, end: kv.val_end },

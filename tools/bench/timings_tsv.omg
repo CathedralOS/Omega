@@ -245,7 +245,7 @@ machine find_needle(
     }
 
     machine find_needle_advance(haystack: @[u8], needle: @[u8], position: u64) -> u64
-    requires position <= haystack.length
+    requires needle.length > 0 && haystack.length >= needle.length && position <= haystack.length - needle.length
     ensures result <= haystack.length
     terminates? { let selected_branch: bool8 = |text|::bytes_starts_with(@haystack[position..haystack.length], needle);
     transition selected_branch {

@@ -458,7 +458,7 @@ public machine render_workload_screen(
         }
 
         machine step_row_finish(ms_only: bool8, profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS
+        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
         terminates? {
                 emit_row(ms_only, profile, @profile.rows[index], slen, tlen, buffer);
                 walk_rows(ms_only, profile, index + 1, buffer)
@@ -737,7 +737,7 @@ public machine render_tsv_workload(
         }
 
         machine step_stage_finish(name: @[u8], profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, olen: u64, ilen: u64, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS
+        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP && ilen <= |tsv|::KIND_CAP && olen <= |tsv|::KIND_CAP
         terminates? {
                 write_s(name, @profile.rows[index], slen, tlen, ilen, olen, buffer);
                 walk_stages(name, profile, index + 1, buffer)
@@ -971,7 +971,7 @@ public machine render_scaling_summary(
         }
 
         machine step_finish(second_param: @|tsv|::TimingsProfile, p4: @|tsv|::TimingsProfile, p16: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
-        requires index < |tsv|::MAX_STAGE_ROWS
+        requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
         terminates? {
                 emit_row(second_param, p4, @p16.rows[index], index, slen, tlen, buffer);
                 walk(second_param, p4, p16, index + 1, buffer)
