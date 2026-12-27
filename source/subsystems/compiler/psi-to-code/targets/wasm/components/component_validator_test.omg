@@ -1150,3 +1150,183 @@ public machine test_embedded_core_module_full_body_validation(
     require_true(imp_mod.status == |leb|::CODEC_OK);
     require_true(validate_struct(@bufs.component_bytes[..], imp_mod.next_cursor).status == |cv|::COMP_VAL_OK);
 }
+
+machine wrap_nested_component_depth(
+    scratch_a: @mutable [u8],
+    scratch_b: @mutable [u8],
+    base_len: u64,
+    remaining_levels: u64
+) -> u64
+    requires base_len <= scratch_a.length && remaining_levels <= 12u64
+    terminates by remaining_levels
+    crashes? Trap
+{
+    let outcome: u64 = match remaining_levels == 0u64 {
+        true -> base_len,
+        false -> {
+            let hdr: |leb|::EncodeResult = |cm|::encode_component_header(scratch_b, 0u64);
+            require_true(hdr.status == |leb|::CODEC_OK);
+            let next_len: u64 = append_section(scratch_b, hdr.next_cursor, |cm|::COMP_SECTION_COMPONENT, @scratch_a[..], base_len);
+            require_true(next_len <= scratch_a.length);
+            require_true(next_len <= scratch_b.length);
+            let copied: u64 = append_slice_loop(scratch_a, 0u64, @scratch_b[0u64..next_len], 0u64);
+            require_true(copied <= scratch_a.length);
+            wrap_nested_component_depth(scratch_a, scratch_b, copied, remaining_levels - 1u64)
+        }
+    };
+    outcome
+}
+
+public machine test_nested_component_and_helper_import_enforcement(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    let empty_names: [u8; 1] = [0u8];
+    let empty_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    let comp_hdr: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
+    require_true(comp_hdr.status == |leb|::CODEC_OK);
+    let min_core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    let after_outer_core: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        comp_hdr.next_cursor,
+        @bufs.core_module_bytes[..],
+        min_core_len
+    );
+    require_true(after_outer_core.status == |leb|::CODEC_OK);
+
+    // 1. Positive twin: nested component containing a valid UTF-8 custom section and valid core module body.
+    let valid_core: [u8; 27] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x06u8, 0x01u8, 0x04u8, 0x00u8, 0x41u8, 0x2Au8, 0x0Bu8
+    ];
+    let n_hdr: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.section_payload[..], 0u64);
+    require_true(n_hdr.status == |leb|::CODEC_OK);
+    let good_custom: [u8; 3] = [0x02u8, 0x6Fu8, 0x6Bu8]; // "ok"
+    let n_after_custom: u64 = append_section(@mutable bufs.section_payload[..], n_hdr.next_cursor, |cm|::COMP_SECTION_CUSTOM, @good_custom[..], 3u64);
+    let n_after_core: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.section_payload[..], n_after_custom, @valid_core[..], 27u64);
+    require_true(n_after_core.status == |leb|::CODEC_OK);
+    let nested_ok_end: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core.next_cursor,
+        |cm|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        n_after_core.next_cursor
+    );
+    require_true(validate_struct(@bufs.component_bytes[..], nested_ok_end).status == |cv|::COMP_VAL_OK);
+
+    // 2. Negative twin: nested component with unknown inner section ID 12.
+    let empty_pay: [u8; 0] = [];
+    let bad_sec_len: u64 = append_section(@mutable bufs.section_payload[..], n_hdr.next_cursor, 12u8, @empty_pay[..], 0u64);
+    let bad_sec_end: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core.next_cursor,
+        |cm|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        bad_sec_len
+    );
+    require_true(validate_struct(@bufs.component_bytes[..], bad_sec_end).status == |cv|::COMP_VAL_ERR_BAD_NESTED_COMPONENT);
+
+    // 3. Negative twin: nested component with invalid UTF-8 custom section name.
+    let bad_utf8: [u8; 3] = [0x02u8, 0xFFu8, 0xFEu8];
+    let bad_utf8_len: u64 = append_section(@mutable bufs.section_payload[..], n_hdr.next_cursor, |cm|::COMP_SECTION_CUSTOM, @bad_utf8[..], 3u64);
+    let bad_utf8_end: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core.next_cursor,
+        |cm|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        bad_utf8_len
+    );
+    require_true(validate_struct(@bufs.component_bytes[..], bad_utf8_end).status == |cv|::COMP_VAL_ERR_BAD_NESTED_COMPONENT);
+
+    // 4. Negative twin: nested component with malformed embedded core body (empty-stack i32.add).
+    let bad_core: [u8; 26] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8,
+        0x0Au8, 0x05u8, 0x01u8, 0x03u8, 0x00u8, 0x6Au8, 0x0Bu8
+    ];
+    let bad_core_mod: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.section_payload[..], n_hdr.next_cursor, @bad_core[..], 26u64);
+    require_true(bad_core_mod.status == |leb|::CODEC_OK);
+    let bad_core_end: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core.next_cursor,
+        |cm|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        bad_core_mod.next_cursor
+    );
+    require_true(validate_struct(@bufs.component_bytes[..], bad_core_end).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+
+    // 5. Negative twin: 9 nested component levels exceed bounded nesting depth (8).
+    let base_hdr: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.section_payload[..], 0u64);
+    require_true(base_hdr.status == |leb|::CODEC_OK);
+    require_true(base_hdr.next_cursor <= bufs.section_payload.length);
+    let deep_len: u64 = wrap_nested_component_depth(@mutable bufs.section_payload[..], @mutable bufs.scratch_bytes[..], base_hdr.next_cursor, 8u64);
+    let deep_end: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_outer_core.next_cursor,
+        |cm|::COMP_SECTION_COMPONENT,
+        @bufs.section_payload[..],
+        deep_len
+    );
+    require_true(validate_struct(@bufs.component_bytes[..], deep_end).status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
+
+    // 6. Helper vs ambient core import enforcement under require_exact=true, allowed=[]:
+    //    a) fixup helper importing strictly from "mod" passes.
+    let type_sec: [u8; 4] = [0x01u8, 0x60u8, 0x00u8, 0x00u8];
+    let fixup_t: u64 = append_section(@mutable bufs.core_module_bytes[..], min_core_len, 1u8, @type_sec[..], 4u64);
+    let mod_imp: [u8; 9] = [
+        0x01u8, 0x03u8, 0x6Du8, 0x6Fu8, 0x64u8, 0x01u8, 0x66u8, 0x00u8, 0x00u8
+    ];
+    let fixup_len: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_t, 2u8, @mod_imp[..], 9u64);
+    let fixup_comp: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        comp_hdr.next_cursor,
+        @bufs.core_module_bytes[..],
+        fixup_len
+    );
+    require_true(fixup_comp.status == |leb|::CODEC_OK);
+    require_true(validate_full(@bufs.component_bytes[..], fixup_comp.next_cursor, @empty_names[0..0], @empty_spans[0..0], true).status == |cv|::COMP_VAL_OK);
+
+    //    b) shim helper exporting "$imports" table with zero imports passes.
+    let table_sec: [u8; 4] = [0x01u8, 0x70u8, 0x00u8, 0x01u8];
+    let shim_t: u64 = append_section(@mutable bufs.core_module_bytes[..], min_core_len, 4u8, @table_sec[..], 4u64);
+    let shim_exp: [u8; 12] = [
+        0x01u8, 0x08u8, 0x24u8, 0x69u8, 0x6Du8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x73u8, 0x01u8, 0x00u8
+    ];
+    let shim_len: u64 = append_section(@mutable bufs.core_module_bytes[..], shim_t, 7u8, @shim_exp[..], 12u64);
+    let shim_comp: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        comp_hdr.next_cursor,
+        @bufs.core_module_bytes[..],
+        shim_len
+    );
+    require_true(shim_comp.status == |leb|::CODEC_OK);
+    require_true(validate_full(@bufs.component_bytes[..], shim_comp.next_cursor, @empty_names[0..0], @empty_spans[0..0], true).status == |cv|::COMP_VAL_OK);
+
+    //    c) non-helper core module importing from "env" is rejected.
+    let env_imp: [u8; 9] = [
+        0x01u8, 0x03u8, 0x65u8, 0x6Eu8, 0x76u8, 0x01u8, 0x66u8, 0x00u8, 0x00u8
+    ];
+    let env_len: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_t, 2u8, @env_imp[..], 9u64);
+    let env_comp: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        comp_hdr.next_cursor,
+        @bufs.core_module_bytes[..],
+        env_len
+    );
+    require_true(env_comp.status == |leb|::CODEC_OK);
+    require_true(validate_full(@bufs.component_bytes[..], env_comp.next_cursor, @empty_names[0..0], @empty_spans[0..0], true).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+
+    //    d) module exporting "$imports" table AND importing from "env" is rejected.
+    let hybrid_t: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_t, 2u8, @env_imp[..], 9u64);
+    let hybrid_tbl: u64 = append_section(@mutable bufs.core_module_bytes[..], hybrid_t, 4u8, @table_sec[..], 4u64);
+    let hybrid_len: u64 = append_section(@mutable bufs.core_module_bytes[..], hybrid_tbl, 7u8, @shim_exp[..], 12u64);
+    let hybrid_comp: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        comp_hdr.next_cursor,
+        @bufs.core_module_bytes[..],
+        hybrid_len
+    );
+    require_true(hybrid_comp.status == |leb|::CODEC_OK);
+    require_true(validate_full(@bufs.component_bytes[..], hybrid_comp.next_cursor, @empty_names[0..0], @empty_spans[0..0], true).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+}
