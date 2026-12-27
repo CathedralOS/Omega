@@ -1,3 +1,4 @@
+use {wire}/hashes/digest_encoder.omg as digest;
 use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use source-syntax/source_syntax.omg as syntax;
@@ -86,6 +87,39 @@ public machine test_installed_feature_identity_uses_the_declaration_file()
     verify_architecture("language/core/hardware/aarch64.omg", |hardware|::aarch64_bytes(), "aarch64::");
 }
 
+// The same file installed under a core root and embedded with its logical
+// import path must name one declaration in saved Psi.
+machine check_core_owner(
+    page: |custody|::SourceFile,
+    bytes: @[u8],
+    owner: |side|::FileOwner
+)
+    crashes? Trap {
+    mutable installed: |custody|::SourceFile = page;
+    let root: @[u8] = "language/core";
+    installed.package_root = |custody|::TextSpan { start: page.path.start, len: root.length };
+    mutable encoder: |digest|::DomainDigestEncoder;
+    mutable unit: [u8; 256];
+    mutable starts: [u64; 8];
+    mutable lengths: [u64; 8];
+    let expected: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
+        @mutable encoder,
+        installed,
+        bytes,
+        @mutable unit[..],
+        @mutable starts[..],
+        @mutable lengths[..]
+    );
+    check(expected.status == |custody|::CUSTODY_OK);
+    let span: |custody|::TextSpan = |custody|::TextSpan { start: 0, len: 32 };
+    match owner {
+        |side|::FileOwner::Package { .. } -> {
+            crash Trap;
+        },
+        |side|::FileOwner::Toolchain { revision } -> check(|custody|::text_span_eq(span, @revision[..], span, @expected.digest[..]))
+    }
+}
+
 machine verify_architecture(
     path: @[u8],
     source: @[u8],
@@ -168,6 +202,8 @@ machine verify_architecture(
                             check(selected == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
                             check((selected as u64) <= symbols.symbol_parent.length);
                             let slot: u64 = (selected - 1) as u64;
+                            let declared: |side|::ModuleFile = |side|::declaration_file(@symbols, bindings[1].module_scope);
+                            check_core_owner(files[2], @storage[..limit], declared.owner);
                             let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
                                 @symbols,
                                 |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1)

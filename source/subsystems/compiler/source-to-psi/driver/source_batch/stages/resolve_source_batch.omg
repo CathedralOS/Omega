@@ -3094,54 +3094,47 @@ machine resolve_exact(
         lengths: @mutable [u64]
     ) -> |custody|::DigestResult
         requires starts.length == lengths.length {
-        transition file.package_root.len > 0 {
-            true -> |custody|::toolchain_source_identity_digest(encoder, file, bytes, unit, starts, lengths),
-            false -> embedded_toolchain_revision(encoder, file, bytes, unit, starts, lengths)
-        }
-    }
-
-    machine embedded_toolchain_revision(
-        encoder: @mutable |digest|::DomainDigestEncoder,
-        file: |custody|::SourceFile,
-        bytes: @[u8],
-        unit: @mutable [u8],
-        starts: @mutable [u64],
-        lengths: @mutable [u64]
-    ) -> |custody|::DigestResult
-        requires starts.length == lengths.length {
         let failed: |custody|::DigestResult = |custody|::DigestResult { status: |custody|::CUSTODY_ERR_INVALID_SPAN, .. };
         transition {
+            file.package_root.len > 0 -> |custody|::toolchain_source_identity_digest(encoder, file, bytes, unit, starts, lengths),
             !|custody|::source_origin_is_toolchain(file.origin) -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_NOT_TOOLCHAIN, .. },
             file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> failed,
             file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> failed,
             _ -> {
-                let rel: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
-                let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(rel, 0u64, starts, lengths);
-                transition comps.status == |custody|::CUSTODY_OK && comps.count <= starts.length {
-                    false -> |custody|::DigestResult { status: comps.status, .. },
+                // Embedded core pages retain the {omega} import spelling. File
+                // ownership uses the same namespace and path as installed core.
+                let path: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
+                let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
+                let offset: u64 = match prefix.ok {
+                    true -> prefix.offset,
+                    false -> 0
+                };
+                transition offset < path.length {
+                    false -> failed,
                     true -> {
-                        let content: [u8; 32] = |provenance|::source_content_digest(encoder, @bytes[file.source.start..file.source.start + file.source.len]);
-                        let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
-                            unit,
-                            0u64,
-                            |provenance|::UNIT_KIND_TOOLCHAIN_OWNED,
-                            false,
-                            |provenance|::package_key_zero(),
-                            true,
-                            "omega",
-                            rel,
-                            @starts[0u64..comps.count],
-                            @lengths[0u64..comps.count],
-                            file.source.len,
-                            content
-                        );
-                        transition encoded.status == |provenance|::UNIT_OK && encoded.written <= unit.length {
-                            false -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_ENCODE, .. },
-                            true ->
-                                |custody|::DigestResult {
-                                    status: |custody|::CUSTODY_OK,
-                                    digest: |provenance|::toolchain_source_revision_digest(encoder, @unit[0u64..encoded.written])
+                        let rel: @[u8] = @path[offset..];
+                        let namespace: @[u8] = match prefix.ok || |core_files|::bundled_file_from_core_relative_path(rel).found {
+                            true -> "core",
+                            false -> "omega"
+                        };
+                        let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(rel, 0u64, starts, lengths);
+                        transition {
+                            comps.status != |custody|::CUSTODY_OK -> |custody|::DigestResult { status: comps.status, .. },
+                            comps.count > starts.length -> failed,
+                            _ -> {
+                                let revision: |provenance|::DigestResult = |provenance|::toolchain_owned_identity_digest(
+                                    encoder,
+                                    namespace,
+                                    rel,
+                                    @starts[..comps.count],
+                                    @lengths[..comps.count],
+                                    @bytes[file.source.start..file.source.start + file.source.len]
+                                );
+                                transition revision.ok {
+                                    true -> |custody|::DigestResult { status: |custody|::CUSTODY_OK, digest: revision.digest },
+                                    false -> |custody|::DigestResult { status: |custody|::CUSTODY_ERR_ENCODE, .. }
                                 }
+                            }
                         }
                     }
                 }
