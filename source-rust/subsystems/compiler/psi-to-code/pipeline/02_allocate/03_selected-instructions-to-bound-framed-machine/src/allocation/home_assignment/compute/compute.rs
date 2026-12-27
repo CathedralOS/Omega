@@ -698,7 +698,8 @@ fn compute_terminal_register_homes_mode(
         && worker_budget::current_workers() > 1
         && reuse
             .as_ref()
-            .is_none_or(|session| session.register_environment.is_none())
+            .and_then(|session| session.register_environment)
+            .is_none()
     {
         use worker_budget::prelude::*;
         // Only fresh, independent placements can run ahead. Publish results
