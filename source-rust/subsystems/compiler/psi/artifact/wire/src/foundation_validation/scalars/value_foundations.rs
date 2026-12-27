@@ -19,62 +19,38 @@ use terminal_semantics::{
     zeroed_projected_byte_qualifications_hold, zeroed_structural_shape,
 };
 
-pub(crate) fn validate_packed_integer(
+struct PackedValidationMessages {
+    missing_result: &'static str,
+    invalid_result: &'static str,
+    unknown_place: &'static str,
+    no_authority: &'static str,
+    invalid_operand: &'static str,
+}
+
+fn validate_packed_operation<Role: Copy>(
     module: &TerminalModule,
     machine: &TerminalMachine,
     operation: &Operation,
+    operands: &[(&StructuralArgument, Role)],
+    result_role: Role,
+    messages: PackedValidationMessages,
+    matches_type: impl Fn(semantic_vocabulary::StructuralTypeId, Role) -> bool,
 ) -> Result<(), CodecError> {
     let Some(result) = operation.result.structural() else {
-        return malformed("packed integer operation has no structural result");
-    };
-    let types = module.types.structural_types.iter();
-    let (operands, operand_count): ([&StructuralArgument; 3], usize) =
-        if let OperationKind::PackedIntegerUnary { source, .. } = &operation.kind {
-            ([source, source, source], 1)
-        } else if let OperationKind::PackedIntegerBinary { left, right, .. } = &operation.kind {
-            ([left, right, right], 2)
-        } else if let OperationKind::PackedIntegerTernary {
-            a: first_operand,
-            b: second_operand,
-            c: third_operand,
-            ..
-        } = &operation.kind
-        {
-            ([first_operand, second_operand, third_operand], 3)
-        } else {
-            unreachable!("dispatched packed integer operation")
-        };
-    let lane_type = |id, role| {
-        if let OperationKind::PackedIntegerUnary { operation, .. } = &operation.kind {
-            terminal_semantics::packed_integer_unary_array_type(types.clone(), id, *operation, role)
-        } else if let OperationKind::PackedIntegerBinary { operation, .. } = &operation.kind {
-            terminal_semantics::packed_integer_array_type(types.clone(), id, *operation, role)
-        } else if let OperationKind::PackedIntegerTernary { operation, .. } = &operation.kind {
-            terminal_semantics::packed_integer_ternary_array_type(
-                types.clone(),
-                id,
-                *operation,
-                role,
-            )
-        } else {
-            None
-        }
+        return malformed(messages.missing_result);
     };
     if !result.is_unrestricted_plain()
         || !result.qualification_establishments.is_empty()
         || !result.additional_input_qualifications.is_empty()
-        || lane_type(
-            result.structural_type,
-            terminal_semantics::PackedArrayRole::Result,
-        )
-        .is_none()
+        || !matches_type(result.structural_type, result_role)
         || !super::super::is_op_result_place(machine, operation, result)
     {
-        return malformed("packed integer operation requires a plain fixed-array result");
+        return malformed(messages.invalid_result);
     }
-    for (index, operand) in operands[..operand_count].iter().copied().enumerate() {
+    let types = module.types.structural_types.iter();
+    for &(operand, role) in operands {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
-            return malformed("packed integer operand references an unknown place");
+            return malformed(messages.unknown_place);
         };
         let (multiplicity, access) =
             if let Some(parameter) = machine.structural_parameter(operand.place) {
@@ -86,16 +62,11 @@ pub(crate) fn validate_packed_integer(
             {
                 (source.multiplicity, StructuralAccess::Owned)
             } else {
-                return malformed("packed integer operand has no storage authority");
+                return malformed(messages.no_authority);
             };
         let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
-        let role = match index {
-            0 => terminal_semantics::PackedArrayRole::Input,
-            1 => terminal_semantics::PackedArrayRole::RightInput,
-            _ => terminal_semantics::PackedArrayRole::ThirdInput,
-        };
         if operand.access != StructuralAccess::SharedBorrow
-            || lane_type(input_type, role).is_none()
+            || !matches_type(input_type, role)
             || !terminal_semantics::reference_source_projection_accessible(
                 types.clone(),
                 root,
@@ -105,12 +76,93 @@ pub(crate) fn validate_packed_integer(
                 StructuralAccess::SharedBorrow,
             )
         {
-            return malformed(
-                "packed integer operands must borrow readable arrays of the required lane type",
-            );
+            return malformed(messages.invalid_operand);
         }
     }
     Ok(())
+}
+
+macro_rules! validate_packed_family {
+    ($module:expr, $machine:expr, $op:expr, $role_ty:ident, $messages:expr, $wrong:literal,
+     $unary:ident($u_fn:path), $binary:ident($b_fn:path), $ternary:ident($t_fn:path),
+     [$r1:ident, $r2:ident, $r3:ident]) => {{
+        let types = $module.types.structural_types.iter();
+        let messages = $messages;
+        if let OperationKind::$unary {
+            operation: packed,
+            source,
+        } = &$op.kind
+        {
+            validate_packed_operation(
+                $module,
+                $machine,
+                $op,
+                &[(source, $role_ty::$r1)],
+                $role_ty::Result,
+                messages,
+                |id, role| $u_fn(types.clone(), id, *packed, role).is_some(),
+            )
+        } else if let OperationKind::$binary {
+            operation: packed,
+            left,
+            right,
+        } = &$op.kind
+        {
+            validate_packed_operation(
+                $module,
+                $machine,
+                $op,
+                &[(left, $role_ty::$r1), (right, $role_ty::$r2)],
+                $role_ty::Result,
+                messages,
+                |id, role| $b_fn(types.clone(), id, *packed, role).is_some(),
+            )
+        } else if let OperationKind::$ternary {
+            operation: packed,
+            a,
+            b,
+            c,
+        } = &$op.kind
+        {
+            validate_packed_operation(
+                $module,
+                $machine,
+                $op,
+                &[(a, $role_ty::$r1), (b, $role_ty::$r2), (c, $role_ty::$r3)],
+                $role_ty::Result,
+                messages,
+                |id, role| $t_fn(types.clone(), id, *packed, role).is_some(),
+            )
+        } else {
+            malformed($wrong)
+        }
+    }};
+}
+
+pub(crate) fn validate_packed_integer(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    use terminal_semantics::PackedArrayRole as Role;
+    validate_packed_family!(
+        module,
+        machine,
+        operation,
+        Role,
+        PackedValidationMessages {
+            missing_result: "packed integer operation has no structural result",
+            invalid_result: "packed integer operation requires a plain fixed-array result",
+            unknown_place: "packed integer operand references an unknown place",
+            no_authority: "packed integer operand has no storage authority",
+            invalid_operand: "packed integer operands must borrow readable arrays of the required lane type",
+        },
+        "packed integer validator received another operation",
+        PackedIntegerUnary(terminal_semantics::packed_integer_unary_array_type),
+        PackedIntegerBinary(terminal_semantics::packed_integer_array_type),
+        PackedIntegerTernary(terminal_semantics::packed_integer_ternary_array_type),
+        [Input, RightInput, ThirdInput]
+    )
 }
 
 pub(crate) fn validate_packed_float(
@@ -118,145 +170,25 @@ pub(crate) fn validate_packed_float(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
-    use terminal_semantics::PackedFloatRole;
-    let Some(result) = operation.result.structural() else {
-        return malformed("packed float operation has no structural result");
-    };
-    let types = module.types.structural_types.iter();
-    let result_valid = if let OperationKind::PackedFloatUnary { operation, .. } = &operation.kind {
-        terminal_semantics::packed_float_unary_operand_type(
-            types.clone(),
-            result.structural_type,
-            *operation,
-            PackedFloatRole::Result,
-        )
-        .is_some()
-    } else if let OperationKind::PackedFloatBinary { operation, .. } = &operation.kind {
-        terminal_semantics::packed_float_binary_operand_type(
-            types.clone(),
-            result.structural_type,
-            *operation,
-            PackedFloatRole::Result,
-        )
-        .is_some()
-    } else if let OperationKind::PackedFloatTernary { operation, .. } = &operation.kind {
-        terminal_semantics::packed_float_ternary_operand_type(
-            types.clone(),
-            result.structural_type,
-            *operation,
-            PackedFloatRole::Result,
-        )
-        .is_some()
-    } else {
-        unreachable!("dispatched packed float operation")
-    };
-    if !result.is_unrestricted_plain()
-        || !result.qualification_establishments.is_empty()
-        || !result.additional_input_qualifications.is_empty()
-        || !result_valid
-        || !super::super::is_op_result_place(machine, operation, result)
-    {
-        return malformed("packed float operation requires a plain f32 result array");
-    }
-    let (operands, operand_count): ([(&StructuralArgument, PackedFloatRole); 3], usize) =
-        if let OperationKind::PackedFloatUnary { source, .. } = &operation.kind {
-            (
-                [
-                    (source, PackedFloatRole::FirstInput),
-                    (source, PackedFloatRole::FirstInput),
-                    (source, PackedFloatRole::FirstInput),
-                ],
-                1,
-            )
-        } else if let OperationKind::PackedFloatBinary { left, right, .. } = &operation.kind {
-            (
-                [
-                    (left, PackedFloatRole::FirstInput),
-                    (right, PackedFloatRole::SecondInput),
-                    (right, PackedFloatRole::SecondInput),
-                ],
-                2,
-            )
-        } else if let OperationKind::PackedFloatTernary {
-            a: first_operand,
-            b: second_operand,
-            c: third_operand,
-            ..
-        } = &operation.kind
-        {
-            (
-                [
-                    (first_operand, PackedFloatRole::FirstInput),
-                    (second_operand, PackedFloatRole::SecondInput),
-                    (third_operand, PackedFloatRole::ThirdInput),
-                ],
-                3,
-            )
-        } else {
-            unreachable!("dispatched packed float operation")
-        };
-    for &(operand, role) in &operands[..operand_count] {
-        let Some(root) = super::super::structural_place_type(machine, operand.place) else {
-            return malformed("packed float operand references an unknown place");
-        };
-        let (multiplicity, access) =
-            if let Some(parameter) = machine.structural_parameter(operand.place) {
-                (parameter.multiplicity, parameter.access)
-            } else if let Some(source) = machine
-                .producing_operation(operand.place)
-                .and_then(|(producer, _)| producer.result.structural())
-                .filter(|source| source.place == operand.place)
-            {
-                (source.multiplicity, StructuralAccess::Owned)
-            } else {
-                return malformed("packed float operand has no storage authority");
-            };
-        let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
-        let operand_valid =
-            if let OperationKind::PackedFloatUnary { operation, .. } = &operation.kind {
-                terminal_semantics::packed_float_unary_operand_type(
-                    types.clone(),
-                    input_type,
-                    *operation,
-                    role,
-                )
-                .is_some()
-            } else if let OperationKind::PackedFloatBinary { operation, .. } = &operation.kind {
-                terminal_semantics::packed_float_binary_operand_type(
-                    types.clone(),
-                    input_type,
-                    *operation,
-                    role,
-                )
-                .is_some()
-            } else if let OperationKind::PackedFloatTernary { operation, .. } = &operation.kind {
-                terminal_semantics::packed_float_ternary_operand_type(
-                    types.clone(),
-                    input_type,
-                    *operation,
-                    role,
-                )
-                .is_some()
-            } else {
-                unreachable!("dispatched packed float operation")
-            };
-        if operand.access != StructuralAccess::SharedBorrow
-            || !operand_valid
-            || !terminal_semantics::reference_source_projection_accessible(
-                types.clone(),
-                root,
-                multiplicity,
-                access,
-                &operand.path,
-                StructuralAccess::SharedBorrow,
-            )
-        {
-            return malformed(
-                "packed float operands must borrow readable arrays of the expected shape",
-            );
-        }
-    }
-    Ok(())
+    use terminal_semantics::PackedFloatRole as Role;
+    validate_packed_family!(
+        module,
+        machine,
+        operation,
+        Role,
+        PackedValidationMessages {
+            missing_result: "packed float operation has no structural result",
+            invalid_result: "packed float operation requires a plain f32 result array",
+            unknown_place: "packed float operand references an unknown place",
+            no_authority: "packed float operand has no storage authority",
+            invalid_operand: "packed float operands must borrow readable arrays of the expected shape",
+        },
+        "packed float validator received another operation",
+        PackedFloatUnary(terminal_semantics::packed_float_unary_operand_type),
+        PackedFloatBinary(terminal_semantics::packed_float_binary_operand_type),
+        PackedFloatTernary(terminal_semantics::packed_float_ternary_operand_type),
+        [FirstInput, SecondInput, ThirdInput]
+    )
 }
 
 pub(crate) fn validate_establish_scalar_array(
@@ -266,7 +198,7 @@ pub(crate) fn validate_establish_scalar_array(
     scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishScalarArray { elements } = &operation.kind else {
-        unreachable!("dispatched validate_establish_scalar_array")
+        return malformed("scalar array validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("scalar array establishment has no structural result");
@@ -336,7 +268,7 @@ pub(crate) fn validate_establish_scalar_case(
         fields,
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_establish_scalar_case")
+        return malformed("scalar case validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("scalar case establishment has no structural result");
@@ -391,7 +323,7 @@ pub(crate) fn validate_establish_structural_case(
         fields,
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_establish_structural_case")
+        return malformed("structural case validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("structural case establishment has no structural result");
@@ -454,7 +386,7 @@ pub(crate) fn validate_establish_byte_sequence_literal(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishByteSequenceLiteral { destination, .. } = &operation.kind else {
-        unreachable!("dispatched validate_establish_byte_sequence_literal")
+        return malformed("byte-sequence literal validator received another operation");
     };
     if operation.result != OperationResult::Unit {
         return malformed("byte-sequence literal establishment declares a scalar result");
@@ -486,7 +418,7 @@ pub(crate) fn validate_establish_zeroed_structural(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishZeroedStructural {} = &operation.kind else {
-        unreachable!("dispatched validate_establish_zeroed_structural")
+        return malformed("zeroed structural validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("zeroed structural establishment has no structural result");
@@ -514,7 +446,7 @@ pub(crate) fn validate_establish_structural_local(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishStructuralLocal {} = &operation.kind else {
-        unreachable!("dispatched validate_establish_structural_local")
+        return malformed("structural local validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("structural local establishment has no structural result");
@@ -536,7 +468,7 @@ pub(crate) fn validate_establish_trivial_affine_local(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishTrivialAffineLocal { destination } = &operation.kind else {
-        unreachable!("dispatched validate_establish_trivial_affine_local")
+        return malformed("trivial affine local validator received another operation");
     };
     if operation.result != OperationResult::Unit {
         return malformed("trivial affine local establishment declares a scalar result");
@@ -572,7 +504,7 @@ pub(crate) fn validate_establish_record(
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishRecord { fields } = &operation.kind else {
-        unreachable!("dispatched validate_establish_record")
+        return malformed("record validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("record has no structural result");
@@ -720,7 +652,7 @@ pub(crate) fn validate_establish_primitive_local(
         range_obligation,
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_establish_primitive_local")
+        return malformed("primitive local validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("primitive local has no structural result");
@@ -809,7 +741,7 @@ pub(crate) fn validate_establish_structural_array(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishStructuralArray { elements } = &operation.kind else {
-        unreachable!("array dispatch")
+        return malformed("structural array validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("array has no structural result");
@@ -901,7 +833,7 @@ pub(crate) fn validate_machine_address(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::MachineAddress { machine: selected } = operation.kind else {
-        unreachable!()
+        return malformed("machine address validator received another operation");
     };
     let Some(result) = operation.result.scalar() else {
         return malformed("machine address has no scalar result");
@@ -924,7 +856,7 @@ pub(crate) fn validate_native_code_layout(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::EstablishNativeCodeLayout { machine: selected } = operation.kind else {
-        unreachable!()
+        return malformed("native code layout validator received another operation");
     };
     let Some(result) = operation.result.structural() else {
         return malformed("native code layout has no structural result");
@@ -1122,7 +1054,7 @@ mod packed_integer_tests {
         machine.structural_parameters[0].structural_type = byte_array;
         check(&module, &machine, &operation).unwrap();
         let Some(result) = operation.result.structural_mut() else {
-            unreachable!()
+            panic!("expected structural result");
         };
         result
             .qualifications

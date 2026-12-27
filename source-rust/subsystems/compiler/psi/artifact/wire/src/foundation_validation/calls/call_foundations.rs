@@ -37,6 +37,21 @@ fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool
     keys.windows(2).all(|pair| pair[0] != pair[1])
 }
 
+fn validate_claim_paths<'path>(
+    module: &TerminalModule,
+    structural_parameters: &[StructuralParameterDeclaration],
+    items: impl IntoIterator<Item = (u32, &'path [StructuralPathSegment])>,
+    missing_reason: &'static str,
+) -> Result<(), CodecError> {
+    for (argument_index, path) in items {
+        let parameter = structural_parameters
+            .get(argument_index as usize)
+            .ok_or(CodecError::MalformedStructuralFoundation(missing_reason))?;
+        validate_structural_path(module, parameter.structural_type, path)?;
+    }
+    Ok(())
+}
+
 fn validate_call_tail(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -58,13 +73,36 @@ fn validate_call_tail(
             .iter()
             .map(|transfer| (transfer.claim, transfer.argument_index)),
     )?;
-    for transfer in claim_transfers {
-        let parameter = structural_parameters
-            .get(transfer.argument_index as usize)
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "claim transfer has no formal parameter",
-            ))?;
-        validate_structural_path(module, parameter.structural_type, &transfer.path)?;
+    validate_claim_paths(
+        module,
+        structural_parameters,
+        claim_transfers
+            .iter()
+            .map(|transfer| (transfer.argument_index, transfer.path.as_slice())),
+        "claim transfer has no formal parameter",
+    )
+}
+
+fn validate_scalar_and_erased_arguments(
+    machine: &TerminalMachine,
+    arguments: &[ValueId],
+    parameters: &[terminal_psi::ValueDeclaration],
+    erased_arguments: &[ScalarTerm],
+    erased_formals: &[terminal_psi::ValueDeclaration],
+    scalar_reason: &'static str,
+    erased_reason: &'static str,
+) -> Result<(), CodecError> {
+    for (actual, formal) in arguments.iter().zip(parameters) {
+        if super::super::unique_scalar_decl(machine, *actual).map(|value| value.scalar_type)
+            != Some(formal.scalar_type)
+        {
+            return malformed(scalar_reason);
+        }
+    }
+    for (actual, formal) in erased_arguments.iter().zip(erased_formals) {
+        if actual.scalar_type() != formal.scalar_type {
+            return malformed(erased_reason);
+        }
     }
     Ok(())
 }
@@ -111,22 +149,15 @@ pub(crate) fn validate_module_invocation_entry(
         &callee.erased_proof_formals,
         invocation.erased_proof_arguments,
     )?;
-    for (actual, formal) in invocation.arguments.iter().zip(&callee.parameters) {
-        if !super::super::unique_scalar_decl(machine, *actual)
-            .is_some_and(|declaration| declaration.scalar_type == formal.scalar_type)
-        {
-            return malformed("module invocation argument has no exact scalar declaration");
-        }
-    }
-    for (actual, formal) in invocation
-        .erased_arguments
-        .iter()
-        .zip(&callee.erased_scalar_formals)
-    {
-        if actual.scalar_type() != formal.scalar_type {
-            return malformed("module invocation erased argument has the wrong carrier");
-        }
-    }
+    validate_scalar_and_erased_arguments(
+        machine,
+        invocation.arguments,
+        &callee.parameters,
+        invocation.erased_arguments,
+        &callee.erased_scalar_formals,
+        "module invocation argument has no exact scalar declaration",
+        "module invocation erased argument has the wrong carrier",
+    )?;
     if !all_distinct_by(invocation.requirement_obligations, |id| *id) {
         return malformed("module invocation repeats an entry obligation identity");
     }
@@ -256,54 +287,49 @@ fn published_postcondition_is_false(
             {
                 None
             } else {
-                lookup_sorted_by_key(&known_actuals, value, |(formal, _)| *formal)
+                lookup_sorted_by(&known_actuals, |(formal, _)| formal.cmp(&value))
                     .and_then(|&(_, actual)| actual)
             }
         })
     }))
 }
 
-fn lookup_sorted_by_key<T, K: Copy + Ord>(
-    items: &[T],
-    target: K,
-    key: impl Fn(&T) -> K,
-) -> Option<&T> {
+fn lookup_sorted_by<T>(items: &[T], compare: impl Fn(&T) -> std::cmp::Ordering) -> Option<&T> {
     let (first, rest) = items.split_first()?;
-    match key(first).cmp(&target) {
+    match compare(first) {
         std::cmp::Ordering::Greater => return None,
         std::cmp::Ordering::Equal => return Some(first),
         std::cmp::Ordering::Less => {}
     }
     let (last, middle) = rest.split_last()?;
-    match key(last).cmp(&target) {
+    match compare(last) {
         std::cmp::Ordering::Less => return None,
         std::cmp::Ordering::Equal => return Some(last),
         std::cmp::Ordering::Greater => {}
     }
     middle
-        .binary_search_by_key(&target, key)
+        .binary_search_by(compare)
         .ok()
         .map(|offset| &middle[offset])
 }
 
 fn contains_sorted_ref<T: Ord>(items: &[T], target: &T) -> bool {
-    let Some((first, rest)) = items.split_first() else {
-        return false;
-    };
-    match target.cmp(first) {
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => {}
-    }
-    let Some((last, middle)) = rest.split_last() else {
-        return false;
-    };
-    match target.cmp(last) {
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => {}
-    }
-    middle.binary_search(target).is_ok()
+    lookup_sorted_by(items, |item| item.cmp(target)).is_some()
+}
+
+fn return_structural_claims(
+    machine: &TerminalMachine,
+) -> impl Iterator<Item = &[StructuralResultClaimBinding]> {
+    machine.blocks.iter().filter_map(|block| {
+        if let Terminator::ReturnStructural {
+            returned_claims, ..
+        } = &block.terminator
+        {
+            Some(returned_claims.as_slice())
+        } else {
+            None
+        }
+    })
 }
 
 pub(crate) fn validate_call_unit(
@@ -316,7 +342,7 @@ pub(crate) fn validate_call_unit(
         ..
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_call_unit")
+        return malformed("unit call validator received another operation");
     };
     if operation.result != OperationResult::Unit {
         return malformed("unit call declares a scalar result");
@@ -350,7 +376,7 @@ pub(crate) fn validate_call_machine(
         ..
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_call_machine")
+        return malformed("machine call validator received another operation");
     };
     let contract = module.execution.callables.contract(*contract).ok_or(
         CodecError::MalformedStructuralFoundation("machine call names an absent callable contract"),
@@ -375,21 +401,15 @@ pub(crate) fn validate_call_machine(
         &contract.proof.erased_proof_formals,
         erased_proof_arguments,
     )?;
-    for (actual, formal) in arguments.iter().zip(&contract.scalar_parameters) {
-        if super::super::unique_scalar_decl(machine, *actual).map(|value| value.scalar_type)
-            != Some(formal.scalar_type)
-        {
-            return malformed("machine call argument has no exact scalar carrier declaration");
-        }
-    }
-    for (actual, formal) in erased_arguments
-        .iter()
-        .zip(&contract.proof.erased_scalar_formals)
-    {
-        if actual.scalar_type() != formal.scalar_type {
-            return malformed("machine call erased argument changes its carrier");
-        }
-    }
+    validate_scalar_and_erased_arguments(
+        machine,
+        arguments,
+        &contract.scalar_parameters,
+        erased_arguments,
+        &contract.proof.erased_scalar_formals,
+        "machine call argument has no exact scalar carrier declaration",
+        "machine call erased argument changes its carrier",
+    )?;
     if !all_distinct_by(requirement_obligations, |id| *id) {
         return malformed("machine call repeats an entry obligation identity");
     }
@@ -451,7 +471,7 @@ pub(crate) fn validate_call_structural_scalar(
         ..
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_call_structural_scalar")
+        return malformed("structural scalar call validator received another operation");
     };
     let Some(callee) = module.machine(*callee) else {
         return malformed("structural scalar call references an unknown callee");
@@ -485,7 +505,7 @@ pub(crate) fn validate_call_structural(
         ..
     )) = &operation.kind
     else {
-        unreachable!("dispatched validate_call_structural")
+        return malformed("structural call validator received another operation");
     };
     let arguments = if let OperationKind::CallStructuralWithScalarArguments { arguments, .. } =
         &operation.kind
@@ -572,17 +592,14 @@ pub(crate) fn validate_call_structural(
         let preserved = terminal_semantics::ReferenceResultMemberships::new_in(analyses)
             .for_operation(machine, operation)
             .map_err(CodecError::MalformedStructuralFoundation)?;
-        if actual_result.projected_qualifications.iter().any(|row| {
-            !expected_result.projected_qualifications.contains(row) && !preserved.contains(row)
-        }) {
-            let unpreserved = actual_result
-                .projected_qualifications
-                .iter()
-                .filter(|row| {
-                    !expected_result.projected_qualifications.contains(row)
-                        && !preserved.contains(row)
-                })
-                .collect::<Vec<_>>();
+        let unpreserved: Vec<_> = actual_result
+            .projected_qualifications
+            .iter()
+            .filter(|row| {
+                !expected_result.projected_qualifications.contains(row) && !preserved.contains(row)
+            })
+            .collect();
+        if !unpreserved.is_empty() {
             return Err(CodecError::MalformedStructuralOperation {
                 machine: format!("{:?}", machine.id).into(),
                 operation: operation.id,
@@ -602,20 +619,7 @@ pub(crate) fn validate_call_structural(
     if requirement_obligations.len() != callee.contract.requires.len() && !is_exact_payloadless() {
         return malformed("structural call obligations disagree with its callee contract");
     }
-    validate_result_claim_shape(
-        module,
-        actual_result,
-        callee.blocks.iter().filter_map(|block| {
-            if let Terminator::ReturnStructural {
-                returned_claims, ..
-            } = &block.terminator
-            {
-                Some(returned_claims.as_slice())
-            } else {
-                None
-            }
-        }),
-    )?;
+    validate_result_claim_shape(module, actual_result, return_structural_claims(callee))?;
     Ok(())
 }
 
@@ -772,7 +776,7 @@ pub(crate) fn validate_boundary_call(
         requirement_obligations,
     } = &operation.kind
     else {
-        unreachable!("dispatched validate_boundary_call")
+        return malformed("boundary call validator received another operation");
     };
     let Some(boundary) = find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
     else {
@@ -817,16 +821,7 @@ pub(crate) fn validate_boundary_call(
             };
             if !terminal_semantics::result_claim_bindings_match_returns(
                 &result.claims,
-                provider.blocks.iter().filter_map(|block| {
-                    if let Terminator::ReturnStructural {
-                        returned_claims, ..
-                    } = &block.terminator
-                    {
-                        Some(returned_claims.as_slice())
-                    } else {
-                        None
-                    }
-                }),
+                return_structural_claims(provider),
             ) {
                 return malformed("boundary provider return claims disagree with its result paths");
             }
@@ -858,16 +853,14 @@ pub(crate) fn validate_boundary_call(
             .iter()
             .map(|settlement| (settlement.claim, settlement.argument_index)),
     )?;
-    for receipt in completion_receipts {
-        let parameter = boundary
-            .structural_parameters
-            .get(receipt.argument_index as usize)
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "completion receipt has no structural formal",
-            ))?;
-        validate_structural_path(module, parameter.structural_type, &receipt.path)?;
-    }
-    Ok(())
+    validate_claim_paths(
+        module,
+        &boundary.structural_parameters,
+        completion_receipts
+            .iter()
+            .map(|receipt| (receipt.argument_index, receipt.path.as_slice())),
+        "completion receipt has no structural formal",
+    )
 }
 
 pub(crate) fn validate_port_write(
@@ -875,7 +868,7 @@ pub(crate) fn validate_port_write(
     operation: &Operation,
 ) -> Result<(), CodecError> {
     let OperationKind::PortWrite { service, .. } = &operation.kind else {
-        unreachable!("dispatched validate_port_write")
+        return malformed("port write validator received another operation");
     };
     if operation.result != OperationResult::Unit {
         return malformed("port write declares a scalar result");
@@ -1179,6 +1172,25 @@ mod no_normal_result_tests {
         assert!(validate_caller(&module, &caller, &query).is_err());
     }
 
+    fn invoke_no_normal_mut(
+        caller: &mut TerminalMachine,
+    ) -> (
+        &mut Vec<ValueId>,
+        &mut Vec<ScalarTerm>,
+        &mut Vec<StructuralArgument>,
+    ) {
+        let Terminator::InvokeNoNormal {
+            arguments,
+            erased_arguments,
+            structural_arguments,
+            ..
+        } = &mut caller.blocks[0].terminator
+        else {
+            panic!("expected InvokeNoNormal terminator");
+        };
+        (arguments, erased_arguments, structural_arguments)
+    }
+
     #[test]
     fn published_boolean_parameters_use_exact_typed_actuals() {
         let query = Inhabitation::prepare(&TerminalContracts::new([])).unwrap();
@@ -1189,10 +1201,9 @@ mod no_normal_result_tests {
         module.execution.declaration_contracts[0]
             .parameters
             .push(boolean(7));
-        let Terminator::InvokeNoNormal { arguments, .. } = &mut caller.blocks[0].terminator else {
-            unreachable!()
-        };
-        arguments.push(ValueId::new(9).unwrap());
+        invoke_no_normal_mut(&mut caller)
+            .0
+            .push(ValueId::new(9).unwrap());
         constant(&mut caller, 9, true);
         validate_caller(&module, &caller, &query).unwrap();
         let mut wrong = boolean(9);
@@ -1211,10 +1222,7 @@ mod no_normal_result_tests {
         caller.parameters.clear();
         caller.result = TerminalMachineResult::Scalar(boolean(9));
         assert!(validate_caller(&module, &caller, &query).is_err());
-        let Terminator::InvokeNoNormal { arguments, .. } = &mut caller.blocks[0].terminator else {
-            unreachable!()
-        };
-        arguments.clear();
+        invoke_no_normal_mut(&mut caller).0.clear();
         assert!(validate_caller(&module, &caller, &query).is_err());
     }
 
@@ -1229,43 +1237,21 @@ mod no_normal_result_tests {
             .erased_scalar_formals
             .push(boolean(7));
         constant(&mut caller, 9, false);
-        let Terminator::InvokeNoNormal {
-            erased_arguments, ..
-        } = &mut caller.blocks[0].terminator
-        else {
-            unreachable!()
-        };
-        erased_arguments.push(ScalarTerm::BooleanNot {
-            operand: Box::new(boolean_term(9)),
-        });
+        invoke_no_normal_mut(&mut caller)
+            .1
+            .push(ScalarTerm::BooleanNot {
+                operand: Box::new(boolean_term(9)),
+            });
         validate_caller(&module, &caller, &query).unwrap();
-        let Terminator::InvokeNoNormal {
-            erased_arguments, ..
-        } = &mut caller.blocks[0].terminator
-        else {
-            unreachable!()
-        };
-        erased_arguments[0] = ScalarTerm::Boolean(false);
+        invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::Boolean(false);
         assert!(validate_caller(&module, &caller, &query).is_err());
-        let Terminator::InvokeNoNormal {
-            erased_arguments, ..
-        } = &mut caller.blocks[0].terminator
-        else {
-            unreachable!()
-        };
-        erased_arguments[0] = ScalarTerm::StructuralRead {
+        invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::StructuralRead {
             root: semantic_vocabulary::PlaceId::new(1).unwrap(),
             path: Vec::new(),
             scalar_type: ScalarType::Boolean,
         };
         assert!(validate_caller(&module, &caller, &query).is_err());
-        let Terminator::InvokeNoNormal {
-            erased_arguments, ..
-        } = &mut caller.blocks[0].terminator
-        else {
-            unreachable!()
-        };
-        erased_arguments[0] = ScalarTerm::BooleanNot {
+        invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::BooleanNot {
             operand: Box::new(boolean_term(42)),
         };
         caller.result = TerminalMachineResult::Scalar(boolean(42));
@@ -1361,17 +1347,12 @@ mod no_normal_result_tests {
         caller.structural_parameters.push(parameter);
         caller.structural_places.push(input);
         caller.blocks[0] = invocation(None);
-        let Terminator::InvokeNoNormal {
-            structural_arguments,
-            ..
-        } = &mut caller.blocks[0].terminator
-        else {
-            unreachable!()
-        };
-        structural_arguments.push(StructuralArgument::whole(
-            PlaceId::new(1).unwrap(),
-            StructuralAccess::Owned,
-        ));
+        invoke_no_normal_mut(&mut caller)
+            .2
+            .push(StructuralArgument::whole(
+                PlaceId::new(1).unwrap(),
+                StructuralAccess::Owned,
+            ));
         assert!(
             terminal_semantics::control_graph::normal_completion_possible(&module, callee_id)
                 .unwrap()

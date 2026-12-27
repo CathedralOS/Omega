@@ -132,14 +132,12 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 reader: &mut Reader<'_>,
                 handles: &[TermHandle],
             ) -> Result<Term, CodecError> {
-                let child = |reader: &mut Reader<'_>| -> Result<TermHandle, CodecError> {
-                    let index = usize::try_from(reader.u32()?).map_err(|_| {
-                        CodecError::MalformedMathematicalProofEvidence("term child index too large")
-                    })?;
-                    handles.get(index).copied().ok_or(
-                        CodecError::MalformedMathematicalProofEvidence(
-                            "term child does not precede its parent",
-                        ),
+                let child = |reader: &mut Reader<'_>| {
+                    handle_at(
+                        reader,
+                        handles,
+                        "term child index too large",
+                        "term child does not precede its parent",
                     )
                 };
                 Ok(match reader.u8()? {
@@ -603,18 +601,32 @@ pub(crate) mod mathematical_proof_evidence_wire {
         }
     }
 
-    fn decode_root(
+    fn handle_at(
         reader: &mut Reader<'_>,
         handles: &[TermHandle],
+        overflow_reason: &'static str,
+        bounds_reason: &'static str,
     ) -> Result<TermHandle, CodecError> {
         let index = usize::try_from(reader.u32()?)
-            .map_err(|_| CodecError::MalformedMathematicalProofEvidence("root index too large"))?;
+            .map_err(|_| CodecError::MalformedMathematicalProofEvidence(overflow_reason))?;
         handles
             .get(index)
             .copied()
             .ok_or(CodecError::MalformedMathematicalProofEvidence(
-                "root index outside the term table",
+                bounds_reason,
             ))
+    }
+
+    fn decode_root(
+        reader: &mut Reader<'_>,
+        handles: &[TermHandle],
+    ) -> Result<TermHandle, CodecError> {
+        handle_at(
+            reader,
+            handles,
+            "root index too large",
+            "root index outside the term table",
+        )
     }
 
     #[cfg(test)]
@@ -843,25 +855,22 @@ pub(crate) mod proof_term_wire {
         reader: &mut Reader<'_>,
         children: &mut TableChildren<'_, ProofTerm>,
     ) -> Result<ProofTerm, CodecError> {
+        let read_evidence = |reader: &mut Reader<'_>| -> Result<Vec<u8>, CodecError> {
+            let proof_evidence = decode_bytes(reader)?;
+            super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
+                &proof_evidence,
+            )?;
+            Ok(proof_evidence)
+        };
         Ok(match reader.u8()? {
-            PROOF_TERM_MATHEMATICAL => {
-                let type_identity = reader.arc_str("proof term type identity")?;
-                let proof_evidence = decode_bytes(reader)?;
-                super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
-                    &proof_evidence,
-                )?;
-                ProofTerm::Mathematical {
-                    type_identity,
-                    proof_evidence,
-                }
-            }
+            PROOF_TERM_MATHEMATICAL => ProofTerm::Mathematical {
+                type_identity: reader.arc_str("proof term type identity")?,
+                proof_evidence: read_evidence(reader)?,
+            },
             tag @ (PROOF_TERM_MATHEMATICAL_APPLICATION
             | PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION) => {
                 let type_identity = reader.arc_str("proof term type identity")?;
-                let proof_evidence = decode_bytes(reader)?;
-                super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
-                    &proof_evidence,
-                )?;
+                let proof_evidence = read_evidence(reader)?;
                 let formal_scope = FormalScope::read(reader)?;
                 let mixed = tag == PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION;
                 let count = bounded_count(reader, if mixed { 5 } else { 4 })?;
@@ -1006,7 +1015,7 @@ pub(crate) mod proof_term_wire {
             assert!(decode_proof_terms(&mut Reader::new(&missing)).is_err());
             let mut erased_only = decode_proof_terms(&mut Reader::new(&encoded)).unwrap();
             let ProofTerm::MathematicalApplication { arguments, .. } = &mut erased_only[0] else {
-                unreachable!()
+                panic!("expected mathematical application");
             };
             arguments.retain(|argument| matches!(argument, MathematicalArgument::Formal { .. }));
             let mut writer = Writer::default();
@@ -1244,21 +1253,9 @@ pub(crate) mod scalar_qualification_wire {
             "scalar domains",
         )?;
         for domain in &catalog.domains {
-            require_increasing(
-                domain
-                    .establishment_routes
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter(),
-                "scalar domain establishment routes",
-            )?;
-            if domain
-                .establishment_routes
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .any(|route| route.identity().is_absent())
-            {
+            let routes = domain.establishment_routes.as_deref().unwrap_or_default();
+            require_increasing(routes.iter(), "scalar domain establishment routes")?;
+            if routes.iter().any(|route| route.identity().is_absent()) {
                 return Err(CodecError::NonCanonicalEncoding);
             }
         }
