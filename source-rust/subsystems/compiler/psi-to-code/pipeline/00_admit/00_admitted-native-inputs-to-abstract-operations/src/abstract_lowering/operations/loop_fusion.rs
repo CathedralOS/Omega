@@ -389,7 +389,7 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
         return None;
     }
 
-    let preds = build_predecessor_map(function);
+    let preds = build_predecessor_map(function)?;
     let consts = collect_integer_constants(function);
     let defs = collect_value_definitions(function);
 
@@ -432,7 +432,7 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
             && bridge_block.block != function.entry
             && preds
                 .get(&bridge_block.block)
-                .is_some_and(|predecessors| predecessors == &[l1.header])
+                .is_some_and(|predecessors| predecessors == [l1.header])
             && let Some(AbstractOperation::Jump {
                 target,
                 cleanup_actions,
@@ -460,46 +460,87 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
     None
 }
 
-pub(super) fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<BlockId, Vec<BlockId>> {
-    let mut preds: FlatMap<BlockId, Vec<BlockId>> = FlatMap::from_rows(
+/// Rows are indexed by canonical block position, never by the maximum ID.
+/// Preserve parallel edges and predecessor order for the loop proofs.
+pub(super) struct Predecessors {
+    rows: arena::Arena<(BlockId, usize)>,
+    edges: arena::Arena<BlockId>,
+}
+
+impl Predecessors {
+    pub(super) fn get(&self, block: &BlockId) -> Option<&[BlockId]> {
+        let rows = self.rows.storage_view().items;
+        let edges = self.edges.storage_view().items;
+        let position = rows.binary_search_by_key(block, |row| row.0).ok()?;
+        let start = rows[position].1;
+        let end = rows.get(position + 1).map_or(edges.len(), |row| row.1);
+        Some(&edges[start..end])
+    }
+}
+
+pub(super) fn build_predecessor_map(function: &AbstractFunction) -> Option<Predecessors> {
+    let mut rows: Vec<_> = function
+        .blocks
+        .iter()
+        .map(|block| (block.block, 0usize))
+        .collect();
+    let position = |target| {
         function
             .blocks
-            .iter()
-            .map(|block| (block.block, Vec::new()))
-            .collect(),
-    );
+            .binary_search_by_key(&target, |block| block.block)
+            .ok()
+    };
     for block in &function.blocks {
         if let Some(term) = block.operations.last() {
             visit_terminator_targets(term, |target| {
-                preds.get_or_insert_default(target).push(block.block);
-            });
+                rows[position(target)?].1 += 1;
+                Some(())
+            })?;
         }
     }
-    preds
+    let mut total = 0;
+    for (_, end) in &mut rows {
+        total += *end;
+        *end = total;
+    }
+    let mut edges = vec![function.entry; total];
+    // Backfill each row from its exclusive end, leaving its start in place.
+    for block in function.blocks.iter().rev() {
+        if let Some(term) = block.operations.last() {
+            visit_terminator_targets(term, |target| {
+                let cursor = &mut rows[position(target)?].1;
+                *cursor -= 1;
+                edges[*cursor] = block.block;
+                Some(())
+            })?;
+        }
+    }
+    Some(Predecessors {
+        rows: arena::Arena::from_storage((function.entry, 0), rows, None, 1, true).ok()?,
+        edges: arena::Arena::from_storage(function.entry, edges, None, 1, true).ok()?,
+    })
 }
 
-fn visit_terminator_targets(operation: &AbstractOperation, mut visit: impl FnMut(BlockId)) {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "only branching AbstractOperation terminators have successor blocks"
-    )]
-    match operation {
-        AbstractOperation::Jump { target, .. } => visit(*target),
-        AbstractOperation::Conditional {
-            when_true,
-            when_false,
-            ..
-        } => {
-            visit(when_true.target);
-            visit(when_false.target);
+fn visit_terminator_targets(
+    operation: &AbstractOperation,
+    mut visit: impl FnMut(BlockId) -> Option<()>,
+) -> Option<()> {
+    if let AbstractOperation::Jump { target, .. } = operation {
+        visit(*target)?;
+    } else if let AbstractOperation::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = operation
+    {
+        visit(when_true.target)?;
+        visit(when_false.target)?;
+    } else if let AbstractOperation::StructuralCase { cases, .. } = operation {
+        for case in cases {
+            visit(case.target)?;
         }
-        AbstractOperation::StructuralCase { cases, .. } => {
-            for case in cases {
-                visit(case.target);
-            }
-        }
-        _ => {}
     }
+    Some(())
 }
 
 fn collect_integer_constants(function: &AbstractFunction) -> FlatMap<ValueId, IntegerValue> {
@@ -551,18 +592,11 @@ fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, Place
     let mut rows = Vec::new();
     for block in &function.blocks {
         for operation in &block.operations {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only sequence-length AbstractOperation variants define length-to-place facts"
-            )]
-            match operation {
-                AbstractOperation::ByteSequenceLength { result, source, .. }
-                | AbstractOperation::ElementViewLength { result, source, .. }
-                    if source.path.is_empty() =>
-                {
-                    rows.push((result.value, source.place));
-                }
-                _ => {}
+            if let AbstractOperation::ByteSequenceLength { result, source, .. }
+            | AbstractOperation::ElementViewLength { result, source, .. } = operation
+                && source.path.is_empty()
+            {
+                rows.push((result.value, source.place));
             }
         }
     }

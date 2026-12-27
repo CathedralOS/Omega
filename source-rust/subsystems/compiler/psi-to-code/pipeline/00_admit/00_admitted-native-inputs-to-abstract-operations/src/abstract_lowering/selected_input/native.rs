@@ -144,18 +144,7 @@ impl<'request> NativeScopePreparation<'request> {
         let artifact = authorization.artifact();
         let scope = selection.scope;
         let module = artifact.semantic_module();
-        let full_machines;
-        let machines = match scope {
-            Some(scope) => scope.reach().machines(),
-            None => {
-                full_machines = module
-                    .machines
-                    .iter()
-                    .map(|machine| machine.id)
-                    .collect::<Vec<_>>();
-                &full_machines
-            }
-        };
+        let machines = scope.map(|scope| scope.reach().machines());
         // Validate the complete bundle (including dormant machines' seals) before
         // sharing the original Arc with the lowered machine scope, avoiding both
         // deep-cloning retained seals here and re-hashing them in Stage 04.
@@ -167,7 +156,7 @@ impl<'request> NativeScopePreparation<'request> {
                         format!("native operation evidence: {error}").into(),
                     )
                 })?;
-            for &machine in machines {
+            for &machine in machines.into_iter().flatten() {
                 if module.machine(machine).is_none() {
                     return Err(ArtifactLoweringError::TargetContext(
                         format!(
@@ -182,7 +171,7 @@ impl<'request> NativeScopePreparation<'request> {
             }
             Some((
                 std::sync::Arc::clone(encoded.evidence()),
-                scope.map(|_| machines.to_vec()),
+                machines.map(<[_]>::to_vec),
             ))
         } else {
             None
@@ -204,34 +193,33 @@ impl<'request> NativeScopePreparation<'request> {
             })
             .transpose()
             .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
-        let mut structural_types = module.types.structural_types.clone();
+        let declarations = &module.types.structural_types;
         let geometry = scalar_applications.map_or_else(
             || layouts.resolved_records(),
             |closed| closed.geometry().as_ref(),
         );
-        for resolved in geometry {
-            // `StructuralTypeId` values are 1-based and usually dense; probe `id - 1` directly before falling back to a linear scan.
-            let direct_slot = usize::try_from(resolved.id.get())
-                .ok()
-                .and_then(|value| value.checked_sub(1));
-            let declaration = if let Some(slot) = direct_slot
-                && structural_types
-                    .get(slot)
-                    .is_some_and(|row| row.id == resolved.id)
-            {
-                &mut structural_types[slot]
-            } else {
-                structural_types
-                    .iter_mut()
-                    .find(|row| row.id == resolved.id)
-                    .ok_or_else(|| {
+        // Checked declarations are in strict ID order. Resolve every override
+        // before cloning so each output row is materialized exactly once.
+        let structural_types = if geometry.is_empty() {
+            declarations.clone()
+        } else {
+            let mut selected = vec![None; declarations.len()];
+            for resolved in geometry {
+                let slot = declarations
+                    .binary_search_by_key(&resolved.id, |row| row.id)
+                    .map_err(|_| {
                         ArtifactLoweringError::TargetContext(
                             "selected layout lost its executable structural declaration".into(),
                         )
-                    })?
-            };
-            *declaration = resolved.clone();
-        }
+                    })?;
+                selected[slot] = Some(resolved);
+            }
+            declarations
+                .iter()
+                .zip(selected)
+                .map(|(original, replacement)| replacement.unwrap_or(original).clone())
+                .collect()
+        };
         let plan = crate::abstract_lowering::operations::lower_selected_module(
             artifact.closed_module(),
             entry,

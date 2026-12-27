@@ -2043,3 +2043,31 @@ fn substitute_and_visit_cover_non_loop_surviving_block_operations() {
     assert!(!can_substitute_store_destination(destination, &place_map));
     assert!(!substitute_op(&mut owned_store, &val_map, &place_map));
 }
+
+#[test]
+fn sparse_predecessors_keep_duplicate_edges_in_source_order() {
+    let mut functions = build_tail_chained_machines(false);
+    let function = &mut functions[1];
+    let sparse = blk(u64::MAX - 1);
+    let mut sink = function.blocks.last().unwrap().clone();
+    sink.block = sparse;
+    sink.operations.clear();
+    function.blocks.push(sink);
+    let header = &mut function.blocks[1];
+    let AbstractOperation::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = header.operations.last_mut().unwrap()
+    else {
+        panic!("expected loop header")
+    };
+    when_true.target = sparse;
+    when_false.target = sparse;
+    let predecessors = build_predecessor_map(function).unwrap();
+    assert_eq!(predecessors.get(&sparse).unwrap(), [blk(2), blk(2)]);
+    assert_eq!(predecessors.get(&blk(2)).unwrap(), [blk(1), blk(3)]);
+    assert!(predecessors.get(&blk(1)).unwrap().is_empty());
+    function.blocks.pop();
+    assert!(build_predecessor_map(function).is_none());
+}

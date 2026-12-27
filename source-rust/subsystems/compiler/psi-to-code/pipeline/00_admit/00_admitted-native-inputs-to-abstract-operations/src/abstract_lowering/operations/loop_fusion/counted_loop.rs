@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn recognize_counted_loop(
     function: &AbstractFunction,
     header_id: BlockId,
-    preds: &FlatMap<BlockId, Vec<BlockId>>,
+    preds: &Predecessors,
     consts: &FlatMap<ValueId, IntegerValue>,
     defs: &FlatMap<ValueId, Option<BlockId>>,
 ) -> Option<CountedLoop> {
@@ -49,7 +49,7 @@ pub(super) fn recognize_counted_loop(
 
     // Body must be a single block with unique predecessor `header` jumping back to `header`.
     let body_preds = preds.get(&body_id)?;
-    if body_id == function.entry || body_preds != &[header_id] {
+    if body_id == function.entry || body_preds != [header_id] {
         return None;
     }
     let body = function.block(body_id)?;
@@ -210,7 +210,7 @@ pub(super) fn check_legality_and_plan(
     l1: &CountedLoop,
     l2: &CountedLoop,
     bridge: Option<BlockId>,
-    _preds: &FlatMap<BlockId, Vec<BlockId>>,
+    _preds: &Predecessors,
     consts: &FlatMap<ValueId, IntegerValue>,
     defs: &FlatMap<ValueId, Option<BlockId>>,
     place_decls: &FlatMap<PlaceId, StructuralParameterDeclaration>,
@@ -685,7 +685,7 @@ pub(super) fn check_legality_and_plan(
                     // Once B2 writes to `root_place`, stop forwarding L1's value for it.
                     live_forwarded.remove(&access.root_place);
                 }
-                _ => {}
+                AccessKind::Read => {}
             }
         }
     }

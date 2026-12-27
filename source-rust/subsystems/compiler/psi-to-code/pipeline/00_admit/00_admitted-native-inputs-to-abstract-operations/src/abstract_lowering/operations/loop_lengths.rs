@@ -6,7 +6,7 @@ use abstract_operations::{AbstractFunction, AbstractOperation};
 use semantic_vocabulary::BlockId;
 use terminal_psi::{StructuralAccess, StructuralPathSegment};
 
-use super::loop_fusion::{FlatMap, build_predecessor_map, is_pure_header_op};
+use super::loop_fusion::{Predecessors, build_predecessor_map, is_pure_header_op};
 
 fn invariant_input(function: &AbstractFunction, operation: &AbstractOperation) -> bool {
     #[allow(
@@ -80,11 +80,11 @@ fn block_index(function: &AbstractFunction, block_id: BlockId) -> Option<usize> 
 fn preheader(
     function: &AbstractFunction,
     header: BlockId,
-    preds: &FlatMap<BlockId, Vec<BlockId>>,
+    preds: &Predecessors,
     pending: &mut Vec<BlockId>,
-    visited: &mut Vec<bool>,
+    visited: &mut arena::EpochMarks,
 ) -> Option<usize> {
-    let [first_predecessor, second_predecessor] = preds.get(&header)?.as_slice() else {
+    let [first_predecessor, second_predecessor] = preds.get(&header)? else {
         return None;
     };
     'candidate: for (incoming, latch) in [
@@ -105,7 +105,6 @@ fn preheader(
         pending.clear();
         pending.push(latch);
         visited.clear();
-        visited.resize(function.blocks.len(), false);
         let mut reached_header = false;
         while let Some(block_id) = pending.pop() {
             if block_id == header {
@@ -113,7 +112,7 @@ fn preheader(
                 continue;
             }
             let current_index = block_index(function, block_id)?;
-            if std::mem::replace(&mut visited[current_index], true) {
+            if !visited.mark(u32::try_from(current_index).ok()?) {
                 continue;
             }
             if block_id == function.entry
@@ -140,7 +139,7 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
     }
     let mut preds = None;
     let mut pending = Vec::new();
-    let mut visited = Vec::new();
+    let mut visited = arena::EpochMarks::new(0);
     for block_position in 0..function.blocks.len() {
         let block = &function.blocks[block_position];
         if block.block == function.entry {
@@ -154,7 +153,12 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
         if count == 0 || !block.operations[count..].iter().all(read_only) {
             continue;
         }
-        let predecessors = preds.get_or_insert_with(|| build_predecessor_map(function));
+        let Some(predecessors) = preds.get_or_insert_with(|| {
+            visited.clear_and_resize(function.blocks.len());
+            build_predecessor_map(function)
+        }) else {
+            return;
+        };
         if let Some(target_position) = preheader(
             function,
             block.block,

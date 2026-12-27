@@ -6,7 +6,7 @@
 // owned sequence bounds, or malformed package sites. We then filter to the
 // machines in `scope` (or all machines when unscoped), snapshot
 // `ProvedValueRanges`, and lower each machine through `machine::lower_machine`
-// — fanning out across `worker_budget` workers when multiple machines and
+// — splitting contiguous machine ranges across scoped workers when multiple machines and
 // workers are available. When requested, we run intra-function counted-loop
 // fusion per machine, cross-machine tail-chained loop fusion across functions,
 // and loop-header length hoisting, then assemble the `StructuralTypeCatalog`,
@@ -31,6 +31,7 @@ type LoweredAffineLocal = (
 );
 
 /// Flat sorted lookup table for a machine's scalar value types.
+#[derive(Default)]
 pub(crate) struct ValueTypeTable {
     // Sorted by `ValueId` with last-write-wins deduplication; `get` probes
     // `id - 1` in O(1) for dense 1-based IDs before falling back to binary search.
@@ -41,12 +42,23 @@ pub(crate) struct ValueTypeTable {
 }
 
 impl ValueTypeTable {
-    pub(crate) fn from_rows(
-        mut rows: Vec<(
-            semantic_vocabulary::ValueId,
-            semantic_vocabulary::ScalarType,
-        )>,
-    ) -> Self {
+    fn reset(&mut self, machine: &terminal_psi::TerminalMachine) {
+        let rows = &mut self.rows;
+        rows.clear();
+        let result = machine.result.scalar();
+        rows.extend(
+            machine
+                .parameters
+                .iter()
+                .chain(result.iter())
+                .chain(machine.block_parameters())
+                .chain(
+                    machine
+                        .operations()
+                        .filter_map(|operation| operation.result.scalar_ref()),
+                )
+                .map(|value| (value.id, value.scalar_type)),
+        );
         if rows.len() > 1 && !rows.windows(2).all(|window| window[0].0 < window[1].0) {
             rows.sort_by_key(|(id, _)| *id);
             let mut write = 0;
@@ -60,7 +72,6 @@ impl ValueTypeTable {
             }
             rows.truncate(write);
         }
-        Self { rows }
     }
 
     #[inline]
@@ -75,52 +86,6 @@ impl ValueTypeTable {
             && candidate == id
         {
             return Some(scalar_type);
-        }
-        self.rows
-            .binary_search_by_key(id, |(candidate, _)| *candidate)
-            .ok()
-            .map(|position| &self.rows[position].1)
-    }
-}
-
-/// Flat sorted lookup table for a machine's blocks by `BlockId`.
-pub(crate) struct BlockTable<'a> {
-    // Sorted by `BlockId`; `get` probes `id - 1` in O(1) for dense 1-based IDs
-    // before falling back to binary search.
-    rows: Vec<(semantic_vocabulary::BlockId, &'a terminal_psi::Block)>,
-}
-
-impl<'a> BlockTable<'a> {
-    pub(crate) fn from_blocks(blocks: &'a [terminal_psi::Block]) -> Self {
-        let mut rows: Vec<_> = blocks.iter().map(|block| (block.id, block)).collect();
-        if rows.len() > 1 && !rows.windows(2).all(|window| window[0].0 < window[1].0) {
-            rows.sort_by_key(|(id, _)| *id);
-            let mut write = 0;
-            for read in 0..rows.len() {
-                if write > 0 && rows[write - 1].0 == rows[read].0 {
-                    rows[write - 1] = rows[read];
-                } else {
-                    rows[write] = rows[read];
-                    write += 1;
-                }
-            }
-            rows.truncate(write);
-        }
-        Self { rows }
-    }
-
-    #[inline]
-    pub(crate) fn get(
-        &self,
-        id: &semantic_vocabulary::BlockId,
-    ) -> Option<&&'a terminal_psi::Block> {
-        if let Some(slot) = usize::try_from(id.get())
-            .ok()
-            .and_then(|value| value.checked_sub(1))
-            && let Some((candidate, block)) = self.rows.get(slot)
-            && candidate == id
-        {
-            return Some(block);
         }
         self.rows
             .binary_search_by_key(id, |(candidate, _)| *candidate)
@@ -224,24 +189,29 @@ pub(crate) fn lower_selected_module(
     let proved_value_ranges =
         abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
     let inhabitation = std::sync::OnceLock::new();
-    let lower = |machine: &terminal_psi::TerminalMachine| {
-        let mut function = lower_machine(
-            module,
-            machine,
-            &structural_types,
-            &inhabitation,
-            scalar_applications,
-            &packages,
-        )?;
-        if fuse_loops {
-            loop_fusion::fuse_adjacent_counted_loops(&mut function);
+    let lower = |chunk: &[&terminal_psi::TerminalMachine]| {
+        // Reuse one value slab from offset zero across this worker's machines.
+        let mut values = ValueTypeTable::default();
+        let mut functions = Vec::with_capacity(chunk.len());
+        for &machine in chunk {
+            values.reset(machine);
+            let mut function = lower_machine(
+                module,
+                machine,
+                &structural_types,
+                &inhabitation,
+                scalar_applications,
+                &packages,
+                &values,
+            )?;
+            if fuse_loops {
+                loop_fusion::fuse_adjacent_counted_loops(&mut function);
+            }
+            functions.push(function);
         }
-        Ok(function)
+        Ok::<_, LoweringError>(functions)
     };
-    let mut functions = machines
-        .into_iter()
-        .map(lower)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut functions = lower_chunks(&machines, lower)?;
     if fuse_loops {
         let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
             .interfaces
@@ -306,4 +276,70 @@ pub(crate) fn lower_selected_module(
         functions,
         proved_value_ranges,
     })
+}
+
+// Match the compiler's host worker controls. Keep small modules on the caller
+// and bound scratch replication to one slab per useful chunk.
+fn lower_chunks<Machine: Sync, Function: Send, Failure: Send>(
+    machines: &[Machine],
+    lower: impl Fn(&[Machine]) -> Result<Vec<Function>, Failure> + Sync,
+) -> Result<Vec<Function>, Failure> {
+    let chunks = machines.len().div_ceil(128);
+    if chunks <= 1 {
+        return lower(machines);
+    }
+    let workers = ["OMEGA_WORKERS", "RAYON_NUM_THREADS"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()?
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|count| *count > 0)
+        })
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .expect("native lowering needs the host worker count")
+                .get()
+        })
+        .min(16)
+        .min(chunks);
+    if workers == 1 {
+        return lower(machines);
+    }
+    std::thread::scope(|scope| {
+        let mut ranges = machines.chunks(machines.len().div_ceil(workers));
+        let first = ranges.next().expect("nonempty machine partition");
+        let handles: Vec<_> = ranges
+            .map(|range| {
+                let lower = &lower;
+                scope.spawn(move || lower(range))
+            })
+            .collect();
+        // Ordered joins preserve the first refusal and canonical function order.
+        let mut functions = lower(first)?;
+        functions.reserve_exact(machines.len() - first.len());
+        for handle in handles {
+            functions.extend(handle.join().expect("native lowering worker panicked")?);
+        }
+        Ok(functions)
+    })
+}
+
+#[test]
+fn lowering_chunks_preserve_machine_and_refusal_order() {
+    let machines: Vec<_> = (0..1025).collect();
+    let ordered = lower_chunks(&machines, |chunk| Ok::<_, usize>(chunk.to_vec())).unwrap();
+    assert_eq!(ordered, machines);
+    let result = lower_chunks(&machines, |chunk| {
+        if let Some(&failure) = chunk
+            .iter()
+            .find(|&&machine| machine == 233 || machine == 900)
+        {
+            return Err(failure);
+        }
+        Ok(chunk.to_vec())
+    });
+    assert_eq!(result, Err(233));
 }
