@@ -27,7 +27,7 @@ fn u64_ty() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
 }
 
-fn op(operand: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+pub(super) fn op(operand: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
     SelectedOperand {
         operand,
         virtual_register: VirtualRegisterId(reg),
@@ -50,20 +50,138 @@ fn vreg(id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
     }
 }
 
-fn inst(
-    id: u32,
-    kind: SelectedInstructionKind,
-    operands: Vec<SelectedOperand>,
-) -> SelectedInstruction {
-    SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind,
-        constraint: RegisterConstraintKey::instruction(0),
-        operands: operands.into(),
-        implicit_uses: Default::default(),
-        implicit_defs: Default::default(),
-        clobbers: Default::default(),
-        provenance: Default::default(),
+// The two suites use different constraint keys even for identical operand lists.
+pub(super) struct TestInstructions(pub(super) RegisterConstraintKey);
+
+const VIEW: TestInstructions = TestInstructions(RegisterConstraintKey::instruction(0));
+
+impl TestInstructions {
+    pub(super) fn with_operands(
+        &self,
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: self.0,
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: Default::default(),
+        }
+    }
+
+    pub(super) fn unsigned(&self, id: u32, value: u128, destination: u32) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(value),
+            },
+            vec![def_op(0, destination)],
+        )
+    }
+
+    pub(super) fn local_address(
+        &self,
+        id: u32,
+        slot: LocalStorageSlotId,
+        byte_offset: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset,
+            },
+            vec![def_op(0, destination)],
+        )
+    }
+
+    pub(super) fn store(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        byte_size: u8,
+        base: u32,
+        value: u32,
+    ) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::Store {
+                byte_offset,
+                byte_size,
+            },
+            vec![use_op(0, base), use_op(1, value)],
+        )
+    }
+
+    pub(super) fn load32(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::Load32 { byte_offset },
+            vec![use_op(0, base), def_op(1, destination)],
+        )
+    }
+
+    pub(super) fn load64(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::Load64 { byte_offset },
+            vec![use_op(0, base), def_op(1, destination)],
+        )
+    }
+
+    pub(super) fn wrap_add(
+        &self,
+        id: u32,
+        left: u32,
+        right: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.with_operands(
+            id,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![use_op(0, left), use_op(1, right), def_op(2, destination)],
+        )
+    }
+}
+
+fn semantic_successor(
+    block: SelectedBlockId,
+    source_block: u64,
+) -> selected_instructions::SelectedSuccessor {
+    selected_instructions::SelectedSuccessor {
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        block,
+        source_target: BlockId::new(source_block).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    }
+}
+
+fn jump(id: u32, successor: selected_instructions::SelectedSuccessor) -> SelectedTerminator {
+    SelectedTerminator::Jump {
+        instruction: VIEW.with_operands(id, SelectedInstructionKind::Jump, Vec::new()),
+        successor,
     }
 }
 
@@ -76,7 +194,7 @@ pub(super) fn make_view_function(
     let place = PlaceId::new(1).unwrap();
     let view_ty = StructuralTypeId::new(1).unwrap();
     let keep_id = instructions.len() as u32;
-    instructions.push(inst(
+    instructions.push(VIEW.with_operands(
         keep_id,
         SelectedInstructionKind::CompareI64Zero,
         vec![op(0, live_out_reg, RegisterOperandAccess::Use)],
@@ -188,27 +306,11 @@ fn read_place_access(
     }
 }
 
-fn load64(id: u32, byte_offset: u32, base: u32, dst: u32) -> SelectedInstruction {
-    inst(
-        id,
-        SelectedInstructionKind::Load64 { byte_offset },
-        vec![use_op(0, base), def_op(1, dst)],
-    )
-}
-
 fn copy_i64(id: u32, src: u32, dst: u32) -> SelectedInstruction {
-    inst(
+    VIEW.with_operands(
         id,
         SelectedInstructionKind::CopyI64,
         vec![use_op(0, src), def_op(1, dst)],
-    )
-}
-
-fn wrap_add(id: u32, left: u32, right: u32, dst: u32) -> SelectedInstruction {
-    inst(
-        id,
-        SelectedInstructionKind::WrappingAddI64,
-        vec![use_op(0, left), use_op(1, right), def_op(2, dst)],
     )
 }
 
@@ -220,27 +322,13 @@ fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
         place,
     };
     let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            vec![def_op(0, 0)],
-        ),
+        VIEW.local_address(0, slot, 0, 0),
         copy_i64(1, 0, 1),
-        load64(2, 8, 1, 2),
-        load64(3, 0, 0, 3),
-        inst(
-            4,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            vec![use_op(0, 3), use_op(1, 3)],
-        ),
-        load64(5, 0, 0, 4),
-        wrap_add(6, 3, 4, 5),
+        VIEW.load64(2, 8, 1, 2),
+        VIEW.load64(3, 0, 0, 3),
+        VIEW.store(4, 0, 8, 3, 3),
+        VIEW.load64(5, 0, 0, 4),
+        VIEW.wrap_add(6, 3, 4, 5),
     ];
     let vregs = [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (5, 6)]
         .into_iter()
@@ -327,18 +415,11 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
     let build_with_barrier =
         |barrier: SelectedInstruction, barrier_access: Option<SelectedMemoryAccess>| {
             let instructions = vec![
-                inst(
-                    0,
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
-                        byte_offset: 0,
-                    },
-                    vec![def_op(0, 0)],
-                ),
-                load64(1, 0, 0, 1),
+                VIEW.local_address(0, slot, 0, 0),
+                VIEW.load64(1, 0, 0, 1),
                 barrier,
-                load64(3, 0, 0, 2),
-                wrap_add(4, 1, 2, 3),
+                VIEW.load64(3, 0, 0, 2),
+                VIEW.wrap_add(4, 1, 2, 3),
             ];
             let vregs = vec![
                 res_vreg(0, 0, 1),
@@ -367,14 +448,7 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
     // Negative 1: a partial WriteLocal to the descriptor's own slot must
     // invalidate the view-descriptor cache without triggering 64-bit store forwarding.
     let mut func_write = build_with_barrier(
-        inst(
-            2,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 4,
-            },
-            vec![use_op(0, 0), use_op(1, 1)],
-        ),
+        VIEW.store(2, 0, 4, 0, 1),
         Some(SelectedMemoryAccess {
             instruction: SelectedInstructionId(2),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
@@ -397,7 +471,7 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
 
     // Negative 2: Call instruction must invalidate the cache.
     let mut func_call = build_with_barrier(
-        inst(
+        VIEW.with_operands(
             2,
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::Machine(
@@ -430,17 +504,10 @@ fn tied_use_prevents_view_descriptor_ptr_substitution() {
     let mut tied_def = def_op(2, 3);
     tied_def.tied_to = Some(1);
     let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            vec![def_op(0, 0)],
-        ),
-        load64(1, 0, 0, 1),
-        load64(2, 0, 0, 2),
-        inst(
+        VIEW.local_address(0, slot, 0, 0),
+        VIEW.load64(1, 0, 0, 1),
+        VIEW.load64(2, 0, 0, 2),
+        VIEW.with_operands(
             3,
             SelectedInstructionKind::WrappingAddI64,
             vec![use_op(0, 1), use_op(1, 2), tied_def],
@@ -488,10 +555,10 @@ fn reuses_view_ptr_in_successor_block_through_entry_copy() {
     let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
         copy_i64(2, 1, 2),
-        load64(3, 0, 2, 3),
+        VIEW.load64(3, 0, 2, 3),
         copy_i64(4, 1, 4),
-        load64(5, 0, 4, 5),
-        wrap_add(6, 3, 5, 6),
+        VIEW.load64(5, 0, 4, 5),
+        VIEW.wrap_add(6, 3, 5, 6),
     ];
     let mut vregs = vec![vreg(
         0,
@@ -517,19 +584,7 @@ fn reuses_view_ptr_in_successor_block_through_entry_copy() {
     let entry_block = function.blocks[0].id;
     let loop_block = selected_instructions::SelectedBlockId(1);
     let ret_term = function.blocks[0].terminator.clone();
-    function.blocks[0].terminator = selected_instructions::SelectedTerminator::Jump {
-        instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-        successor: selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: loop_block,
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
-    };
+    function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
     function.blocks.push(SelectedBlock {
         id: loop_block,
         origin: selected_instructions::SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
@@ -564,17 +619,10 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
     let place = PlaceId::new(1).unwrap();
     let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        load64(2, 0, 1, 2),
-        load64(3, 8, 1, 3),
-        wrap_add(4, 2, 3, 4),
-        inst(
-            6,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 1,
-            },
-            vec![use_op(0, 2), use_op(1, 4)],
-        ),
+        VIEW.load64(2, 0, 1, 2),
+        VIEW.load64(3, 8, 1, 3),
+        VIEW.wrap_add(4, 2, 3, 4),
+        VIEW.store(6, 0, 1, 2, 4),
     ];
     let mut vregs = vec![vreg(
         0,
@@ -614,49 +662,19 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
     let loop_block = SelectedBlockId(1);
     let exit_block = SelectedBlockId(2);
     let ret_term = function.blocks[0].terminator.clone();
-    function.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-        successor: selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: loop_block,
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
-    };
+    function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
     function.blocks.push(SelectedBlock {
         id: loop_block,
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
         instructions: loop_instructions,
         terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
+            instruction: VIEW.with_operands(
                 5,
                 SelectedInstructionKind::ConditionalBranchZero,
                 vec![use_op(0, 4)],
             ),
-            when_nonzero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_zero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: exit_block,
-                source_target: BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+            when_nonzero: semantic_successor(loop_block, 2),
+            when_zero: semantic_successor(exit_block, 3),
         },
     });
     function.blocks.push(SelectedBlock {
@@ -686,17 +704,7 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
 fn does_not_hoist_when_descriptor_place_is_written() {
     let place = PlaceId::new(1).unwrap();
     let entry_instructions = vec![copy_i64(0, 0, 1)];
-    let loop_instructions = vec![
-        load64(2, 0, 1, 2),
-        inst(
-            3,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            vec![use_op(0, 1), use_op(1, 2)],
-        ),
-    ];
+    let loop_instructions = vec![VIEW.load64(2, 0, 1, 2), VIEW.store(3, 0, 8, 1, 2)];
     let mut vregs = vec![vreg(
         0,
         VirtualRegisterOrigin::StructuralParameter {
@@ -728,49 +736,19 @@ fn does_not_hoist_when_descriptor_place_is_written() {
     let loop_block = SelectedBlockId(1);
     let exit_block = SelectedBlockId(2);
     let ret_term = function.blocks[0].terminator.clone();
-    function.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-        successor: selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: loop_block,
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
-    };
+    function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
     function.blocks.push(SelectedBlock {
         id: loop_block,
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
         instructions: loop_instructions,
         terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
+            instruction: VIEW.with_operands(
                 4,
                 SelectedInstructionKind::ConditionalBranchZero,
                 vec![use_op(0, 2)],
             ),
-            when_nonzero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_zero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: exit_block,
-                source_target: BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+            when_nonzero: semantic_successor(loop_block, 2),
+            when_zero: semantic_successor(exit_block, 3),
         },
     });
     function.blocks.push(SelectedBlock {
@@ -805,10 +783,10 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
     };
     let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        load64(2, 0, 1, 2),
+        VIEW.load64(2, 0, 1, 2),
         // CopyBytes with an explicit WriteLocal destination writes only to
         // a function-local slot, never to the caller-owned entry descriptor.
-        inst(
+        VIEW.with_operands(
             3,
             SelectedInstructionKind::CopyBytes,
             vec![use_op(0, 2), use_op(1, 1)],
@@ -845,49 +823,19 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
     let loop_block = SelectedBlockId(1);
     let exit_block = SelectedBlockId(2);
     let ret_term = function.blocks[0].terminator.clone();
-    function.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-        successor: selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: loop_block,
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
-    };
+    function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
     function.blocks.push(SelectedBlock {
         id: loop_block,
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
         instructions: loop_instructions,
         terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
+            instruction: VIEW.with_operands(
                 4,
                 SelectedInstructionKind::ConditionalBranchZero,
                 vec![use_op(0, 2)],
             ),
-            when_nonzero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_zero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: exit_block,
-                source_target: BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+            when_nonzero: semantic_successor(loop_block, 2),
+            when_zero: semantic_successor(exit_block, 3),
         },
     });
     function.blocks.push(SelectedBlock {
@@ -919,18 +867,18 @@ fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() 
         let descriptor_place = PlaceId::new(1).unwrap();
         let entry_instructions = vec![copy_i64(0, 0, 1)];
         let loop_instructions = vec![
-            load64(2, 0, 1, 2),
-            inst(
+            VIEW.load64(2, 0, 1, 2),
+            VIEW.with_operands(
                 3,
                 SelectedInstructionKind::PackedCmpEqU8x16,
                 vec![use_op(0, 2), use_op(1, 1), use_op(2, 1)],
             ),
-            inst(
+            VIEW.with_operands(
                 4,
                 SelectedInstructionKind::PackedBitOrU8x16Reg,
                 vec![def_op(0, 3), use_op(1, 2), use_op(2, 2)],
             ),
-            inst(
+            VIEW.with_operands(
                 5,
                 SelectedInstructionKind::PackedMovemaskU8x16,
                 vec![use_op(0, 2), use_op(1, 1)],
@@ -977,49 +925,19 @@ fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() 
         let loop_block = SelectedBlockId(1);
         let exit_block = SelectedBlockId(2);
         let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
+        function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
         function.blocks.push(SelectedBlock {
             id: loop_block,
             origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
             instructions: loop_instructions,
             terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
+                instruction: VIEW.with_operands(
                     6,
                     SelectedInstructionKind::ConditionalBranchZero,
                     vec![use_op(0, 2)],
                 ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: loop_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: exit_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                when_nonzero: semantic_successor(loop_block, 2),
+                when_zero: semantic_successor(exit_block, 3),
             },
         });
         function.blocks.push(SelectedBlock {
@@ -1077,7 +995,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     };
     let work_op = OperationId::new(77).unwrap();
     let make_load = |id: u32, addr_reg: u32, dst_reg: u32, with_work: bool| {
-        let mut i = load64(id, 0, addr_reg, dst_reg);
+        let mut i = VIEW.load64(id, 0, addr_reg, dst_reg);
         if with_work {
             i.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
@@ -1098,14 +1016,8 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     // Positive 1 (call-free): Store64 -> FrameAddress -> Load64 (with WorkSettlement)
     // forwards `v0` and preserves work on the block terminator.
     let call_free_instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(42),
-            },
-            vec![def_op(0, 0)],
-        ),
-        inst(
+        VIEW.unsigned(0, 42, 0),
+        VIEW.with_operands(
             1,
             SelectedInstructionKind::Store64 {
                 slot: FrameStorageSlotId::Local(slot),
@@ -1113,14 +1025,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
             },
             vec![use_op(0, 0)],
         ),
-        inst(
-            2,
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            vec![def_op(0, 1)],
-        ),
+        VIEW.local_address(2, slot, 0, 1),
         make_load(3, 1, 2, true),
     ];
     let call_free_vregs = vec![res_vreg(0, 0, 1), res_vreg(1, 2, 2), res_vreg(2, 3, 3)];
@@ -1147,14 +1052,8 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     // a work-bearing Load64 before CallUnit must NOT sink work across CallUnit.
     let build_with_call = |first_load_has_work: bool| {
         let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                },
-                vec![def_op(0, 0)],
-            ),
-            inst(
+            VIEW.unsigned(0, 42, 0),
+            VIEW.with_operands(
                 1,
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1162,16 +1061,9 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 },
                 vec![use_op(0, 0)],
             ),
-            inst(
-                2,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![def_op(0, 1)],
-            ),
+            VIEW.local_address(2, slot, 0, 1),
             make_load(3, 1, 2, first_load_has_work),
-            inst(
+            VIEW.with_operands(
                 4,
                 SelectedInstructionKind::CallUnit {
                     target: selected_instructions::SelectedCallTarget::Machine(
@@ -1181,7 +1073,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 Vec::new(),
             ),
             make_load(5, 1, 3, false),
-            wrap_add(6, 2, 3, 4),
+            VIEW.wrap_add(6, 2, 3, 4),
         ];
         let vregs = vec![
             res_vreg(0, 0, 1),
@@ -1222,23 +1114,12 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
 fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge() {
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 
-    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
-        role: selected_instructions::SelectedSuccessorRole::Semantic,
-        psi_edge: None,
-        block: SelectedBlockId(target),
-        source_target: BlockId::new(src_block).unwrap(),
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
-    };
-
     // Block 0 (entry): v1 = v0 + 4; branch -> block 1 (call-free) or block 2 (has call).
     // Block 1: recomputes v2 = v0 + 4 (should reuse v1, preserving work on terminator) -> block 3.
     // Block 2: CallUnit -> block 3.
     // Block 3 (merge dominated by block 0, but reachable via call in block 2):
     //   recomputes v3 = v0 + 4 -> MUST NOT reuse v1 across the call in block 2.
-    let mut b1_add = inst(
+    let mut b1_add = VIEW.with_operands(
         3,
         SelectedInstructionKind::AddressOffset { byte_offset: 4 },
         vec![use_op(0, 0), def_op(1, 2)],
@@ -1257,14 +1138,8 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
     );
 
     let entry_insts = vec![
-        inst(
-            0,
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(10),
-            },
-            vec![def_op(0, 0)],
-        ),
-        inst(
+        VIEW.unsigned(0, 10, 0),
+        VIEW.with_operands(
             1,
             SelectedInstructionKind::AddressOffset { byte_offset: 4 },
             vec![use_op(0, 0), def_op(1, 1)],
@@ -1280,27 +1155,24 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
     let mut function = make_view_function(entry_insts, vregs, Vec::new(), 3);
     let ret_term = function.blocks[0].terminator.clone();
     function.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
-        instruction: inst(
+        instruction: VIEW.with_operands(
             2,
             SelectedInstructionKind::ConditionalBranchZero,
             vec![use_op(0, 1)],
         ),
-        when_nonzero: make_succ(1, 2),
-        when_zero: make_succ(2, 3),
+        when_nonzero: semantic_successor(SelectedBlockId(1), 2),
+        when_zero: semantic_successor(SelectedBlockId(2), 3),
     };
     function.blocks.push(SelectedBlock {
         id: SelectedBlockId(1),
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-        instructions: vec![b1_add, wrap_add(4, 2, 0, 4)],
-        terminator: SelectedTerminator::Jump {
-            instruction: inst(5, SelectedInstructionKind::Jump, Vec::new()),
-            successor: make_succ(3, 4),
-        },
+        instructions: vec![b1_add, VIEW.wrap_add(4, 2, 0, 4)],
+        terminator: jump(5, semantic_successor(SelectedBlockId(3), 4)),
     });
     function.blocks.push(SelectedBlock {
         id: SelectedBlockId(2),
         origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-        instructions: vec![inst(
+        instructions: vec![VIEW.with_operands(
             6,
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::Machine(
@@ -1309,15 +1181,12 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
             },
             Vec::new(),
         )],
-        terminator: SelectedTerminator::Jump {
-            instruction: inst(8, SelectedInstructionKind::Jump, Vec::new()),
-            successor: make_succ(3, 4),
-        },
+        terminator: jump(8, semantic_successor(SelectedBlockId(3), 4)),
     });
     function.blocks.push(SelectedBlock {
         id: SelectedBlockId(3),
         origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
-        instructions: vec![inst(
+        instructions: vec![VIEW.with_operands(
             7,
             SelectedInstructionKind::AddressOffset { byte_offset: 4 },
             vec![use_op(0, 0), def_op(1, 3)],
@@ -1383,25 +1252,19 @@ fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
     };
 
     let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
-            },
-            vec![def_op(0, 0)],
-        ),
+        VIEW.unsigned(0, 0x3ff0_0000_0000_0000, 0),
         // Two identical `BitsToFloat64` defs feeding distinct fixed call argument views.
-        inst(
+        VIEW.with_operands(
             1,
             SelectedInstructionKind::BitsToFloat64,
             vec![use_op(0, 0), fp_def(1, 1)],
         ),
-        inst(
+        VIEW.with_operands(
             2,
             SelectedInstructionKind::BitsToFloat64,
             vec![use_op(0, 0), fp_def(1, 2)],
         ),
-        inst(
+        VIEW.with_operands(
             3,
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::Machine(
@@ -1411,27 +1274,27 @@ fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
             vec![arg0, arg1],
         ),
         // Two identical unpinned `BitsToFloat64` defs after the call must still merge.
-        inst(
+        VIEW.with_operands(
             4,
             SelectedInstructionKind::BitsToFloat64,
             vec![use_op(0, 0), fp_def(1, 3)],
         ),
-        inst(
+        VIEW.with_operands(
             5,
             SelectedInstructionKind::BitsToFloat64,
             vec![use_op(0, 0), fp_def(1, 4)],
         ),
-        inst(
+        VIEW.with_operands(
             6,
             SelectedInstructionKind::Float64ToBits,
             vec![fp_use(0, 3), def_op(1, 5)],
         ),
-        inst(
+        VIEW.with_operands(
             7,
             SelectedInstructionKind::Float64ToBits,
             vec![fp_use(0, 4), def_op(1, 6)],
         ),
-        wrap_add(8, 5, 6, 7),
+        VIEW.wrap_add(8, 5, 6, 7),
     ];
 
     let vregs = vec![
@@ -1475,8 +1338,11 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
 
     let build = |with_alias_write: bool| {
         let entry_instructions = vec![copy_i64(0, 0, 1)];
-        let mut loop_instructions =
-            vec![load64(2, 0, 1, 2), load64(3, 0, 1, 3), wrap_add(4, 2, 3, 4)];
+        let mut loop_instructions = vec![
+            VIEW.load64(2, 0, 1, 2),
+            VIEW.load64(3, 0, 1, 3),
+            VIEW.wrap_add(4, 2, 3, 4),
+        ];
         let vregs = vec![
             vreg(
                 0,
@@ -1495,17 +1361,7 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
             read_place_access(3, 2, alias_place, 0, 8),
         ];
         if with_alias_write {
-            loop_instructions.insert(
-                1,
-                inst(
-                    6,
-                    SelectedInstructionKind::Store {
-                        byte_offset: 0,
-                        byte_size: 8,
-                    },
-                    vec![use_op(0, 1), use_op(1, 2)],
-                ),
-            );
+            loop_instructions.insert(1, VIEW.store(6, 0, 8, 1, 2));
             accesses.push(SelectedMemoryAccess {
                 instruction: SelectedInstructionId(6),
                 origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
@@ -1530,49 +1386,19 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
         let loop_block = SelectedBlockId(1);
         let exit_block = SelectedBlockId(2);
         let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
+        function.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
         function.blocks.push(SelectedBlock {
             id: loop_block,
             origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
             instructions: loop_instructions,
             terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
+                instruction: VIEW.with_operands(
                     5,
                     SelectedInstructionKind::ConditionalBranchZero,
                     vec![use_op(0, 4)],
                 ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: loop_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: exit_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                when_nonzero: semantic_successor(loop_block, 2),
+                when_zero: semantic_successor(exit_block, 3),
             },
         });
         function.blocks.push(SelectedBlock {
@@ -1637,61 +1463,25 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
     };
     let build = |with_partial_overwrite: bool| {
         let mut instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(11),
-                },
-                vec![def_op(0, 0)],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(22),
-                },
-                vec![def_op(0, 1)],
-            ),
-            inst(
-                2,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![def_op(0, 2)],
-            ),
-            inst(
+            VIEW.unsigned(0, 11, 0),
+            VIEW.unsigned(1, 22, 1),
+            VIEW.local_address(2, slot, 0, 2),
+            VIEW.with_operands(
                 3,
                 SelectedInstructionKind::AddressOffset { byte_offset: 8 },
                 vec![use_op(0, 2), def_op(1, 3)],
             ),
-            inst(
-                4,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                vec![use_op(0, 2), use_op(1, 0)],
-            ),
-            inst(
-                5,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                vec![use_op(0, 3), use_op(1, 1)],
-            ),
+            VIEW.store(4, 0, 8, 2, 0),
+            VIEW.store(5, 0, 8, 3, 1),
         ];
         if with_partial_overwrite {
-            instructions.push(inst(
-                9,
-                SelectedInstructionKind::Store {
-                    byte_offset: 4,
-                    byte_size: 4,
-                },
-                vec![use_op(0, 2), use_op(1, 1)],
-            ));
+            instructions.push(VIEW.store(9, 4, 4, 2, 1));
         }
-        instructions.extend([load64(6, 0, 2, 4), load64(7, 0, 3, 5), wrap_add(8, 4, 5, 6)]);
+        instructions.extend([
+            VIEW.load64(6, 0, 2, 4),
+            VIEW.load64(7, 0, 3, 5),
+            VIEW.wrap_add(8, 4, 5, 6),
+        ]);
         let vregs = vec![
             res_vreg(0, 0, 1),
             res_vreg(1, 1, 2),
@@ -1739,14 +1529,8 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
     };
     let build = |with_join: bool| {
         let entry_insts = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(99),
-                },
-                vec![def_op(0, 0)],
-            ),
-            inst(
+            VIEW.unsigned(0, 99, 0),
+            VIEW.with_operands(
                 1,
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1755,17 +1539,7 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                 vec![use_op(0, 0)],
             ),
         ];
-        let target_insts = vec![
-            inst(
-                3,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![def_op(0, 1)],
-            ),
-            load64(4, 0, 1, 2),
-        ];
+        let target_insts = vec![VIEW.local_address(3, slot, 0, 1), VIEW.load64(4, 0, 1, 2)];
         let vregs = vec![res_vreg(0, 0, 1), res_vreg(1, 3, 2), res_vreg(2, 4, 3)];
         let mut function = make_view_function(entry_insts, vregs, Vec::new(), 2);
         let ret_term = function.blocks[0].terminator.clone();
@@ -1773,31 +1547,13 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
         let side_block = SelectedBlockId(2);
         if with_join {
             function.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
+                instruction: VIEW.with_operands(
                     2,
                     SelectedInstructionKind::ConditionalBranchZero,
                     vec![use_op(0, 0)],
                 ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: target_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: side_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                when_nonzero: semantic_successor(target_block, 2),
+                when_zero: semantic_successor(side_block, 3),
             };
             function.blocks.push(SelectedBlock {
                 id: target_block,
@@ -1809,34 +1565,10 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                 id: side_block,
                 origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
                 instructions: Vec::new(),
-                terminator: SelectedTerminator::Jump {
-                    instruction: inst(5, SelectedInstructionKind::Jump, Vec::new()),
-                    successor: selected_instructions::SelectedSuccessor {
-                        role: selected_instructions::SelectedSuccessorRole::Semantic,
-                        psi_edge: None,
-                        block: target_block,
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
+                terminator: jump(5, semantic_successor(target_block, 2)),
             });
         } else {
-            function.blocks[0].terminator = SelectedTerminator::Jump {
-                instruction: inst(2, SelectedInstructionKind::Jump, Vec::new()),
-                successor: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: target_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            };
+            function.blocks[0].terminator = jump(2, semantic_successor(target_block, 2));
             function.blocks.push(SelectedBlock {
                 id: target_block,
                 origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
@@ -1881,8 +1613,8 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
     let place = PlaceId::new(1).unwrap();
     let entry_insts = vec![copy_i64(0, 0, 1)];
     let loop_insts = vec![
-        load64(2, 0, 1, 2),
-        inst(
+        VIEW.load64(2, 0, 1, 2),
+        VIEW.with_operands(
             3,
             SelectedInstructionKind::CallAggregate {
                 target: selected_instructions::SelectedCallTarget::Machine(
@@ -1891,8 +1623,8 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
             },
             Vec::new(),
         ),
-        load64(4, 0, 1, 3),
-        wrap_add(5, 2, 3, 4),
+        VIEW.load64(4, 0, 1, 3),
+        VIEW.wrap_add(5, 2, 3, 4),
     ];
     let vregs = vec![
         vreg(
@@ -1915,49 +1647,19 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
     let ret_term = hoist_fn.blocks[0].terminator.clone();
     let loop_block = SelectedBlockId(1);
     let exit_block = SelectedBlockId(2);
-    hoist_fn.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-        successor: selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: loop_block,
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
-    };
+    hoist_fn.blocks[0].terminator = jump(1, semantic_successor(loop_block, 2));
     hoist_fn.blocks.push(SelectedBlock {
         id: loop_block,
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
         instructions: loop_insts,
         terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
+            instruction: VIEW.with_operands(
                 6,
                 SelectedInstructionKind::ConditionalBranchZero,
                 vec![use_op(0, 4)],
             ),
-            when_nonzero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_zero: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: exit_block,
-                source_target: BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+            when_nonzero: semantic_successor(loop_block, 2),
+            when_zero: semantic_successor(exit_block, 3),
         },
     });
     hoist_fn.blocks.push(SelectedBlock {
@@ -1993,56 +1695,15 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
         place: PlaceId::new(2).unwrap(),
     };
     let insts = vec![
-        inst(
-            0,
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(7),
-            },
-            vec![def_op(0, 1)],
-        ),
-        inst(
-            1,
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            vec![def_op(0, 2)],
-        ),
-        inst(
-            2,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            vec![use_op(0, 2), use_op(1, 1)],
-        ),
-        inst(
-            3,
-            SelectedInstructionKind::Store {
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            vec![use_op(0, 2), use_op(1, 1)],
-        ),
-        load64(4, 0, 2, 3),
+        VIEW.unsigned(0, 7, 1),
+        VIEW.local_address(1, slot, 0, 2),
+        VIEW.store(2, 0, 8, 2, 1),
+        VIEW.store(3, 8, 8, 2, 1),
+        VIEW.load64(4, 0, 2, 3),
         // Write to caller-owned StructuralParameter v0 (cannot alias Local(slot)).
-        inst(
-            5,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            vec![use_op(0, 0), use_op(1, 3)],
-        ),
-        load64(6, 8, 2, 4),
-        inst(
-            7,
-            SelectedInstructionKind::Store {
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            vec![use_op(0, 0), use_op(1, 4)],
-        ),
+        VIEW.store(5, 0, 8, 0, 3),
+        VIEW.load64(6, 8, 2, 4),
+        VIEW.store(7, 8, 8, 0, 4),
     ];
     let fwd_vregs = vec![
         vreg(
@@ -2148,7 +1809,7 @@ fn terminator_accepts_merged_provenance_rejects_operation_continuation() {
 
 #[test]
 fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
-    use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarType};
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
 
     let build_fn = || {
         let bits = 0x3fc0_0000_0000_0000u128; // 0.125f64
@@ -2162,19 +1823,13 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
             entry_fixed_view: None,
         };
         let insts = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(bits),
-                },
-                vec![def_op(0, 0)],
-            ),
-            inst(
+            VIEW.unsigned(0, bits, 0),
+            VIEW.with_operands(
                 1,
                 SelectedInstructionKind::BitsToFloat64,
                 vec![use_op(0, 0), def_op(1, 1)],
             ),
-            inst(
+            VIEW.with_operands(
                 2,
                 SelectedInstructionKind::CallUnit {
                     target: selected_instructions::SelectedCallTarget::Machine(
@@ -2183,24 +1838,18 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
                 },
                 Vec::new(),
             ),
-            inst(
-                3,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(bits),
-                },
-                vec![def_op(0, 2)],
-            ),
-            inst(
+            VIEW.unsigned(3, bits, 2),
+            VIEW.with_operands(
                 4,
                 SelectedInstructionKind::BitsToFloat64,
                 vec![use_op(0, 2), def_op(1, 3)],
             ),
-            inst(
+            VIEW.with_operands(
                 5,
                 SelectedInstructionKind::Float64ToBits,
                 vec![use_op(0, 1), def_op(1, 4)],
             ),
-            inst(
+            VIEW.with_operands(
                 6,
                 SelectedInstructionKind::Float64ToBits,
                 vec![use_op(0, 3), def_op(1, 5)],
@@ -2260,18 +1909,7 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
 
 #[test]
 fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
-    use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarType};
-
-    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
-        role: selected_instructions::SelectedSuccessorRole::Semantic,
-        psi_edge: None,
-        block: SelectedBlockId(target),
-        source_target: BlockId::new(src_block).unwrap(),
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
-    };
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
 
     let build_loop_fn = || {
         let bits = 0x3fd0_0000_0000_0000u128; // 0.25f64
@@ -2296,27 +1934,18 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
         let mut ret_term = func.blocks[0].terminator.clone();
         selected_instructions::terminator_instruction_mut(&mut ret_term).id =
             SelectedInstructionId(6);
-        func.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(0, SelectedInstructionKind::Jump, Vec::new()),
-            successor: make_succ(1, 2),
-        };
+        func.blocks[0].terminator = jump(0, semantic_successor(SelectedBlockId(1), 2));
         func.blocks.push(SelectedBlock {
             id: SelectedBlockId(1),
             origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
             instructions: vec![
-                inst(
-                    1,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(bits),
-                    },
-                    vec![def_op(0, 0)],
-                ),
-                inst(
+                VIEW.unsigned(1, bits, 0),
+                VIEW.with_operands(
                     2,
                     SelectedInstructionKind::BitsToFloat64,
                     vec![use_op(0, 0), def_op(1, 1)],
                 ),
-                inst(
+                VIEW.with_operands(
                     3,
                     SelectedInstructionKind::CallUnit {
                         target: selected_instructions::SelectedCallTarget::Machine(
@@ -2325,20 +1954,20 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
                     },
                     Vec::new(),
                 ),
-                inst(
+                VIEW.with_operands(
                     4,
                     SelectedInstructionKind::Float64ToBits,
                     vec![use_op(0, 1), def_op(1, 2)],
                 ),
             ],
             terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
+                instruction: VIEW.with_operands(
                     5,
                     SelectedInstructionKind::ConditionalBranchZero,
                     vec![use_op(0, 2)],
                 ),
-                when_nonzero: make_succ(1, 2),
-                when_zero: make_succ(2, 3),
+                when_nonzero: semantic_successor(SelectedBlockId(1), 2),
+                when_zero: semantic_successor(SelectedBlockId(2), 3),
             },
         });
         func.blocks.push(SelectedBlock {
@@ -2383,30 +2012,19 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
 
 #[test]
 fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
-    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
-        role: selected_instructions::SelectedSuccessorRole::Semantic,
-        psi_edge: None,
-        block: SelectedBlockId(target),
-        source_target: BlockId::new(src_block).unwrap(),
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
-    };
-
     // Acyclic CFG where B0 has two branch arms targeting the SAME block B1
     // (testing deduplicated CSR `preds`/`succs` vs raw `edge_pred_counts`).
     let mut acyclic = make_view_function(Vec::new(), vec![res_vreg(0, 0, 1)], Vec::new(), 2);
     let ret_term = acyclic.blocks[0].terminator.clone();
     acyclic.blocks[0].instructions.clear();
     acyclic.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
-        instruction: inst(
+        instruction: VIEW.with_operands(
             1,
             SelectedInstructionKind::ConditionalBranchZero,
             vec![use_op(0, 0)],
         ),
-        when_nonzero: make_succ(1, 2),
-        when_zero: make_succ(1, 2),
+        when_nonzero: semantic_successor(SelectedBlockId(1), 2),
+        when_zero: semantic_successor(SelectedBlockId(1), 2),
     };
     acyclic.blocks.push(SelectedBlock {
         id: SelectedBlockId(1),
@@ -2433,13 +2051,13 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
 
     // Add a backedge from B1 -> B0 so entry now has a predecessor and a loop.
     acyclic.blocks[1].terminator = SelectedTerminator::ConditionalBranchZero {
-        instruction: inst(
+        instruction: VIEW.with_operands(
             2,
             SelectedInstructionKind::ConditionalBranchZero,
             vec![use_op(0, 0)],
         ),
-        when_nonzero: make_succ(0, 1),
-        when_zero: make_succ(2, 3),
+        when_nonzero: semantic_successor(SelectedBlockId(0), 1),
+        when_zero: semantic_successor(SelectedBlockId(2), 3),
     };
     acyclic.blocks.push(SelectedBlock {
         id: SelectedBlockId(2),
@@ -2458,17 +2076,6 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
 #[test]
 fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
     use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
-
-    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
-        role: selected_instructions::SelectedSuccessorRole::Semantic,
-        psi_edge: None,
-        block: SelectedBlockId(target),
-        source_target: BlockId::new(src_block).unwrap(),
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
-    };
 
     // Create > 64 FP virtual registers in one loop so the bitset liveness path
     // exercises multi-word (`word_count >= 2`) bit operations while keeping peak
@@ -2508,7 +2115,7 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
         let mat_id = next_inst_id;
         next_inst_id += 1;
         let fp_reg = push_fp_vreg(&mut vregs, mat_id);
-        loop_insts.push(inst(
+        loop_insts.push(VIEW.with_operands(
             mat_id,
             SelectedInstructionKind::MaterializeScalarFloatImmediate {
                 format: IeeeFloatFormat::Binary64,
@@ -2527,7 +2134,7 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
                 source_value: ValueId::new(u64::from(gpr_reg) + 1).unwrap(),
             },
         ));
-        loop_insts.push(inst(
+        loop_insts.push(VIEW.with_operands(
             to_bits_id,
             SelectedInstructionKind::Float64ToBits,
             vec![use_op(0, fp_reg), def_op(1, gpr_reg)],
@@ -2542,22 +2149,19 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
     let mut ret_term = func.blocks[0].terminator.clone();
     selected_instructions::terminator_instruction_mut(&mut ret_term).id =
         SelectedInstructionId(ret_id);
-    func.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(0, SelectedInstructionKind::Jump, Vec::new()),
-        successor: make_succ(1, 2),
-    };
+    func.blocks[0].terminator = jump(0, semantic_successor(SelectedBlockId(1), 2));
     func.blocks.push(SelectedBlock {
         id: SelectedBlockId(1),
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
         instructions: loop_insts,
         terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
+            instruction: VIEW.with_operands(
                 term_id,
                 SelectedInstructionKind::ConditionalBranchZero,
                 vec![use_op(0, cond_gpr)],
             ),
-            when_nonzero: make_succ(1, 2),
-            when_zero: make_succ(2, 3),
+            when_nonzero: semantic_successor(SelectedBlockId(1), 2),
+            when_zero: semantic_successor(SelectedBlockId(2), 3),
         },
     });
     func.blocks.push(SelectedBlock {
@@ -2709,9 +2313,9 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
             res_vreg(3, 1, 4),
             res_vreg(4, 2, 5),
         ];
-        let mut instructions = vec![wrap_add(0, 0, 1, 2), wrap_add(1, 0, 1, 3)];
+        let mut instructions = vec![VIEW.wrap_add(0, 0, 1, 2), VIEW.wrap_add(1, 0, 1, 3)];
         if with_trap_after_second {
-            instructions.push(inst(
+            instructions.push(VIEW.with_operands(
                 2,
                 SelectedInstructionKind::ExactRemainderI64 {
                     obligation: ObligationId::new(1).unwrap(),
@@ -2720,7 +2324,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
                 vec![use_op(0, 2), use_op(1, 3), def_op(2, 4)],
             ));
         } else {
-            instructions.push(wrap_add(2, 2, 3, 4));
+            instructions.push(VIEW.wrap_add(2, 2, 3, 4));
         }
         make_view_function(instructions, vregs, Vec::new(), 4)
     };
@@ -2837,7 +2441,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
 fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations() {
     use optimization_core::AcceptedObligationFactIdentity;
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedLocalStorageSlot, SelectedMemoryAccess,
+        LocalStorageSlotId, SelectedLocalStorageSlot, SelectedMemoryAccess,
         SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
     };
     use semantic_vocabulary::{ObligationId, OperationId, PlaceId};
@@ -2858,23 +2462,9 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
         res_vreg(2, 2, 3),
     ];
     let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            vec![def_op(0, 1)],
-        ),
-        inst(
-            1,
-            SelectedInstructionKind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            vec![use_op(0, 1), use_op(1, 0)],
-        ),
-        load64(2, 0, 1, 2),
+        VIEW.local_address(0, slot, 0, 1),
+        VIEW.store(1, 0, 8, 1, 0),
+        VIEW.load64(2, 0, 1, 2),
     ];
     let accesses = vec![
         SelectedMemoryAccess {
@@ -2952,17 +2542,10 @@ fn plain_store_without_write_memory_role_conservatively_invalidates_descriptor_r
         res_vreg(3, 3, 3),
     ];
     let instructions = vec![
-        load64(0, 8, 0, 1),
-        inst(
-            1,
-            SelectedInstructionKind::Store {
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            vec![use_op(0, 0), use_op(1, 1)],
-        ),
-        load64(2, 8, 0, 2),
-        wrap_add(3, 1, 2, 3),
+        VIEW.load64(0, 8, 0, 1),
+        VIEW.store(1, 8, 8, 0, 1),
+        VIEW.load64(2, 8, 0, 2),
+        VIEW.wrap_add(3, 1, 2, 3),
     ];
     // Store instruction 1 only carries a ReadPlace row and no Write* row: must
     // be treated as an opaque write, not as writing nothing.
@@ -3013,7 +2596,7 @@ fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_prov
         ];
         let mut second_dst = def_op(2, 3);
         second_dst.early_clobber = early_clobber_second;
-        let mut second_add = inst(
+        let mut second_add = VIEW.with_operands(
             1,
             SelectedInstructionKind::WrappingAddI64,
             vec![use_op(0, 0), use_op(1, 1), second_dst],
@@ -3026,11 +2609,15 @@ fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_prov
                     ..Default::default()
                 });
         }
-        let instructions = vec![wrap_add(0, 0, 1, 2), second_add, wrap_add(2, 2, 3, 4)];
+        let instructions = vec![
+            VIEW.wrap_add(0, 0, 1, 2),
+            second_add,
+            VIEW.wrap_add(2, 2, 3, 4),
+        ];
         let mut func = make_view_function(instructions, vregs, Vec::new(), 4);
         if op_continuation_with_prov {
             func.blocks[0].terminator = SelectedTerminator::Jump {
-                instruction: inst(99, SelectedInstructionKind::Jump, Vec::new()),
+                instruction: VIEW.with_operands(99, SelectedInstructionKind::Jump, Vec::new()),
                 successor: SelectedSuccessor {
                     role: SelectedSuccessorRole::OperationContinuation {
                         operation: OperationId::new(10).unwrap(),
@@ -3092,13 +2679,13 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
 
     let op_dead = OperationId::new(401).unwrap();
     let op_mid = OperationId::new(402).unwrap();
-    let mut dead_load = load64(1, 0, 0, 1);
+    let mut dead_load = VIEW.load64(1, 0, 0, 1);
     dead_load.provenance.operations.push(op_dead);
     dead_load.provenance.work.push(WorkSettlement {
         site: PsiProvenance::Operation(op_dead),
         units: 2,
     });
-    let mut mid_add = wrap_add(2, 0, 0, 2);
+    let mut mid_add = VIEW.wrap_add(2, 0, 0, 2);
     mid_add.provenance.operations.push(op_mid);
     mid_add
         .provenance
@@ -3152,7 +2739,7 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
         SelectedBlock, SelectedBlockOrigin, SelectedSuccessor, SelectedSuccessorRole,
         SelectedValueBinding, SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, IntegerValue};
+    use semantic_vocabulary::{BlockId, EdgeId};
     use target_vocabulary::ValueBinding;
 
     let target_block = BlockId::new(2).unwrap();
@@ -3169,30 +2756,15 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
         res_vreg(2, 1, 3),
         res_vreg(3, 2, 4),
     ];
-    let block0_insts = vec![inst(
-        0,
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(42),
-        },
-        vec![def_op(0, 0)],
-    )];
-    let block1_insts = vec![
-        inst(
-            1,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
-            },
-            vec![def_op(0, 2)],
-        ),
-        wrap_add(2, 1, 2, 3),
-    ];
+    let block0_insts = vec![VIEW.unsigned(0, 42, 0)];
+    let block1_insts = vec![VIEW.unsigned(1, 42, 2), VIEW.wrap_add(2, 1, 2, 3)];
 
     let mut func = make_view_function(block1_insts, vregs, Vec::new(), 3);
     let return_term = func.blocks[0].terminator.clone();
     let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
     func.blocks[0].instructions = block0_insts;
     func.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: inst(90, SelectedInstructionKind::Jump, Vec::new()),
+        instruction: VIEW.with_operands(90, SelectedInstructionKind::Jump, Vec::new()),
         successor: SelectedSuccessor {
             role: SelectedSuccessorRole::Semantic,
             psi_edge: Some(EdgeId::new(28).unwrap()),

@@ -846,6 +846,9 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
 
 #[test]
 fn packed_forms_obey_declared_effects_size_and_alias_constraints() {
+    use crate::selected_form_encoding::{
+        X86_64SelectedFormScratch, encode_x86_64_selected_form_into,
+    };
     use selected_instructions::MachineSizeKnowledge;
     use target::NativeTarget;
     use target_x86_64::{
@@ -866,7 +869,13 @@ fn packed_forms_obey_declared_effects_size_and_alias_constraints() {
         physical,
     )
     .unwrap();
-    let effects = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &prepared).unwrap();
+    let catalogs = [
+        NativeTarget::linux_x64(),
+        NativeTarget::macos_x64(),
+        NativeTarget::windows_x64(),
+    ]
+    .map(|target| x86_64_machine_effect_catalog(target, &prepared).unwrap());
+    let mut scratch = X86_64SelectedFormScratch::new();
     let v = |name| physical.model().view_named(name).unwrap().id;
     let lanes: [u8; 8] = [0, 8, 3, 15, 7, 9, 2, 14];
 
@@ -1068,28 +1077,33 @@ fn packed_forms_obey_declared_effects_size_and_alias_constraints() {
         assert_every_bit_flip_rejected(encoded.bytes(), |b| {
             validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
         });
-        let decl = effects.declaration(constraint_key).unwrap();
-        let alt = &decl.alternatives[0];
-        assert_eq!(
-            encoded.footprint().encoded.implicit_unit_clobbers,
-            alt.encoded.implicit_unit_clobbers,
-            "{kind:?}"
-        );
-        assert_eq!(
-            encoded.footprint().encoded.memory,
-            alt.encoded.memory,
-            "{kind:?}"
-        );
-        let len = encoded.bytes().len() as u16;
-        match alt.size {
-            MachineSizeKnowledge::ExactBytes(n) => assert_eq!(len, n, "{kind:?}"),
-            MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes,
-                maximum_bytes,
-            } => {
-                assert!(len >= minimum_bytes, "{kind:?}: {len} < {minimum_bytes}");
-                if let Some(max) = maximum_bytes {
-                    assert!(len <= max, "{kind:?}: {len} > {max}");
+        encode_x86_64_selected_form_into(physical, kind, key, &ops, &mut scratch).unwrap();
+        assert_eq!(scratch.encoding, encoded, "{kind:?}");
+
+        for effects in &catalogs {
+            let decl = effects.declaration(constraint_key).unwrap();
+            let alt = &decl.alternatives[0];
+            assert_eq!(
+                encoded.footprint().encoded.implicit_unit_clobbers,
+                alt.encoded.implicit_unit_clobbers,
+                "{kind:?}"
+            );
+            assert_eq!(
+                encoded.footprint().encoded.memory,
+                alt.encoded.memory,
+                "{kind:?}"
+            );
+            let len = encoded.bytes().len() as u16;
+            match alt.size {
+                MachineSizeKnowledge::ExactBytes(n) => assert_eq!(len, n, "{kind:?}"),
+                MachineSizeKnowledge::EncoderResolved {
+                    minimum_bytes,
+                    maximum_bytes,
+                } => {
+                    assert!(len >= minimum_bytes, "{kind:?}: {len} < {minimum_bytes}");
+                    if let Some(max) = maximum_bytes {
+                        assert!(len <= max, "{kind:?}: {len} > {max}");
+                    }
                 }
             }
         }
