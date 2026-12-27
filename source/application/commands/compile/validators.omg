@@ -1,0 +1,1105 @@
+// Hosted CLI bridge for `--validator` and `--every-validator`.
+// Connects `arguments/options/compile.omg` requests to
+// `{psi_to_native_stage_validators}/stage_validators.omg`, formats exact
+// roster/row/diagnostic lines matching `compile.rs` and `stage_validators.rs`,
+// and fails closed whenever retained native stage inputs are unavailable.
+use {psi_to_native_stage_validators}/stage_validators.omg as sv;
+use {cli_options}/compile.omg;
+use {cli_options}/version.omg;
+use {backend_target}/target_profile.omg as profile;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/console.omg as out;
+use {system}/console/stderr.omg as err;
+
+public const MODE_REASON_NONE: u8 = 0u8;
+public const MODE_REASON_CHECK: u8 = 1u8;
+public const MODE_REASON_PACKAGE: u8 = 2u8;
+public const MODE_REASON_EMIT_PSI: u8 = 3u8;
+public const MODE_REASON_BUILD_OUTPUTS: u8 = 4u8;
+
+public const UNAVAIL_REASON_STAGES_NOT_PRODUCED: u8 = 0u8;
+public const UNAVAIL_REASON_WASM: u8 = 1u8;
+public const UNAVAIL_REASON_ALPHA: u8 = 2u8;
+public const UNAVAIL_REASON_RISCV_NO_OBJECT: u8 = 3u8;
+public const UNAVAIL_REASON_RETAINED_MISSING: u8 = 4u8;
+
+public const BRIDGE_OK: u8 = 0u8;
+public const BRIDGE_ERR_UNAVAILABLE: u8 = 1u8;
+public const BRIDGE_ERR_FAILED: u8 = 2u8;
+public const BRIDGE_ERR_CAPACITY: u8 = 3u8;
+public const BRIDGE_ERR_INVALID: u8 = 4u8;
+
+const U64_LIMIT: u64 = 18446744073709551615u64;
+
+public data RetainedTargetVerdicts [copy] {
+    available: bool8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+}
+
+public data BridgeOutcome [copy] {
+    status: u8;
+    row_count: u64;
+    failed_count: u64;
+    unavailable_validator: u8;
+    has_unavailable_target: bool8;
+    unavailable_target: u8;
+    unavailable_reason_code: u8;
+}
+
+data TextWriteResult [copy] {
+    ok: bool8;
+    length: u64;
+}
+
+public machine unavailable_retained_verdicts(
+) -> RetainedTargetVerdicts {
+    RetainedTargetVerdicts {
+        available: false,
+        root_target_op_ok: false,
+        root_fixed_frame_ok: false,
+        root_fact_transport_ok: false
+    }
+}
+
+public machine has_validator_request(
+    request: |compile|::ProjectBuildRequest
+) -> bool8 {
+    request.validator_mask != 0u8 || request.every_validator
+}
+
+public machine request_from_build(
+    request: |compile|::ProjectBuildRequest
+) -> |sv|::StageValidatorRequest {
+    |sv|::StageValidatorRequest {
+        named_mask: request.validator_mask,
+        every: request.every_validator
+    }
+}
+
+public machine artifact_kind_for_profile(
+    target_profile: u8
+) -> u8 {
+    transition {
+        target_profile == |profile|::PROFILE_WASM32_WASI || target_profile == |profile|::PROFILE_WASM32_FREESTANDING || target_profile == |profile|::PROFILE_WASM32_WASI_P2 || target_profile == |profile|::PROFILE_WASM64_WASI || target_profile == |profile|::PROFILE_WASM64_FREESTANDING ->
+            |sv|::ARTIFACT_WASM,
+        target_profile == |profile|::PROFILE_ALPHA_BOOTSTRAP -> |sv|::ARTIFACT_ALPHA,
+        target_profile == |profile|::PROFILE_LINUX_RISCV64 -> |sv|::ARTIFACT_RISCV64,
+        target_profile == |profile|::PROFILE_LINUX_ARM64 || target_profile == |profile|::PROFILE_LINUX_X64 || target_profile == |profile|::PROFILE_MACOS_ARM64 || target_profile == |profile|::PROFILE_MACOS_X64 || target_profile == |profile|::PROFILE_WINDOWS_X64 || target_profile == |profile|::PROFILE_WINDOWS_ARM64 || target_profile == |profile|::PROFILE_UEFI_X64 || target_profile == |profile|::PROFILE_CROSS_PLATFORM_CLI || target_profile == |profile|::PROFILE_LOCAL_UNCHECKED || target_profile == |profile|::PROFILE_IOS_ARM64 || target_profile == |profile|::PROFILE_IOS_ARM64_SIMULATOR ->
+            |sv|::ARTIFACT_DIRECT,
+        target_profile == |profile|::PROFILE_NONE -> 255u8,
+        _ -> 255u8
+    }
+}
+
+public machine mode_reason_for_build(
+    mode: |compile|::ProjectBuildModeKind,
+    artifact_only: bool8,
+    is_package_product: bool8
+) -> u8 {
+    transition {
+        artifact_only -> MODE_REASON_BUILD_OUTPUTS,
+        mode in |compile|::ProjectBuildModeKind::EmitPsi -> MODE_REASON_EMIT_PSI,
+        mode in |compile|::ProjectBuildModeKind::Check -> MODE_REASON_CHECK,
+        mode in |compile|::ProjectBuildModeKind::Build && is_package_product -> MODE_REASON_PACKAGE,
+        _ -> MODE_REASON_NONE
+    }
+}
+
+public machine mode_reason_text(
+    reason_code: u8
+) -> @[u8] {
+    transition {
+        reason_code == MODE_REASON_CHECK -> "--check produces no native target operations",
+        reason_code == MODE_REASON_PACKAGE -> "a source package produces no native target operations",
+        reason_code == MODE_REASON_EMIT_PSI -> "a portable Psi publication produces no native target operations",
+        reason_code == MODE_REASON_BUILD_OUTPUTS -> "the Build produces only completed files",
+        reason_code == MODE_REASON_NONE -> "",
+        _ -> ""
+    }
+}
+
+public machine unavailable_reason_text(
+    reason_code: u8,
+    mode_reason_code: u8
+) -> @[u8] {
+    transition {
+        reason_code == UNAVAIL_REASON_STAGES_NOT_PRODUCED -> mode_reason_text(mode_reason_code),
+        reason_code == UNAVAIL_REASON_WASM -> |sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_WASM_NO_NATIVE),
+        reason_code == UNAVAIL_REASON_ALPHA -> |sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_ALPHA_NO_NATIVE),
+        reason_code == UNAVAIL_REASON_RISCV_NO_OBJECT -> |sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS),
+        reason_code == UNAVAIL_REASON_RETAINED_MISSING -> "retained stage inputs are not yet produced by the hosted native compiler",
+        _ -> ""
+    }
+}
+
+machine copy_bytes_step(
+    destination: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires offset <= destination.length
+    requires source.length <= destination.length - offset
+    requires index <= source.length
+    terminates by source.length - index
+{
+    match index < source.length {
+        false -> {},
+        true -> {
+            destination[offset + index] = source[index];
+            copy_bytes_step(destination, offset, source, index + 1u64)
+        }
+    };
+}
+
+machine append_bytes(
+    destination: @mutable [u8],
+    prior: TextWriteResult,
+    source: @[u8]
+) -> TextWriteResult
+    requires prior.length <= destination.length
+    ensures result.length <= destination.length
+{
+    transition !prior.ok || source.length > destination.length - prior.length || prior.length > U64_LIMIT - source.length {
+        true -> TextWriteResult { ok: false, length: prior.length },
+        false -> copy_and_advance(destination, prior.length, source)
+    }
+
+    machine copy_and_advance(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8]
+    ) -> TextWriteResult
+        requires offset <= destination.length
+        requires source.length <= destination.length - offset
+        requires offset <= U64_LIMIT - source.length
+        ensures result.length <= destination.length
+    {
+        copy_bytes_step(destination, offset, source, 0u64);
+        TextWriteResult { ok: true, length: offset + source.length }
+    }
+}
+
+machine format_u64_into(
+    value: u64,
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+{
+    transition {
+        value == 0u64 && out_buf.length > 0u64 -> write_zero_byte(out_buf),
+        value == 0u64 -> 0u64,
+        _ -> format_nonzero_u64(value, out_buf)
+    }
+
+    machine write_zero_byte(
+        out_buf: @mutable [u8]
+    ) -> u64
+        requires out_buf.length > 0u64
+        ensures result <= out_buf.length
+    {
+        out_buf[0u64] = 48u8;
+        1u64
+    }
+
+    machine format_nonzero_u64(
+        nonzero: u64,
+        destination: @mutable [u8]
+    ) -> u64
+        ensures result <= destination.length
+    {
+        mutable digits_rev: [u8; 24];
+        let digit_count: u64 = collect_digits(nonzero, @mutable digits_rev[..], 0u64);
+        write_reversed(@digits_rev[..], digit_count, destination, 0u64)
+    }
+
+    machine collect_digits(
+        remaining: u64,
+        digits_rev: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written <= digits_rev.length
+        ensures result <= digits_rev.length
+        terminates by digits_rev.length - written
+    {
+        transition remaining == 0u64 || written >= digits_rev.length {
+            true -> written,
+            false -> store_and_collect(remaining, digits_rev, written)
+        }
+    }
+
+    machine store_and_collect(
+        remaining: u64,
+        digits_rev: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written < digits_rev.length
+        ensures result <= digits_rev.length
+        terminates by digits_rev.length - written
+    {
+        digits_rev[written] = (48u64 + (remaining % 10u64)) as u8;
+        collect_digits(remaining / 10u64, digits_rev, written + 1u64)
+    }
+
+    machine write_reversed(
+        digits_rev: @[u8],
+        digit_count: u64,
+        destination: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires digit_count <= digits_rev.length
+        requires written <= destination.length
+        requires written <= digit_count
+        ensures result <= destination.length
+        terminates by digit_count - written
+    {
+        transition written >= digit_count || written >= destination.length {
+            true -> written,
+            false -> copy_and_write_reversed(digits_rev, digit_count, destination, written)
+        }
+    }
+
+    machine copy_and_write_reversed(
+        digits_rev: @[u8],
+        digit_count: u64,
+        destination: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires digit_count <= digits_rev.length
+        requires written < digit_count
+        requires written < destination.length
+        ensures result <= destination.length
+        terminates by digit_count - written
+    {
+        destination[written] = digits_rev[(digit_count - 1u64) - written];
+        write_reversed(digits_rev, digit_count, destination, written + 1u64)
+    }
+}
+
+public machine format_roster_line(
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+{
+    let start: TextWriteResult = TextWriteResult { ok: true, length: 0u64 };
+    let after_prefix: TextWriteResult = append_bytes(out_buf, start, "stage validator roster (omega ");
+    let after_version: TextWriteResult = append_bytes(out_buf, after_prefix, |version|::compiler_version());
+    let after_space: TextWriteResult = append_bytes(out_buf, after_version, " ");
+    let after_commit: TextWriteResult = append_bytes(out_buf, after_space, |version|::compiler_commit());
+    let after_colon: TextWriteResult = append_bytes(out_buf, after_commit, "): ");
+    let after_first: TextWriteResult = append_bytes(out_buf, after_colon, |sv|::validator_name(|sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE));
+    let after_sep_one: TextWriteResult = append_bytes(out_buf, after_first, ", ");
+    let after_second: TextWriteResult = append_bytes(out_buf, after_sep_one, |sv|::validator_name(|sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE));
+    let after_sep_two: TextWriteResult = append_bytes(out_buf, after_second, ", ");
+    let after_third: TextWriteResult = append_bytes(out_buf, after_sep_two, |sv|::validator_name(|sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING));
+    transition after_third.ok {
+        true -> after_third.length,
+        false -> 0u64
+    }
+}
+
+public machine format_validation_row(
+    row: |sv|::StageValidationRow,
+    mode_reason_code: u8,
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+{
+    let start: TextWriteResult = TextWriteResult { ok: true, length: 0u64 };
+    let after_head: TextWriteResult = append_bytes(out_buf, start, "stage validator ");
+    let after_name: TextWriteResult = append_bytes(out_buf, after_head, |sv|::validator_name(row.validator));
+    let after_open: TextWriteResult = append_bytes(out_buf, after_name, " (");
+    let after_target: TextWriteResult = match row.has_target && row.target_id <= 255u64 {
+        true -> {
+            let target_name: @[u8] = |profile|::profile_target_name(row.target_id as u8);
+            match target_name.length > 0u64 {
+                true -> {
+                    let with_label: TextWriteResult = append_bytes(out_buf, after_open, "target ");
+                    let with_target: TextWriteResult = append_bytes(out_buf, with_label, target_name);
+                    append_bytes(out_buf, with_target, ", ")
+                },
+                false -> after_open
+            }
+        },
+        false -> after_open
+    };
+    let after_stage_label: TextWriteResult = append_bytes(out_buf, after_target, "stage ");
+    let after_stage: TextWriteResult = append_bytes(out_buf, after_stage_label, |sv|::validator_stage_name(row.stage));
+    let after_close: TextWriteResult = append_bytes(out_buf, after_stage, "): ");
+    let final_write: TextWriteResult = match row.result {
+        |sv|::RESULT_PASSED -> append_bytes(out_buf, after_close, "passed"),
+        |sv|::RESULT_FAILED -> {
+            let with_prefix: TextWriteResult = append_bytes(out_buf, after_close, "failed: ");
+            append_bytes(out_buf, with_prefix, |sv|::failure_kind_text(row.failure_kind))
+        },
+        |sv|::RESULT_INAPPLICABLE -> {
+            let reason_text: @[u8] = match row.inapplicable_reason == |sv|::INAPPLICABLE_STAGES_NOT_PRODUCED {
+                true -> mode_reason_text(mode_reason_code),
+                false -> |sv|::inapplicable_reason_text(row.inapplicable_reason)
+            };
+            let with_prefix: TextWriteResult = append_bytes(out_buf, after_close, "inapplicable: ");
+            append_bytes(out_buf, with_prefix, reason_text)
+        },
+        _ -> TextWriteResult { ok: false, length: after_close.length }
+    };
+    transition final_write.ok {
+        true -> final_write.length,
+        false -> 0u64
+    }
+}
+
+public machine format_unavailable_diagnostic(
+    validator: u8,
+    has_target: bool8,
+    target_profile: u8,
+    reason_code: u8,
+    mode_reason_code: u8,
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+{
+    let start: TextWriteResult = TextWriteResult { ok: true, length: 0u64 };
+    let after_head: TextWriteResult = append_bytes(out_buf, start, "stage validator `");
+    let after_name: TextWriteResult = append_bytes(out_buf, after_head, |sv|::validator_name(validator));
+    let after_scope: TextWriteResult = match has_target {
+        true -> {
+            let with_for: TextWriteResult = append_bytes(out_buf, after_name, "` cannot run for target ");
+            let with_target: TextWriteResult = append_bytes(out_buf, with_for, |profile|::profile_target_name(target_profile));
+            append_bytes(out_buf, with_target, ": ")
+        },
+        false -> append_bytes(out_buf, after_name, "` cannot run in this compilation: ")
+    };
+    let final_write: TextWriteResult = append_bytes(out_buf, after_scope, unavailable_reason_text(reason_code, mode_reason_code));
+    transition final_write.ok {
+        true -> final_write.length,
+        false -> 0u64
+    }
+}
+
+machine ok_outcome(
+    row_count: u64
+) -> BridgeOutcome {
+    BridgeOutcome {
+        status: BRIDGE_OK,
+        row_count: row_count,
+        failed_count: 0u64,
+        unavailable_validator: |sv|::VALIDATOR_INVALID,
+        has_unavailable_target: false,
+        unavailable_target: |profile|::PROFILE_NONE,
+        unavailable_reason_code: UNAVAIL_REASON_STAGES_NOT_PRODUCED
+    }
+}
+
+machine capacity_outcome(
+    row_count: u64,
+    failed_count: u64
+) -> BridgeOutcome {
+    BridgeOutcome {
+        status: BRIDGE_ERR_CAPACITY,
+        row_count: row_count,
+        failed_count: failed_count,
+        unavailable_validator: |sv|::VALIDATOR_INVALID,
+        has_unavailable_target: false,
+        unavailable_target: |profile|::PROFILE_NONE,
+        unavailable_reason_code: UNAVAIL_REASON_STAGES_NOT_PRODUCED
+    }
+}
+
+machine invalid_outcome(
+) -> BridgeOutcome {
+    BridgeOutcome {
+        status: BRIDGE_ERR_INVALID,
+        row_count: 0u64,
+        failed_count: 0u64,
+        unavailable_validator: |sv|::VALIDATOR_INVALID,
+        has_unavailable_target: false,
+        unavailable_target: |profile|::PROFILE_NONE,
+        unavailable_reason_code: UNAVAIL_REASON_STAGES_NOT_PRODUCED
+    }
+}
+
+machine unavailable_outcome(
+    validator: u8,
+    has_target: bool8,
+    target_profile: u8,
+    reason_code: u8,
+    row_count: u64
+) -> BridgeOutcome {
+    BridgeOutcome {
+        status: BRIDGE_ERR_UNAVAILABLE,
+        row_count: row_count,
+        failed_count: 0u64,
+        unavailable_validator: validator,
+        has_unavailable_target: has_target,
+        unavailable_target: target_profile,
+        unavailable_reason_code: reason_code
+    }
+}
+
+machine first_requested_validator(
+    req: |sv|::StageValidatorRequest
+) -> |sv|::ValidatorLookup {
+    let first_named: |sv|::ValidatorLookup = |sv|::request_first_named(req);
+    transition {
+        first_named.found -> first_named,
+        req.every -> |sv|::ValidatorLookup {
+                found: true,
+                validator: |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE
+            },
+        _ -> |sv|::ValidatorLookup { found: false, validator: |sv|::VALIDATOR_INVALID }
+    }
+}
+
+machine reason_for_artifact_kind(
+    artifact_kind: u8
+) -> u8 {
+    transition {
+        artifact_kind == |sv|::ARTIFACT_WASM -> UNAVAIL_REASON_WASM,
+        artifact_kind == |sv|::ARTIFACT_ALPHA -> UNAVAIL_REASON_ALPHA,
+        artifact_kind == |sv|::ARTIFACT_RISCV64 -> UNAVAIL_REASON_RISCV_NO_OBJECT,
+        _ -> UNAVAIL_REASON_RETAINED_MISSING
+    }
+}
+
+machine map_non_native_result(
+    result: |sv|::StagesNotProducedOutcome
+) -> BridgeOutcome {
+    transition {
+        result.status == |sv|::ERR_NONE -> ok_outcome(result.row_count),
+        result.status == |sv|::ERR_UNAVAILABLE ->
+            unavailable_outcome(result.unavailable_validator, false, |profile|::PROFILE_NONE, UNAVAIL_REASON_STAGES_NOT_PRODUCED, 0u64),
+        result.status == |sv|::ERR_CAPACITY -> capacity_outcome(0u64, 0u64),
+        _ -> invalid_outcome()
+    }
+}
+
+machine emit_non_native_targets(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    index: u64,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    written: u64
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+    requires index <= target_count
+    requires written <= out_rows.length
+    terminates by target_count - index
+{
+    transition index == target_count {
+        true -> ok_outcome(written),
+        false -> emit_one_non_native_target(req, target_profiles, target_count, index, out_rows, written)
+    }
+
+    machine emit_one_non_native_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        target_count: u64,
+        index: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires index < target_count
+        requires written <= out_rows.length
+        terminates by target_count - index
+    {
+        let one_target: [u64; 1] = [target_profiles[index] as u64];
+        let result: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(req, @one_target[..], 1u64, @mutable out_rows[written..]);
+        transition {
+            result.status == |sv|::ERR_CAPACITY || result.row_count > out_rows.length - written -> capacity_outcome(0u64, 0u64),
+            result.status == |sv|::ERR_UNAVAILABLE ->
+                unavailable_outcome(result.unavailable_validator, false, |profile|::PROFILE_NONE, UNAVAIL_REASON_STAGES_NOT_PRODUCED, 0u64),
+            result.status == |sv|::ERR_NONE -> emit_non_native_targets(req, target_profiles, target_count, index + 1u64, out_rows, written + result.row_count),
+            _ -> invalid_outcome()
+        }
+    }
+}
+
+public machine evaluate_non_native(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    mode_reason_code: u8,
+    out_rows: @mutable [|sv|::StageValidationRow]
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+{
+    transition {
+        (req.named_mask & 248u8) != 0u8 || mode_reason_code == MODE_REASON_NONE || mode_reason_code > MODE_REASON_BUILD_OUTPUTS -> invalid_outcome(),
+        target_count == 0u64 -> evaluate_targetless_non_native(req, out_rows),
+        _ -> emit_non_native_targets(req, target_profiles, target_count, 0u64, out_rows, 0u64)
+    }
+
+    machine evaluate_targetless_non_native(
+        req: |sv|::StageValidatorRequest,
+        out_rows: @mutable [|sv|::StageValidationRow]
+    ) -> BridgeOutcome {
+        let no_targets: [u64; 0] = [];
+        map_non_native_result(|sv|::stages_not_produced(req, @no_targets[..], 0u64, out_rows))
+    }
+}
+
+machine finalize_native_outcome(
+    written: u64,
+    total_failed: u64,
+    has_unavail: bool8,
+    unavail_validator: u8,
+    unavail_target: u8,
+    unavail_reason: u8
+) -> BridgeOutcome {
+    transition {
+        total_failed > 0u64 ->
+            BridgeOutcome {
+                status: BRIDGE_ERR_FAILED,
+                row_count: written,
+                failed_count: total_failed,
+                unavailable_validator: |sv|::VALIDATOR_INVALID,
+                has_unavailable_target: false,
+                unavailable_target: |profile|::PROFILE_NONE,
+                unavailable_reason_code: UNAVAIL_REASON_STAGES_NOT_PRODUCED
+            },
+        has_unavail -> unavailable_outcome(unavail_validator, true, unavail_target, unavail_reason, written),
+        _ -> ok_outcome(written)
+    }
+}
+
+machine evaluate_native_step(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    target_index: u64,
+    retained: RetainedTargetVerdicts,
+    components: @[|sv|::ComponentProductCheck],
+    component_count: u64,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    written: u64,
+    total_failed: u64,
+    has_unavail: bool8,
+    unavail_validator: u8,
+    unavail_target: u8,
+    unavail_reason: u8
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+    requires target_index <= target_count
+    requires component_count <= components.length
+    requires written <= out_rows.length
+    terminates by target_count - target_index
+{
+    transition target_index == target_count {
+        true -> finalize_native_outcome(written, total_failed, has_unavail, unavail_validator, unavail_target, unavail_reason),
+        false ->
+            evaluate_one_native_target(
+                req,
+                target_profiles,
+                target_count,
+                target_index,
+                retained,
+                components,
+                component_count,
+                out_rows,
+                written,
+                total_failed,
+                has_unavail,
+                unavail_validator,
+                unavail_target,
+                unavail_reason
+            )
+    }
+
+    machine evaluate_one_native_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        target_count: u64,
+        target_index: u64,
+        retained: RetainedTargetVerdicts,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let target_profile: u8 = target_profiles[target_index];
+        let artifact_kind: u8 = artifact_kind_for_profile(target_profile);
+        let needs_retained: bool8 = artifact_kind == |sv|::ARTIFACT_DIRECT || artifact_kind == |sv|::ARTIFACT_DYNAMIC_ELF || (artifact_kind == |sv|::ARTIFACT_RISCV64
+            && (req.every || |sv|::request_has_named(req, |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE)));
+        transition {
+            artifact_kind > |sv|::ARTIFACT_RISCV64 -> invalid_outcome(),
+            needs_retained && !retained.available ->
+                record_missing_retained_target(
+                    req,
+                    target_profiles,
+                    target_count,
+                    target_index,
+                    target_profile,
+                    artifact_kind,
+                    retained,
+                    components,
+                    component_count,
+                    out_rows,
+                    written,
+                    total_failed,
+                    has_unavail,
+                    unavail_validator,
+                    unavail_target,
+                    unavail_reason
+                ),
+            _ ->
+                check_one_native_target(
+                    req,
+                    target_profiles,
+                    target_count,
+                    target_index,
+                    target_profile,
+                    artifact_kind,
+                    retained,
+                    components,
+                    component_count,
+                    out_rows,
+                    written,
+                    total_failed,
+                    has_unavail,
+                    unavail_validator,
+                    unavail_target,
+                    unavail_reason
+                )
+        }
+    }
+
+    machine record_missing_retained_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        target_count: u64,
+        target_index: u64,
+        target_profile: u8,
+        artifact_kind: u8,
+        retained: RetainedTargetVerdicts,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let needed: |sv|::ValidatorLookup = match artifact_kind == |sv|::ARTIFACT_RISCV64 {
+            true -> |sv|::ValidatorLookup {
+                    found: true,
+                    validator: |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE
+                },
+            false -> first_requested_validator(req)
+        };
+        let next_has_unavail: bool8 = has_unavail || needed.found;
+        let next_validator: u8 = match !has_unavail && needed.found {
+            true -> needed.validator,
+            false -> unavail_validator
+        };
+        let next_target: u8 = match !has_unavail && needed.found {
+            true -> target_profile,
+            false -> unavail_target
+        };
+        let next_reason: u8 = match !has_unavail && needed.found {
+            true -> UNAVAIL_REASON_RETAINED_MISSING,
+            false -> unavail_reason
+        };
+        evaluate_native_step(
+            req,
+            target_profiles,
+            target_count,
+            target_index + 1u64,
+            retained,
+            components,
+            component_count,
+            out_rows,
+            written,
+            total_failed,
+            next_has_unavail,
+            next_validator,
+            next_target,
+            next_reason
+        )
+    }
+
+    machine check_one_native_target(
+        req: |sv|::StageValidatorRequest,
+        target_profiles: @[u8],
+        target_count: u64,
+        target_index: u64,
+        target_profile: u8,
+        artifact_kind: u8,
+        retained: RetainedTargetVerdicts,
+        components: @[|sv|::ComponentProductCheck],
+        component_count: u64,
+        out_rows: @mutable [|sv|::StageValidationRow],
+        written: u64,
+        total_failed: u64,
+        has_unavail: bool8,
+        unavail_validator: u8,
+        unavail_target: u8,
+        unavail_reason: u8
+    ) -> BridgeOutcome
+        requires target_count <= target_profiles.length
+        requires target_index < target_count
+        requires component_count <= components.length
+        requires written <= out_rows.length
+        terminates by target_count - target_index
+    {
+        let checked: |sv|::CheckRequestOutcome = |sv|::check_request(
+            req,
+            target_profile as u64,
+            artifact_kind,
+            retained.root_target_op_ok,
+            retained.root_fixed_frame_ok,
+            retained.root_fact_transport_ok,
+            components,
+            component_count,
+            @mutable out_rows[written..]
+        );
+        let is_unavail: bool8 = checked.status == |sv|::ERR_UNAVAILABLE;
+        let next_has_unavail: bool8 = has_unavail || is_unavail;
+        let next_validator: u8 = match !has_unavail && is_unavail {
+            true -> checked.unavailable_validator,
+            false -> unavail_validator
+        };
+        let next_target: u8 = match !has_unavail && is_unavail {
+            true -> target_profile,
+            false -> unavail_target
+        };
+        let next_reason: u8 = match !has_unavail && is_unavail {
+            true -> reason_for_artifact_kind(artifact_kind),
+            false -> unavail_reason
+        };
+        transition {
+            checked.status == |sv|::ERR_CAPACITY || checked.row_count > out_rows.length - written || checked.failed_count > U64_LIMIT - total_failed ->
+                capacity_outcome(written, total_failed),
+            checked.status == |sv|::ERR_UNKNOWN_VALIDATOR || checked.status == |sv|::ERR_INVALID_ARTIFACT -> invalid_outcome(),
+            _ ->
+                evaluate_native_step(
+                    req,
+                    target_profiles,
+                    target_count,
+                    target_index + 1u64,
+                    retained,
+                    components,
+                    component_count,
+                    out_rows,
+                    written + checked.row_count,
+                    total_failed + checked.failed_count,
+                    next_has_unavail,
+                    next_validator,
+                    next_target,
+                    next_reason
+                )
+        }
+    }
+}
+
+public machine evaluate_native_targets(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    retained: RetainedTargetVerdicts,
+    components: @[|sv|::ComponentProductCheck],
+    component_count: u64,
+    out_rows: @mutable [|sv|::StageValidationRow]
+) -> BridgeOutcome
+    requires target_count <= target_profiles.length
+    requires component_count <= components.length
+{
+    transition (req.named_mask & 248u8) != 0u8 {
+        true -> invalid_outcome(),
+        false ->
+            evaluate_native_step(
+                req,
+                target_profiles,
+                target_count,
+                0u64,
+                retained,
+                components,
+                component_count,
+                out_rows,
+                0u64,
+                0u64,
+                false,
+                |sv|::VALIDATOR_INVALID,
+                |profile|::PROFILE_NONE,
+                UNAVAIL_REASON_STAGES_NOT_PRODUCED
+            )
+    }
+}
+
+public machine emit_roster_if_every(
+    req: |sv|::StageValidatorRequest
+)
+    reaches |process|::StandardOutput
+{
+    match req.every {
+        true -> {
+            mutable line_buf: [u8; 256];
+            let written: u64 = format_roster_line(@mutable line_buf[..]);
+            match written > 0u64 && written <= line_buf.length {
+                true -> |out|::Console::write_line(@line_buf[..written]),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+public machine emit_bridge_timings_count(
+    timings: bool8,
+    row_count: u64
+)
+    reaches |process|::StandardError
+{
+    match timings && row_count > 0u64 {
+        true -> {
+            mutable digits: [u8; 24];
+            let written: u64 = format_u64_into(row_count, @mutable digits[..]);
+            match written > 0u64 && written <= digits.length {
+                true -> {
+                    |err|::ErrorConsole::write(@digits[..written]);
+                    |err|::ErrorConsole::write_line(" validator rows");
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine emit_rows_step(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8,
+    index: u64
+)
+    reaches |process|::StandardOutput
+    requires row_count <= rows.length
+    requires index <= row_count
+    terminates by row_count - index
+{
+    match index == row_count {
+        true -> {},
+        false -> {
+            mutable line_buf: [u8; 512];
+            let written: u64 = format_validation_row(rows[index], mode_reason_code, @mutable line_buf[..]);
+            match written > 0u64 && written <= line_buf.length {
+                true -> |out|::Console::write_line(@line_buf[..written]),
+                false -> {}
+            };
+            emit_rows_step(rows, row_count, mode_reason_code, index + 1u64)
+        }
+    };
+}
+
+public machine emit_validation_rows(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8
+)
+    reaches |process|::StandardOutput
+    requires row_count <= rows.length
+{
+    emit_rows_step(rows, row_count, mode_reason_code, 0u64);
+}
+
+machine emit_failed_rows_step(
+    rows: @[|sv|::StageValidationRow],
+    row_count: u64,
+    mode_reason_code: u8,
+    index: u64,
+    out_msg: @mutable [u8],
+    saved_len: u64
+) -> u64
+    reaches |process|::StandardError
+    requires row_count <= rows.length
+    requires index <= row_count
+    ensures result <= out_msg.length
+    terminates by row_count - index
+{
+    transition {
+        index == row_count && saved_len <= out_msg.length -> saved_len,
+        index == row_count -> 0u64,
+        _ -> emit_one_failed_row(rows, row_count, mode_reason_code, index, out_msg, saved_len)
+    }
+
+    machine emit_one_failed_row(
+        rows: @[|sv|::StageValidationRow],
+        row_count: u64,
+        mode_reason_code: u8,
+        index: u64,
+        out_msg: @mutable [u8],
+        saved_len: u64
+    ) -> u64
+        reaches |process|::StandardError
+        requires row_count <= rows.length
+        requires index < row_count
+        ensures result <= out_msg.length
+        terminates by row_count - index
+    {
+        let row: |sv|::StageValidationRow = rows[index];
+        let next_len: u64 = match row.result == |sv|::RESULT_FAILED {
+            true -> {
+                mutable line_buf: [u8; 512];
+                let written: u64 = format_validation_row(row, mode_reason_code, @mutable line_buf[..]);
+                match written > 0u64 && written <= line_buf.length {
+                    true -> {
+                        |err|::ErrorConsole::write_line(@line_buf[..written]);
+                        match saved_len == 0u64 && written <= out_msg.length {
+                            true -> {
+                                copy_bytes_step(out_msg, 0u64, @line_buf[..written], 0u64);
+                                written
+                            },
+                            false -> saved_len
+                        }
+                    },
+                    false -> saved_len
+                }
+            },
+            false -> saved_len
+        };
+        emit_failed_rows_step(rows, row_count, mode_reason_code, index + 1u64, out_msg, next_len)
+    }
+}
+
+public machine emit_bridge_failure(
+    outcome: BridgeOutcome,
+    rows: @[|sv|::StageValidationRow],
+    mode_reason_code: u8,
+    out_msg: @mutable [u8]
+) -> u64
+    reaches |process|::StandardError
+    requires outcome.row_count <= rows.length
+    ensures result <= out_msg.length
+{
+    transition {
+        outcome.status == BRIDGE_OK -> 0u64,
+        outcome.status == BRIDGE_ERR_UNAVAILABLE -> emit_unavailable_line(outcome, mode_reason_code, out_msg),
+        outcome.status == BRIDGE_ERR_FAILED -> emit_failed_rows_step(rows, outcome.row_count, mode_reason_code, 0u64, out_msg, 0u64),
+        outcome.status == BRIDGE_ERR_CAPACITY -> emit_static_failure("stage validator output buffer exhausted", out_msg),
+        outcome.status == BRIDGE_ERR_INVALID -> emit_static_failure("invalid stage validator request or target profile", out_msg),
+        _ -> 0u64
+    }
+
+    machine emit_unavailable_line(
+        outcome: BridgeOutcome,
+        mode_reason_code: u8,
+        out_msg: @mutable [u8]
+    ) -> u64
+        reaches |process|::StandardError
+        ensures result <= out_msg.length
+    {
+        let written: u64 = format_unavailable_diagnostic(
+            outcome.unavailable_validator,
+            outcome.has_unavailable_target,
+            outcome.unavailable_target,
+            outcome.unavailable_reason_code,
+            mode_reason_code,
+            out_msg
+        );
+        match written > 0u64 && written <= out_msg.length {
+            true -> |err|::ErrorConsole::write_line(@out_msg[..written]),
+            false -> {}
+        };
+        written
+    }
+
+    machine emit_static_failure(
+        msg: @[u8],
+        out_msg: @mutable [u8]
+    ) -> u64
+        reaches |process|::StandardError
+        ensures result <= out_msg.length
+    {
+        let written: u64 = append_bytes(out_msg, TextWriteResult { ok: true, length: 0u64 }, msg).length;
+        |err|::ErrorConsole::write_line(msg);
+        written
+    }
+}
+
+machine finish_bridge_output(
+    outcome: BridgeOutcome,
+    mode_reason_code: u8,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    out_error_msg: @mutable [u8]
+) -> BridgeOutcome
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    match outcome.status == BRIDGE_OK {
+        true -> {
+            match outcome.row_count <= out_rows.length {
+                true -> emit_validation_rows(@out_rows[..], outcome.row_count, mode_reason_code),
+                false -> {}
+            };
+        },
+        false -> {
+            match outcome.row_count <= out_rows.length {
+                true -> {
+                    _ = emit_bridge_failure(outcome, @out_rows[..], mode_reason_code, out_error_msg);
+                },
+                false -> {}
+            };
+        }
+    };
+    outcome
+}
+
+public machine run_non_native_bridge(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    mode_reason_code: u8,
+    timings: bool8,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    out_error_msg: @mutable [u8]
+) -> BridgeOutcome
+    reaches |process|::StandardOutput + |process|::StandardError
+    requires target_count <= target_profiles.length
+{
+    emit_roster_if_every(req);
+    let outcome: BridgeOutcome = evaluate_non_native(req, target_profiles, target_count, mode_reason_code, out_rows);
+    emit_bridge_timings_count(timings, outcome.row_count);
+    finish_bridge_output(outcome, mode_reason_code, out_rows, out_error_msg)
+}
+
+public machine run_native_bridge(
+    req: |sv|::StageValidatorRequest,
+    target_profiles: @[u8],
+    target_count: u64,
+    retained: RetainedTargetVerdicts,
+    components: @[|sv|::ComponentProductCheck],
+    component_count: u64,
+    timings: bool8,
+    out_rows: @mutable [|sv|::StageValidationRow],
+    out_error_msg: @mutable [u8]
+) -> BridgeOutcome
+    reaches |process|::StandardOutput + |process|::StandardError
+    requires target_count <= target_profiles.length
+    requires component_count <= components.length
+{
+    emit_roster_if_every(req);
+    let outcome: BridgeOutcome = evaluate_native_targets(req, target_profiles, target_count, retained, components, component_count, out_rows);
+    emit_bridge_timings_count(timings, outcome.row_count);
+    finish_bridge_output(outcome, MODE_REASON_NONE, out_rows, out_error_msg)
+}

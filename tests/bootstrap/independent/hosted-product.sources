@@ -868,6 +868,7 @@ edge	omega	psi_artifact_codec	psi_artifact_codec
 edge	omega	psi_artifact_wire	psi_artifact_wire
 edge	omega	psi_declaration_encoding	psi_declaration_encoding
 edge	omega	psi_publication_records	psi_publication_records
+edge	omega	psi_to_native_stage_validators	psi_to_native_stage_validators
 edge	omega	psi_wire_structural_field_wire	psi_wire_structural_field_wire
 edge	omega	psi_wire_structural_type_wire	psi_wire_structural_type_wire
 edge	omega	source_acquisition_selection	source_acquisition_selection
@@ -2160,6 +2161,7 @@ package	psi_semantics_supply_packages_and_issuance	source/subsystems/compiler/ps
 package	psi_semantics_sync_linear	source/subsystems/compiler/psi/semantics/storage/synchronization/linear
 package	psi_service_surface	source/subsystems/compiler/psi/interfaces/service-surface
 package	psi_target_layouts	source/subsystems/compiler/psi/execution-inputs/target-layouts
+package	psi_to_native_stage_validators	source/subsystems/compiler/psi-to-code/verification/stage-validators
 package	psi_tokens	source/subsystems/compiler/source-to-psi/representations/tokens
 package	psi_types_portable_propositions	source/subsystems/compiler/psi/types/portable-propositions
 package	psi_types_qualifications	source/subsystems/compiler/psi/types/qualifications
