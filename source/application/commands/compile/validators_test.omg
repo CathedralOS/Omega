@@ -1,4 +1,4 @@
-use validators.omg;
+use commands/compile/validators.omg;
 use {psi_to_native_stage_validators}/stage_validators.omg as sv;
 use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;

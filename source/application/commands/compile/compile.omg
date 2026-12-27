@@ -293,36 +293,47 @@ machine write_bridge_failure_report_if_requested(
     match report_arg_index != 0u64 {
         false -> {},
         true -> {
-            let safe_row_count: u64 = match bridge_out.row_count <= rows.length {
-                true -> bridge_out.row_count,
-                false -> 0u64
-            };
             let formatted: |validators|::TextWriteResult = match bridge_out.row_count <= rows.length {
                 true -> |validators|::format_bridge_failure_message(bridge_out, rows, mode_reason_code, err_buf),
                 false -> |validators|::TextWriteResult { ok: false, length: 0u64 }
             };
-            let fallback_msg: @[u8] = match bridge_out.status == |validators|::BRIDGE_ERR_FAILED {
-                true -> "stage validator failed",
-                false -> "stage validator unavailable"
-            };
-            let report_msg: @[u8] = match formatted.ok && formatted.length > 0u64 && formatted.length <= err_buf.length {
-                true -> @err_buf[..formatted.length],
-                false -> fallback_msg
-            };
-            let failure_row_count: u64 = match bridge_out.status == |validators|::BRIDGE_ERR_FAILED {
-                true -> safe_row_count,
+            let failed: bool8 = bridge_out.status == |validators|::BRIDGE_ERR_FAILED;
+            let failure_row_count: u64 = match failed && bridge_out.row_count <= rows.length {
+                true -> bridge_out.row_count,
                 false -> 0u64
             };
-            _ = blocks? |report|::write_failure_with_validators(
-                report_arg_index,
-                emit_roster,
-                target_name,
-                report_msg,
-                mode_reason_code,
-                rows,
-                failure_row_count,
-                windows
-            );
+            // Keep the borrow of the formatting buffer local to the write
+            // that uses it. The fallback only needs a static message.
+            match formatted.ok && formatted.length > 0u64 && formatted.length <= err_buf.length {
+                true -> {
+                    _ = blocks? |report|::write_failure_with_validators(
+                        report_arg_index,
+                        emit_roster,
+                        target_name,
+                        @err_buf[..formatted.length],
+                        mode_reason_code,
+                        rows,
+                        failure_row_count,
+                        windows
+                    );
+                },
+                false -> {
+                    let message: @[u8] = match failed {
+                        true -> "stage validator failed",
+                        false -> "stage validator unavailable"
+                    };
+                    _ = blocks? |report|::write_failure_with_validators(
+                        report_arg_index,
+                        emit_roster,
+                        target_name,
+                        message,
+                        mode_reason_code,
+                        rows,
+                        failure_row_count,
+                        windows
+                    );
+                }
+            };
         }
     };
 }
