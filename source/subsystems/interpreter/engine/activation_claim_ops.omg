@@ -1,0 +1,859 @@
+// Live execution for opcodes 127 (`EstablishActivationClaim`),
+// 128 (`ReleaseActivationClaim`), 129 (`SplitActivationClaim`), and
+// 130 (`MergeActivationClaim`).
+//
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/activation_storage.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/storage/activation/activation_storage/activation_storage.rs`,
+// delegating LIFO establish/release/split/merge checks to
+// `{interpreter_memory_extents}/loans_and_claims.omg` over dynamic
+// per-frame claim storage on `InterpreterState`.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use engine.omg as eng;
+use instructions/values.omg as vals;
+use memory/storage.omg as st;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+
+data ActiveFrameInfo [copy] {
+    ok: bool8;
+    frame_depth: u64;
+    machine_id: u64;
+}
+
+data ScalarU64Read [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+data ClaimBindingPair [copy] {
+    count: u64;
+    first_path: |st|::PathKey;
+    second_path: |st|::PathKey;
+}
+
+data DescriptorKeyRead [copy] {
+    ok: bool8;
+    root_id: u64;
+    path: |st|::PathKey;
+}
+
+data EstablishShapeCheck [copy] {
+    ok: bool8;
+    claim_type: u64;
+    claim_path: |st|::PathKey;
+}
+
+data AttemptCaseRoster [copy] {
+    ok: bool8;
+    found_primary: bool8;
+    found_rejected: bool8;
+    primary_field_count: u64;
+    primary_field_type: u64;
+    primary_field_identity: u64;
+    rejected_field_count: u64;
+}
+
+machine active_frame_info(
+    vm: @|st|::InterpreterState
+) -> ActiveFrameInfo {
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    let depth: u64 = vm.frame_depth;
+    let outcome: ActiveFrameInfo = match depth > 0u64 && depth <= frames.length {
+        true -> {
+            let fidx: u64 = depth - 1u64;
+            ActiveFrameInfo {
+                ok: true,
+                frame_depth: fidx,
+                machine_id: frames[fidx].machine_id
+            }
+        },
+        false -> ActiveFrameInfo { ok: false, frame_depth: 0u64, machine_id: 0u64 }
+    };
+    outcome
+}
+
+machine read_unsigned_u64_scalar(
+    vm: @|st|::InterpreterState,
+    value_id: u64
+) -> ScalarU64Read {
+    let lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, value_id);
+    let outcome: ScalarU64Read = match lookup.found && lookup.val.tag == |vals|::VAL_INT && lookup.val.sign == |places|::INT_WIRE_UNSIGNED && lookup.val.width_bits == 64u16
+            && lookup.val.hi == 0u64 {
+        true -> ScalarU64Read { ok: true, value: lookup.val.lo },
+        false -> ScalarU64Read { ok: false, value: 0u64 }
+    };
+    outcome
+}
+
+machine decode_byte_sequence_row(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64,
+    out_carrier: @mutable |sfield|::ByteSequenceCarrierRecord,
+    out_owns_linear: @mutable bool8
+) -> bool8 {
+    let pos: u64 = |structural|::structural_type_position(stypes, type_id);
+    let outcome: bool8 = match type_id == 0u64 || pos >= stypes.length {
+        true -> false,
+        false -> {
+            let row: |structural|::StructuralRow = stypes[pos];
+            let end: u64 = row.payload_end;
+            match row.header.shape.shape_tag != |stype|::TAG_BYTE_SEQUENCE || end > semantic.length || row.header.shape.offset > end || row.header.shape.declares_requires {
+                true -> false,
+                false -> {
+                    let decoded: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(@semantic[..end], row.header.shape.offset);
+                    match decoded.code != |sfield|::OK {
+                        true -> false,
+                        false -> {
+                            $out_carrier = decoded.value;
+                            $out_owns_linear = row.header.owns_linear_claim;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_attempt_cases(
+    semantic: @[u8],
+    payload_end: u64,
+    reader: @mutable |wire|::WireReader,
+    primary_case: u64,
+    rejected_case: u64,
+    remaining: u64,
+    acc: AttemptCaseRoster
+) -> AttemptCaseRoster
+    terminates by remaining
+{
+    let outcome: AttemptCaseRoster = match {
+        !acc.ok -> acc,
+        remaining == 0u64 -> acc,
+        payload_end > semantic.length -> AttemptCaseRoster { ok: false, .. },
+        _ -> {
+            let item: |structural|::CaseDeclaration = |structural|::read_case(reader, @semantic[..payload_end]);
+            match item.selection {
+                |structural|::CaseLookup::MissingType -> AttemptCaseRoster { ok: false, .. },
+                |structural|::CaseLookup::Absent -> AttemptCaseRoster { ok: false, .. },
+                |structural|::CaseLookup::Invalid -> AttemptCaseRoster { ok: false, .. },
+                |structural|::CaseLookup::Found { identity as _, field_count, fields_start, fields_end } -> {
+                    match {
+                        item.case_id == primary_case && !acc.found_primary -> {
+                            match field_count == 1u64 && fields_end <= payload_end {
+                                false -> AttemptCaseRoster { ok: false, .. },
+                                true -> {
+                                    mutable field: |sfield|::FieldDeclaration;
+                                    match |sfield|::decode_field(@semantic[..fields_end], fields_start, @mutable field) != |sfield|::OK || field.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT {
+                                        true -> AttemptCaseRoster { ok: false, .. },
+                                        false ->
+                                            match field.field_type {
+                                                |sfield|::FieldType::Structural { type_id } -> {
+                                                    let next_acc: AttemptCaseRoster = AttemptCaseRoster {
+                                                        ok: true,
+                                                        found_primary: true,
+                                                        found_rejected: acc.found_rejected,
+                                                        primary_field_count: field_count,
+                                                        primary_field_type: type_id,
+                                                        primary_field_identity: field.header.identity as u64,
+                                                        rejected_field_count: acc.rejected_field_count
+                                                    };
+                                                    scan_attempt_cases(semantic, payload_end, reader, primary_case, rejected_case, remaining - 1u64, next_acc)
+                                                },
+                                                _ -> AttemptCaseRoster { ok: false, .. }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        item.case_id == rejected_case && !acc.found_rejected -> {
+                            match field_count == 0u64 {
+                                false -> AttemptCaseRoster { ok: false, .. },
+                                true -> {
+                                    let next_acc: AttemptCaseRoster = AttemptCaseRoster {
+                                        ok: true,
+                                        found_primary: acc.found_primary,
+                                        found_rejected: true,
+                                        primary_field_count: acc.primary_field_count,
+                                        primary_field_type: acc.primary_field_type,
+                                        primary_field_identity: acc.primary_field_identity,
+                                        rejected_field_count: 0u64
+                                    };
+                                    scan_attempt_cases(semantic, payload_end, reader, primary_case, rejected_case, remaining - 1u64, next_acc)
+                                }
+                            }
+                        },
+                        _ -> AttemptCaseRoster { ok: false, .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_two_case_sum(
+    semantic: @[u8],
+    payload_end: u64,
+    reader: @mutable |wire|::WireReader,
+    covered_case: u64,
+    rejected_case: u64,
+    remaining: u64,
+    found_covered: bool8,
+    found_rejected: bool8
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0u64 -> found_covered && found_rejected,
+        payload_end > semantic.length -> false,
+        _ -> {
+            let item: |structural|::CaseDeclaration = |structural|::read_case(reader, @semantic[..payload_end]);
+            match item.selection {
+                |structural|::CaseLookup::MissingType -> false,
+                |structural|::CaseLookup::Absent -> false,
+                |structural|::CaseLookup::Invalid -> false,
+                |structural|::CaseLookup::Found { .. } ->
+                    match {
+                        item.case_id == covered_case && !found_covered ->
+                            scan_two_case_sum(semantic, payload_end, reader, covered_case, rejected_case, remaining - 1u64, true, found_rejected),
+                        item.case_id == rejected_case && !found_rejected ->
+                            scan_two_case_sum(semantic, payload_end, reader, covered_case, rejected_case, remaining - 1u64, found_covered, true),
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_two_case_sum(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    sum_type: u64,
+    covered_case: u64,
+    rejected_case: u64
+) -> bool8 {
+    let pos: u64 = |structural|::structural_type_position(stypes, sum_type);
+    let outcome: bool8 = match sum_type == 0u64 || covered_case == 0u64 || rejected_case == 0u64 || covered_case == rejected_case || pos >= stypes.length {
+        true -> false,
+        false -> {
+            let row: |structural|::StructuralRow = stypes[pos];
+            match row.header.shape.shape_tag != |stype|::TAG_SUM || row.header.owns_linear_claim || row.case_count != 2u64 || row.payload_end > semantic.length
+                    || row.cases_start > row.payload_end {
+                true -> false,
+                false -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.cases_start };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..row.payload_end], 1u64);
+                    match count.status != |codec|::CODEC_OK || count.value != 2u64 {
+                        true -> false,
+                        false -> scan_two_case_sum(semantic, row.payload_end, @mutable reader, covered_case, rejected_case, 2u64, false, false)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_two_seg_claim_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out_case_id: @mutable u64,
+    out_field_id: @mutable u64
+) -> bool8 {
+    let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let seg_count: |wire|::ReadU64Result = match claim_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+        false -> |wire|::ReadU64Result { status: claim_id.status, value: 0u64 }
+    };
+    let outcome: bool8 = match seg_count.status != |codec|::CODEC_OK || seg_count.value != 2u64 {
+        true -> false,
+        false -> {
+            let tag0: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let seg0: |places|::ReadSegmentResult = match tag0.status == |codec|::CODEC_OK && tag0.value == |places|::SEG_CASE {
+                true -> |places|::decode_path_segment_with_tag(reader, bytes, tag0.value),
+                false -> |places|::ReadSegmentResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+            };
+            let tag1: |wire|::ReadU8Result = match seg0.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: seg0.status, value: 0u8 }
+            };
+            let seg1: |places|::ReadSegmentResult = match tag1.status == |codec|::CODEC_OK && tag1.value == |places|::SEG_FIELD {
+                true -> |places|::decode_path_segment_with_tag(reader, bytes, tag1.value),
+                false -> |places|::ReadSegmentResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+            };
+            match seg1.status == |codec|::CODEC_OK && seg0.value.u64_a != 0u64 && seg1.value.field_index != 0u32 {
+                true -> {
+                    $out_case_id = seg0.value.u64_a;
+                    $out_field_id = seg1.value.field_index as u64;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_claim_bindings_for_case(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    target_case: u64,
+    remaining: u64,
+    acc: ClaimBindingPair
+) -> ClaimBindingPair
+    terminates by remaining
+{
+    let outcome: ClaimBindingPair = match remaining == 0u64 {
+        true -> acc,
+        false -> {
+            mutable case_id: u64 = 0u64;
+            mutable field_id: u64 = 0u64;
+            match !read_two_seg_claim_path(reader, bytes, @mutable case_id, @mutable field_id) {
+                true -> ClaimBindingPair { count: 99u64, .. },
+                false -> {
+                    let next_acc: ClaimBindingPair = match case_id == target_case {
+                        false -> acc,
+                        true -> {
+                            let path: |st|::PathKey = |st|::path_append(
+                                |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, case_id),
+                                |st|::SEG_KIND_FIELD,
+                                field_id
+                            );
+                            match acc.count {
+                                0u64 -> ClaimBindingPair { count: 1u64, first_path: path, second_path: acc.second_path },
+                                1u64 -> ClaimBindingPair { count: 2u64, first_path: acc.first_path, second_path: path },
+                                _ -> ClaimBindingPair {
+                                        count: acc.count +| 1u64,
+                                        first_path: acc.first_path,
+                                        second_path: acc.second_path
+                                    }
+                            }
+                        }
+                    };
+                    scan_claim_bindings_for_case(reader, bytes, target_case, remaining - 1u64, next_acc)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_case_claim_bindings(
+    semantic: @[u8],
+    claims: |body|::ClaimBindings,
+    target_case: u64
+) -> ClaimBindingPair {
+    let outcome: ClaimBindingPair = match claims.end > semantic.length || claims.start > claims.end {
+        true -> ClaimBindingPair { count: 99u64, .. },
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: claims.start };
+            let found: ClaimBindingPair = scan_claim_bindings_for_case(
+                @mutable reader,
+                @semantic[..claims.end],
+                target_case,
+                claims.count,
+                ClaimBindingPair {
+                    count: 0u64,
+                    first_path: |st|::empty_path(),
+                    second_path: |st|::empty_path()
+                }
+            );
+            match reader.offset == claims.end {
+                true -> found,
+                false -> ClaimBindingPair { count: 99u64, .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_establish_shape(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    site: @|operations|::Operation,
+    bound: u64,
+    backing_type: u64,
+    established_case: u64,
+    rejected_case: u64
+) -> EstablishShapeCheck {
+    let invalid: EstablishShapeCheck = EstablishShapeCheck { ok: false, claim_type: 0u64, claim_path: |st|::empty_path() };
+    mutable backing_carrier: |sfield|::ByteSequenceCarrierRecord;
+    mutable backing_linear: bool8 = false;
+    let attempt_pos: u64 = |structural|::structural_type_position(stypes, site.structural_type);
+    let outcome: EstablishShapeCheck = match {
+        site.place == 0u64 || site.structural_type == 0u64 || site.scalar.identity != 0u64 || site.qualification_start != 0u64 -> invalid,
+        site.multiplicity != |tags|::MULTIPLICITY_AFFINE || site.claims.count != 1u64 -> invalid,
+        established_case == 0u64 || rejected_case == 0u64 || established_case == rejected_case -> invalid,
+        !decode_byte_sequence_row(semantic, stypes, backing_type, @mutable backing_carrier, @mutable backing_linear) -> invalid,
+        backing_linear || backing_carrier.tag != |sfield|::TAG_CARRIER_BOUNDED_OWNED || backing_carrier.capacity != bound -> invalid,
+        attempt_pos >= stypes.length -> invalid,
+        _ -> {
+            let attempt: |structural|::StructuralRow = stypes[attempt_pos];
+            match attempt.header.shape.shape_tag != |stype|::TAG_SUM || attempt.header.owns_linear_claim || attempt.case_count != 2u64 || attempt.payload_end > semantic.length
+                    || attempt.cases_start > attempt.payload_end {
+                true -> invalid,
+                false -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: attempt.cases_start };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..attempt.payload_end], 1u64);
+                    match count.status != |codec|::CODEC_OK || count.value != 2u64 {
+                        true -> invalid,
+                        false -> {
+                            let roster: AttemptCaseRoster = scan_attempt_cases(
+                                semantic,
+                                attempt.payload_end,
+                                @mutable reader,
+                                established_case,
+                                rejected_case,
+                                2u64,
+                                AttemptCaseRoster { ok: true, .. }
+                            );
+                            mutable claim_carrier: |sfield|::ByteSequenceCarrierRecord;
+                            mutable claim_linear: bool8 = false;
+                            match !roster.ok || !roster.found_primary || !roster.found_rejected || roster.primary_field_count != 1u64 || roster.rejected_field_count != 0u64
+                                    || !decode_byte_sequence_row(semantic, stypes, roster.primary_field_type, @mutable claim_carrier, @mutable claim_linear)
+                                    || !claim_linear || claim_carrier.tag != |sfield|::TAG_CARRIER_BORROWED_VIEW || claim_carrier.access != |sfield|::TAG_ACCESS_MUTABLE_BORROW {
+                                true -> invalid,
+                                false -> {
+                                    let expected_path: |st|::PathKey = |st|::path_append(
+                                        |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, established_case),
+                                        |st|::SEG_KIND_FIELD,
+                                        roster.primary_field_identity
+                                    );
+                                    let found: ClaimBindingPair = read_case_claim_bindings(semantic, site.claims, established_case);
+                                    match found.count == 1u64 && |st|::path_equal_ref(@found.first_path, @expected_path) {
+                                        true -> EstablishShapeCheck {
+                                                ok: true,
+                                                claim_type: roster.primary_field_type,
+                                                claim_path: expected_path
+                                            },
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_descriptor_path_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    acc: |st|::PathKey,
+    remaining: u64
+) -> |st|::PathKey
+    terminates by remaining
+{
+    let outcome: |st|::PathKey = match {
+        !|st|::path_is_valid(@acc) -> |st|::invalid_path(),
+        remaining == 0u64 -> acc,
+        _ -> {
+            let tag_read: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            match tag_read.status != |codec|::CODEC_OK {
+                true -> |st|::invalid_path(),
+                false -> {
+                    let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, tag_read.value);
+                    match {
+                        dec.status != |codec|::CODEC_OK -> |st|::invalid_path(),
+                        tag_read.value == |places|::SEG_CASE ->
+                            decode_descriptor_path_loop(reader, semantic, |st|::path_append(acc, |st|::SEG_KIND_CASE, dec.value.u64_a), remaining - 1u64),
+                        tag_read.value == |places|::SEG_FIELD ->
+                            decode_descriptor_path_loop(
+                                reader,
+                                semantic,
+                                |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64),
+                                remaining - 1u64
+                            ),
+                        _ -> |st|::invalid_path()
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_descriptor_key(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @|st|::InterpreterState
+) -> DescriptorKeyRead {
+    let invalid: DescriptorKeyRead = DescriptorKeyRead { ok: false, root_id: 0u64, path: |st|::empty_path() };
+    let place_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let access_read: |wire|::ReadU8Result = match place_read.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: place_read.status, value: 0u8 }
+    };
+    let count_read: |wire|::ReadU32Result = match access_read.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: access_read.status, value: 0u32 }
+    };
+    let outcome: DescriptorKeyRead = match {
+        count_read.status != |codec|::CODEC_OK || place_read.value == 0u64 -> invalid,
+        access_read.value != |tags|::ACCESS_OWNED && access_read.value != |tags|::ACCESS_MUTABLE_BORROW -> invalid,
+        (count_read.value as u64) > |st|::MAX_PATH_DEPTH -> invalid,
+        _ -> {
+            let root_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, place_read.value);
+            match !root_lookup.found || root_lookup.binding.kind != |st|::PLACE_HOME || root_lookup.binding.root_id == 0u64 || (root_lookup.binding.access != |tags|::ACCESS_OWNED
+                    && root_lookup.binding.access != |tags|::ACCESS_MUTABLE_BORROW) {
+                true -> invalid,
+                false -> {
+                    let desc_path: |st|::PathKey = decode_descriptor_path_loop(reader, semantic, root_lookup.binding.path, count_read.value as u64);
+                    match |st|::path_is_valid(@desc_path) && desc_path.len > 0u8 {
+                        true -> DescriptorKeyRead {
+                                ok: true,
+                                root_id: root_lookup.binding.root_id,
+                                path: desc_path
+                            },
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_result_sum(
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation,
+    case_id: u64,
+    result_root: u64
+) -> bool8 {
+    let result_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+        access: |tags|::ACCESS_OWNED,
+        owned_multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        kind: |st|::PLACE_HOME,
+        layout: |st|::plain_layout(),
+        root_id: result_root,
+        type_id: site.structural_type,
+        offset: 0u64,
+        len: 0u64,
+        cap: 0u64,
+        path: |st|::empty_path()
+    };
+    |st|::case_set(vm, result_root, |st|::empty_path(), case_id) && |st|::frame_set_place(vm, site.place, result_binding)
+}
+
+// Tag 127: EstablishActivationClaim { bound: u64, committed: ValueId, backing_type: StructuralTypeId, established_case: StructuralCaseId, rejected_case: StructuralCaseId }.
+machine exec_establish_activation_claim(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 127u8 });
+    let frame: ActiveFrameInfo = active_frame_info(vm);
+    let bound_r: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
+    let committed_r: |wire|::ReadU64Result = match bound_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: bound_r.status, value: 0u64 }
+    };
+    let backing_r: |wire|::ReadU64Result = match committed_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: committed_r.status, value: 0u64 }
+    };
+    let est_r: |wire|::ReadU64Result = match backing_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: backing_r.status, value: 0u64 }
+    };
+    let rej_r: |wire|::ReadU64Result = match est_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: est_r.status, value: 0u64 }
+    };
+    let outcome: |eng|::OpOutcome = match {
+        !frame.ok || rej_r.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> malformed,
+        |st|::activation_has_site_grant(vm, frame.frame_depth, frame.machine_id, site.identity) -> malformed,
+        _ -> {
+            let committed_val: ScalarU64Read = read_unsigned_u64_scalar(vm, committed_r.value);
+            let shape: EstablishShapeCheck = validate_establish_shape(semantic, stypes, site, bound_r.value, backing_r.value, est_r.value, rej_r.value);
+            match !committed_val.ok || !shape.ok {
+                true -> malformed,
+                false -> {
+                    let result_root: u64 = |st|::fresh_root_id(vm);
+                    match committed_val.value > bound_r.value {
+                        true ->
+                            match bind_result_sum(vm, site, rej_r.value, result_root) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            },
+                        false -> {
+                            let backing_root: u64 = |st|::fresh_root_id(vm);
+                            let alloc: |st|::ArenaAllocResult = |st|::arena_alloc(vm, committed_val.value);
+                            match !alloc.ok {
+                                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                                false -> {
+                                    let claim_id: u64 = |st|::activation_establish(
+                                        vm,
+                                        frame.frame_depth,
+                                        frame.machine_id,
+                                        site.identity,
+                                        backing_root,
+                                        shape.claim_type,
+                                        bound_r.value,
+                                        committed_val.value,
+                                        alloc.offset,
+                                        result_root,
+                                        shape.claim_path
+                                    );
+                                    let view: |st|::PlaceBinding = |st|::PlaceBinding {
+                                        access: |tags|::ACCESS_MUTABLE_BORROW,
+                                        owned_multiplicity: 0u8,
+                                        kind: |st|::PLACE_BYTES_ARENA,
+                                        layout: |st|::plain_layout(),
+                                        root_id: backing_root,
+                                        type_id: shape.claim_type,
+                                        offset: alloc.offset,
+                                        len: committed_val.value,
+                                        cap: bound_r.value,
+                                        path: |st|::empty_path()
+                                    };
+                                    match claim_id != 0u64 && |st|::byte_field_set(vm, result_root, shape.claim_path, view) && bind_result_sum(
+                                            vm,
+                                            site,
+                                            est_r.value,
+                                            result_root
+                                        ) {
+                                        true -> |eng|::cont_op(),
+                                        false -> malformed
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Tag 128: ReleaseActivationClaim { source: StructuralArgument, claim: ClaimId }.
+machine exec_release_activation_claim(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 128u8 });
+    let frame: ActiveFrameInfo = active_frame_info(vm);
+    let desc: DescriptorKeyRead = read_descriptor_key(reader, semantic, vm);
+    let claim_r: |wire|::ReadU64Result = match desc.ok {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let outcome: |eng|::OpOutcome = match {
+        !frame.ok || !desc.ok || claim_r.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> malformed,
+        site.place != 0u64 || site.scalar.identity != 0u64 -> malformed,
+        |st|::activation_release(vm, frame.frame_depth, frame.machine_id, desc.root_id, desc.path, claim_r.value) -> |eng|::cont_op(),
+        _ -> malformed
+    };
+    outcome
+}
+
+// Tag 129: SplitActivationClaim { source: StructuralArgument, claim: ClaimId, bound_at: u64, committed_at: ValueId, covered_case: StructuralCaseId, rejected_case: StructuralCaseId }.
+machine exec_split_activation_claim(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 129u8 });
+    let frame: ActiveFrameInfo = active_frame_info(vm);
+    let desc: DescriptorKeyRead = read_descriptor_key(reader, semantic, vm);
+    let claim_r: |wire|::ReadU64Result = match desc.ok {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let bound_at_r: |wire|::ReadU64Result = match claim_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(reader, semantic),
+        false -> |wire|::ReadU64Result { status: claim_r.status, value: 0u64 }
+    };
+    let committed_at_r: |wire|::ReadU64Result = match bound_at_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: bound_at_r.status, value: 0u64 }
+    };
+    let covered_r: |wire|::ReadU64Result = match committed_at_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: committed_at_r.status, value: 0u64 }
+    };
+    let rejected_r: |wire|::ReadU64Result = match covered_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: covered_r.status, value: 0u64 }
+    };
+    let outcome: |eng|::OpOutcome = match {
+        !frame.ok || !desc.ok || rejected_r.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> malformed,
+        site.place == 0u64 || site.scalar.identity != 0u64 -> malformed,
+        !validate_two_case_sum(semantic, stypes, site.structural_type, covered_r.value, rejected_r.value) -> malformed,
+        _ -> {
+            let committed_at_val: ScalarU64Read = read_unsigned_u64_scalar(vm, committed_at_r.value);
+            let bindings: ClaimBindingPair = read_case_claim_bindings(semantic, site.claims, covered_r.value);
+            match !committed_at_val.ok || bindings.count != 2u64 || |st|::path_equal_ref(@bindings.first_path, @bindings.second_path) {
+                true -> malformed,
+                false -> {
+                    let result_root: u64 = |st|::fresh_root_id(vm);
+                    let split: |st|::SplitClaimResult = |st|::activation_split(
+                        vm,
+                        frame.frame_depth,
+                        frame.machine_id,
+                        desc.root_id,
+                        desc.path,
+                        claim_r.value,
+                        committed_at_val.value,
+                        bound_at_r.value,
+                        result_root,
+                        bindings.first_path,
+                        bindings.second_path
+                    );
+                    match {
+                        split.malformed -> malformed,
+                        !split.covered ->
+                            match bind_result_sum(vm, site, rejected_r.value, result_root) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            },
+                        _ -> {
+                            let lower_view: |st|::PlaceBinding = |st|::PlaceBinding {
+                                access: |tags|::ACCESS_MUTABLE_BORROW,
+                                owned_multiplicity: 0u8,
+                                kind: |st|::PLACE_BYTES_ARENA,
+                                layout: |st|::plain_layout(),
+                                root_id: split.backing_root_id,
+                                type_id: split.claim_type,
+                                offset: split.arena_offset,
+                                len: committed_at_val.value,
+                                cap: bound_at_r.value,
+                                path: |st|::empty_path()
+                            };
+                            let upper_view: |st|::PlaceBinding = |st|::PlaceBinding {
+                                access: |tags|::ACCESS_MUTABLE_BORROW,
+                                owned_multiplicity: 0u8,
+                                kind: |st|::PLACE_BYTES_ARENA,
+                                layout: |st|::plain_layout(),
+                                root_id: split.backing_root_id,
+                                type_id: split.claim_type,
+                                offset: split.arena_offset +| committed_at_val.value,
+                                len: split.committed -| committed_at_val.value,
+                                cap: split.capacity -| bound_at_r.value,
+                                path: |st|::empty_path()
+                            };
+                            match |st|::byte_field_set(vm, result_root, bindings.first_path, lower_view) && |st|::byte_field_set(
+                                    vm,
+                                    result_root,
+                                    bindings.second_path,
+                                    upper_view
+                                ) && bind_result_sum(vm, site, covered_r.value, result_root) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Tag 130: MergeActivationClaim { lower: StructuralArgument, upper: StructuralArgument, lower_claim: ClaimId, upper_claim: ClaimId, covered_case: StructuralCaseId, rejected_case: StructuralCaseId }.
+machine exec_merge_activation_claim(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 130u8 });
+    let frame: ActiveFrameInfo = active_frame_info(vm);
+    let lower_desc: DescriptorKeyRead = read_descriptor_key(reader, semantic, vm);
+    let upper_desc: DescriptorKeyRead = match lower_desc.ok {
+        true -> read_descriptor_key(reader, semantic, vm),
+        false -> DescriptorKeyRead { ok: false, root_id: 0u64, path: |st|::empty_path() }
+    };
+    let lower_claim_r: |wire|::ReadU64Result = match upper_desc.ok {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let upper_claim_r: |wire|::ReadU64Result = match lower_claim_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: lower_claim_r.status, value: 0u64 }
+    };
+    let covered_r: |wire|::ReadU64Result = match upper_claim_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: upper_claim_r.status, value: 0u64 }
+    };
+    let rejected_r: |wire|::ReadU64Result = match covered_r.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: covered_r.status, value: 0u64 }
+    };
+    let outcome: |eng|::OpOutcome = match {
+        !frame.ok || !lower_desc.ok || !upper_desc.ok || rejected_r.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> malformed,
+        site.place == 0u64 || site.scalar.identity != 0u64 -> malformed,
+        !validate_two_case_sum(semantic, stypes, site.structural_type, covered_r.value, rejected_r.value) -> malformed,
+        _ -> {
+            let bindings: ClaimBindingPair = read_case_claim_bindings(semantic, site.claims, covered_r.value);
+            match bindings.count != 1u64 {
+                true -> malformed,
+                false -> {
+                    let result_root: u64 = |st|::fresh_root_id(vm);
+                    let merged: |st|::MergeClaimResult = |st|::activation_merge(
+                        vm,
+                        frame.frame_depth,
+                        frame.machine_id,
+                        lower_desc.root_id,
+                        lower_desc.path,
+                        upper_desc.root_id,
+                        upper_desc.path,
+                        lower_claim_r.value,
+                        upper_claim_r.value,
+                        result_root,
+                        bindings.first_path
+                    );
+                    match {
+                        merged.malformed -> malformed,
+                        !merged.covered ->
+                            match bind_result_sum(vm, site, rejected_r.value, result_root) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            },
+                        _ -> {
+                            let view: |st|::PlaceBinding = |st|::PlaceBinding {
+                                access: |tags|::ACCESS_MUTABLE_BORROW,
+                                owned_multiplicity: 0u8,
+                                kind: |st|::PLACE_BYTES_ARENA,
+                                layout: |st|::plain_layout(),
+                                root_id: merged.backing_root_id,
+                                type_id: merged.claim_type,
+                                offset: merged.arena_offset,
+                                len: merged.committed,
+                                cap: merged.capacity,
+                                path: |st|::empty_path()
+                            };
+                            match |st|::byte_field_set(vm, result_root, bindings.first_path, view) && bind_result_sum(vm, site, covered_r.value, result_root) {
+                                true -> |eng|::cont_op(),
+                                false -> malformed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
