@@ -12593,3 +12593,277 @@ public machine test_alpha_large_spill_slot_frame_above_32kib()
     mutable bad_code: [u8; 64];
     require_true(!|frame|::enter(@mutable bad_target, @mutable bad_code[..], @program, @bf_fns[..], @bf_pms[..], 0u64));
 }
+
+public machine test_alpha_scalar_float_dispatch_and_rejections()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    mutable code_buf: [u8; 8192];
+    check_bin_and_cmp(@mutable code_buf[..]);
+    check_conversions(@mutable code_buf[..]);
+    check_full_encode_spill_roundtrip(@mutable code_buf[..]);
+    check_rejections(@mutable code_buf[..]);
+
+    machine run_scalar_float_case(
+        code_buf: @mutable [u8],
+        sub_op: u8,
+        binary: bool8,
+        left_val: u64,
+        right_val: u64,
+        expected: u64
+    )
+        crashes? Trap {
+        mutable func: |bound|::BoundFunctionEntry;
+        mutable target: |tape|::Tape;
+        target.writing = true;
+        target.const_tracking = true;
+        let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: sub_op,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: match binary {
+                true -> 17u8,
+                false -> |bound|::PHYS_REG_NONE
+            },
+            ..
+        };
+        require_true(emit_no_trap(@mutable target, code_buf, @func, @inst));
+        require_true(target.const_tracking);
+        |tape|::byte(@mutable target, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable target, code_buf, 18u8);
+        transition target.length <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, left_val, right_val, 18u8);
+                require_true(ran.ok && ran.value == expected);
+            }
+        }
+    }
+
+    machine check_bin_and_cmp(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        let f32_1_5: u64 = 1069547520u64;
+        let f32_2_0: u64 = 1073741824u64;
+        let f32_3_0: u64 = 1077936128u64;
+        let f32_6_0: u64 = 1086324736u64;
+        let f32_nan: u64 = 2143289345u64;
+        let f64_1_5: u64 = 4609434218613702656u64;
+        let f64_2_0: u64 = 4611686018427387904u64;
+        let f64_3_0: u64 = 4613937818241073152u64;
+        let f64_6_0: u64 = 4618441417868443648u64;
+        let f64_nan: u64 = 9221120237041090561u64;
+
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_ADD_F32, true, f32_1_5, f32_1_5, f32_3_0);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_SUB_F32, true, f32_3_0, f32_1_5, f32_1_5);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_MUL_F32, true, f32_2_0, f32_3_0, f32_6_0);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_DIV_F32, true, f32_6_0, f32_2_0, f32_3_0);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_ADD_F64, true, f64_1_5, f64_1_5, f64_3_0);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_SUB_F64, true, f64_3_0, f64_1_5, f64_1_5);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_MUL_F64, true, f64_2_0, f64_3_0, f64_6_0);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_DIV_F64, true, f64_6_0, f64_2_0, f64_3_0);
+
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_EQ_F32, true, f32_1_5, f32_1_5, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_EQ_F32, true, f32_nan, f32_nan, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_NE_F32, true, f32_nan, f32_nan, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_LT_F32, true, f32_1_5, f32_3_0, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_LE_F32, true, f32_1_5, f32_1_5, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_GT_F32, true, f32_3_0, f32_1_5, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_GE_F32, true, f32_nan, f32_1_5, 0u64);
+
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_EQ_F64, true, f64_3_0, f64_3_0, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_NE_F64, true, f64_1_5, f64_3_0, 1u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_LT_F64, true, f64_nan, f64_1_5, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_LE_F64, true, f64_nan, f64_1_5, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_GT_F64, true, f64_1_5, f64_3_0, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_CMP_GE_F64, true, f64_3_0, f64_1_5, 1u64);
+    }
+
+    machine check_conversions(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        let neg_42: u64 = 18446744073709551574u64;
+        let neg_2: u64 = 18446744073709551614u64;
+        let f32_neg_2_5: u64 = 3223322624u64;
+        let f32_neg_42: u64 = 3257401344u64;
+        let f32_1_5: u64 = 1069547520u64;
+        let f32_ninf: u64 = 4286578688u64;
+        let f32_nan: u64 = 2143289345u64;
+        let f64_neg_42: u64 = 13854479828675198976u64;
+        let f64_1_5: u64 = 4609434218613702656u64;
+        let f64_2_5: u64 = 4612811918334230528u64;
+        let f32_2_5: u64 = 1075838976u64;
+        let f64_pinf: u64 = 9218868437227405312u64;
+        let f64_nan: u64 = 9221120237041090561u64;
+
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_FROM_I32_F32, false, neg_42, 0u64, f32_neg_42);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_FROM_I32_F64, false, neg_42, 0u64, f64_neg_42);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_FROM_I64_F32, false, neg_42, 0u64, f32_neg_42);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_FROM_I64_F64, false, neg_42, 0u64, f64_neg_42);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I32_SAT_F32, false, f32_neg_2_5, 0u64, neg_2);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I32_SAT_F32, false, f32_ninf, 0u64, 18446744071562067968u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I32_SAT_F32, false, f32_nan, 0u64, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I32_SAT_F64, false, f64_pinf, 0u64, 2147483647u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I32_SAT_F64, false, f64_nan, 0u64, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I64_SAT_F32, false, f32_ninf, 0u64, 9223372036854775808u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I64_SAT_F64, false, f64_pinf, 0u64, 9223372036854775807u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_TO_I64_SAT_F64, false, f64_nan, 0u64, 0u64);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_F32_TO_F64, false, f32_1_5, 0u64, f64_1_5);
+        run_scalar_float_case(code_buf, |machine_forms|::FLOAT_OP_F64_TO_F32, false, f64_2_5, 0u64, f32_2_5);
+    }
+
+    machine check_full_encode_spill_roundtrip(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        mutable program: |bound|::BoundFramedMachineProgram;
+        mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+        mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+        mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+        mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+        mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+        mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+        mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+        let f64_1_5: u64 = 4609434218613702656u64;
+        let f64_3_0: u64 = 4613937818241073152u64;
+        let stdin: [u8; 1] = [0u8];
+
+        program.admitted = true;
+        program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+        program.entry_machine_id = 1u64;
+        program.function_count = 1u64;
+        program.block_count = 1u64;
+        program.instruction_count = 4u64;
+        bf_fns[0] = |bound|::BoundFunctionEntry {
+            machine_id: 1u64,
+            blocks_start: 0u64,
+            blocks_len: 1u64,
+            entry_block_id: 1u64,
+            frame_size_bytes: 16u64,
+            spill_slot_count: 2u64,
+            ..
+        };
+        bf_blks[0] = |bound|::BoundBlockEntry {
+            block_id: 1u64,
+            instructions_start: 0u64,
+            instructions_len: 4u64,
+            ..
+        };
+        bf_insts[0] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_MOV_IMM64,
+            destination_preg: |bound|::PHYS_REG_NONE,
+            destination_spill_slot: 1u16,
+            immediate_value: f64_1_5,
+            ..
+        };
+        bf_insts[1] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_ADD_F64,
+            destination_preg: |bound|::PHYS_REG_NONE,
+            destination_spill_slot: 2u16,
+            source_left_preg: |bound|::PHYS_REG_NONE,
+            source_left_spill_slot: 1u16,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            source_right_spill_slot: 1u16,
+            ..
+        };
+        bf_insts[2] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_MOV_IMM64,
+            destination_preg: 17u8,
+            immediate_value: f64_3_0,
+            ..
+        };
+        bf_insts[3] = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_CMP_NE_F64,
+            destination_preg: 16u8,
+            source_left_preg: |bound|::PHYS_REG_NONE,
+            source_left_spill_slot: 2u16,
+            source_right_preg: 17u8,
+            ..
+        };
+        bf_terms[0] = |bound|::BoundTerminatorEntry {
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+            condition_preg: 16u8,
+            ..
+        };
+        match test_alpha_encode(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], code_buf) {
+            |encoding|::Outcome::Ready { length } -> {
+                transition length <= code_buf.length {
+                    false -> require_true(false),
+                    true -> {
+                        let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code_buf[..], length, @stdin[..0]);
+                        require_true(ran.halted && ran.exit_code == 0u64);
+                    }
+                }
+            },
+            _ -> require_true(false)
+        }
+    }
+
+    machine check_rejections(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap {
+        mutable func: |bound|::BoundFunctionEntry;
+        func.spill_slot_count = 1u64;
+        mutable target: |tape|::Tape;
+        let bad_sub_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_COUNT,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            ..
+        };
+        let unary_with_rhs_reg: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_F32_TO_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            ..
+        };
+        let unary_with_rhs_spill: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_FROM_I32_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            source_right_spill_slot: 1u16,
+            ..
+        };
+        let trunc_with_rhs_reg: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_TO_I32_SAT_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            ..
+        };
+        let binary_missing_rhs: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_ADD_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            ..
+        };
+        let bad_dst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_ADD_F32,
+            destination_preg: 3u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            ..
+        };
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @bad_sub_op));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @unary_with_rhs_reg));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @unary_with_rhs_spill));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @trunc_with_rhs_reg));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @binary_missing_rhs));
+        require_true(!emit_no_trap(@mutable target, code_buf, @func, @bad_dst));
+    }
+}
