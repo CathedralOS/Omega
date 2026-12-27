@@ -17,12 +17,14 @@
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
+pub mod inspection;
 pub mod inventory;
 pub mod records;
 pub mod retained_plan;
 mod verification;
 mod wire_format;
 
+pub use inspection::{InspectedComponent, inspect_component};
 pub use records::{COMPONENT_DESCRIPTION_SCHEMA, DescribeError};
 pub use verification::{
     AcceptedComponentAssumptions, ComponentVerificationRejection, ComponentVerificationRequest,

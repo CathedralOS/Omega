@@ -294,16 +294,11 @@ impl OwnedPsiProvider {
             .identities
             .text(application)
             .filter(|text| !text.is_empty());
-        let mut exports = right.interfaces.provider_exports.iter().filter(|export| {
-            declaration_text.is_some_and(|declaration_name| {
-                right.identities.text(export.schema_declaration) == Some(declaration_name)
-            }) && application_text.is_some_and(|application_name| {
-                right.identities.text(export.schema_application) == Some(application_name)
-            })
-        });
-        let (Some(export), None) = (exports.next(), exports.next()) else {
-            return Err("image does not export the requested closed provider record".into());
-        };
+        let inspection = checked.inspect_component();
+        let selected = declaration_text.zip(application_text).and_then(|(declaration, application)| {
+            inspection.unique_export(declaration, application)
+        }).ok_or("image does not export the requested closed provider record")?;
+        let export = &right.interfaces.provider_exports[selected.position()];
         let actual = right.service_schema(export.schema_declaration, export.schema_application)?;
         if actual.surface != expected.surface {
             return Err("exported and requested operation record contracts differ".into());
@@ -332,14 +327,8 @@ impl OwnedPsiProvider {
                     })?,
             )
         };
-        let provider_identity_text = right
-            .identities
-            .text(export.provider_identity)
-            .ok_or("missing provider identity")?;
-        let provider_declaration_text = right
-            .identities
-            .text(export.provider_declaration)
-            .ok_or("missing provider declaration")?;
+        let provider_identity_text = selected.provider();
+        let provider_declaration_text = selected.provider_declaration();
         let program = TerminalProgram::retain_authorized(&image);
         let mut left_boundaries_by_identity: Vec<(
             &str,
