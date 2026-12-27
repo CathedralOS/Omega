@@ -49,202 +49,81 @@ pub(super) fn emit_comm_zero_laws(
     // 20. nat_bit_op_comm :
     //     Π(op). (Π(x y : Two). Id Two (op x y) (op y x)) ->
     //     Π(f a y : Nat). Id Nat (nat_bit_op op f a y) (nat_bit_op op f y a)
-    #[rustfmt::skip]
-    let nat_bit_op_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let two = builder.two();
-            let op_ty = builder.arrow(two, builder.arrow(two, two));
-            let nat_type = builder.c0(core.nat);
-            builder.pi("op", op_ty, |builder| {
-                let operation = builder.var("op");
-                let hcomm_ty = builder.pi("x", two, |builder| {
-                    builder.pi("y", two, |builder| {
-                        let op2 = builder.shift(operation, 0, 2);
-                        let value_term = builder.var("x");
-                        let right_term = builder.var("y");
-                        builder.id(two, builder.apps(op2, &[value_term, right_term]), builder.apps(op2, &[right_term, value_term]))
+    let nat_bit_op_comm = define_theorem! { arena, declarations,
+        let two = (two);
+        let nat_type = (decl core.nat);
+        let nrec = (decl_level core.nat_rec, 0);
+        [op: (arrow two, two, two)]
+        => {
+            let operation = (var op);
+            let hcomm_ty = (pi [x: two, y: two] {
+                let op2 = (shift operation, 0, 2);
+                (id two, (apply op2, (var x), (var y)), (apply op2, (var y), (var x)))
+            });
+            (pi [_hc: hcomm_ty, f: nat_type, a: nat_type, y: nat_type]
+                (id nat_type, (call bitwise_ops.nat_bit_op, (var op), (var f), (var a), (var y)),
+                    (call bitwise_ops.nat_bit_op, (var op), (var f), (var y), (var a))))
+        }
+        := {
+            let operation = (var op);
+            let hcomm_ty = (pi [x: two, y: two] {
+                let op2 = (shift operation, 0, 2);
+                (id two, (apply op2, (var x), (var y)), (apply op2, (var y), (var x)))
+            });
+            (lam [hc: hcomm_ty] {
+                let operation = (var op);
+                let hc = (var hc);
+                let motive = (lam [f: nat_type] {
+                    let op1 = (shift operation, 0, 1);
+                    (pi [a: nat_type, y: nat_type] {
+                        let op3 = (shift op1, 0, 2);
+                        (id nat_type, (call bitwise_ops.nat_bit_op, op3, (var f), (var a), (var y)),
+                            (call bitwise_ops.nat_bit_op, op3, (var f), (var y), (var a)))
                     })
                 });
-                builder.pi("_hc", hcomm_ty, |builder| {
-                    builder.pi("f", nat_type, |builder| {
-                        builder.pi("a", nat_type, |builder| {
-                            builder.pi("y", nat_type, |builder| {
-                                let operation = builder.var("op");
-                                let fuel_term = builder.var("f");
-                                let left_term = builder.var("a");
-                                let right_term = builder.var("y");
-                                builder.id(
-                                    nat_type,
-                                    builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[operation, fuel_term, left_term, right_term]),
-                                    builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[operation, fuel_term, right_term, left_term]),
-                                )
-                            })
-                        })
-                    })
-                })
-            })
-        },
-        |builder| {
-            let two = builder.two();
-            let op_ty = builder.arrow(two, builder.arrow(two, two));
-            let nat_type = builder.c0(core.nat);
-            let nrec = builder.c_level(core.nat_rec, 0);
-            builder.lam("op", op_ty, |builder| {
-                let operation = builder.var("op");
-                let hcomm_ty = builder.pi("x", two, |builder| {
-                    builder.pi("y", two, |builder| {
-                        let op2 = builder.shift(operation, 0, 2);
-                        let value_term = builder.var("x");
-                        let right_term = builder.var("y");
-                        builder.id(two, builder.apps(op2, &[value_term, right_term]), builder.apps(op2, &[right_term, value_term]))
-                    })
+                let zero_case = (lam [_a: nat_type, _y: nat_type] (refl nat_type, (decl core.nat_zero)));
+                let succ_case = (lam [f: nat_type, ih: (apply (shift motive, 0, 1), (var f)), a: nat_type, y: nat_type] {
+                    let op4 = (shift operation, 0, 4);
+                    let la = (call bitwise_ops.nat_lsb, (var a));
+                    let ly = (call bitwise_ops.nat_lsb, (var y));
+                    let ha = (call bitwise_ops.nat_half, (var a));
+                    let hy = (call bitwise_ops.nat_half, (var y));
+                    let bit1 = (apply op4, la, ly);
+                    let bit2 = (apply op4, ly, la);
+                    let hi1 = (call bitwise_ops.nat_bit_op, op4, (var f), ha, hy);
+                    let hi2 = (call bitwise_ops.nat_bit_op, op4, (var f), hy, ha);
+                    let e1 = (cong two, nat_type, (lam [t: two] (call bitwise_ops.nat_bit_cons, (var t), (shift hi1, 0, 1))), bit1, bit2,
+                        (apply (shift hc, 0, 4), la, ly));
+                    let e2 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift bit2, 0, 1), (var t))), hi1,
+                        hi2, (apply (var ih), ha, hy));
+                    (trans nat_type, (call bitwise_ops.nat_bit_cons, bit1, hi1), (call bitwise_ops.nat_bit_cons, bit2, hi1),
+                        (call bitwise_ops.nat_bit_cons, bit2, hi2), e1, e2)
                 });
-                builder.lam("hc", hcomm_ty, |builder| {
-                    let operation = builder.var("op");
-                    let hc = builder.var("hc");
-                    let motive = builder.lam("f", nat_type, |builder| {
-                        let op1 = builder.shift(operation, 0, 1);
-                        builder.pi("a", nat_type, |builder| {
-                            builder.pi("y", nat_type, |builder| {
-                                let op3 = builder.shift(op1, 0, 2);
-                                let fuel_term = builder.var("f");
-                                let left_term = builder.var("a");
-                                let right_term = builder.var("y");
-                                builder.id(
-                                    nat_type,
-                                    builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[op3, fuel_term, left_term, right_term]),
-                                    builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[op3, fuel_term, right_term, left_term]),
-                                )
-                            })
-                        })
-                    });
-                    let zero_case = builder.lam("_a", nat_type, |builder| builder.lam("_y", nat_type, |builder| builder.refl(nat_type, builder.c0(core.nat_zero))));
-                    let succ_case = builder.lam("f", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        let ih_ty = builder.apps(builder.shift(motive, 0, 1), &[fuel_term]);
-                        builder.lam("ih", ih_ty, |builder| {
-                            builder.lam("a", nat_type, |builder| {
-                                builder.lam("y", nat_type, |builder| {
-                                    let op4 = builder.shift(operation, 0, 4);
-                                    let hc4 = builder.shift(hc, 0, 4);
-                                    let fuel_term = builder.var("f");
-                                    let ih = builder.var("ih");
-                                    let left_term = builder.var("a");
-                                    let right_term = builder.var("y");
-                                    let la = builder.app1(bitwise_ops.nat_lsb, left_term);
-                                    let ly = builder.app1(bitwise_ops.nat_lsb, right_term);
-                                    let ha = builder.app1(bitwise_ops.nat_half, left_term);
-                                    let hy = builder.app1(bitwise_ops.nat_half, right_term);
-                                    let bit1 = builder.apps(op4, &[la, ly]);
-                                    let bit2 = builder.apps(op4, &[ly, la]);
-                                    let hi1 = builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[op4, fuel_term, ha, hy]);
-                                    let hi2 = builder.apps(builder.c0(bitwise_ops.nat_bit_op), &[op4, fuel_term, hy, ha]);
-                                    let e1 = builder.cong(
-                                        two,
-                                        nat_type,
-                                        builder.lam("t", two, |builder| {
-                                            let hi1_1 = builder.shift(hi1, 0, 1);
-                                            builder.app2(bitwise_ops.nat_bit_cons, builder.var("t"), hi1_1)
-                                        }),
-                                        bit1,
-                                        bit2,
-                                        builder.apps(hc4, &[la, ly]),
-                                    );
-                                    let e2 = builder.cong(
-                                        nat_type,
-                                        nat_type,
-                                        builder.lam("t", nat_type, |builder| {
-                                            let bit2_1 = builder.shift(bit2, 0, 1);
-                                            builder.app2(bitwise_ops.nat_bit_cons, bit2_1, builder.var("t"))
-                                        }),
-                                        hi1,
-                                        hi2,
-                                        builder.apps(ih, &[ha, hy]),
-                                    );
-                                    builder.trans(
-                                        nat_type,
-                                        builder.app2(bitwise_ops.nat_bit_cons, bit1, hi1),
-                                        builder.app2(bitwise_ops.nat_bit_cons, bit2, hi1),
-                                        builder.app2(bitwise_ops.nat_bit_cons, bit2, hi2),
-                                        e1,
-                                        e2,
-                                    )
-                                })
-                            })
-                        })
-                    });
-                    builder.lam("f", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        builder.apps(
-                            nrec,
-                            &[builder.shift(motive, 0, 1), builder.shift(zero_case, 0, 1), builder.shift(succ_case, 0, 1), fuel_term],
-                        )
-                    })
-                })
+                (lam [f: nat_type]
+                    (apply nrec, (shift motive, 0, 1), (shift zero_case, 0, 1), (shift succ_case, 0, 1), (var f)))
             })
-        },
-    )?;
+        }
+    }?;
 
     // 21. nat_add_comm : Π(a y : Nat). Id Nat (nat_add a y) (nat_add y a)
-    let nat_add_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            builder.pi("a", nat_type, |builder| {
-                builder.pi("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    builder.id(
-                        nat_type,
-                        builder.app2(core.nat_add, left_term, right_term),
-                        builder.app2(core.nat_add, right_term, left_term),
-                    )
-                })
-            })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let int_type = builder.c0(core.int);
-            builder.lam("a", nat_type, |builder| {
-                builder.lam("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    let na = builder.app1(core.int_nonneg, left_term);
-                    let ny = builder.app1(core.int_nonneg, right_term);
-                    let ay = builder.app2(core.nat_add, left_term, right_term);
-                    let ya = builder.app2(core.nat_add, right_term, left_term);
-                    let e1 = builder.sym(
-                        int_type,
-                        builder.app2(core.int_add, na, ny),
-                        builder.app1(core.int_nonneg, ay),
-                        builder.app2(order_laws.int_add_nonneg_add, left_term, right_term),
-                    );
-                    let e2 = builder.app2(order_laws.int_add_comm, na, ny);
-                    let e3 = builder.app2(order_laws.int_add_nonneg_add, right_term, left_term);
-                    let e12 = builder.trans(
-                        int_type,
-                        builder.app1(core.int_nonneg, ay),
-                        builder.app2(core.int_add, na, ny),
-                        builder.app2(core.int_add, ny, na),
-                        e1,
-                        e2,
-                    );
-                    let eq_i = builder.trans(
-                        int_type,
-                        builder.app1(core.int_nonneg, ay),
-                        builder.app2(core.int_add, ny, na),
-                        builder.app1(core.int_nonneg, ya),
-                        e12,
-                        e3,
-                    );
-                    builder.apps(builder.c0(int_nonneg_inj), &[ay, ya, eq_i])
-                })
-            })
-        },
-    )?;
+    let nat_add_comm = define_theorem! { arena, declarations,
+        let nat_type = (decl core.nat);
+        let int_type = (decl core.int);
+        [a: nat_type, y: nat_type]
+        => (id nat_type, (call core.nat_add, (var a), (var y)), (call core.nat_add, (var y), (var a)))
+        := {
+            let na = (call core.int_nonneg, (var a));
+            let ny = (call core.int_nonneg, (var y));
+            let ay = (call core.nat_add, (var a), (var y));
+            let ya = (call core.nat_add, (var y), (var a));
+            let e1 = (sym int_type, (call core.int_add, na, ny), (call core.int_nonneg, ay),
+                (call order_laws.int_add_nonneg_add, (var a), (var y)));
+            (call int_nonneg_inj, ay, ya,
+                (trans_chain int_type, (call core.int_nonneg, ay), [(call core.int_add, na, ny), e1],
+                    [(call core.int_add, ny, na), (call order_laws.int_add_comm, na, ny)],
+                    [(call core.int_nonneg, ya), (call order_laws.int_add_nonneg_add, (var y), (var a))]))
+        }
+    }?;
 
     // 22. nat_and_comm, nat_or_comm, int_and_comm, int_or_comm
     let bool_comm = |builder: &Builder<'_>, op_decl: u32| {
@@ -311,399 +190,149 @@ pub(super) fn emit_comm_zero_laws(
         })
     };
 
-    let nat_and_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            builder.pi("a", nat_type, |builder| {
-                builder.pi("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    builder.id(
-                        nat_type,
-                        builder.app2(bitwise_ops.nat_and, left_term, right_term),
-                        builder.app2(bitwise_ops.nat_and, right_term, left_term),
-                    )
-                })
+    let nat_and_comm = define_term! { arena, declarations, |builder|
+        let nat_type = (decl core.nat);
+        (pi [a: nat_type, y: nat_type]
+            (id nat_type, (call bitwise_ops.nat_and, (var a), (var y)), (call bitwise_ops.nat_and, (var y), (var a))))
+        := {
+            let hc = (expr bool_comm(builder, bitwise_ops.bool_and));
+            (lam [a: nat_type, y: nat_type] {
+                let left_term = (var a);
+                let right_term = (var y);
+                let ay = (call core.nat_add, left_term, right_term);
+                let e2 = (cong nat_type, nat_type,
+                    (lam [t: nat_type]
+                        (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_and), (var t), (shift right_term, 0, 1),
+                            (shift left_term, 0, 1))),
+                    ay, (call core.nat_add, right_term, left_term), (call nat_add_comm, left_term, right_term));
+                (trans nat_type, (call bitwise_ops.nat_and, left_term, right_term),
+                    (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_and), ay, right_term, left_term),
+                    (call bitwise_ops.nat_and, right_term, left_term),
+                    (call nat_bit_op_comm, (decl bitwise_ops.bool_and), hc, ay, left_term, right_term), e2)
             })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let hc = bool_comm(builder, bitwise_ops.bool_and);
-            builder.lam("a", nat_type, |builder| {
-                builder.lam("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    let ay = builder.app2(core.nat_add, left_term, right_term);
-                    let ya = builder.app2(core.nat_add, right_term, left_term);
-                    let e1 = builder.apps(
-                        builder.c0(nat_bit_op_comm),
-                        &[
-                            builder.c0(bitwise_ops.bool_and),
-                            hc,
-                            ay,
-                            left_term,
-                            right_term,
-                        ],
-                    );
-                    let e2 = builder.cong(
-                        nat_type,
-                        nat_type,
-                        builder.lam("t", nat_type, |builder| {
-                            let y1 = builder.shift(right_term, 0, 1);
-                            let a1 = builder.shift(left_term, 0, 1);
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(bitwise_ops.bool_and), builder.var("t"), y1, a1],
-                            )
-                        }),
-                        ay,
-                        ya,
-                        builder.app2(nat_add_comm, left_term, right_term),
-                    );
-                    builder.trans(
-                        nat_type,
-                        builder.app2(bitwise_ops.nat_and, left_term, right_term),
-                        builder.apps(
-                            builder.c0(bitwise_ops.nat_bit_op),
-                            &[builder.c0(bitwise_ops.bool_and), ay, right_term, left_term],
-                        ),
-                        builder.app2(bitwise_ops.nat_and, right_term, left_term),
-                        e1,
-                        e2,
-                    )
-                })
-            })
-        },
-    )?;
+        }
+    }?;
 
-    let nat_or_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            builder.pi("a", nat_type, |builder| {
-                builder.pi("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    builder.id(
-                        nat_type,
-                        builder.app2(bitwise_ops.nat_or, left_term, right_term),
-                        builder.app2(bitwise_ops.nat_or, right_term, left_term),
-                    )
-                })
+    let nat_or_comm = define_term! { arena, declarations, |builder|
+        let nat_type = (decl core.nat);
+        (pi [a: nat_type, y: nat_type]
+            (id nat_type, (call bitwise_ops.nat_or, (var a), (var y)), (call bitwise_ops.nat_or, (var y), (var a))))
+        := {
+            let hc = (expr bool_comm(builder, bitwise_ops.bool_or));
+            (lam [a: nat_type, y: nat_type] {
+                let left_term = (var a);
+                let right_term = (var y);
+                let ay = (call core.nat_add, left_term, right_term);
+                let e2 = (cong nat_type, nat_type,
+                    (lam [t: nat_type]
+                        (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_or), (var t), (shift right_term, 0, 1),
+                            (shift left_term, 0, 1))),
+                    ay, (call core.nat_add, right_term, left_term), (call nat_add_comm, left_term, right_term));
+                (trans nat_type, (call bitwise_ops.nat_or, left_term, right_term),
+                    (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_or), ay, right_term, left_term),
+                    (call bitwise_ops.nat_or, right_term, left_term),
+                    (call nat_bit_op_comm, (decl bitwise_ops.bool_or), hc, ay, left_term, right_term), e2)
             })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let hc = bool_comm(builder, bitwise_ops.bool_or);
-            builder.lam("a", nat_type, |builder| {
-                builder.lam("y", nat_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    let ay = builder.app2(core.nat_add, left_term, right_term);
-                    let ya = builder.app2(core.nat_add, right_term, left_term);
-                    let e1 = builder.apps(
-                        builder.c0(nat_bit_op_comm),
-                        &[
-                            builder.c0(bitwise_ops.bool_or),
-                            hc,
-                            ay,
-                            left_term,
-                            right_term,
-                        ],
-                    );
-                    let e2 = builder.cong(
-                        nat_type,
-                        nat_type,
-                        builder.lam("t", nat_type, |builder| {
-                            let y1 = builder.shift(right_term, 0, 1);
-                            let a1 = builder.shift(left_term, 0, 1);
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(bitwise_ops.bool_or), builder.var("t"), y1, a1],
-                            )
-                        }),
-                        ay,
-                        ya,
-                        builder.app2(nat_add_comm, left_term, right_term),
-                    );
-                    builder.trans(
-                        nat_type,
-                        builder.app2(bitwise_ops.nat_or, left_term, right_term),
-                        builder.apps(
-                            builder.c0(bitwise_ops.nat_bit_op),
-                            &[builder.c0(bitwise_ops.bool_or), ay, right_term, left_term],
-                        ),
-                        builder.app2(bitwise_ops.nat_or, right_term, left_term),
-                        e1,
-                        e2,
-                    )
-                })
-            })
-        },
-    )?;
+        }
+    }?;
 
-    let int_and_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                builder.pi("y", int_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    builder.id(
-                        int_type,
-                        builder.app2(bitwise_ops.int_and, left_term, right_term),
-                        builder.app2(bitwise_ops.int_and, right_term, left_term),
-                    )
-                })
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            let nat_type = builder.c0(core.nat);
-            let irec = builder.c_level(core.int_rec, 0);
-            builder.lam("a", int_type, |builder| {
-                builder.lam("y", int_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    let ma = builder.lam("x", int_type, |builder| {
-                        let value_term = builder.var("x");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        builder.id(
-                            int_type,
-                            builder.app2(bitwise_ops.int_and, value_term, y1),
-                            builder.app2(bitwise_ops.int_and, y1, value_term),
-                        )
-                    });
-                    let a_nn = builder.lam("na", nat_type, |builder| {
-                        let na = builder.var("na");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        let mb = builder.lam("z", int_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let bin_int_term = builder.var("z");
-                            builder.id(
-                                int_type,
-                                builder.app2(
-                                    bitwise_ops.int_and,
-                                    builder.app1(core.int_nonneg, na1),
-                                    bin_int_term,
-                                ),
-                                builder.app2(
-                                    bitwise_ops.int_and,
-                                    bin_int_term,
-                                    builder.app1(core.int_nonneg, na1),
-                                ),
-                            )
-                        });
-                        let b_nn = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.cong(
-                                nat_type,
-                                int_type,
-                                builder.c0(core.int_nonneg),
-                                builder.app2(bitwise_ops.nat_and, na1, nb),
-                                builder.app2(bitwise_ops.nat_and, nb, na1),
-                                builder.app2(nat_and_comm, na1, nb),
-                            )
-                        });
-                        let b_ns = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.refl(
-                                int_type,
-                                builder.app1(
-                                    core.int_nonneg,
-                                    builder.app2(bitwise_ops.nat_and_not, na1, nb),
-                                ),
-                            )
-                        });
-                        builder.apps(irec, &[mb, b_nn, b_ns, y1])
-                    });
-                    let a_ns = builder.lam("na", nat_type, |builder| {
-                        let na = builder.var("na");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        let mb = builder.lam("z", int_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let bin_int_term = builder.var("z");
-                            builder.id(
-                                int_type,
-                                builder.app2(
-                                    bitwise_ops.int_and,
-                                    builder.app1(core.int_negsucc, na1),
-                                    bin_int_term,
-                                ),
-                                builder.app2(
-                                    bitwise_ops.int_and,
-                                    bin_int_term,
-                                    builder.app1(core.int_negsucc, na1),
-                                ),
-                            )
-                        });
-                        let b_nn = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.refl(
-                                int_type,
-                                builder.app1(
-                                    core.int_nonneg,
-                                    builder.app2(bitwise_ops.nat_and_not, nb, na1),
-                                ),
-                            )
-                        });
-                        let b_ns = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.cong(
-                                nat_type,
-                                int_type,
-                                builder.c0(core.int_negsucc),
-                                builder.app2(bitwise_ops.nat_or, na1, nb),
-                                builder.app2(bitwise_ops.nat_or, nb, na1),
-                                builder.app2(nat_or_comm, na1, nb),
-                            )
-                        });
-                        builder.apps(irec, &[mb, b_nn, b_ns, y1])
-                    });
-                    builder.apps(irec, &[ma, a_nn, a_ns, left_term])
-                })
-            })
-        },
-    )?;
+    let int_and_comm = define_theorem! { arena, declarations,
+        let int_type = (decl core.int);
+        let nat_type = (decl core.nat);
+        let irec = (decl_level core.int_rec, 0);
+        [a: int_type, y: int_type]
+        => (id int_type, (call bitwise_ops.int_and, (var a), (var y)), (call bitwise_ops.int_and, (var y), (var a)))
+        := {
+            let right_term = (var y);
+            let ma = (lam [x: int_type] {
+                let y1 = (shift right_term, 0, 1);
+                (id int_type, (call bitwise_ops.int_and, (var x), y1), (call bitwise_ops.int_and, y1, (var x)))
+            });
+            let a_nn = (lam [na: nat_type] {
+                let na = (var na);
+                let mb = (lam [z: int_type] {
+                    let na1 = (shift na, 0, 1);
+                    (id int_type, (call bitwise_ops.int_and, (call core.int_nonneg, na1), (var z)),
+                        (call bitwise_ops.int_and, (var z), (call core.int_nonneg, na1)))
+                });
+                let b_nn = (lam [nb: nat_type] {
+                    let na1 = (shift na, 0, 1);
+                    (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_and, na1, (var nb)),
+                        (call bitwise_ops.nat_and, (var nb), na1), (call nat_and_comm, na1, (var nb)))
+                });
+                (apply irec, mb, b_nn,
+                    (lam [nb: nat_type]
+                        (refl int_type, (call core.int_nonneg, (call bitwise_ops.nat_and_not, (shift na, 0, 1), (var nb))))),
+                    (shift right_term, 0, 1))
+            });
+            let a_ns = (lam [na: nat_type] {
+                let na = (var na);
+                let mb = (lam [z: int_type] {
+                    let na1 = (shift na, 0, 1);
+                    (id int_type, (call bitwise_ops.int_and, (call core.int_negsucc, na1), (var z)),
+                        (call bitwise_ops.int_and, (var z), (call core.int_negsucc, na1)))
+                });
+                let b_ns = (lam [nb: nat_type] {
+                    let na1 = (shift na, 0, 1);
+                    (cong nat_type, int_type, (decl core.int_negsucc), (call bitwise_ops.nat_or, na1, (var nb)),
+                        (call bitwise_ops.nat_or, (var nb), na1), (call nat_or_comm, na1, (var nb)))
+                });
+                (apply irec, mb,
+                    (lam [nb: nat_type]
+                        (refl int_type, (call core.int_nonneg, (call bitwise_ops.nat_and_not, (var nb), (shift na, 0, 1))))),
+                    b_ns, (shift right_term, 0, 1))
+            });
+            (apply irec, ma, a_nn, a_ns, (var a))
+        }
+    }?;
 
-    let int_or_comm = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                builder.pi("y", int_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    builder.id(
-                        int_type,
-                        builder.app2(bitwise_ops.int_or, left_term, right_term),
-                        builder.app2(bitwise_ops.int_or, right_term, left_term),
-                    )
-                })
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            let nat_type = builder.c0(core.nat);
-            let irec = builder.c_level(core.int_rec, 0);
-            builder.lam("a", int_type, |builder| {
-                builder.lam("y", int_type, |builder| {
-                    let left_term = builder.var("a");
-                    let right_term = builder.var("y");
-                    let ma = builder.lam("x", int_type, |builder| {
-                        let value_term = builder.var("x");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        builder.id(
-                            int_type,
-                            builder.app2(bitwise_ops.int_or, value_term, y1),
-                            builder.app2(bitwise_ops.int_or, y1, value_term),
-                        )
-                    });
-                    let a_nn = builder.lam("na", nat_type, |builder| {
-                        let na = builder.var("na");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        let mb = builder.lam("z", int_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let bin_int_term = builder.var("z");
-                            builder.id(
-                                int_type,
-                                builder.app2(
-                                    bitwise_ops.int_or,
-                                    builder.app1(core.int_nonneg, na1),
-                                    bin_int_term,
-                                ),
-                                builder.app2(
-                                    bitwise_ops.int_or,
-                                    bin_int_term,
-                                    builder.app1(core.int_nonneg, na1),
-                                ),
-                            )
-                        });
-                        let b_nn = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.cong(
-                                nat_type,
-                                int_type,
-                                builder.c0(core.int_nonneg),
-                                builder.app2(bitwise_ops.nat_or, na1, nb),
-                                builder.app2(bitwise_ops.nat_or, nb, na1),
-                                builder.app2(nat_or_comm, na1, nb),
-                            )
-                        });
-                        let b_ns = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.refl(
-                                int_type,
-                                builder.app1(
-                                    core.int_negsucc,
-                                    builder.app2(bitwise_ops.nat_and_not, nb, na1),
-                                ),
-                            )
-                        });
-                        builder.apps(irec, &[mb, b_nn, b_ns, y1])
-                    });
-                    let a_ns = builder.lam("na", nat_type, |builder| {
-                        let na = builder.var("na");
-                        let y1 = builder.shift(right_term, 0, 1);
-                        let mb = builder.lam("z", int_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let bin_int_term = builder.var("z");
-                            builder.id(
-                                int_type,
-                                builder.app2(
-                                    bitwise_ops.int_or,
-                                    builder.app1(core.int_negsucc, na1),
-                                    bin_int_term,
-                                ),
-                                builder.app2(
-                                    bitwise_ops.int_or,
-                                    bin_int_term,
-                                    builder.app1(core.int_negsucc, na1),
-                                ),
-                            )
-                        });
-                        let b_nn = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.refl(
-                                int_type,
-                                builder.app1(
-                                    core.int_negsucc,
-                                    builder.app2(bitwise_ops.nat_and_not, na1, nb),
-                                ),
-                            )
-                        });
-                        let b_ns = builder.lam("nb", nat_type, |builder| {
-                            let na1 = builder.shift(na, 0, 1);
-                            let nb = builder.var("nb");
-                            builder.cong(
-                                nat_type,
-                                int_type,
-                                builder.c0(core.int_negsucc),
-                                builder.app2(bitwise_ops.nat_and, na1, nb),
-                                builder.app2(bitwise_ops.nat_and, nb, na1),
-                                builder.app2(nat_and_comm, na1, nb),
-                            )
-                        });
-                        builder.apps(irec, &[mb, b_nn, b_ns, y1])
-                    });
-                    builder.apps(irec, &[ma, a_nn, a_ns, left_term])
-                })
-            })
-        },
-    )?;
+    let int_or_comm = define_theorem! { arena, declarations,
+        let int_type = (decl core.int);
+        let nat_type = (decl core.nat);
+        let irec = (decl_level core.int_rec, 0);
+        [a: int_type, y: int_type]
+        => (id int_type, (call bitwise_ops.int_or, (var a), (var y)), (call bitwise_ops.int_or, (var y), (var a)))
+        := {
+            let right_term = (var y);
+            let ma = (lam [x: int_type] {
+                let y1 = (shift right_term, 0, 1);
+                (id int_type, (call bitwise_ops.int_or, (var x), y1), (call bitwise_ops.int_or, y1, (var x)))
+            });
+            let a_nn = (lam [na: nat_type] {
+                let na = (var na);
+                let mb = (lam [z: int_type] {
+                    let na1 = (shift na, 0, 1);
+                    (id int_type, (call bitwise_ops.int_or, (call core.int_nonneg, na1), (var z)),
+                        (call bitwise_ops.int_or, (var z), (call core.int_nonneg, na1)))
+                });
+                let b_nn = (lam [nb: nat_type] {
+                    let na1 = (shift na, 0, 1);
+                    (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_or, na1, (var nb)),
+                        (call bitwise_ops.nat_or, (var nb), na1), (call nat_or_comm, na1, (var nb)))
+                });
+                let b_ns = (lam [nb: nat_type]
+                    (refl int_type, (call core.int_negsucc, (call bitwise_ops.nat_and_not, (var nb), (shift na, 0, 1)))));
+                (apply irec, mb, b_nn, b_ns, (shift right_term, 0, 1))
+            });
+            let a_ns = (lam [na: nat_type] {
+                let na = (var na);
+                let mb = (lam [z: int_type] {
+                    let na1 = (shift na, 0, 1);
+                    (id int_type, (call bitwise_ops.int_or, (call core.int_negsucc, na1), (var z)),
+                        (call bitwise_ops.int_or, (var z), (call core.int_negsucc, na1)))
+                });
+                let b_nn = (lam [nb: nat_type]
+                    (refl int_type, (call core.int_negsucc, (call bitwise_ops.nat_and_not, (shift na, 0, 1), (var nb)))));
+                let b_ns = (lam [nb: nat_type] {
+                    let na1 = (shift na, 0, 1);
+                    (cong nat_type, int_type, (decl core.int_negsucc), (call bitwise_ops.nat_and, na1, (var nb)),
+                        (call bitwise_ops.nat_and, (var nb), na1), (call nat_and_comm, na1, (var nb)))
+                });
+                (apply irec, mb, b_nn, b_ns, (shift right_term, 0, 1))
+            });
+            (apply irec, ma, a_nn, a_ns, (var a))
+        }
+    }?;
 
     // 23. Zero laws on Nat & Int:
     //     nat_bit_op_zero_left_zero (for bool_and and bool_and_not):
@@ -715,611 +344,164 @@ pub(super) fn emit_comm_zero_laws(
     let emit_zero_left_zero = |arena: &mut TermArena,
                                declarations: &mut Vec<Declaration>,
                                op_decl: u32| {
-        push_def(
-            arena,
-            declarations,
-            |builder| {
-                let nat_type = builder.c0(core.nat);
-                let nz = builder.c0(core.nat_zero);
-                builder.pi("f", nat_type, |builder| {
-                    builder.pi("y", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        let right_term = builder.var("y");
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(op_decl), fuel_term, nz, right_term],
-                            ),
-                            nz,
-                        )
-                    })
-                })
-            },
-            |builder| {
-                let nat_type = builder.c0(core.nat);
-                let two = builder.two();
-                let nrec = builder.c_level(core.nat_rec, 0);
-                let nz = builder.c0(core.nat_zero);
-                let motive = builder.lam("f", nat_type, |builder| {
-                    builder.pi("y", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        let right_term = builder.var("y");
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(op_decl), fuel_term, nz, right_term],
-                            ),
-                            nz,
-                        )
-                    })
+        define_term! { arena, declarations,
+            let nat_type = (decl core.nat);
+            let nz = (decl core.nat_zero);
+            let two = (two);
+            let nrec = (decl_level core.nat_rec, 0);
+            (pi [f: nat_type, y: nat_type]
+                (id nat_type, (call bitwise_ops.nat_bit_op, (decl op_decl), (var f), nz, (var y)), nz))
+            := {
+                let motive = (lam [f: nat_type]
+                    (pi [y: nat_type]
+                        (id nat_type, (call bitwise_ops.nat_bit_op, (decl op_decl), (var f), nz, (var y)), nz)));
+                let zero_case = (lam [_y: nat_type] (refl nat_type, nz));
+                let succ_case = (lam [f: nat_type, ih: (apply motive, (var f)), y: nat_type] {
+                    let hy = (call bitwise_ops.nat_half, (var y));
+                    let ly = (call bitwise_ops.nat_lsb, (var y));
+                    let current_term = (call bitwise_ops.nat_bit_op, (decl op_decl), (var f), nz, hy);
+                    let op0_ly = (call op_decl, (two_zero), ly);
+                    let e_bit = (case_two (lam [t: two] (id two, (call op_decl, (two_zero), (var t)), (two_zero))), (refl two, (two_zero)),
+                        (refl two, (two_zero)), ly);
+                    let e1 = (cong two, nat_type, (lam [t: two] (call bitwise_ops.nat_bit_cons, (var t), (shift current_term, 0, 1))), op0_ly,
+                        (two_zero), e_bit);
+                    (trans nat_type, (call bitwise_ops.nat_bit_cons, op0_ly, current_term), (call core.nat_double, current_term), nz,
+                        e1,
+                        (cong nat_type, nat_type, (decl core.nat_double), current_term, nz, (apply (var ih), hy)))
                 });
-                let zero_case = builder.lam("_y", nat_type, |builder| builder.refl(nat_type, nz));
-                let succ_case = builder.lam("f", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    let ih_ty = builder.apps(motive, &[fuel_term]);
-                    builder.lam("ih", ih_ty, |builder| {
-                        builder.lam("y", nat_type, |builder| {
-                            let fuel_term = builder.var("f");
-                            let ih = builder.var("ih");
-                            let right_term = builder.var("y");
-                            let hy = builder.app1(bitwise_ops.nat_half, right_term);
-                            let ly = builder.app1(bitwise_ops.nat_lsb, right_term);
-                            let current_term = builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(op_decl), fuel_term, nz, hy],
-                            );
-                            let op0_ly = builder.app2(op_decl, builder.two_zero(), ly);
-                            // op 0 t = 0 for all t : Two
-                            let cm = builder.lam("t", two, |builder| {
-                                let target_term = builder.var("t");
-                                builder.id(
-                                    two,
-                                    builder.app2(op_decl, builder.two_zero(), target_term),
-                                    builder.two_zero(),
-                                )
-                            });
-                            let e_bit = builder.case_two(
-                                cm,
-                                builder.refl(two, builder.two_zero()),
-                                builder.refl(two, builder.two_zero()),
-                                ly,
-                            );
-                            let e1 = builder.cong(
-                                two,
-                                nat_type,
-                                builder.lam("t", two, |builder| {
-                                    let cur1 = builder.shift(current_term, 0, 1);
-                                    builder.app2(bitwise_ops.nat_bit_cons, builder.var("t"), cur1)
-                                }),
-                                op0_ly,
-                                builder.two_zero(),
-                                e_bit,
-                            );
-                            let e2 = builder.cong(
-                                nat_type,
-                                nat_type,
-                                builder.c0(core.nat_double),
-                                current_term,
-                                nz,
-                                builder.apps(ih, &[hy]),
-                            );
-                            builder.trans(
-                                nat_type,
-                                builder.app2(bitwise_ops.nat_bit_cons, op0_ly, current_term),
-                                builder.app1(core.nat_double, current_term),
-                                nz,
-                                e1,
-                                e2,
-                            )
-                        })
-                    })
-                });
-                builder.lam("f", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    builder.apps(nrec, &[motive, zero_case, succ_case, fuel_term])
-                })
-            },
-        )
+                (lam [f: nat_type] (apply nrec, motive, zero_case, succ_case, (var f)))
+            }
+        }
     };
 
     let nat_and_fuel_zero_left = emit_zero_left_zero(arena, declarations, bitwise_ops.bool_and)?;
     let nat_and_not_fuel_zero_left =
         emit_zero_left_zero(arena, declarations, bitwise_ops.bool_and_not)?;
 
-    let nat_or_fuel_zero_left = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let nz = builder.c0(core.nat_zero);
-            builder.pi("f", nat_type, |builder| {
-                builder.pi("y", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    let right_term = builder.var("y");
-                    builder.arrow(
-                        builder.app2(
-                            core.int_le,
-                            builder.app1(core.int_nonneg, right_term),
-                            builder.app1(core.int_nonneg, fuel_term),
-                        ),
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(bitwise_ops.bool_or), fuel_term, nz, right_term],
-                            ),
-                            right_term,
-                        ),
-                    )
-                })
-            })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let nrec = builder.c_level(core.nat_rec, 0);
-            let nz = builder.c0(core.nat_zero);
-            let motive = builder.lam("f", nat_type, |builder| {
-                builder.pi("y", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    let right_term = builder.var("y");
-                    builder.arrow(
-                        builder.app2(
-                            core.int_le,
-                            builder.app1(core.int_nonneg, right_term),
-                            builder.app1(core.int_nonneg, fuel_term),
-                        ),
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[builder.c0(bitwise_ops.bool_or), fuel_term, nz, right_term],
-                            ),
-                            right_term,
-                        ),
-                    )
-                })
+    let nat_or_fuel_zero_left = define_term! { arena, declarations,
+        let nat_type = (decl core.nat);
+        let nz = (decl core.nat_zero);
+        let nrec = (decl_level core.nat_rec, 0);
+        (pi [f: nat_type, y: nat_type]
+            (arrow (call core.int_le, (call core.int_nonneg, (var y)), (call core.int_nonneg, (var f))),
+                (id nat_type, (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_or), (var f), nz, (var y)), (var y))))
+        := {
+            let motive = (lam [f: nat_type]
+                (pi [y: nat_type]
+                    (arrow (call core.int_le, (call core.int_nonneg, (var y)), (call core.int_nonneg, (var f))),
+                        (id nat_type, (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_or), (var f), nz, (var y)), (var y)))));
+            let zero_case = (lam [y: nat_type, hy: (call core.int_le, (call core.int_nonneg, (var y)), (decl core.int_zero))]
+                (sym nat_type, (var y), nz, (call nat_eq_zero_of_le_zero, (var y), (var hy))));
+            let succ_case = (lam [
+                f: nat_type,
+                ih: (apply motive, (var f)),
+                y: nat_type,
+                hy: (call core.int_le, (call core.int_nonneg, (var y)), (call core.int_nonneg, (call core.nat_succ, (var f)))),
+            ] {
+                let hy = (call bitwise_ops.nat_half, (var y));
+                let ly = (call bitwise_ops.nat_lsb, (var y));
+                let current_term = (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_or), (var f), nz, hy);
+                let e1 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift ly, 0, 1), (var t))),
+                    current_term, hy, (apply (var ih), hy, (call nat_half_le_pred, (var y), (var f), (var hy))));
+                (trans nat_type, (call bitwise_ops.nat_bit_cons, ly, current_term), (call bitwise_ops.nat_bit_cons, ly, hy),
+                    (var y), e1, (call nat_reconstruct, (var y)))
             });
-            let zero_case = builder.lam("y", nat_type, |builder| {
-                let right_term = builder.var("y");
-                builder.lam(
-                    "hy",
-                    builder.app2(
-                        core.int_le,
-                        builder.app1(core.int_nonneg, right_term),
-                        builder.c0(core.int_zero),
-                    ),
-                    |builder| {
-                        let right_term = builder.var("y");
-                        let hy = builder.var("hy");
-                        builder.sym(
-                            nat_type,
-                            right_term,
-                            nz,
-                            builder.apps(builder.c0(nat_eq_zero_of_le_zero), &[right_term, hy]),
-                        )
-                    },
-                )
-            });
-            let succ_case = builder.lam("f", nat_type, |builder| {
-                let fuel_term = builder.var("f");
-                let ih_ty = builder.apps(motive, &[fuel_term]);
-                builder.lam("ih", ih_ty, |builder| {
-                    builder.lam("y", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        let right_term = builder.var("y");
-                        builder.lam(
-                            "hy",
-                            builder.app2(
-                                core.int_le,
-                                builder.app1(core.int_nonneg, right_term),
-                                builder
-                                    .app1(core.int_nonneg, builder.app1(core.nat_succ, fuel_term)),
-                            ),
-                            |builder| {
-                                let fuel_term = builder.var("f");
-                                let ih = builder.var("ih");
-                                let right_term = builder.var("y");
-                                let hy_le = builder.var("hy");
-                                let hy = builder.app1(bitwise_ops.nat_half, right_term);
-                                let ly = builder.app1(bitwise_ops.nat_lsb, right_term);
-                                let current_term = builder.apps(
-                                    builder.c0(bitwise_ops.nat_bit_op),
-                                    &[builder.c0(bitwise_ops.bool_or), fuel_term, nz, hy],
-                                );
-                                let e_ih = builder.apps(
-                                    ih,
-                                    &[
-                                        hy,
-                                        builder.apps(
-                                            builder.c0(nat_half_le_pred),
-                                            &[right_term, fuel_term, hy_le],
-                                        ),
-                                    ],
-                                );
-                                // bool_or 0 ly reduces definitionally to ly!
-                                let e1 = builder.cong(
-                                    nat_type,
-                                    nat_type,
-                                    builder.lam("t", nat_type, |builder| {
-                                        let ly1 = builder.shift(ly, 0, 1);
-                                        builder.app2(
-                                            bitwise_ops.nat_bit_cons,
-                                            ly1,
-                                            builder.var("t"),
-                                        )
-                                    }),
-                                    current_term,
-                                    hy,
-                                    e_ih,
-                                );
-                                builder.trans(
-                                    nat_type,
-                                    builder.app2(bitwise_ops.nat_bit_cons, ly, current_term),
-                                    builder.app2(bitwise_ops.nat_bit_cons, ly, hy),
-                                    right_term,
-                                    e1,
-                                    builder.app1(nat_reconstruct, right_term),
-                                )
-                            },
-                        )
-                    })
-                })
-            });
-            builder.lam("f", nat_type, |builder| {
-                let fuel_term = builder.var("f");
-                builder.apps(nrec, &[motive, zero_case, succ_case, fuel_term])
-            })
-        },
-    )?;
+            (lam [f: nat_type] (apply nrec, motive, zero_case, succ_case, (var f)))
+        }
+    }?;
 
-    let nat_and_not_fuel_zero_right = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let nz = builder.c0(core.nat_zero);
-            builder.pi("f", nat_type, |builder| {
-                builder.pi("a", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    let left_term = builder.var("a");
-                    builder.arrow(
-                        builder.app2(
-                            core.int_le,
-                            builder.app1(core.int_nonneg, left_term),
-                            builder.app1(core.int_nonneg, fuel_term),
-                        ),
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[
-                                    builder.c0(bitwise_ops.bool_and_not),
-                                    fuel_term,
-                                    left_term,
-                                    nz,
-                                ],
-                            ),
-                            left_term,
-                        ),
-                    )
-                })
-            })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let nrec = builder.c_level(core.nat_rec, 0);
-            let nz = builder.c0(core.nat_zero);
-            let motive = builder.lam("f", nat_type, |builder| {
-                builder.pi("a", nat_type, |builder| {
-                    let fuel_term = builder.var("f");
-                    let left_term = builder.var("a");
-                    builder.arrow(
-                        builder.app2(
-                            core.int_le,
-                            builder.app1(core.int_nonneg, left_term),
-                            builder.app1(core.int_nonneg, fuel_term),
-                        ),
-                        builder.id(
-                            nat_type,
-                            builder.apps(
-                                builder.c0(bitwise_ops.nat_bit_op),
-                                &[
-                                    builder.c0(bitwise_ops.bool_and_not),
-                                    fuel_term,
-                                    left_term,
-                                    nz,
-                                ],
-                            ),
-                            left_term,
-                        ),
-                    )
-                })
+    let nat_and_not_fuel_zero_right = define_term! { arena, declarations,
+        let nat_type = (decl core.nat);
+        let nz = (decl core.nat_zero);
+        let nrec = (decl_level core.nat_rec, 0);
+        (pi [f: nat_type, a: nat_type]
+            (arrow (call core.int_le, (call core.int_nonneg, (var a)), (call core.int_nonneg, (var f))),
+                (id nat_type, (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_and_not), (var f), (var a), nz), (var a))))
+        := {
+            let motive = (lam [f: nat_type]
+                (pi [a: nat_type]
+                    (arrow (call core.int_le, (call core.int_nonneg, (var a)), (call core.int_nonneg, (var f))),
+                        (id nat_type, (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_and_not), (var f), (var a), nz), (var a)))));
+            let zero_case = (lam [a: nat_type, ha: (call core.int_le, (call core.int_nonneg, (var a)), (decl core.int_zero))]
+                (sym nat_type, (var a), nz, (call nat_eq_zero_of_le_zero, (var a), (var ha))));
+            let succ_case = (lam [
+                f: nat_type,
+                ih: (apply motive, (var f)),
+                a: nat_type,
+                ha: (call core.int_le, (call core.int_nonneg, (var a)), (call core.int_nonneg, (call core.nat_succ, (var f)))),
+            ] {
+                let ha = (call bitwise_ops.nat_half, (var a));
+                let la = (call bitwise_ops.nat_lsb, (var a));
+                let current_term = (call bitwise_ops.nat_bit_op, (decl bitwise_ops.bool_and_not), (var f), ha, nz);
+                let e1 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift la, 0, 1), (var t))),
+                    current_term, ha, (apply (var ih), ha, (call nat_half_le_pred, (var a), (var f), (var ha))));
+                (trans nat_type, (call bitwise_ops.nat_bit_cons, la, current_term), (call bitwise_ops.nat_bit_cons, la, ha),
+                    (var a), e1, (call nat_reconstruct, (var a)))
             });
-            let zero_case = builder.lam("a", nat_type, |builder| {
-                let left_term = builder.var("a");
-                builder.lam(
-                    "ha",
-                    builder.app2(
-                        core.int_le,
-                        builder.app1(core.int_nonneg, left_term),
-                        builder.c0(core.int_zero),
-                    ),
-                    |builder| {
-                        let left_term = builder.var("a");
-                        let ha = builder.var("ha");
-                        builder.sym(
-                            nat_type,
-                            left_term,
-                            nz,
-                            builder.apps(builder.c0(nat_eq_zero_of_le_zero), &[left_term, ha]),
-                        )
-                    },
-                )
-            });
-            let succ_case = builder.lam("f", nat_type, |builder| {
-                let fuel_term = builder.var("f");
-                let ih_ty = builder.apps(motive, &[fuel_term]);
-                builder.lam("ih", ih_ty, |builder| {
-                    builder.lam("a", nat_type, |builder| {
-                        let fuel_term = builder.var("f");
-                        let left_term = builder.var("a");
-                        builder.lam(
-                            "ha",
-                            builder.app2(
-                                core.int_le,
-                                builder.app1(core.int_nonneg, left_term),
-                                builder
-                                    .app1(core.int_nonneg, builder.app1(core.nat_succ, fuel_term)),
-                            ),
-                            |builder| {
-                                let fuel_term = builder.var("f");
-                                let ih = builder.var("ih");
-                                let left_term = builder.var("a");
-                                let ha_le = builder.var("ha");
-                                let ha = builder.app1(bitwise_ops.nat_half, left_term);
-                                let la = builder.app1(bitwise_ops.nat_lsb, left_term);
-                                let current_term = builder.apps(
-                                    builder.c0(bitwise_ops.nat_bit_op),
-                                    &[builder.c0(bitwise_ops.bool_and_not), fuel_term, ha, nz],
-                                );
-                                let e_ih = builder.apps(
-                                    ih,
-                                    &[
-                                        ha,
-                                        builder.apps(
-                                            builder.c0(nat_half_le_pred),
-                                            &[left_term, fuel_term, ha_le],
-                                        ),
-                                    ],
-                                );
-                                // bool_and_not la 0 reduces definitionally to la!
-                                let e1 = builder.cong(
-                                    nat_type,
-                                    nat_type,
-                                    builder.lam("t", nat_type, |builder| {
-                                        let la1 = builder.shift(la, 0, 1);
-                                        builder.app2(
-                                            bitwise_ops.nat_bit_cons,
-                                            la1,
-                                            builder.var("t"),
-                                        )
-                                    }),
-                                    current_term,
-                                    ha,
-                                    e_ih,
-                                );
-                                builder.trans(
-                                    nat_type,
-                                    builder.app2(bitwise_ops.nat_bit_cons, la, current_term),
-                                    builder.app2(bitwise_ops.nat_bit_cons, la, ha),
-                                    left_term,
-                                    e1,
-                                    builder.app1(nat_reconstruct, left_term),
-                                )
-                            },
-                        )
-                    })
-                })
-            });
-            builder.lam("f", nat_type, |builder| {
-                let fuel_term = builder.var("f");
-                builder.apps(nrec, &[motive, zero_case, succ_case, fuel_term])
-            })
-        },
-    )?;
+            (lam [f: nat_type] (apply nrec, motive, zero_case, succ_case, (var f)))
+        }
+    }?;
 
-    let int_and_zero_left = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_and, builder.c0(core.int_zero), right_term),
-                    builder.c0(core.int_zero),
-                )
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            let nat_type = builder.c0(core.nat);
-            let irec = builder.c_level(core.int_rec, 0);
-            let nz = builder.c0(core.nat_zero);
-            let motive = builder.lam("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_and, builder.c0(core.int_zero), right_term),
-                    builder.c0(core.int_zero),
-                )
-            });
-            let nn = builder.lam("k", nat_type, |builder| {
-                let index_term = builder.var("k");
-                builder.cong(
-                    nat_type,
-                    int_type,
-                    builder.c0(core.int_nonneg),
-                    builder.app2(bitwise_ops.nat_and, nz, index_term),
-                    nz,
-                    builder.app2(nat_and_fuel_zero_left, index_term, index_term),
-                )
-            });
-            let ns = builder.lam("k", nat_type, |builder| {
-                let index_term = builder.var("k");
-                builder.cong(
-                    nat_type,
-                    int_type,
-                    builder.c0(core.int_nonneg),
-                    builder.app2(bitwise_ops.nat_and_not, nz, index_term),
-                    nz,
-                    builder.app2(nat_and_not_fuel_zero_left, index_term, index_term),
-                )
-            });
-            builder.lam("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.apps(irec, &[motive, nn, ns, right_term])
-            })
-        },
-    )?;
+    let int_and_zero_left = define_term! { arena, declarations,
+        let int_type = (decl core.int);
+        let nat_type = (decl core.nat);
+        let irec = (decl_level core.int_rec, 0);
+        let nz = (decl core.nat_zero);
+        (pi [y: int_type]
+            (id int_type, (call bitwise_ops.int_and, (decl core.int_zero), (var y)), (decl core.int_zero)))
+        := {
+            let motive = (lam [y: int_type]
+                (id int_type, (call bitwise_ops.int_and, (decl core.int_zero), (var y)), (decl core.int_zero)));
+            let nn = (lam [k: nat_type]
+                (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_and, nz, (var k)), nz,
+                    (call nat_and_fuel_zero_left, (var k), (var k))));
+            let ns = (lam [k: nat_type]
+                (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_and_not, nz, (var k)), nz,
+                    (call nat_and_not_fuel_zero_left, (var k), (var k))));
+            (lam [y: int_type] (apply irec, motive, nn, ns, (var y)))
+        }
+    }?;
 
-    let int_and_zero_right = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                let left_term = builder.var("a");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_and, left_term, builder.c0(core.int_zero)),
-                    builder.c0(core.int_zero),
-                )
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.lam("a", int_type, |builder| {
-                let left_term = builder.var("a");
-                let zero_int = builder.c0(core.int_zero);
-                builder.trans(
-                    int_type,
-                    builder.app2(bitwise_ops.int_and, left_term, zero_int),
-                    builder.app2(bitwise_ops.int_and, zero_int, left_term),
-                    zero_int,
-                    builder.app2(int_and_comm, left_term, zero_int),
-                    builder.app1(int_and_zero_left, left_term),
-                )
-            })
-        },
-    )?;
+    let int_and_zero_right = define_theorem! { arena, declarations,
+        let int_type = (decl core.int);
+        [a: int_type]
+        => (id int_type, (call bitwise_ops.int_and, (var a), (decl core.int_zero)), (decl core.int_zero))
+        := {
+            let zero_int = (decl core.int_zero);
+            (trans int_type, (call bitwise_ops.int_and, (var a), zero_int), (call bitwise_ops.int_and, zero_int, (var a)),
+                zero_int, (call int_and_comm, (var a), zero_int), (call int_and_zero_left, (var a)))
+        }
+    }?;
 
-    let int_or_zero_left = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_or, builder.c0(core.int_zero), right_term),
-                    right_term,
-                )
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            let nat_type = builder.c0(core.nat);
-            let irec = builder.c_level(core.int_rec, 0);
-            let nz = builder.c0(core.nat_zero);
-            let motive = builder.lam("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_or, builder.c0(core.int_zero), right_term),
-                    right_term,
-                )
-            });
-            let nn = builder.lam("k", nat_type, |builder| {
-                let index_term = builder.var("k");
-                builder.cong(
-                    nat_type,
-                    int_type,
-                    builder.c0(core.int_nonneg),
-                    builder.app2(bitwise_ops.nat_or, nz, index_term),
-                    index_term,
-                    builder.apps(
-                        builder.c0(nat_or_fuel_zero_left),
-                        &[
-                            index_term,
-                            index_term,
-                            builder.app1(
-                                order_laws.int_le_refl,
-                                builder.app1(core.int_nonneg, index_term),
-                            ),
-                        ],
-                    ),
-                )
-            });
-            let ns = builder.lam("k", nat_type, |builder| {
-                let index_term = builder.var("k");
-                builder.cong(
-                    nat_type,
-                    int_type,
-                    builder.c0(core.int_negsucc),
-                    builder.app2(bitwise_ops.nat_and_not, index_term, nz),
-                    index_term,
-                    builder.apps(
-                        builder.c0(nat_and_not_fuel_zero_right),
-                        &[
-                            builder.app2(core.nat_add, index_term, nz),
-                            index_term,
-                            builder.app2(nat_le_add_left, index_term, nz),
-                        ],
-                    ),
-                )
-            });
-            builder.lam("y", int_type, |builder| {
-                let right_term = builder.var("y");
-                builder.apps(irec, &[motive, nn, ns, right_term])
-            })
-        },
-    )?;
+    let int_or_zero_left = define_term! { arena, declarations,
+        let int_type = (decl core.int);
+        let nat_type = (decl core.nat);
+        let irec = (decl_level core.int_rec, 0);
+        let nz = (decl core.nat_zero);
+        (pi [y: int_type] (id int_type, (call bitwise_ops.int_or, (decl core.int_zero), (var y)), (var y)))
+        := {
+            let motive = (lam [y: int_type] (id int_type, (call bitwise_ops.int_or, (decl core.int_zero), (var y)), (var y)));
+            let nn = (lam [k: nat_type]
+                (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_or, nz, (var k)), (var k),
+                    (call nat_or_fuel_zero_left, (var k), (var k), (call order_laws.int_le_refl, (call core.int_nonneg, (var k))))));
+            let ns = (lam [k: nat_type]
+                (cong nat_type, int_type, (decl core.int_negsucc), (call bitwise_ops.nat_and_not, (var k), nz), (var k),
+                    (call nat_and_not_fuel_zero_right, (call core.nat_add, (var k), nz), (var k),
+                        (call nat_le_add_left, (var k), nz))));
+            (lam [y: int_type] (apply irec, motive, nn, ns, (var y)))
+        }
+    }?;
 
-    let int_or_zero_right = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                let left_term = builder.var("a");
-                builder.id(
-                    int_type,
-                    builder.app2(bitwise_ops.int_or, left_term, builder.c0(core.int_zero)),
-                    left_term,
-                )
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.lam("a", int_type, |builder| {
-                let left_term = builder.var("a");
-                let zero_int = builder.c0(core.int_zero);
-                builder.trans(
-                    int_type,
-                    builder.app2(bitwise_ops.int_or, left_term, zero_int),
-                    builder.app2(bitwise_ops.int_or, zero_int, left_term),
-                    left_term,
-                    builder.app2(int_or_comm, left_term, zero_int),
-                    builder.app1(int_or_zero_left, left_term),
-                )
-            })
-        },
-    )?;
+    let int_or_zero_right = define_theorem! { arena, declarations,
+        let int_type = (decl core.int);
+        [a: int_type]
+        => (id int_type, (call bitwise_ops.int_or, (var a), (decl core.int_zero)), (var a))
+        := {
+            let zero_int = (decl core.int_zero);
+            (trans int_type, (call bitwise_ops.int_or, (var a), zero_int), (call bitwise_ops.int_or, zero_int, (var a)),
+                (var a), (call int_or_comm, (var a), zero_int), (call int_or_zero_left, (var a)))
+        }
+    }?;
 
     // 24a. int_double_nonneg / int_odd_nonneg :
     //      Π(a a_full : Int). Id Int (f a) a_full -> 0 <= a -> 0 <= a_full
@@ -1331,91 +513,33 @@ pub(super) fn emit_comm_zero_laws(
         } else {
             core.int_double
         };
-        push_def(
-            arena,
-            declarations,
-            |builder| {
-                let int_type = builder.c0(core.int);
-                let zero_int = builder.c0(core.int_zero);
-                builder.pi("a", int_type, |builder| {
-                    builder.pi("af", int_type, |builder| {
-                        let left_term = builder.var("a");
-                        let af = builder.var("af");
-                        builder.arrow(
-                            builder.id(int_type, builder.app1(f_decl, left_term), af),
-                            builder.arrow(
-                                builder.app2(core.int_le, zero_int, left_term),
-                                builder.app2(core.int_le, zero_int, af),
-                            ),
-                        )
-                    })
-                })
-            },
-            |builder| {
-                let int_type = builder.c0(core.int);
-                let zero_int = builder.c0(core.int_zero);
-                builder.lam("a", int_type, |builder| {
-                    builder.lam("af", int_type, |builder| {
-                        let eq_ty = builder.id(
-                            int_type,
-                            builder.app1(f_decl, builder.var("a")),
-                            builder.var("af"),
-                        );
-                        builder.lam("eq", eq_ty, |builder| {
-                            let ha_ty = builder.app2(core.int_le, zero_int, builder.var("a"));
-                            builder.lam("ha", ha_ty, |builder| {
-                                let left_term = builder.var("a");
-                                let af = builder.var("af");
-                                let eq = builder.var("eq");
-                                let ha = builder.var("ha");
-                                let aa = builder.app2(core.int_add, left_term, left_term);
-                                let da = builder.app1(core.int_double, left_term);
-                                let sum_ev = builder.apps(
-                                    builder.c0(order_laws.int_add_monotone_both),
-                                    &[zero_int, left_term, zero_int, left_term, ha, ha],
-                                );
-                                let z_le_da = builder.apps(
-                                    builder.c0(order_laws.int_le_subst_right),
-                                    &[
-                                        zero_int,
-                                        aa,
-                                        da,
-                                        builder.sym(
-                                            int_type,
-                                            da,
-                                            aa,
-                                            builder.app1(order_laws.int_double_eq_add, left_term),
-                                        ),
-                                        sum_ev,
-                                    ],
-                                );
-                                let z_le_fa = if is_odd {
-                                    let oa = builder.app1(core.int_odd, left_term);
-                                    let da_le_oa = builder.apps(
-                                        builder.c0(order_laws.int_lt_to_le),
-                                        &[
-                                            da,
-                                            oa,
-                                            builder.app1(order_laws.int_even_before_odd, left_term),
-                                        ],
-                                    );
-                                    builder.apps(
-                                        builder.c0(order_laws.int_le_trans),
-                                        &[zero_int, da, oa, z_le_da, da_le_oa],
-                                    )
+        define_theorem! { arena, declarations, |builder|
+            let int_type = (decl core.int);
+            let zero_int = (decl core.int_zero);
+            [
+                a: int_type,
+                af: int_type,
+                eq: (id int_type, (call f_decl, (var a)), (var af)),
+                ha: (call core.int_le, zero_int, (var a)),
+            ]
+            => (call core.int_le, zero_int, (var af))
+            := {
+                let left_term = (var a);
+                let aa = (call core.int_add, left_term, left_term);
+                let da = (call core.int_double, left_term);
+                let z_le_da = (call order_laws.int_le_subst_right, zero_int, aa, da,
+                    (sym int_type, da, aa, (call order_laws.int_double_eq_add, left_term)),
+                    (call order_laws.int_add_monotone_both, zero_int, left_term, zero_int, left_term, (var ha), (var ha)));
+                let z_le_fa = (expr if is_odd {
+                                    let oa = kernel_term!(builder, (call core.int_odd, left_term));
+                                    let da_le_oa = kernel_term!(builder, (call order_laws.int_lt_to_le, da, oa, (call order_laws.int_even_before_odd, left_term)));
+                                    kernel_term!(builder, (call order_laws.int_le_trans, zero_int, da, oa, z_le_da, da_le_oa))
                                 } else {
                                     z_le_da
-                                };
-                                builder.apps(
-                                    builder.c0(order_laws.int_le_subst_right),
-                                    &[zero_int, builder.app1(f_decl, left_term), af, eq, z_le_fa],
-                                )
-                            })
-                        })
-                    })
-                })
-            },
-        )
+                                });
+                (call order_laws.int_le_subst_right, zero_int, (call f_decl, left_term), (var af), (var eq), z_le_fa)
+            }
+        }
     };
 
     let int_double_nonneg = emit_nonneg_step(arena, declarations, false)?;
@@ -1424,212 +548,61 @@ pub(super) fn emit_comm_zero_laws(
     // 24b. int_pow2_step :
     //      Π(k : Nat) (cur next : Int).
     //        Id Int (nat_pow2 k) cur -> Id Int (int_double cur) next -> Id Int (nat_pow2 (S k)) next
-    let int_pow2_step = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let int_type = builder.c0(core.int);
-            builder.pi("k", nat_type, |builder| {
-                builder.pi("cur", int_type, |builder| {
-                    builder.pi("next", int_type, |builder| {
-                        let index_term = builder.var("k");
-                        let current_term = builder.var("cur");
-                        let next = builder.var("next");
-                        builder.arrow(
-                            builder.id(
-                                int_type,
-                                builder.app1(pow2_laws.nat_pow2, index_term),
-                                current_term,
-                            ),
-                            builder.arrow(
-                                builder.id(
-                                    int_type,
-                                    builder.app1(core.int_double, current_term),
-                                    next,
-                                ),
-                                builder.id(
-                                    int_type,
-                                    builder.app1(
-                                        pow2_laws.nat_pow2,
-                                        builder.app1(core.nat_succ, index_term),
-                                    ),
-                                    next,
-                                ),
-                            ),
-                        )
-                    })
-                })
-            })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let int_type = builder.c0(core.int);
-            builder.lam("k", nat_type, |builder| {
-                builder.lam("cur", int_type, |builder| {
-                    builder.lam("next", int_type, |builder| {
-                        let e1_ty = builder.id(
-                            int_type,
-                            builder.app1(pow2_laws.nat_pow2, builder.var("k")),
-                            builder.var("cur"),
-                        );
-                        builder.lam("e1", e1_ty, |builder| {
-                            let e2_ty = builder.id(
-                                int_type,
-                                builder.app1(core.int_double, builder.var("cur")),
-                                builder.var("next"),
-                            );
-                            builder.lam("e2", e2_ty, |builder| {
-                                let index_term = builder.var("k");
-                                let current_term = builder.var("cur");
-                                let next = builder.var("next");
-                                let e1 = builder.var("e1");
-                                let e2 = builder.var("e2");
-                                let pk = builder.app1(pow2_laws.nat_pow2, index_term);
-                                let dpk = builder.app1(core.int_double, pk);
-                                let dcur = builder.app1(core.int_double, current_term);
-                                let c1 = builder.cong(
-                                    int_type,
-                                    int_type,
-                                    builder.c0(core.int_double),
-                                    pk,
-                                    current_term,
-                                    e1,
-                                );
-                                builder.trans(int_type, dpk, dcur, next, c1, e2)
-                            })
-                        })
-                    })
-                })
-            })
-        },
-    )?;
+    let int_pow2_step = define_theorem! { arena, declarations,
+        let int_type = (decl core.int);
+        [
+            k: (decl core.nat),
+            cur: int_type,
+            next: int_type,
+            e1: (id int_type, (call pow2_laws.nat_pow2, (var k)), (var cur)),
+            e2: (id int_type, (call core.int_double, (var cur)), (var next)),
+        ]
+        => (id int_type, (call pow2_laws.nat_pow2, (call core.nat_succ, (var k))), (var next))
+        := {
+            let pk = (call pow2_laws.nat_pow2, (var k));
+            (trans int_type, (call core.int_double, pk), (call core.int_double, (var cur)), (var next),
+                (cong int_type, int_type, (decl core.int_double), pk, (var cur), (var e1)), (var e2))
+        }
+    }?;
 
     // 24c0. int_mul_pow2_zero : Π(a : Int). Id Int (int_mul a (nat_pow2 0)) a
-    let int_mul_pow2_zero = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                let left_term = builder.var("a");
-                builder.id(
-                    int_type,
-                    builder.app2(
-                        core.int_mul,
-                        left_term,
-                        builder.app1(pow2_laws.nat_pow2, builder.c0(core.nat_zero)),
-                    ),
-                    left_term,
-                )
-            })
-        },
-        |builder| {
-            let int_type = builder.c0(core.int);
-            builder.lam("a", int_type, |builder| {
-                builder.app1(mul_laws.int_mul_one_right, builder.var("a"))
-            })
-        },
-    )?;
+    let int_mul_pow2_zero = define_term! { arena, declarations,
+        let int_type = (decl core.int);
+        (pi [a: int_type]
+            (id int_type, (call core.int_mul, (var a), (call pow2_laws.nat_pow2, (decl core.nat_zero))), (var a)))
+        := (lam [a: (decl core.int)] (call mul_laws.int_mul_one_right, (var a)))
+    }?;
 
     // 24c. int_mul_pow2_step :
     //      Π(a : Int) (k : Nat) (cur next : Int).
     //        Id Int (int_mul a (nat_pow2 k)) cur -> Id Int (int_double cur) next ->
     //        Id Int (int_mul a (nat_pow2 (S k))) next
-    #[rustfmt::skip]
-    let int_mul_pow2_step = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let int_type = builder.c0(core.int);
-            builder.pi("a", int_type, |builder| {
-                builder.pi("k", nat_type, |builder| {
-                    builder.pi("cur", int_type, |builder| {
-                        builder.pi("next", int_type, |builder| {
-                            let left_term = builder.var("a");
-                            let index_term = builder.var("k");
-                            let current_term = builder.var("cur");
-                            let next = builder.var("next");
-                            builder.arrow(
-                                builder.id(int_type, builder.app2(core.int_mul, left_term, builder.app1(pow2_laws.nat_pow2, index_term)), current_term),
-                                builder.arrow(
-                                    builder.id(int_type, builder.app1(core.int_double, current_term), next),
-                                    builder.id(
-                                        int_type,
-                                        builder.app2(
-                                            core.int_mul,
-                                            left_term,
-                                            builder.app1(pow2_laws.nat_pow2, builder.app1(core.nat_succ, index_term)),
-                                        ),
-                                        next,
-                                    ),
-                                ),
-                            )
-                        })
-                    })
-                })
-            })
-        },
-        |builder| {
-            let nat_type = builder.c0(core.nat);
-            let int_type = builder.c0(core.int);
-            builder.lam("a", int_type, |builder| {
-                builder.lam("k", nat_type, |builder| {
-                    builder.lam("cur", int_type, |builder| {
-                        builder.lam("next", int_type, |builder| {
-                            let e1_ty = builder.id(
-                                int_type,
-                                builder.app2(core.int_mul, builder.var("a"), builder.app1(pow2_laws.nat_pow2, builder.var("k"))),
-                                builder.var("cur"),
-                            );
-                            builder.lam("e1", e1_ty, |builder| {
-                                let e2_ty =
-                                    builder.id(int_type, builder.app1(core.int_double, builder.var("cur")), builder.var("next"));
-                                builder.lam("e2", e2_ty, |builder| {
-                                    let left_term = builder.var("a");
-                                    let index_term = builder.var("k");
-                                    let current_term = builder.var("cur");
-                                    let next = builder.var("next");
-                                    let e1 = builder.var("e1");
-                                    let e2 = builder.var("e2");
-                                    let pk = builder.app1(pow2_laws.nat_pow2, index_term);
-                                    let dpk = builder.app1(core.int_double, pk);
-                                    let lhs = builder.app2(core.int_mul, left_term, dpk);
-                                    let s1 = builder.app2(core.int_mul, dpk, left_term);
-                                    let s2 = builder.app1(core.int_double, builder.app2(core.int_mul, pk, left_term));
-                                    let s3 = builder.app1(core.int_double, builder.app2(core.int_mul, left_term, pk));
-                                    let s4 = builder.app1(core.int_double, current_term);
-                                    let p1 = builder.app2(mul_laws.int_mul_comm, left_term, dpk);
-                                    let p2 = builder.app2(mul_laws.int_double_mul, pk, left_term);
-                                    let p3 = builder.cong(
-                                        int_type,
-                                        int_type,
-                                        builder.c0(core.int_double),
-                                        builder.app2(core.int_mul, pk, left_term),
-                                        builder.app2(core.int_mul, left_term, pk),
-                                        builder.app2(mul_laws.int_mul_comm, pk, left_term),
-                                    );
-                                    let p4 = builder.cong(
-                                        int_type,
-                                        int_type,
-                                        builder.c0(core.int_double),
-                                        builder.app2(core.int_mul, left_term, pk),
-                                        current_term,
-                                        e1,
-                                    );
-                                    let t1 = builder.trans(int_type, lhs, s1, s2, p1, p2);
-                                    let t2 = builder.trans(int_type, lhs, s2, s3, t1, p3);
-                                    let t3 = builder.trans(int_type, lhs, s3, s4, t2, p4);
-                                    builder.trans(int_type, lhs, s4, next, t3, e2)
-                                })
-                            })
-                        })
-                    })
-                })
-            })
-        },
-    )?;
+    let int_mul_pow2_step = define_theorem! { arena, declarations,
+        let nat_type = (decl core.nat);
+        let int_type = (decl core.int);
+        [
+            a: int_type,
+            k: nat_type,
+            cur: int_type,
+            next: int_type,
+            e1: (id int_type, (call core.int_mul, (var a), (call pow2_laws.nat_pow2, (var k))), (var cur)),
+            e2: (id int_type, (call core.int_double, (var cur)), (var next)),
+        ]
+        => (id int_type, (call core.int_mul, (var a), (call pow2_laws.nat_pow2, (call core.nat_succ, (var k)))),
+            (var next))
+        := {
+            let pk = (call pow2_laws.nat_pow2, (var k));
+            let dpk = (call core.int_double, pk);
+            let p3 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, pk, (var a)),
+                (call core.int_mul, (var a), pk), (call mul_laws.int_mul_comm, pk, (var a)));
+            (trans_chain int_type, (call core.int_mul, (var a), dpk),
+                [(call core.int_mul, dpk, (var a)), (call mul_laws.int_mul_comm, (var a), dpk)],
+                [(call core.int_double, (call core.int_mul, pk, (var a))), (call mul_laws.int_double_mul, pk, (var a))],
+                [(call core.int_double, (call core.int_mul, (var a), pk)), p3],
+                [(call core.int_double, (var cur)), (cong int_type, int_type, (decl core.int_double), (call core.int_mul, (var a), pk), (var cur), (var e1))],
+                [(var next), (var e2)])
+        }
+    }?;
 
     // 24d. Eight 1-bit binary numeral evaluation step laws:
     //      int_{and,or}_{double,odd}_{double,odd} :
@@ -1637,15 +610,26 @@ pub(super) fn emit_comm_zero_laws(
     //          Id Int af (fa a) -> Id Int yf (fy y) -> Id Int (fres r) rf ->
     //          0 <= a -> 0 <= y -> Id Int (int_op a y) r ->
     //          Id Int (int_op af yf) rf
-    #[rustfmt::skip]
     let emit_bin_step = |arena: &mut TermArena,
                          declarations: &mut Vec<Declaration>,
                          is_and: bool,
                          odd_a: bool,
                          odd_y: bool| {
-        let int_op = if is_and { bitwise_ops.int_and } else { bitwise_ops.int_or };
-        let nat_op = if is_and { bitwise_ops.nat_and } else { bitwise_ops.nat_or };
-        let bool_op = if is_and { bitwise_ops.bool_and } else { bitwise_ops.bool_or };
+        let int_op = if is_and {
+            bitwise_ops.int_and
+        } else {
+            bitwise_ops.int_or
+        };
+        let nat_op = if is_and {
+            bitwise_ops.nat_and
+        } else {
+            bitwise_ops.nat_or
+        };
+        let bool_op = if is_and {
+            bitwise_ops.bool_and
+        } else {
+            bitwise_ops.bool_or
+        };
         let fa = if odd_a { core.int_odd } else { core.int_double };
         let fy = if odd_y { core.int_odd } else { core.int_double };
         let res_odd = if is_and {
@@ -1653,296 +637,83 @@ pub(super) fn emit_comm_zero_laws(
         } else {
             odd_a || odd_y
         };
-        let fres = if res_odd { core.int_odd } else { core.int_double };
-        push_def(
-            arena,
-            declarations,
-            |builder| {
-                let int_type = builder.c0(core.int);
-                let zero_int = builder.c0(core.int_zero);
-                builder.pi("af", int_type, |builder| {
-                    builder.pi("yf", int_type, |builder| {
-                        builder.pi("rf", int_type, |builder| {
-                            builder.pi("a", int_type, |builder| {
-                                builder.pi("y", int_type, |builder| {
-                                    builder.pi("r", int_type, |builder| {
-                                        let af = builder.var("af");
-                                        let yf = builder.var("yf");
-                                        let rf = builder.var("rf");
-                                        let left_term = builder.var("a");
-                                        let right_term = builder.var("y");
-                                        let result_term = builder.var("r");
-                                        builder.arrow(
-                                            builder.id(int_type, af, builder.app1(fa, left_term)),
-                                            builder.arrow(
-                                                builder.id(int_type, yf, builder.app1(fy, right_term)),
-                                                builder.arrow(
-                                                    builder.id(int_type, builder.app1(fres, result_term), rf),
-                                                    builder.arrow(
-                                                        builder.app2(core.int_le, zero_int, left_term),
-                                                        builder.arrow(
-                                                            builder.app2(core.int_le, zero_int, right_term),
-                                                            builder.arrow(
-                                                                builder.id(int_type, builder.app2(int_op, left_term, right_term), result_term),
-                                                                builder.id(int_type, builder.app2(int_op, af, yf), rf),
-                                                            ),
-                                                        ),
-                                                    ),
-                                                ),
-                                            ),
-                                        )
-                                    })
-                                })
-                            })
-                        })
-                    })
-                })
-            },
-            |builder| {
-                let int_type = builder.c0(core.int);
-                let nat_type = builder.c0(core.nat);
-                let two = builder.two();
-                let zero_int = builder.c0(core.int_zero);
-                builder.lam("af", int_type, |builder| {
-                    builder.lam("yf", int_type, |builder| {
-                        builder.lam("rf", int_type, |builder| {
-                            builder.lam("a", int_type, |builder| {
-                                builder.lam("y", int_type, |builder| {
-                                    builder.lam("r", int_type, |builder| {
-                                        let eq_a_ty = builder.id(int_type, builder.var("af"), builder.app1(fa, builder.var("a")));
-                                        builder.lam("eq_a", eq_a_ty, |builder| {
-                                            let eq_y_ty =
-                                                builder.id(int_type, builder.var("yf"), builder.app1(fy, builder.var("y")));
-                                            builder.lam("eq_y", eq_y_ty, |builder| {
-                                                let eq_r_ty =
-                                                    builder.id(int_type, builder.app1(fres, builder.var("r")), builder.var("rf"));
-                                                builder.lam("eq_r", eq_r_ty, |builder| {
-                                                    let ha_ty = builder.app2(core.int_le, zero_int, builder.var("a"));
-                                                    builder.lam("ha", ha_ty, |builder| {
-                                                        let hy_ty = builder.app2(core.int_le, zero_int, builder.var("y"));
-                                                        builder.lam("hy", hy_ty, |builder| {
-                                                            let hr_ty = builder.id(
-                                                                int_type,
-                                                                builder.app2(
-                                                                    int_op,
-                                                                    builder.var("a"),
-                                                                    builder.var("y"),
-                                                                ),
-                                                                builder.var("r"),
-                                                            );
-                                                            builder.lam("hr", hr_ty, |builder| {
-                                                                let af = builder.var("af");
-                                                                let yf = builder.var("yf");
-                                                                let rf = builder.var("rf");
-                                                                let left_term = builder.var("a");
-                                                                let right_term = builder.var("y");
-                                                                let result_term = builder.var("r");
-                                                                let eq_a = builder.var("eq_a");
-                                                                let eq_y = builder.var("eq_y");
-                                                                let eq_r = builder.var("eq_r");
-                                                                let ha = builder.var("ha");
-                                                                let hy = builder.var("hy");
-                                                                let hr = builder.var("hr");
-                                                                let ka = builder.fst(ha);
-                                                                let nka = builder.app1(core.int_nonneg, ka);
-                                                                let ea = builder.trans(
-                                                                    int_type,
-                                                                    nka,
-                                                                    builder.app2(core.int_add, zero_int, nka),
-                                                                    left_term,
-                                                                    builder.sym(
-                                                                        int_type,
-                                                                        builder.app2(core.int_add, zero_int, nka),
-                                                                        nka,
-                                                                        builder.app1(
-                                                                            order_laws.int_add_zero_left,
-                                                                            nka,
-                                                                        ),
-                                                                    ),
-                                                                    builder.snd(ha),
-                                                                );
-                                                                let ky = builder.fst(hy);
-                                                                let nky = builder.app1(core.int_nonneg, ky);
-                                                                let ey = builder.trans(
-                                                                    int_type,
-                                                                    nky,
-                                                                    builder.app2(core.int_add, zero_int, nky),
-                                                                    right_term,
-                                                                    builder.sym(
-                                                                        int_type,
-                                                                        builder.app2(core.int_add, zero_int, nky),
-                                                                        nky,
-                                                                        builder.app1(
-                                                                            order_laws.int_add_zero_left,
-                                                                            nky,
-                                                                        ),
-                                                                    ),
-                                                                    builder.snd(hy),
-                                                                );
-                                                                let ba = if odd_a {
-                                                                    builder.two_one()
+        let fres = if res_odd {
+            core.int_odd
+        } else {
+            core.int_double
+        };
+        define_theorem! { arena, declarations, |builder|
+            let int_type = (decl core.int);
+            let zero_int = (decl core.int_zero);
+            let nat_type = (decl core.nat);
+            let two = (two);
+            [
+                af: int_type,
+                yf: int_type,
+                rf: int_type,
+                a: int_type,
+                y: int_type,
+                r: int_type,
+                eq_a: (id int_type, (var af), (call fa, (var a))),
+                eq_y: (id int_type, (var yf), (call fy, (var y))),
+                eq_r: (id int_type, (call fres, (var r)), (var rf)),
+                ha: (call core.int_le, zero_int, (var a)),
+                hy: (call core.int_le, zero_int, (var y)),
+                hr: (id int_type, (call int_op, (var a), (var y)), (var r)),
+            ]
+            => (id int_type, (call int_op, (var af), (var yf)), (var rf))
+            := {
+                let yf = (var yf);
+                let left_term = (var a);
+                let ka = (fst (var ha));
+                let nka = (call core.int_nonneg, ka);
+                let ky = (fst (var hy));
+                let nky = (call core.int_nonneg, ky);
+                let ba = (expr if odd_a {
+                                                                    kernel_term!(builder, (two_one))
                                                                 } else {
-                                                                    builder.two_zero()
-                                                                };
-                                                                let bb = if odd_y {
-                                                                    builder.two_one()
+                                                                    kernel_term!(builder, (two_zero))
+                                                                });
+                let bb = (expr if odd_y {
+                                                                    kernel_term!(builder, (two_one))
                                                                 } else {
-                                                                    builder.two_zero()
-                                                                };
-                                                                let nat_eq = builder.apps(
-                                                                    builder.c0(nat_bit_op_step_cons),
-                                                                    &[
-                                                                        builder.c0(bool_op),
-                                                                        builder.refl(two, builder.two_zero()),
-                                                                        ba,
-                                                                        bb,
-                                                                        ka,
-                                                                        ky,
-                                                                    ],
-                                                                );
-                                                                let base = builder.cong(
-                                                                    nat_type,
-                                                                    int_type,
-                                                                    builder.c0(core.int_nonneg),
-                                                                    builder.app2(
-                                                                        nat_op,
-                                                                        builder.app2(
-                                                                            bitwise_ops.nat_bit_cons,
-                                                                            ba,
-                                                                            ka,
-                                                                        ),
-                                                                        builder.app2(
-                                                                            bitwise_ops.nat_bit_cons,
-                                                                            bb,
-                                                                            ky,
-                                                                        ),
-                                                                    ),
-                                                                    builder.app2(
-                                                                        bitwise_ops.nat_bit_cons,
-                                                                        builder.app2(bool_op, ba, bb),
-                                                                        builder.app2(nat_op, ka, ky),
-                                                                    ),
-                                                                    nat_eq,
-                                                                );
-                                                                let step_a = builder.transport(
-                                                                    int_type,
-                                                                    builder.lam("t", int_type, |builder| {
-                                                                        let target_term = builder.var("t");
-                                                                        let nky1 =
-                                                                            builder.shift(nky, 0, 1);
-                                                                        builder.id(
-                                                                            int_type,
-                                                                            builder.app2(
-                                                                                int_op,
-                                                                                builder.app1(fa, target_term),
-                                                                                builder.app1(fy, nky1),
-                                                                            ),
-                                                                            builder.app1(
-                                                                                fres,
-                                                                                builder.app2(
-                                                                                    int_op, target_term, nky1,
-                                                                                ),
-                                                                            ),
-                                                                        )
-                                                                    }),
-                                                                    nka,
-                                                                    left_term,
-                                                                    ea,
-                                                                    base,
-                                                                );
-                                                                let core_step = builder.transport(
-                                                                    int_type,
-                                                                    builder.lam("t", int_type, |builder| {
-                                                                        let target_term = builder.var("t");
-                                                                        let a1 = builder.shift(left_term, 0, 1);
-                                                                        builder.id(
-                                                                            int_type,
-                                                                            builder.app2(
-                                                                                int_op,
-                                                                                builder.app1(fa, a1),
-                                                                                builder.app1(fy, target_term),
-                                                                            ),
-                                                                            builder.app1(
-                                                                                fres,
-                                                                                builder.app2(
-                                                                                    int_op, a1, target_term,
-                                                                                ),
-                                                                            ),
-                                                                        )
-                                                                    }),
-                                                                    nky,
-                                                                    right_term,
-                                                                    ey,
-                                                                    step_a,
-                                                                );
-                                                                let fa_a = builder.app1(fa, left_term);
-                                                                let fy_y = builder.app1(fy, right_term);
-                                                                let p1 = builder.cong(
-                                                                    int_type,
-                                                                    int_type,
-                                                                    builder.lam("t", int_type, |builder| {
-                                                                        builder.app2(
-                                                                            int_op,
-                                                                            builder.var("t"),
-                                                                            builder.shift(yf, 0, 1),
-                                                                        )
-                                                                    }),
-                                                                    af,
-                                                                    fa_a,
-                                                                    eq_a,
-                                                                );
-                                                                let p2 = builder.cong(
-                                                                    int_type,
-                                                                    int_type,
-                                                                    builder.lam("t", int_type, |builder| {
-                                                                        builder.app2(
-                                                                            int_op,
-                                                                            builder.shift(fa_a, 0, 1),
-                                                                            builder.var("t"),
-                                                                        )
-                                                                    }),
-                                                                    yf,
-                                                                    fy_y,
-                                                                    eq_y,
-                                                                );
-                                                                let p4 = builder.cong(
-                                                                    int_type,
-                                                                    int_type,
-                                                                    builder.c0(fres),
-                                                                    builder.app2(int_op, left_term, right_term),
-                                                                    result_term,
-                                                                    hr,
-                                                                );
-                                                                let lhs = builder.app2(int_op, af, yf);
-                                                                let s1 = builder.app2(int_op, fa_a, yf);
-                                                                let s2 = builder.app2(int_op, fa_a, fy_y);
-                                                                let s3 = builder.app1(
-                                                                    fres,
-                                                                    builder.app2(int_op, left_term, right_term),
-                                                                );
-                                                                let s4 = builder.app1(fres, result_term);
-                                                                let t1 =
-                                                                    builder.trans(int_type, lhs, s1, s2, p1, p2);
-                                                                let t2 = builder.trans(
-                                                                    int_type, lhs, s2, s3, t1, core_step,
-                                                                );
-                                                                let t3 =
-                                                                    builder.trans(int_type, lhs, s3, s4, t2, p4);
-                                                                builder.trans(int_type, lhs, s4, rf, t3, eq_r)
-                                                            })
-                                                        })
-                                                    })
-                                                })
-                                            })
-                                        })
-                                    })
-                                })
-                            })
-                        })
-                    })
-                })
-            },
-        )
+                                                                    kernel_term!(builder, (two_zero))
+                                                                });
+                let base = (cong nat_type, int_type, (decl core.int_nonneg),
+                    (call nat_op, (call bitwise_ops.nat_bit_cons, ba, ka), (call bitwise_ops.nat_bit_cons, bb, ky)),
+                    (call bitwise_ops.nat_bit_cons, (call bool_op, ba, bb), (call nat_op, ka, ky)),
+                    (call nat_bit_op_step_cons, (decl bool_op), (refl two, (two_zero)), ba, bb, ka, ky));
+                let step_a = (transport int_type,
+                    (lam [t: int_type] {
+                        let nky1 = (shift nky, 0, 1);
+                        (id int_type, (call int_op, (call fa, (var t)), (call fy, nky1)), (call fres, (call int_op, (var t), nky1)))
+                    }),
+                    nka, left_term,
+                    (trans int_type, nka, (call core.int_add, zero_int, nka), left_term,
+                        (sym int_type, (call core.int_add, zero_int, nka), nka, (call order_laws.int_add_zero_left, nka)),
+                        (snd (var ha))),
+                    base);
+                let core_step = (transport int_type,
+                    (lam [t: int_type] {
+                        let a1 = (shift left_term, 0, 1);
+                        (id int_type, (call int_op, (call fa, a1), (call fy, (var t))), (call fres, (call int_op, a1, (var t))))
+                    }),
+                    nky, (var y),
+                    (trans int_type, nky, (call core.int_add, zero_int, nky), (var y),
+                        (sym int_type, (call core.int_add, zero_int, nky), nky, (call order_laws.int_add_zero_left, nky)),
+                        (snd (var hy))),
+                    step_a);
+                let fa_a = (call fa, left_term);
+                let fy_y = (call fy, (var y));
+                (trans_chain int_type, (call int_op, (var af), yf),
+                    [(call int_op, fa_a, yf), (cong int_type, int_type, (lam [t: int_type] (call int_op, (var t), (shift yf, 0, 1))), (var af), fa_a,
+                            (var eq_a))],
+                    [(call int_op, fa_a, fy_y), (cong int_type, int_type, (lam [t: int_type] (call int_op, (shift fa_a, 0, 1), (var t))), yf, fy_y, (var eq_y))],
+                    [(call fres, (call int_op, left_term, (var y))), core_step],
+                    [(call fres, (var r)), (cong int_type, int_type, (decl fres), (call int_op, left_term, (var y)), (var r), (var hr))],
+                    [(var rf), (var eq_r)])
+            }
+        }
     };
 
     let int_and_double_double = emit_bin_step(arena, declarations, true, false, false)?;

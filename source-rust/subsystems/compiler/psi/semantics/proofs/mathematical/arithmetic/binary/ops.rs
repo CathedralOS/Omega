@@ -46,335 +46,151 @@ pub(in crate::arithmetic) fn emit_binary_ops(
         (bin_int + 1, bin_int + 2, bin_int + 3, bin_int + 4);
 
     // 4. cmp3_flip : Cmp3 -> Cmp3
-    let cmp3_flip = push_def(
-        arena,
-        declarations,
-        |builder| builder.arrow(builder.c0(cmp3), builder.c0(cmp3)),
-        |builder| {
-            let cmp3_type = builder.c0(cmp3);
-            let rec = builder.c_level(cmp3_rec, 0);
-            builder.lam("x", cmp3_type, |builder| {
-                let motive = builder.lam("_", cmp3_type, |_| cmp3_type);
-                builder.apps(
-                    rec,
-                    &[
-                        motive,
-                        builder.c0(cmp_gt),
-                        builder.c0(cmp_eq),
-                        builder.c0(cmp_lt),
-                        builder.var("x"),
-                    ],
-                )
-            })
-        },
-    )?;
+    let cmp3_flip = define_term! { arena, declarations,
+        let cmp3_type = (decl cmp3);
+        let rec = (decl_level cmp3_rec, 0);
+        (arrow (decl cmp3), (decl cmp3))
+        := (lam [x: cmp3_type]
+            (apply rec, (lam [_: cmp3_type] cmp3_type), (decl cmp_gt), (decl cmp_eq), (decl cmp_lt), (var x)))
+    }?;
 
     // 5. cmp3_is_lt : Cmp3 -> Two
-    let cmp3_is_lt = push_def(
-        arena,
-        declarations,
-        |builder| builder.arrow(builder.c0(cmp3), builder.two()),
-        |builder| {
-            let cmp3_type = builder.c0(cmp3);
-            let rec = builder.c_level(cmp3_rec, 0);
-            builder.lam("x", cmp3_type, |builder| {
-                let motive = builder.lam("_", cmp3_type, |builder| builder.two());
-                builder.apps(
-                    rec,
-                    &[
-                        motive,
-                        builder.two_one(),
-                        builder.two_zero(),
-                        builder.two_zero(),
-                        builder.var("x"),
-                    ],
-                )
-            })
-        },
-    )?;
+    let cmp3_is_lt = define_term! { arena, declarations,
+        let cmp3_type = (decl cmp3);
+        let rec = (decl_level cmp3_rec, 0);
+        (arrow (decl cmp3), (two))
+        := (lam [x: cmp3_type] (apply rec, (lam [_: cmp3_type] (two)), (two_one), (two_zero), (two_zero), (var x)))
+    }?;
 
     // 6. cmp3_is_eq : Cmp3 -> Two
-    let cmp3_is_eq = push_def(
-        arena,
-        declarations,
-        |builder| builder.arrow(builder.c0(cmp3), builder.two()),
-        |builder| {
-            let cmp3_type = builder.c0(cmp3);
-            let rec = builder.c_level(cmp3_rec, 0);
-            builder.lam("x", cmp3_type, |builder| {
-                let motive = builder.lam("_", cmp3_type, |builder| builder.two());
-                builder.apps(
-                    rec,
-                    &[
-                        motive,
-                        builder.two_zero(),
-                        builder.two_one(),
-                        builder.two_zero(),
-                        builder.var("x"),
-                    ],
-                )
-            })
-        },
-    )?;
+    let cmp3_is_eq = define_term! { arena, declarations,
+        let cmp3_type = (decl cmp3);
+        let rec = (decl_level cmp3_rec, 0);
+        (arrow (decl cmp3), (two))
+        := (lam [x: cmp3_type] (apply rec, (lam [_: cmp3_type] (two)), (two_zero), (two_one), (two_zero), (var x)))
+    }?;
 
     // 7. pos_cmp_acc : BinPos -> BinPos -> Cmp3 -> Cmp3
     //    Single-pass structural comparison (LSB to MSB with tie-breaker accumulator).
-    let pos_cmp_acc = push_def(
-        arena,
-        declarations,
-        |builder| {
-            let bin_pos_type = builder.c0(bin_pos);
-            let cmp3_type = builder.c0(cmp3);
-            builder.arrow(
-                bin_pos_type,
-                builder.arrow(bin_pos_type, builder.arrow(cmp3_type, cmp3_type)),
-            )
-        },
-        |builder| {
-            let bin_pos_type = builder.c0(bin_pos);
-            let cmp3_type = builder.c0(cmp3);
-            let rec = builder.c_level(pos_rec, 0);
-            let res_ty = builder.arrow(bin_pos_type, builder.arrow(cmp3_type, cmp3_type));
-            let motive = builder.lam("_", bin_pos_type, |_| res_ty);
-            // a = POne
-            let c_one = builder.lam("y", bin_pos_type, |builder| {
-                let my = builder.lam("_", bin_pos_type, |_| builder.arrow(cmp3_type, cmp3_type));
-                let y1 = builder.lam("acc", cmp3_type, |builder| builder.var("acc"));
-                let y0 = builder.lam("_b", bin_pos_type, |builder| {
-                    builder.lam("_ih", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                        builder.lam("_acc", cmp3_type, |builder| builder.c0(cmp_lt))
-                    })
-                });
-                let yx1 = builder.lam("_b", bin_pos_type, |builder| {
-                    builder.lam("_ih", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                        builder.lam("_acc", cmp3_type, |builder| builder.c0(cmp_lt))
-                    })
-                });
-                builder.apps(rec, &[my, y1, y0, yx1, builder.var("y")])
+    let pos_cmp_acc = define_term! { arena, declarations,
+        let bin_pos_type = (decl bin_pos);
+        let cmp3_type = (decl cmp3);
+        let rec = (decl_level pos_rec, 0);
+        (arrow (decl bin_pos), (decl bin_pos), (decl cmp3), (decl cmp3))
+        := {
+            let res_ty = (arrow bin_pos_type, cmp3_type, cmp3_type);
+            let motive = (lam [_: bin_pos_type] res_ty);
+            let c_one = (lam [y: bin_pos_type] {
+                let y0 = (lam [_b: bin_pos_type, _ih: (arrow cmp3_type, cmp3_type), _acc: cmp3_type] (decl cmp_lt));
+                let yx1 = (lam [_b: bin_pos_type, _ih: (arrow cmp3_type, cmp3_type), _acc: cmp3_type] (decl cmp_lt));
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [acc: cmp3_type] (var acc)), y0, yx1,
+                    (var y))
             });
-            // a = PX0 a'
-            let c_x0 = builder.lam("_a", bin_pos_type, |builder| {
-                builder.lam("ih", res_ty, |builder| {
-                    builder.lam("y", bin_pos_type, |builder| {
-                        let my =
-                            builder.lam("_", bin_pos_type, |_| builder.arrow(cmp3_type, cmp3_type));
-                        let y1 = builder.lam("_acc", cmp3_type, |builder| builder.c0(cmp_gt));
-                        let y0 = builder.lam("b'", bin_pos_type, |builder| {
-                            builder.lam("_ihy", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                                builder.lam("acc", cmp3_type, |builder| {
-                                    builder.apps(
-                                        builder.var("ih"),
-                                        &[builder.var("b'"), builder.var("acc")],
-                                    )
-                                })
-                            })
-                        });
-                        let yx1 = builder.lam("b'", bin_pos_type, |builder| {
-                            builder.lam("_ihy", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                                builder.lam("_acc", cmp3_type, |builder| {
-                                    builder.apps(
-                                        builder.var("ih"),
-                                        &[builder.var("b'"), builder.c0(cmp_lt)],
-                                    )
-                                })
-                            })
-                        });
-                        builder.apps(rec, &[my, y1, y0, yx1, builder.var("y")])
-                    })
-                })
+            let c_x0 = (lam [_a: bin_pos_type, ih: res_ty, y: bin_pos_type] {
+                let y0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), acc: cmp3_type]
+                    (apply (var ih), (var "b'"), (var acc)));
+                let yx1 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), _acc: cmp3_type]
+                    (apply (var ih), (var "b'"), (decl cmp_lt)));
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), y0, yx1,
+                    (var y))
             });
-            // a = PX1 a'
-            let c_x1 = builder.lam("_a", bin_pos_type, |builder| {
-                builder.lam("ih", res_ty, |builder| {
-                    builder.lam("y", bin_pos_type, |builder| {
-                        let my =
-                            builder.lam("_", bin_pos_type, |_| builder.arrow(cmp3_type, cmp3_type));
-                        let y1 = builder.lam("_acc", cmp3_type, |builder| builder.c0(cmp_gt));
-                        let y0 = builder.lam("b'", bin_pos_type, |builder| {
-                            builder.lam("_ihy", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                                builder.lam("_acc", cmp3_type, |builder| {
-                                    builder.apps(
-                                        builder.var("ih"),
-                                        &[builder.var("b'"), builder.c0(cmp_gt)],
-                                    )
-                                })
-                            })
-                        });
-                        let yx1 = builder.lam("b'", bin_pos_type, |builder| {
-                            builder.lam("_ihy", builder.arrow(cmp3_type, cmp3_type), |builder| {
-                                builder.lam("acc", cmp3_type, |builder| {
-                                    builder.apps(
-                                        builder.var("ih"),
-                                        &[builder.var("b'"), builder.var("acc")],
-                                    )
-                                })
-                            })
-                        });
-                        builder.apps(rec, &[my, y1, y0, yx1, builder.var("y")])
-                    })
-                })
+            let c_x1 = (lam [_a: bin_pos_type, ih: res_ty, y: bin_pos_type] {
+                let y0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), _acc: cmp3_type]
+                    (apply (var ih), (var "b'"), (decl cmp_gt)));
+                let yx1 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), acc: cmp3_type]
+                    (apply (var ih), (var "b'"), (var acc)));
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), y0, yx1,
+                    (var y))
             });
-            builder.lam("x", bin_pos_type, |builder| {
-                builder.apps(rec, &[motive, c_one, c_x0, c_x1, builder.var("x")])
-            })
-        },
-    )?;
+            (lam [x: bin_pos_type] (apply rec, motive, c_one, c_x0, c_x1, (var x)))
+        }
+    }?;
 
     // 8. pos_eq, pos_lt, pos_le : BinPos -> BinPos -> Two
-    let pos_eq = push_def(
-        arena,
-        declarations,
-        |builder| {
-            builder.arrow(
-                builder.c0(bin_pos),
-                builder.arrow(builder.c0(bin_pos), builder.two()),
-            )
-        },
-        |builder| {
-            let bin_pos_type = builder.c0(bin_pos);
-            builder.lam("x", bin_pos_type, |builder| {
-                builder.lam("y", bin_pos_type, |builder| {
-                    let cmp_result = builder.apps(
-                        builder.c0(pos_cmp_acc),
-                        &[builder.var("x"), builder.var("y"), builder.c0(cmp_eq)],
-                    );
-                    builder.app1(cmp3_is_eq, cmp_result)
-                })
-            })
-        },
-    )?;
-    let pos_lt = push_def(
-        arena,
-        declarations,
-        |builder| {
-            builder.arrow(
-                builder.c0(bin_pos),
-                builder.arrow(builder.c0(bin_pos), builder.two()),
-            )
-        },
-        |builder| {
-            let bin_pos_type = builder.c0(bin_pos);
-            builder.lam("x", bin_pos_type, |builder| {
-                builder.lam("y", bin_pos_type, |builder| {
-                    let cmp_result = builder.apps(
-                        builder.c0(pos_cmp_acc),
-                        &[builder.var("x"), builder.var("y"), builder.c0(cmp_eq)],
-                    );
-                    builder.app1(cmp3_is_lt, cmp_result)
-                })
-            })
-        },
-    )?;
-    let pos_le = push_def(
-        arena,
-        declarations,
-        |builder| {
-            builder.arrow(
-                builder.c0(bin_pos),
-                builder.arrow(builder.c0(bin_pos), builder.two()),
-            )
-        },
-        |builder| {
-            let bin_pos_type = builder.c0(bin_pos);
-            builder.lam("x", bin_pos_type, |builder| {
-                builder.lam("y", bin_pos_type, |builder| {
-                    let cmp_result = builder.apps(
-                        builder.c0(pos_cmp_acc),
-                        &[builder.var("x"), builder.var("y"), builder.c0(cmp_lt)],
-                    );
-                    builder.app1(cmp3_is_lt, cmp_result)
-                })
-            })
-        },
-    )?;
+    let pos_eq = define_term! { arena, declarations,
+        let bin_pos_type = (decl bin_pos);
+        (arrow (decl bin_pos), (decl bin_pos), (two))
+        := (lam [x: bin_pos_type, y: bin_pos_type]
+            (call cmp3_is_eq, (call pos_cmp_acc, (var x), (var y), (decl cmp_eq))))
+    }?;
+    let pos_lt = define_term! { arena, declarations,
+        let bin_pos_type = (decl bin_pos);
+        (arrow (decl bin_pos), (decl bin_pos), (two))
+        := (lam [x: bin_pos_type, y: bin_pos_type]
+            (call cmp3_is_lt, (call pos_cmp_acc, (var x), (var y), (decl cmp_eq))))
+    }?;
+    let pos_le = define_term! { arena, declarations,
+        let bin_pos_type = (decl bin_pos);
+        (arrow (decl bin_pos), (decl bin_pos), (two))
+        := (lam [x: bin_pos_type, y: bin_pos_type]
+            (call cmp3_is_lt, (call pos_cmp_acc, (var x), (var y), (decl cmp_lt))))
+    }?;
 
     // 9. bin_neg : BinInt -> BinInt
-    let bin_neg = push_def(
-        arena,
-        declarations,
-        |builder| builder.arrow(builder.c0(bin_int), builder.c0(bin_int)),
-        |builder| {
-            let bi = builder.c0(bin_int);
-            let bin_pos_type = builder.c0(bin_pos);
-            let rec = builder.c_level(bin_int_rec, 0);
-            builder.lam("x", bi, |builder| {
-                let motive = builder.lam("_", bi, |_| bi);
-                let cz = builder.c0(bin_zero);
-                let cp = builder.lam("a", bin_pos_type, |builder| {
-                    builder.app1(bin_neg_ctor, builder.var("a"))
-                });
-                let cn = builder.lam("a", bin_pos_type, |builder| {
-                    builder.app1(bin_pos_ctor, builder.var("a"))
-                });
-                builder.apps(rec, &[motive, cz, cp, cn, builder.var("x")])
-            })
-        },
-    )?;
+    let bin_neg = define_term! { arena, declarations,
+        let bi = (decl bin_int);
+        let bin_pos_type = (decl bin_pos);
+        let rec = (decl_level bin_int_rec, 0);
+        (arrow (decl bin_int), (decl bin_int))
+        := (lam [x: bi]
+            (apply rec, (lam [_: bi] bi), (decl bin_zero), (lam [a: bin_pos_type] (call bin_neg_ctor, (var a))),
+                (lam [a: bin_pos_type] (call bin_pos_ctor, (var a))), (var x)))
+    }?;
 
     // 10. bin_eq, bin_lt, bin_le : BinInt -> BinInt -> Two
     let emit_bin_rel = |arena: &mut TermArena,
                         declarations: &mut Vec<Declaration>,
                         mode: u8| // 0=eq, 1=lt, 2=le
      -> Option<u32> {
-        push_def(
-            arena,
-            declarations,
-            |builder| builder.arrow(builder.c0(bin_int), builder.arrow(builder.c0(bin_int), builder.two())),
-            |builder| {
-                let bi = builder.c0(bin_int);
-                let bin_pos_type = builder.c0(bin_pos);
-                let two = builder.two();
-                let rec = builder.c_level(bin_int_rec, 0);
-                let mx = builder.lam("_", bi, |_| builder.arrow(bi, two));
-                let my = builder.lam("_", bi, |_| two);
-                let cz = builder.lam("y", bi, |builder| {
-                    let bz = if mode == 1 { builder.two_zero() } else { builder.two_one() };
-                    let bp = builder.lam("_b", bin_pos_type, |builder| {
-                        if mode == 0 {
-                            builder.two_zero()
+        define_term! { arena, declarations, |builder|
+            let bi = (decl bin_int);
+            let bin_pos_type = (decl bin_pos);
+            let two = (two);
+            let rec = (decl_level bin_int_rec, 0);
+            (arrow (decl bin_int), (decl bin_int), (two))
+            := {
+                let mx = (lam [_: bi] (arrow bi, two));
+                let my = (lam [_: bi] two);
+                let cz = (lam [y: bi] {
+                    let bz = (expr if mode == 1 { kernel_term!(builder, (two_zero)) } else { kernel_term!(builder, (two_one)) });
+                    let bp = (lam [_b: bin_pos_type]
+                        (expr if mode == 0 {
+                            kernel_term!(builder, (two_zero))
                         } else {
-                            builder.two_one()
-                        }
-                    });
-                    let bn = builder.lam("_b", bin_pos_type, |builder| builder.two_zero());
-                    builder.apps(rec, &[my, bz, bp, bn, builder.var("y")])
+                            kernel_term!(builder, (two_one))
+                        }));
+                    (apply rec, my, bz, bp, (lam [_b: bin_pos_type] (two_zero)), (var y))
                 });
-                let cp = builder.lam("a", bin_pos_type, |builder| {
-                    builder.lam("y", bi, |builder| {
-                        let bz = builder.two_zero();
-                        let bp = builder.lam("b", bin_pos_type, |builder| {
-                            let rel = match mode {
+                let cp = (lam [a: bin_pos_type, y: bi] {
+                    let bp = (lam [b: bin_pos_type] {
+                        let rel = (expr match mode {
                                 0 => pos_eq,
                                 1 => pos_lt,
                                 _ => pos_le,
-                            };
-                            builder.app2(rel, builder.var("a"), builder.var("b"))
-                        });
-                        let bn = builder.lam("_b", bin_pos_type, |builder| builder.two_zero());
-                        builder.apps(rec, &[my, bz, bp, bn, builder.var("y")])
-                    })
+                            });
+                        (call rel, (var a), (var b))
+                    });
+                    (apply rec, my, (two_zero), bp, (lam [_b: bin_pos_type] (two_zero)), (var y))
                 });
-                let cn = builder.lam("a", bin_pos_type, |builder| {
-                    builder.lam("y", bi, |builder| {
-                        let bz = if mode == 0 { builder.two_zero() } else { builder.two_one() };
-                        let bp = builder.lam("_b", bin_pos_type, |builder| {
-                            if mode == 0 {
-                                builder.two_zero()
+                let cn = (lam [a: bin_pos_type, y: bi] {
+                    let bz = (expr if mode == 0 { kernel_term!(builder, (two_zero)) } else { kernel_term!(builder, (two_one)) });
+                    let bp = (lam [_b: bin_pos_type]
+                        (expr if mode == 0 {
+                                kernel_term!(builder, (two_zero))
                             } else {
-                                builder.two_one()
-                            }
-                        });
-                        let bn = builder.lam("b", bin_pos_type, |builder| match mode {
-                            0 => builder.app2(pos_eq, builder.var("a"), builder.var("b")),
-                            1 => builder.app2(pos_lt, builder.var("b"), builder.var("a")),
-                            _ => builder.app2(pos_le, builder.var("b"), builder.var("a")),
-                        });
-                        builder.apps(rec, &[my, bz, bp, bn, builder.var("y")])
-                    })
+                                kernel_term!(builder, (two_one))
+                            }));
+                    let bn = (lam [b: bin_pos_type]
+                        (expr match mode {
+                            0 => kernel_term!(builder, (call pos_eq, (var a), (var b))),
+                            1 => kernel_term!(builder, (call pos_lt, (var b), (var a))),
+                            _ => kernel_term!(builder, (call pos_le, (var b), (var a))),
+                        }));
+                    (apply rec, my, bz, bp, bn, (var y))
                 });
-                builder.lam("x", bi, |builder| builder.apps(rec, &[mx, cz, cp, cn, builder.var("x")]))
-            },
-        )
+                (lam [x: bi] (apply rec, mx, cz, cp, cn, (var x)))
+            }
+        }
     };
     let bin_eq = emit_bin_rel(arena, declarations, 0)?;
     let bin_lt = emit_bin_rel(arena, declarations, 1)?;
