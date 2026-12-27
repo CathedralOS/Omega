@@ -708,19 +708,19 @@ fn verify_obligation_origins(
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
-        for row in &function.inlined_origins.operations {
+        for row in function.inlined_origins.operations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_operations.push((row.origin_machine, row.origin_operation));
                 inlined_machines.push(row.origin_machine);
             }
         }
-        for row in &function.inlined_origins.edges {
+        for row in function.inlined_origins.edges() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_edges.push((row.origin_machine, row.origin_edge));
                 inlined_machines.push(row.origin_machine);
             }
         }
-        for row in function.inlined_origins.obligations.iter() {
+        for row in function.inlined_origins.obligations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_obligations.push((row.origin_machine, row.origin_obligation));
                 inlined_machines.push(row.origin_machine);

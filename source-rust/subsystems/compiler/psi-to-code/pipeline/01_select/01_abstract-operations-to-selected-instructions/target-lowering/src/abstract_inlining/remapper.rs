@@ -45,7 +45,7 @@ impl IdAllocator {
         }
         let max_obligation = function
             .inlined_origins
-            .obligations
+            .obligations()
             .iter()
             .map(|row| row.obligation.get())
             .max()

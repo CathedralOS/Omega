@@ -136,7 +136,7 @@ pub(super) fn lower_machine(
             machine.published_service_ceiling.as_slice(),
         ),
         blocks: lowered_blocks,
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),
     };
     function.place_facts =

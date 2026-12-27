@@ -794,7 +794,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         .filter(|op| matches!(op, AbstractOperation::StructuralLeafCopy { .. }))
         .collect();
     assert_eq!(leaf_copies.len(), 2);
-    assert_eq!(caller.inlined_origins.obligations.len(), 2);
+    assert_eq!(caller.inlined_origins.obligations().len(), 2);
     let packed_ops: Vec<&AbstractOperation> = caller.blocks[0]
         .operations
         .iter()

@@ -327,18 +327,25 @@ pub(crate) fn lower_to_target_operations<
             .collect(),
         functions,
         proved_value_ranges: plan.proved_value_ranges.clone(),
-        place_facts: plan
-            .functions
-            .iter()
-            .filter(|function| !function.place_facts.is_empty())
-            .map(|function| (function.machine, function.place_facts.clone()))
-            .collect(),
-        inlined_origins: plan
-            .functions
-            .iter()
-            .filter(|function| !function.inlined_origins.is_empty())
-            .map(|function| (function.machine, function.inlined_origins.clone()))
-            .collect(),
+        place_facts: std::sync::Arc::from(
+            plan.functions
+                .iter()
+                .filter(|function| !function.place_facts.is_empty())
+                .map(|function| {
+                    (
+                        function.machine,
+                        std::sync::Arc::clone(&function.place_facts),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
+        inlined_origins: std::sync::Arc::from(
+            plan.functions
+                .iter()
+                .filter(|function| !function.inlined_origins.is_empty())
+                .map(|function| (function.machine, function.inlined_origins.clone()))
+                .collect::<Vec<_>>(),
+        ),
     };
     super::function_contract::retain(
         plan,

@@ -128,7 +128,7 @@ pub(super) fn inline_call_site(
     let call_origin = call_site_op.map(|call_op| {
         caller
             .inlined_origins
-            .operations
+            .operations()
             .iter()
             .find(|row| row.operation == call_op)
             .map_or((caller.machine, call_op), |row| {
@@ -154,8 +154,7 @@ pub(super) fn inline_call_site(
             if let Some((origin_machine, origin_operation)) = call_origin {
                 caller
                     .inlined_origins
-                    .operations
-                    .push(InlinedOperationOrigin {
+                    .push_operation(InlinedOperationOrigin {
                         operation: copy_operation,
                         origin_machine,
                         origin_operation,
@@ -214,7 +213,7 @@ pub(super) fn inline_call_site(
             let (origin_machine, origin_block) = callee
                 .inlined_origins
                 .resolve_block(callee.machine, block.block);
-            caller.inlined_origins.blocks.push(InlinedBlockOrigin {
+            caller.inlined_origins.push_block(InlinedBlockOrigin {
                 block: fresh_block,
                 origin_machine,
                 origin_block,
@@ -260,8 +259,7 @@ pub(super) fn inline_call_site(
                     .resolve_operation(callee.machine, op_id);
                 caller
                     .inlined_origins
-                    .operations
-                    .push(InlinedOperationOrigin {
+                    .push_operation(InlinedOperationOrigin {
                         operation: fresh_op,
                         origin_machine,
                         origin_operation,
@@ -313,7 +311,7 @@ pub(super) fn inline_call_site(
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
                         .resolve_edge(callee.machine, *psi_edge);
-                    caller.inlined_origins.edges.push(InlinedEdgeOrigin {
+                    caller.inlined_origins.push_edge(InlinedEdgeOrigin {
                         edge: fresh_edge,
                         origin_machine,
                         origin_edge,
@@ -326,8 +324,7 @@ pub(super) fn inline_call_site(
                             .resolve_operation(callee.machine, *local_op);
                         caller
                             .inlined_origins
-                            .operations
-                            .push(InlinedOperationOrigin {
+                            .push_operation(InlinedOperationOrigin {
                                 operation: fresh_op,
                                 origin_machine,
                                 origin_operation,
@@ -348,7 +345,7 @@ pub(super) fn inline_call_site(
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
                         .resolve_edge(callee.machine, *psi_edge);
-                    caller.inlined_origins.edges.push(InlinedEdgeOrigin {
+                    caller.inlined_origins.push_edge(InlinedEdgeOrigin {
                         edge: fresh_edge,
                         origin_machine,
                         origin_edge,
@@ -364,7 +361,7 @@ pub(super) fn inline_call_site(
                         edge_map.insert(edge, fresh_edge);
                         let (origin_machine, origin_edge) =
                             callee.inlined_origins.resolve_edge(callee.machine, edge);
-                        caller.inlined_origins.edges.push(InlinedEdgeOrigin {
+                        caller.inlined_origins.push_edge(InlinedEdgeOrigin {
                             edge: fresh_edge,
                             origin_machine,
                             origin_edge,
@@ -378,7 +375,7 @@ pub(super) fn inline_call_site(
                         let (origin_machine, origin_edge) = callee
                             .inlined_origins
                             .resolve_edge(callee.machine, case_edge.psi_edge);
-                        caller.inlined_origins.edges.push(InlinedEdgeOrigin {
+                        caller.inlined_origins.push_edge(InlinedEdgeOrigin {
                             edge: fresh_edge,
                             origin_machine,
                             origin_edge,
@@ -411,17 +408,21 @@ pub(super) fn inline_call_site(
     }
 
     caller.inlined_origins.extend_obligations(
-        callee.inlined_origins.obligations.iter().filter_map(|row| {
-            op_map
-                .get(&row.operation)
-                .map(|&fresh_op| InlinedObligationOrigin {
-                    operation: fresh_op,
-                    obligation: row.obligation,
-                    origin_machine: row.origin_machine,
-                    origin_operation: row.origin_operation,
-                    origin_obligation: row.origin_obligation,
-                })
-        }),
+        callee
+            .inlined_origins
+            .obligations()
+            .iter()
+            .filter_map(|row| {
+                op_map
+                    .get(&row.operation)
+                    .map(|&fresh_op| InlinedObligationOrigin {
+                        operation: fresh_op,
+                        obligation: row.obligation,
+                        origin_machine: row.origin_machine,
+                        origin_operation: row.origin_operation,
+                        origin_obligation: row.origin_obligation,
+                    })
+            }),
     );
 
     let remapper = Remapper {
@@ -622,7 +623,7 @@ pub(super) fn inline_call_site(
             .inlined_origins
             .resolve_block(caller.machine, caller_block_id);
         *psi_block = cont_block_id;
-        caller.inlined_origins.blocks.push(InlinedBlockOrigin {
+        caller.inlined_origins.push_block(InlinedBlockOrigin {
             block: cont_block_id,
             origin_machine,
             origin_block,
@@ -1830,7 +1831,7 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                     .inlined_origins
                     .resolve_block(function.machine, succ_block_id);
                 *psi_block = pred_block_id;
-                function.inlined_origins.blocks.push(InlinedBlockOrigin {
+                function.inlined_origins.push_block(InlinedBlockOrigin {
                     block: pred_block_id,
                     origin_machine,
                     origin_block,

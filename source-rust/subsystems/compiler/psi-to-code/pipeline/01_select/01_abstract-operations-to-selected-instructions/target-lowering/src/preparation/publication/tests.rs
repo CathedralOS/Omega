@@ -45,7 +45,7 @@ fn source() -> AbstractOperationPlan {
                     },
                 ],
             }],
-            place_facts: Vec::new(),
+            place_facts: Default::default(),
             inlined_origins: Default::default(),
         }],
     }
@@ -462,7 +462,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
                 cleanup_actions: Vec::new(),
             }],
         }],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     });
     plan.functions.push(AbstractFunction {
@@ -502,7 +502,7 @@ fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelat
                 },
             ],
         }],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     });
     let ops = &mut plan.functions[0].blocks[0].operations;

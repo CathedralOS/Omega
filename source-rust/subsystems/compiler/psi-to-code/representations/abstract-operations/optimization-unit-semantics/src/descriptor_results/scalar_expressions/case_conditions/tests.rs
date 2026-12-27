@@ -68,7 +68,7 @@ fn function(
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
         blocks,
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }

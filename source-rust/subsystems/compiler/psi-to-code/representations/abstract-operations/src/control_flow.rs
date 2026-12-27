@@ -26,7 +26,7 @@ pub struct AbstractFunction {
     /// Blocks own their operation sequences; there is no second flat partition to reconstruct.
     /// Canonical order is strictly increasing block identity.
     pub blocks: Vec<AbstractBlock>,
-    pub place_facts: Vec<crate::PlaceFact>,
+    pub place_facts: std::sync::Arc<[crate::PlaceFact]>,
     pub inlined_origins: crate::InlinedProvenanceOrigins,
 }
 
@@ -193,7 +193,7 @@ mod tests {
                 block(2, vec![parameter(30, 0), parameter(40, 1)]),
                 block(5, vec![parameter(50, 1)]),
             ],
-            place_facts: Vec::new(),
+            place_facts: Default::default(),
             inlined_origins: Default::default(),
         };
         assert_eq!(

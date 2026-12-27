@@ -90,11 +90,18 @@ pub struct LegalizedOperationPlan {
     /// model can omit query output; instruction selection cannot consume it.
     pub execution: Option<target_vocabulary::NativeExecutionFacts>,
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
-    pub place_facts: Vec<(MachineId, Vec<operation_operands::place_facts::PlaceFact>)>,
-    pub inlined_origins: Vec<(
-        MachineId,
-        operation_operands::place_facts::InlinedProvenanceOrigins,
-    )>,
+    pub place_facts: std::sync::Arc<
+        [(
+            MachineId,
+            std::sync::Arc<[operation_operands::place_facts::PlaceFact]>,
+        )],
+    >,
+    pub inlined_origins: std::sync::Arc<
+        [(
+            MachineId,
+            operation_operands::place_facts::InlinedProvenanceOrigins,
+        )],
+    >,
 }
 
 impl PartialEq for LegalizedOperationPlan {
@@ -114,10 +121,15 @@ impl PartialEq for LegalizedOperationPlan {
             && self.publication == other.publication
             && self.execution == other.execution
             && self.proved_value_ranges == other.proved_value_ranges
-            && self.invariant_scalar_parameters == other.invariant_scalar_parameters
+            && (std::sync::Arc::ptr_eq(
+                &self.invariant_scalar_parameters,
+                &other.invariant_scalar_parameters,
+            ) || self.invariant_scalar_parameters == other.invariant_scalar_parameters)
             && self.scalar_functions == other.scalar_functions
-            && self.place_facts == other.place_facts
-            && self.inlined_origins == other.inlined_origins
+            && (std::sync::Arc::ptr_eq(&self.place_facts, &other.place_facts)
+                || self.place_facts == other.place_facts)
+            && (std::sync::Arc::ptr_eq(&self.inlined_origins, &other.inlined_origins)
+                || self.inlined_origins == other.inlined_origins)
     }
 }
 
@@ -129,7 +141,7 @@ impl LegalizedOperationPlan {
         self.place_facts
             .binary_search_by_key(&machine, |(id, _)| *id)
             .ok()
-            .map_or(&[], |index| self.place_facts[index].1.as_slice())
+            .map_or(&[], |index| self.place_facts[index].1.as_ref())
     }
 
     pub fn inlined_origins_for(

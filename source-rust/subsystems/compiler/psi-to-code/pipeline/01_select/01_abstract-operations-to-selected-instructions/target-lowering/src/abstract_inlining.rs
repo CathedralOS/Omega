@@ -1122,7 +1122,7 @@ fn callee_local_frame_bytes(
     layouts: &StructuralLayoutResolver<'_>,
 ) -> u64 {
     let mut total: u64 = 0;
-    for fact in &function.place_facts {
+    for fact in function.place_facts.iter() {
         let is_parameter = function
             .structural_parameters
             .iter()

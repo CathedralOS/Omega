@@ -419,22 +419,22 @@ pub(super) fn collect_module_obligations(
         let Some(origins) = legalized_plan.inlined_origins_for(function.machine) else {
             continue;
         };
-        for row in &origins.operations {
+        for row in origins.operations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_operations.push((row.origin_machine, row.origin_operation));
             }
         }
-        for row in &origins.edges {
+        for row in origins.edges() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_edges.push((row.origin_machine, row.origin_edge));
             }
         }
-        for row in &origins.blocks {
+        for row in origins.blocks() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_blocks.push((row.origin_machine, row.origin_block));
             }
         }
-        for row in origins.obligations.iter() {
+        for row in origins.obligations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_obligations.push((row.origin_machine, row.origin_obligation));
             }

@@ -303,8 +303,8 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                 }),
             }],
         }],
-        place_facts: Vec::new(),
-        inlined_origins: Vec::new(),
+        place_facts: Default::default(),
+        inlined_origins: Default::default(),
     }
 }
 

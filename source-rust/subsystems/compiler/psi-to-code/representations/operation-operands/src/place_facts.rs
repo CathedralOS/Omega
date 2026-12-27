@@ -70,24 +70,114 @@ pub struct InlinedObligationOrigin {
     pub origin_obligation: ObligationId,
 }
 
-/// Sorted origin tables mapping caller-local IDs created by target-neutral
-/// acyclic call inlining back to their source `(MachineId, origin_id)` so
-/// `AcceptedObligationFact` lookup and provenance verification remain exact
-/// without mutating sealed Terminal Psi obligation tables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InlinedProvenanceOrigins {
-    pub operations: Vec<InlinedOperationOrigin>,
-    pub edges: Vec<InlinedEdgeOrigin>,
-    pub blocks: Vec<InlinedBlockOrigin>,
-    pub obligations: std::sync::Arc<[InlinedObligationOrigin]>,
+struct InlinedProvenanceOriginsData {
+    operations: Vec<InlinedOperationOrigin>,
+    edges: Vec<InlinedEdgeOrigin>,
+    blocks: Vec<InlinedBlockOrigin>,
+    obligations: Vec<InlinedObligationOrigin>,
 }
 
-impl InlinedProvenanceOrigins {
-    pub fn is_empty(&self) -> bool {
+impl InlinedProvenanceOriginsData {
+    fn is_empty(&self) -> bool {
         self.operations.is_empty()
             && self.edges.is_empty()
             && self.blocks.is_empty()
             && self.obligations.is_empty()
+    }
+}
+
+/// Sorted origin tables mapping caller-local IDs created by target-neutral
+/// acyclic call inlining back to their source `(MachineId, origin_id)` so
+/// `AcceptedObligationFact` lookup and provenance verification remain exact
+/// without mutating sealed Terminal Psi obligation tables.
+#[derive(Debug, Clone, Default, Eq)]
+pub struct InlinedProvenanceOrigins {
+    data: Option<std::sync::Arc<InlinedProvenanceOriginsData>>,
+}
+
+impl PartialEq for InlinedProvenanceOrigins {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.data, &other.data) {
+            (None, None) => true,
+            (Some(left), Some(right)) => std::sync::Arc::ptr_eq(left, right) || left == right,
+            (Some(data), None) | (None, Some(data)) => data.is_empty(),
+        }
+    }
+}
+
+impl InlinedProvenanceOrigins {
+    pub fn from_parts(
+        operations: Vec<InlinedOperationOrigin>,
+        edges: Vec<InlinedEdgeOrigin>,
+        blocks: Vec<InlinedBlockOrigin>,
+        obligations: Vec<InlinedObligationOrigin>,
+    ) -> Self {
+        let data = InlinedProvenanceOriginsData {
+            operations,
+            edges,
+            blocks,
+            obligations,
+        };
+        if data.is_empty() {
+            Self::default()
+        } else {
+            Self {
+                data: Some(std::sync::Arc::new(data)),
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.as_ref().is_none_or(|data| data.is_empty())
+    }
+
+    pub fn operations(&self) -> &[InlinedOperationOrigin] {
+        self.data
+            .as_deref()
+            .map_or(&[], |data| data.operations.as_slice())
+    }
+
+    pub fn edges(&self) -> &[InlinedEdgeOrigin] {
+        self.data
+            .as_deref()
+            .map_or(&[], |data| data.edges.as_slice())
+    }
+
+    pub fn blocks(&self) -> &[InlinedBlockOrigin] {
+        self.data
+            .as_deref()
+            .map_or(&[], |data| data.blocks.as_slice())
+    }
+
+    pub fn obligations(&self) -> &[InlinedObligationOrigin] {
+        self.data
+            .as_deref()
+            .map_or(&[], |data| data.obligations.as_slice())
+    }
+
+    fn data_mut(&mut self) -> &mut InlinedProvenanceOriginsData {
+        std::sync::Arc::make_mut(
+            self.data.get_or_insert_with(|| {
+                std::sync::Arc::new(InlinedProvenanceOriginsData::default())
+            }),
+        )
+    }
+
+    pub fn push_operation(&mut self, row: InlinedOperationOrigin) {
+        self.data_mut().operations.push(row);
+    }
+
+    pub fn push_edge(&mut self, row: InlinedEdgeOrigin) {
+        self.data_mut().edges.push(row);
+    }
+
+    pub fn push_block(&mut self, row: InlinedBlockOrigin) {
+        self.data_mut().blocks.push(row);
+    }
+
+    pub fn push_obligation(&mut self, row: InlinedObligationOrigin) {
+        self.data_mut().obligations.push(row);
     }
 
     pub fn extend_obligations(&mut self, rows: impl IntoIterator<Item = InlinedObligationOrigin>) {
@@ -95,30 +185,37 @@ impl InlinedProvenanceOrigins {
         if iter.peek().is_none() {
             return;
         }
-        let mut combined = Vec::with_capacity(self.obligations.len() + iter.size_hint().0);
-        combined.extend_from_slice(&self.obligations);
-        combined.extend(iter);
-        self.obligations = combined.into();
+        self.data_mut().obligations.extend(iter);
     }
 
     pub fn sort_and_dedup(&mut self) {
-        if self.operations.len() > 1 && !self.operations.is_sorted_by_key(|row| row.operation) {
-            self.operations.sort_unstable_by_key(|row| row.operation);
-        }
-        if self.edges.len() > 1 && !self.edges.is_sorted_by_key(|row| row.edge) {
-            self.edges.sort_unstable_by_key(|row| row.edge);
-        }
-        if self.blocks.len() > 1 && !self.blocks.is_sorted_by_key(|row| row.block) {
-            self.blocks.sort_unstable_by_key(|row| row.block);
-        }
-        if self.obligations.len() > 1
-            && !self
+        let Some(data) = self.data.as_deref() else {
+            return;
+        };
+        let sort_operations =
+            data.operations.len() > 1 && !data.operations.is_sorted_by_key(|row| row.operation);
+        let sort_edges = data.edges.len() > 1 && !data.edges.is_sorted_by_key(|row| row.edge);
+        let sort_blocks = data.blocks.len() > 1 && !data.blocks.is_sorted_by_key(|row| row.block);
+        let sort_obligations = data.obligations.len() > 1
+            && !data
                 .obligations
-                .is_sorted_by_key(|row| (row.operation, row.obligation))
-        {
-            let mut sorted = self.obligations.to_vec();
-            sorted.sort_unstable_by_key(|row| (row.operation, row.obligation));
-            self.obligations = sorted.into();
+                .is_sorted_by_key(|row| (row.operation, row.obligation));
+        if !(sort_operations || sort_edges || sort_blocks || sort_obligations) {
+            return;
+        }
+        let data = self.data_mut();
+        if sort_operations {
+            data.operations.sort_unstable_by_key(|row| row.operation);
+        }
+        if sort_edges {
+            data.edges.sort_unstable_by_key(|row| row.edge);
+        }
+        if sort_blocks {
+            data.blocks.sort_unstable_by_key(|row| row.block);
+        }
+        if sort_obligations {
+            data.obligations
+                .sort_unstable_by_key(|row| (row.operation, row.obligation));
         }
     }
 
@@ -128,14 +225,13 @@ impl InlinedProvenanceOrigins {
         operation: OperationId,
         obligation: ObligationId,
     ) -> (MachineId, OperationId, ObligationId) {
-        if !self.obligations.is_empty()
-            && let Ok(index) = self
-                .obligations
-                .binary_search_by_key(&(operation, obligation), |row| {
-                    (row.operation, row.obligation)
-                })
+        let obligations = self.obligations();
+        if !obligations.is_empty()
+            && let Ok(index) = obligations.binary_search_by_key(&(operation, obligation), |row| {
+                (row.operation, row.obligation)
+            })
         {
-            let row = self.obligations[index];
+            let row = obligations[index];
             return (
                 row.origin_machine,
                 row.origin_operation,
@@ -153,7 +249,7 @@ impl InlinedProvenanceOrigins {
         obligation: ObligationId,
     ) -> (MachineId, OperationId, ObligationId) {
         if let Some(row) = self
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.operation == operation && row.obligation == obligation)
         {
@@ -164,7 +260,7 @@ impl InlinedProvenanceOrigins {
             );
         }
         if let Some(row) = self
-            .operations
+            .operations()
             .iter()
             .find(|row| row.operation == operation)
         {
@@ -178,15 +274,13 @@ impl InlinedProvenanceOrigins {
         owner_machine: MachineId,
         operation: OperationId,
     ) -> (MachineId, OperationId) {
-        if self.operations.is_empty() {
+        let operations = self.operations();
+        if operations.is_empty() {
             return (owner_machine, operation);
         }
-        match self
-            .operations
-            .binary_search_by_key(&operation, |row| row.operation)
-        {
+        match operations.binary_search_by_key(&operation, |row| row.operation) {
             Ok(index) => {
-                let row = self.operations[index];
+                let row = operations[index];
                 (row.origin_machine, row.origin_operation)
             }
             Err(_) => (owner_machine, operation),
@@ -194,12 +288,13 @@ impl InlinedProvenanceOrigins {
     }
 
     pub fn resolve_edge(&self, owner_machine: MachineId, edge: EdgeId) -> (MachineId, EdgeId) {
-        if self.edges.is_empty() {
+        let edges = self.edges();
+        if edges.is_empty() {
             return (owner_machine, edge);
         }
-        match self.edges.binary_search_by_key(&edge, |row| row.edge) {
+        match edges.binary_search_by_key(&edge, |row| row.edge) {
             Ok(index) => {
-                let row = self.edges[index];
+                let row = edges[index];
                 (row.origin_machine, row.origin_edge)
             }
             Err(_) => (owner_machine, edge),
@@ -207,15 +302,67 @@ impl InlinedProvenanceOrigins {
     }
 
     pub fn resolve_block(&self, owner_machine: MachineId, block: BlockId) -> (MachineId, BlockId) {
-        if self.blocks.is_empty() {
+        let blocks = self.blocks();
+        if blocks.is_empty() {
             return (owner_machine, block);
         }
-        match self.blocks.binary_search_by_key(&block, |row| row.block) {
+        match blocks.binary_search_by_key(&block, |row| row.block) {
             Ok(index) => {
-                let row = self.blocks[index];
+                let row = blocks[index];
                 (row.origin_machine, row.origin_block)
             }
             Err(_) => (owner_machine, block),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inlined_provenance_origins_is_pointer_sized_and_copy_on_write() {
+        assert_eq!(
+            std::mem::size_of::<InlinedProvenanceOrigins>(),
+            std::mem::size_of::<Option<std::sync::Arc<()>>>()
+        );
+        let empty = InlinedProvenanceOrigins::default();
+        assert!(empty.is_empty());
+        assert_eq!(
+            empty,
+            InlinedProvenanceOrigins::from_parts(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        );
+
+        let mut shared = InlinedProvenanceOrigins::default();
+        shared.push_operation(InlinedOperationOrigin {
+            operation: OperationId::new(10).unwrap(),
+            origin_machine: MachineId::new(2).unwrap(),
+            origin_operation: OperationId::new(1).unwrap(),
+        });
+        shared.sort_and_dedup();
+
+        let mut detached = shared.clone();
+        assert_eq!(shared, detached);
+        assert!(std::sync::Arc::ptr_eq(
+            shared.data.as_ref().unwrap(),
+            detached.data.as_ref().unwrap()
+        ));
+
+        // Sorting an already-sorted shared table must not detach it.
+        detached.sort_and_dedup();
+        assert!(std::sync::Arc::ptr_eq(
+            shared.data.as_ref().unwrap(),
+            detached.data.as_ref().unwrap()
+        ));
+
+        // Mutating detaches cleanly without affecting the original handle.
+        detached.push_edge(InlinedEdgeOrigin {
+            edge: EdgeId::new(20).unwrap(),
+            origin_machine: MachineId::new(2).unwrap(),
+            origin_edge: EdgeId::new(3).unwrap(),
+        });
+        assert_ne!(shared, detached);
+        assert!(shared.edges().is_empty());
+        assert_eq!(detached.edges().len(), 1);
     }
 }

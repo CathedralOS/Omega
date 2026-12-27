@@ -40,8 +40,8 @@ pub(crate) fn with_builder(
         invariant_scalar_parameters: Default::default(),
         installation_operations: Vec::new(),
         function_abis: std::sync::Arc::from([]),
-        place_facts: Vec::new(),
-        inlined_origins: Vec::new(),
+        place_facts: Default::default(),
+        inlined_origins: Default::default(),
     };
     // This single-instruction fixture has no functions or call occurrences.
     assert!(program.scalar_functions.is_empty());

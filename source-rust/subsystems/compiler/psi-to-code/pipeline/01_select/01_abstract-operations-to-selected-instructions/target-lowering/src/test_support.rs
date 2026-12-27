@@ -63,7 +63,7 @@ pub fn function_with_body(
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
         blocks,
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }
@@ -179,8 +179,8 @@ pub fn target_plan(
         })
         .collect();
     TargetOperationPlan {
-        inlined_origins: Vec::new(),
-        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
+        place_facts: Default::default(),
         publication: crate::preparation::capture_source_publication(plan).unwrap(),
         proved_value_ranges: plan.proved_value_ranges.clone(),
         psi: plan.psi,
