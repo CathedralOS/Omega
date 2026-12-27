@@ -12,7 +12,8 @@ public machine main()
     rotate(@mutable left, @mutable right, 2);
     let swapped: bool8 = left.value == 12 && right.value == 42;
     rotate(@mutable left, @mutable right, 3);
-    transition swapped && left.value == 42 && right.value == 54 {
+    let restored: bool8 = left.value == 42 && right.value == 54;
+    transition swapped && restored {
         true -> {},
         false -> {
             crash Trap;

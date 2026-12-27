@@ -1302,20 +1302,16 @@ impl<'a> super::super::Storage<'a> {
                     })?,
                 )
             };
+            let lineage =
+                self.borrow_backing(references, &lent, &argument.path, resource, cut, concerns)?;
             formed.push(Formed {
+                call_input: self.borrowed_input(&lineage, &lent, resource, before)?,
                 upgrades_shared: false,
                 obligation,
                 invocation: Some(invocation),
                 position,
                 access,
-                lineage: self.borrow_backing(
-                    references,
-                    &lent,
-                    &argument.path,
-                    resource,
-                    cut,
-                    concerns,
-                )?,
+                lineage,
                 parent,
                 lender,
                 selected_parents: std::sync::Arc::default(),
@@ -1374,6 +1370,7 @@ impl<'a> super::super::Storage<'a> {
                 }
 
                 formed.push(Formed {
+                    call_input: None,
                     upgrades_shared: narrower.upgraded_mutability,
                     obligation,
                     invocation: None,
@@ -1540,6 +1537,7 @@ impl<'a> super::super::Storage<'a> {
         }
 
         formed.push(Formed {
+            call_input: None,
             upgrades_shared,
             obligation,
             invocation: None,

@@ -1178,6 +1178,13 @@ fn borrowed_loan_sources_with_resolve<'a>(
             referent,
             arrival.access,
         )? {
+            // A whole borrowed parameter is one immediate lender on this
+            // arrival. A back edge can permute the original arguments
+            // without joining the current parameter slots. Every possible
+            // backing still has to pass input_storage_admits above.
+            if descriptor.path.is_empty() {
+                return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+            }
             return Ok(BorrowedLoanSources::Incoming(family));
         }
     }

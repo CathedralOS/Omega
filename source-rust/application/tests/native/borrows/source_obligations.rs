@@ -241,5 +241,8 @@ fn rotated_parameters_cannot_lend_one_slot_twice() {
     let body = include_str!("../../fixtures/borrows/run/rotating_parameters/main.omg");
     let aliased = body.replace("finish(previous, current)", "finish(previous, previous)");
     let program = super::Program::new(&aliased, &[]);
-    super::assert_loan_refusal(&program.check());
+    let output = program.check();
+    let diagnostic = super::report(&output);
+    assert_eq!(output.status.code(), Some(1), "{diagnostic}");
+    assert!(diagnostic.contains("conflicting loans"), "{diagnostic}");
 }

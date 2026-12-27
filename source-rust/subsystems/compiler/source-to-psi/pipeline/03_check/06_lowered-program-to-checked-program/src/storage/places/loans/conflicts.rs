@@ -1100,6 +1100,25 @@ impl<'a> super::super::Storage<'a> {
         )
     }
 
+    pub(super) fn borrowed_input(
+        &self,
+        backing: &LoanRegion,
+        raw: &super::super::Lineage,
+        resource: BorrowedResource,
+        at: ProgramPoint,
+    ) -> Checked<Option<(semantic_vocabulary::BlockId, PlaceId)>> {
+        if matches!(resource, BorrowedResource::Storage)
+            && backing.is_pure_storage()
+            && let Some(owner) = backing
+                .storage()
+                .and_then(|storage| storage.inline_borrowed_input(raw))
+            && self.graph.dominates(ProgramPoint::BlockEntry(owner), at)?
+        {
+            return Ok(Some((owner, raw.root)));
+        }
+        Ok(None)
+    }
+
     /// An edge transports the original borrow, not a fresh incoming resource.
     /// Capture all actuals before binding names or cleaning the old frontier.
     pub(super) fn successor_borrows(
@@ -1168,35 +1187,10 @@ impl<'a> super::super::Storage<'a> {
                         )
                         .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
                     }
-                    // Every incoming edge checks its arguments together. A
-                    // successor may forward two distinct inputs from that
-                    // same entry even if iterations permute their addresses.
-                    let input = match (
-                        backing
-                            .is_pure_storage()
-                            .then(|| backing.storage())
-                            .flatten(),
-                        resource,
-                    ) {
-                        (Some(storage), BorrowedResource::Storage) => {
-                            match storage.inline_borrowed_input(&raw) {
-                                Some(owner)
-                                    if self.graph.dominates(
-                                        ProgramPoint::BlockEntry(owner),
-                                        ProgramPoint::Edge(edge),
-                                    )? =>
-                                {
-                                    Some((owner, raw.root))
-                                }
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    };
+                    let input =
+                        self.borrowed_input(&backing, &raw, resource, ProgramPoint::Edge(edge))?;
                     for (other_access, other, other_input) in &captured {
-                        let separate_inputs = matches!((input, *other_input),
-                            (Some((block, a)), Some((other_block, b))) if block == other_block && a != b);
-                        if !separate_inputs
+                        if !separate_inputs(input, *other_input)
                             && let Some(conflict) =
                                 competing_borrows(self, access, &backing, *other_access, other)
                             && !self.proved_distinct_elements(&backing, other, at, prove_index)?
