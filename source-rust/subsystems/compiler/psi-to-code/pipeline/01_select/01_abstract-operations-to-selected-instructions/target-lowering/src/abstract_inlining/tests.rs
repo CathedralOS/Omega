@@ -1931,7 +1931,118 @@ fn compute_reachable_from_roots_retains_direct_select_machine_and_extra_roots_on
         empty_fn(dead_avx2_id),
         empty_fn(extra_root_id),
     ];
-    let keep = compute_reachable_from_roots(&functions, &callables, &[entry_id, extra_root_id])
-        .expect("all descriptors resolve");
+    let keep =
+        compute_reachable_from_roots(&functions, &callables, &[], &[entry_id, extra_root_id])
+            .expect("all descriptors resolve");
     assert_eq!(keep, vec![true, true, true, false, true]);
+}
+
+#[test]
+fn compute_reachable_from_roots_retains_live_provider_candidates_and_prunes_dead_ones() {
+    let entry_id = MachineId::new(1).unwrap();
+    let live_provider_id = MachineId::new(2).unwrap();
+    let provider_helper_id = MachineId::new(3).unwrap();
+    let dead_provider_id = MachineId::new(4).unwrap();
+    let live_boundary = BoundaryMachineId::new(10).unwrap();
+    let dead_boundary = BoundaryMachineId::new(11).unwrap();
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let sym = names.intern("prov");
+    let make_candidate = |boundary: BoundaryMachineId, candidate: MachineId| {
+        terminal_psi::ProviderCandidateConformance {
+            boundary,
+            requirement_identity: sym,
+            source_requirement_identity: sym,
+            declaration_application: sym,
+            receiving_application: sym,
+            receiving_region_arguments: Vec::new(),
+            provider_identity: sym,
+            provider_declaration: terminal_psi::NominalDeclarationIdentity::new(sym),
+            candidate_identity: sym,
+            source_candidate_identity: sym,
+            source_candidate_package_identity: None,
+            candidate,
+            signature: terminal_psi::ProviderSignature::empty(),
+            refinement: terminal_psi::ProviderRefinement::empty(),
+        }
+    };
+    let providers = vec![
+        make_candidate(live_boundary, live_provider_id),
+        make_candidate(dead_boundary, dead_provider_id),
+    ];
+    let callables = terminal_psi::TerminalCallableCatalog {
+        contracts: Vec::new(),
+        descriptors: Vec::new(),
+        machine_envelopes: Vec::new(),
+        boundary_envelopes: Vec::new(),
+        declaration_envelopes: Vec::new(),
+    };
+    let mut entry = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::BoundaryCall {
+                    psi_operation: test_support::op(1),
+                    boundary: live_boundary,
+                    result: abstract_operations::AbstractBoundaryResult::Unit,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    completion_claim_sources: Vec::new(),
+                    completion_receipts: Vec::new(),
+                    suspension_crossing: None,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    entry.machine = entry_id;
+    let mut live_provider = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::Call {
+                    psi_operation: test_support::op(2),
+                    suspension_crossing: None,
+                    result: ValueId::new(1).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    callee: provider_helper_id,
+                    arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    live_provider.machine = live_provider_id;
+    let empty_fn = |id: MachineId| {
+        let mut func = test_support::function_with_body(
+            Vec::new(),
+            vec![test_support::entry(
+                1,
+                vec![AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                }],
+            )],
+        );
+        func.machine = id;
+        func
+    };
+    let functions = vec![
+        entry,
+        live_provider,
+        empty_fn(provider_helper_id),
+        empty_fn(dead_provider_id),
+    ];
+    let keep = compute_reachable_from_roots(&functions, &callables, &providers, &[entry_id])
+        .expect("provider reachability resolves");
+    assert_eq!(keep, vec![true, true, true, false]);
 }

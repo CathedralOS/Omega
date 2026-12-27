@@ -670,12 +670,18 @@ fn compute_reachable_machines(
             roots.push(function.machine);
         }
     }
-    compute_reachable_from_roots(&plan.functions, &plan.callables, &roots)
+    compute_reachable_from_roots(
+        &plan.functions,
+        &plan.callables,
+        &plan.provider_candidates,
+        &roots,
+    )
 }
 
 fn compute_reachable_from_roots(
     functions: &[AbstractFunction],
     callables: &terminal_psi::TerminalCallableCatalog,
+    provider_candidates: &[terminal_psi::ProviderCandidateConformance],
     roots: &[MachineId],
 ) -> Option<Vec<bool>> {
     let function_count = functions.len();
@@ -685,6 +691,15 @@ fn compute_reachable_from_roots(
     let mut index_by_machine: DenseIdMap<MachineId, usize> = DenseIdMap::new();
     for (index, function) in functions.iter().enumerate() {
         index_by_machine.insert(function.machine, index);
+    }
+    let mut providers_by_boundary: DenseIdMap<BoundaryMachineId, Vec<MachineId>> =
+        DenseIdMap::new();
+    for candidate in provider_candidates {
+        if let Some(list) = providers_by_boundary.get_mut(&candidate.boundary) {
+            list.push(candidate.candidate);
+        } else {
+            providers_by_boundary.insert(candidate.boundary, vec![candidate.candidate]);
+        }
     }
     let mut reachable = vec![false; function_count];
     let mut worklist = Vec::new();
@@ -701,7 +716,12 @@ fn compute_reachable_from_roots(
         for block in &functions[function_index].blocks {
             for operation in &block.operations {
                 references.clear();
-                if !collect_referenced_machines(operation, callables, &mut references) {
+                if !collect_referenced_machines(
+                    operation,
+                    callables,
+                    &providers_by_boundary,
+                    &mut references,
+                ) {
                     return None;
                 }
                 for &callee in &references {
@@ -723,6 +743,7 @@ fn compute_reachable_from_roots(
 fn collect_referenced_machines(
     operation: &AbstractOperation,
     callables: &terminal_psi::TerminalCallableCatalog,
+    providers_by_boundary: &DenseIdMap<BoundaryMachineId, Vec<MachineId>>,
     out: &mut Vec<MachineId>,
 ) -> bool {
     match operation {
@@ -739,6 +760,12 @@ fn collect_referenced_machines(
                 return false;
             };
             out.push(selected.machine);
+        }
+        AbstractOperation::BoundaryCall { boundary, .. }
+        | AbstractOperation::ExternalCompletion { boundary, .. } => {
+            if let Some(candidates) = providers_by_boundary.get(boundary) {
+                out.extend_from_slice(candidates);
+            }
         }
         AbstractOperation::RegisterAccess {
             event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
@@ -806,7 +833,6 @@ fn collect_referenced_machines(
         | AbstractOperation::EstablishZeroedStructural { .. }
         | AbstractOperation::EstablishStructuralLocal { .. }
         | AbstractOperation::EstablishRecord { .. }
-        | AbstractOperation::BoundaryCall { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::IntegerConstant { .. }
         | AbstractOperation::IeeeFloatConstant { .. }
@@ -843,7 +869,6 @@ fn collect_referenced_machines(
         | AbstractOperation::EstablishReference { .. }
         | AbstractOperation::ReleaseReference { .. }
         | AbstractOperation::EliminateEmpty { .. }
-        | AbstractOperation::ExternalCompletion { .. }
         | AbstractOperation::Crash { .. }
         | AbstractOperation::PrivilegeExit { .. } => {}
     }
