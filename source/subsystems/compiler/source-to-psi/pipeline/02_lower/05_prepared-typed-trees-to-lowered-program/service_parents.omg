@@ -164,7 +164,7 @@ machine add_rows(
     {
         transition {
             n == 0 -> true,
-            n > |ir|::MAX_SERVICE_REACH || at >= row.length -> false,
+            at >= row.length -> false,
             !add(graph, row[at]) -> false,
             _ -> add_row(graph, row, at + 1, n - 1)
         }
@@ -340,7 +340,9 @@ machine closure(
 
 machine retain(
     graph: @Graph,
-    rows: @mutable [|ir|::ServiceClosure],
+    program: @mutable |ir|::LoweredProgram,
+    scratch: @mutable [u64],
+    next_page: u64,
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
@@ -348,17 +350,69 @@ machine retain(
 {
     transition {
         n == 0 -> true,
-        n > rows.length || n > graph.defs.length -> false,
+        n > program.service_closures.length || n > graph.defs.length -> false,
         _ -> {
             let defs_view: @[|reach|::ServiceNodeDef] = |dyn|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs);
             let owner: u64 = defs_view[n - 1].id;
             let root: [u64; 1] = [owner];
-            let count: u64 = closure(graph, @root[..], @mutable rows[n - 1].symbols[..]);
-            rows[n - 1].owner = owner;
-            rows[n - 1].count = count;
-            transition count == 0 {
+            let count: u64 = closure(graph, @root[..], scratch);
+            let pages: u64 = (count -| 1u64) / |ir|::MAX_SERVICE_REACH;
+            transition count == 0 || count > scratch.length || pages > |ir|::MAX_ROW_COUNT || next_page > |ir|::MAX_ROW_COUNT || next_page + pages > |ir|::MAX_ROW_COUNT
+                    || !|ir|::ensure_service_closures_len(program, next_page + pages) {
                 true -> false,
-                false -> retain(graph, rows, n - 1)
+                false -> {
+                    transition store_closure(|ir|::service_closures_mut_slice(program), n - 1, owner, next_page, @scratch[..count]) {
+                        true -> retain(graph, program, scratch, next_page + pages, n - 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine store_closure(
+        rows: @mutable [|ir|::ServiceClosure],
+        slot: u64,
+        owner: u64,
+        next_page: u64,
+        symbols: @[u64]
+    ) -> bool8 {
+        transition slot >= rows.length {
+            true -> false,
+            false -> {
+                rows[slot].owner = owner;
+                rows[slot].count = symbols.length;
+                rows[slot].overflow_start = next_page;
+                copy_pages(rows, slot, next_page, symbols, 0)
+            }
+        }
+    }
+
+    machine copy_pages(
+        rows: @mutable [|ir|::ServiceClosure],
+        slot: u64,
+        next_page: u64,
+        symbols: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= symbols.length
+        terminates by symbols.length - index
+    {
+        let page: u64 = match index < |ir|::MAX_SERVICE_REACH {
+            true -> slot,
+            false -> next_page +| ((index - |ir|::MAX_SERVICE_REACH) / |ir|::MAX_SERVICE_REACH)
+        };
+        let position: u64 = index % |ir|::MAX_SERVICE_REACH;
+        transition index == symbols.length {
+            true -> true,
+            false -> {
+                transition page < rows.length && position < rows[page].symbols.length {
+                    false -> false,
+                    true -> {
+                        rows[page].symbols[position] = symbols[index];
+                        copy_pages(rows, slot, next_page, symbols, index + 1)
+                    }
+                }
             }
         }
     }
@@ -367,19 +421,32 @@ machine retain(
 machine close_row_symbols(
     graph: @Graph,
     rows: @mutable |ir|::ServiceRows,
-    size: u64,
-    base: u64,
-    end: u64
-) -> u64
+    scratch: @mutable [u64],
+    slot: u64,
+    size: u64
+) -> bool8
     reaches |vm|::OsPageMemory
 {
-    mutable roots: [u64; |ir|::MAX_SERVICE_REACH];
-    let syms: @mutable [u64] = |ir|::service_row_symbols_mut_slice(rows);
-    transition {
-        size > roots.length || base > end || end > syms.length || size > end - base -> 0u64,
-        _ -> {
-            copy(@syms[base..end], @mutable roots[..], size);
-            closure(graph, @roots[..size], @mutable syms[base..end])
+    let base: u64 = |ir|::service_row_base(rows, slot);
+    let roots: @[u64] = |ir|::service_row_symbols_slice(rows);
+    transition base >= roots.length || size > roots.length - base {
+        true -> false,
+        false -> {
+            let count: u64 = closure(graph, @roots[base..base + size], scratch);
+            transition count == 0 || count > scratch.length || !|ir|::set_service_row_count(rows, slot, count) {
+                true -> false,
+                false -> {
+                    let start: u64 = |ir|::service_row_base(rows, slot);
+                    let syms: @mutable [u64] = |ir|::service_row_symbols_mut_slice(rows);
+                    transition start >= syms.length || count > syms.length - start {
+                        true -> false,
+                        false -> {
+                            copy(@scratch[..count], @mutable syms[start..start + count], count);
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -391,9 +458,9 @@ machine close_row_symbols(
         requires n <= src.length && n <= dest.length
         terminates by n
     {
-        transition {
-            n == 0 -> {},
-            _ -> {
+        transition n == 0 {
+            true -> {},
+            false -> {
                 dest[n - 1] = src[n - 1];
                 copy(src, dest, n - 1)
             }
@@ -404,32 +471,20 @@ machine close_row_symbols(
 machine close_rows(
     graph: @Graph,
     rows: @mutable |ir|::ServiceRows,
+    scratch: @mutable [u64],
     n: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
     terminates by n
 {
-    transition {
-        n == 0 -> true,
-        _ -> {
+    transition n == 0 {
+        true -> true,
+        false -> {
             let size: u64 = |ir|::service_row_count(rows, n - 1u64);
-            transition size == 0u64 {
-                true -> close_rows(graph, rows, n - 1u64),
-                false -> {
-                    let one_based: u64 = |ir|::service_row_slot_at(rows, n - 1u64) as u64;
-                    transition one_based == 0u64 || one_based > rows.row_count {
-                        true -> false,
-                        false -> {
-                            let base: u64 = |ir|::service_row_base(rows, n - 1u64);
-                            let end: u64 = base +| |ir|::MAX_SERVICE_REACH;
-                            let count: u64 = close_row_symbols(graph, rows, size, base, end);
-                            transition count == 0u64 || !|ir|::set_service_row_count(rows, n - 1u64, count) {
-                                true -> false,
-                                false -> close_rows(graph, rows, n - 1u64)
-                            }
-                        }
-                    }
-                }
+            let one_based: u64 = |ir|::service_row_slot_at(rows, n - 1u64) as u64;
+            transition size == 0 || (one_based > 0 && one_based <= rows.row_count && close_row_symbols(graph, rows, scratch, n - 1, size)) {
+                true -> close_rows(graph, rows, scratch, n - 1),
+                false -> false
             }
         }
     }
@@ -459,10 +514,28 @@ machine close_with_graph(
             false,
         !expand(graph, resolved, 0u64, budget) -> false,
         !|ir|::ensure_service_closures_len(program, graph.count) -> false,
-        !retain(graph, |ir|::service_closures_mut_slice(program), graph.count) -> false,
         _ -> {
-            program.service_closure_count = graph.count;
-            close_rows(graph, @mutable program.requirement_reach, program.requirement_count) && close_rows(graph, @mutable program.reach, n)
+            transition |dyn|::allocate_zeroed::<u64>(graph.count) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as created } -> {
+                    mutable scratch: |dyn|::DynamicBuffer<u64> = move created;
+                    let symbols: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch);
+                    let ok: bool8 = retain(graph, program, symbols, graph.count, graph.count) && close_rows(
+                        graph,
+                        @mutable program.requirement_reach,
+                        symbols,
+                        program.requirement_count
+                    ) && close_rows(graph, @mutable program.reach, symbols, n);
+                    |dyn|::release::<u64>(move scratch);
+                    match ok {
+                        true -> {
+                            program.service_closure_count = graph.count;
+                        },
+                        false -> {}
+                    };
+                    ok
+                }
+            }
         }
     }
 }

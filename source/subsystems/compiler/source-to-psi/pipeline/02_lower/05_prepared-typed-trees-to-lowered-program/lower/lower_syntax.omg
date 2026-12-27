@@ -67,7 +67,7 @@ const WORKLIST_INLINE_CAP: u64 = 32u64;
 // the whole page with a shallow stack. Budget expansion and completion
 // for each expression, statement visits and the materialized output
 // (including arguments expanded from another page's prepared arrays).
-const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2 + |flow|::STATEMENT_CAPACITY + |lpir|::MAX_LOWERED_INSTS + |lpir|::MAX_LOWERED_BLOCKS + |lpir|::MAX_LOWERED_ARGS;
+const OUTPUT_WORK_LIMIT: u64 = 3u64 * |lpir|::MAX_ROW_COUNT;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -3217,23 +3217,30 @@ machine schedule_aggregate(
     symbol: u32
 ) {
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-    let count: u64 = match {
-        value.record_owner == 0 && kind == |tside|::TY_KIND_ARRAY ->
+    let count: u64 = match value.record_owner == 0 && kind == |tside|::TY_KIND_ARRAY {
+        true ->
             match |tside|::array_length(@typed.pool, ty) {
                 |tside|::FixedArrayLength::Literal { value as size } -> size,
-                _ -> |lpir|::MAX_LOWERED_ARGS + 1
+                |tside|::FixedArrayLength::Missing -> |lpir|::MAX_ROW_COUNT + 1,
+                |tside|::FixedArrayLength::ConstParameter { .. } -> |lpir|::MAX_ROW_COUNT + 1,
+                |tside|::FixedArrayLength::Expression { .. } -> |lpir|::MAX_ROW_COUNT + 1
             },
-        value.record_owner != 0 && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(@typed.pool, ty) == value.record_owner ->
-            |pside|::get_sym_field_count(prepared, value.record_owner) as u64,
-        _ -> |lpir|::MAX_LOWERED_ARGS + 1
+        false ->
+            match value.record_owner != 0 && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(
+                    @typed.pool,
+                    ty
+                ) == value.record_owner {
+                true -> |pside|::get_sym_field_count(prepared, value.record_owner) as u64,
+                false -> |lpir|::MAX_ROW_COUNT + 1
+            }
     };
     let first: u64 = value.u64_val -| 1;
     let args: u32 = program.arg_count;
     let end: u64 = (args as u64) +| count;
     transition {
-        value.u64_val == 0 || count > |lpir|::MAX_LOWERED_ARGS || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.aggregate_operand_count || first +| count > prepared.aggregate_operands.length ->
+        value.u64_val == 0 || count > |lpir|::MAX_ROW_COUNT || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.aggregate_operand_count || first +| count > prepared.aggregate_operands.length ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        end > 4294967295u64 || !|lpir|::ensure_args_len(program, end) -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
+        end > |lpir|::MAX_ROW_COUNT || !|lpir|::ensure_args_len(program, end) -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
         _ -> {
             program.arg_count = end as u32;
             push_item(
@@ -4508,8 +4515,7 @@ machine finish_lower_expr(
                                                                             |rside|::expr_syms_get(resolved, receiver - 1) as u64,
                                                                         _ -> 0
                                                                     };
-                                                                    match operation > 0 && (operation as u64) <= |lpir|::MAX_LOWERED_INSTS && binding > 0
-                                                                            && binding <= typed.atomic_domains.length {
+                                                                    match operation > 0 && operation <= program.inst_count && binding > 0 && binding <= typed.atomic_domains.length {
                                                                         true -> {
                                                                             |lpir|::set_atomic_domain(
                                                                                 program,
@@ -6397,7 +6403,7 @@ machine drain_lower_worklist(
                     block_id
                 },
                 work.kind == WORK_MATCH_END_ARM -> {
-                    match block_id > 0u32 && ((block_id - 1u32) as u64) < |lpir|::MAX_LOWERED_BLOCKS {
+                    match block_id > 0u32 && ((block_id - 1u32) as u64) < program.blocks.length {
                         true -> {
                             match |lpir|::blocks_at(program, (block_id - 1u32) as u64).terminator_kind == |lpir|::TERM_NONE {
                                 true -> {
@@ -7334,7 +7340,7 @@ machine lower_instance(
             ),
         _ -> {
             let mslot: u64 = program.machine_count as u64;
-            transition mslot < |lpir|::MAX_LOWERED_MACHINES {
+            transition mslot < |lpir|::MAX_ROW_COUNT {
                 false ->
                     |lpir|::record_refusal(
                         program,
@@ -7430,11 +7436,11 @@ machine lower_instance(
                         work_stack,
                         val_map,
                         program,
-                        WORKLIST_FUEL
+                        tables.expressions.count *| 2u64 +| (tables.statements.count as u64) +| OUTPUT_WORK_LIMIT
                     );
 
                     // Ensure void machines have a clean TERM_RETURN terminator on their exit block.
-                    match final_block > 0u32 && ((final_block - 1u32) as u64) < |lpir|::MAX_LOWERED_BLOCKS {
+                    match final_block > 0u32 && ((final_block - 1u32) as u64) < program.blocks.length {
                         true -> {
                             match |lpir|::blocks_at(program, (final_block - 1u32) as u64).terminator_kind == |lpir|::TERM_NONE {
                                 true -> |lpir|::set_block_terminator(program, final_block, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32),
@@ -7943,7 +7949,7 @@ public machine lower_machine_with_core(
                 val_map,
                 @mutable work_stack,
                 program,
-                |lpir|::MAX_LOWERED_MACHINES
+                tables.nested_machines.items.length
             );
             lower_work_stack_release(move work_stack);
         }

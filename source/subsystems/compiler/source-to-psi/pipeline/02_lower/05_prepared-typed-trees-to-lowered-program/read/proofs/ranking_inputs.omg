@@ -7,6 +7,7 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/proofs/parameter_bounds.omg;
 use read/proofs/numeric_policy.omg as spelling_bytes;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -45,7 +46,8 @@ public machine progress(
     first_local: u32,
     slot: u64
 )
-    requires slot < |lpir|::MAX_LOWERED_MACHINES {
+    requires slot < |lpir|::MAX_ROW_COUNT
+{
     let start: u64 = program.rank_component_count as u64;
     let count: u64 = match declaration.ranking_view.count != 0 {
         true -> 1,
@@ -53,7 +55,7 @@ public machine progress(
     };
     transition {
         !declaration.terminates_guarantee -> {
-            _ = |lpir|::set_progress(
+            store_progress(
                 program,
                 slot,
                 |lpir|::MachineProgress {
@@ -64,7 +66,7 @@ public machine progress(
             );
         },
         declaration.ranking_subjects.count == 0 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 -> {
-            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { .. });
+            store_progress(program, slot, |lpir|::MachineProgress { .. });
         },
         start > 4294967294u64 || count > 4294967294u64 - start ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start as u64, declaration.span.span.end as u64, 0),
@@ -78,14 +80,27 @@ public machine progress(
                     match count == 1 && start < program.rank_components.length && |lpir|::rank_components_at(program, start).rank_local == 0 {
                         true -> {
                             program.rank_component_count = start as u32;
-                            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { .. });
+                            store_progress(program, slot, |lpir|::MachineProgress { .. });
                         },
                         false -> {
-                            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { rank_start: start as u32, rank_count: count as u32,.. });
+                            store_progress(program, slot, |lpir|::MachineProgress { rank_start: start as u32, rank_count: count as u32,.. });
                         }
                     };
                 }
             }
+        }
+    }
+
+    machine store_progress(
+        program: @mutable |lpir|::LoweredProgram,
+        slot: u64,
+        value: |lpir|::MachineProgress
+    )
+        reaches |vm|::OsPageMemory
+    {
+        transition |lpir|::set_progress(program, slot, value) {
+            true -> {},
+            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
         }
     }
 
@@ -101,7 +116,8 @@ public machine progress(
         count: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> true,
             true -> {
@@ -209,7 +225,7 @@ machine component(
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
-                            |exprs|::BinaryOperator::Add ->
+                            |exprs|::BinaryOperator::Add if expression.policy == |numeric|::ARITH_EXACT ->
                                 match {
                                     is_integer_literal(tables, expression.right) ->
                                         OffsetSplit {
@@ -241,7 +257,7 @@ machine component(
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
-                            |exprs|::BinaryOperator::Multiply ->
+                            |exprs|::BinaryOperator::Multiply if expression.policy == |numeric|::ARITH_EXACT ->
                                 match {
                                     is_integer_literal(tables, expression.left) && integer_literal_u64(tables, expression.left) > 0u64 ->
                                         ScaleSplit {
@@ -300,7 +316,7 @@ machine component(
                 match |exprs|::expr_nodes_get(@tables.expressions, diff_slot) {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
-                            |exprs|::BinaryOperator::Subtract -> {
+                            |exprs|::BinaryOperator::Subtract if expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_SATURATING -> {
                                 let distance: |lpir|::RankingComponent = distance_progress(
                                     tables,
                                     resolved,
@@ -315,14 +331,12 @@ machine component(
                                     scl.scale_val,
                                     offset.offset_val
                                 );
-                                // Keep the distinction between an exact
-                                // subtraction and a distance clamped to zero.
-                                match {
-                                    distance.rank_upper_path.field != 0 && (scl.inner_id != root_id || (expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING)) ->
-                                        |lpir|::RankingComponent { .. },
-                                    distance.fixed_limit != 0 && expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING ->
-                                        |lpir|::RankingComponent { .. },
-                                    _ -> distance
+                                // A clamped distance cannot borrow an affine proof for
+                                // the unclamped expression. Only exact wrappers can
+                                // contribute a scale or offset to an exact difference.
+                                match scl.inner_id != root_id && (distance.rank_upper_path.field != 0 || distance.bounded_distance) {
+                                    true -> |lpir|::RankingComponent { .. },
+                                    false -> distance
                                 }
                             },
                             _ -> |lpir|::RankingComponent { .. }
@@ -425,7 +439,7 @@ machine component(
     }
 }
 
-// A dynamic upper bound names a parameter, its length or a u64 field.
+// A dynamic upper bound names a parameter, its length or a natural-valued field.
 // distance_progress binds the names and Stage 06 verifies their carriers.
 machine const_natural_u64(
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -452,38 +466,17 @@ machine const_natural_u64(
     }
 }
 
-machine is_const_natural(
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    handle: |rel|::PageHandle
-) -> bool8 {
-    let id: u64 = handle.arena_index as u64;
-    transition {
-        id == 0u64 || id > prepared.expr_const.length -> false,
-        |pside|::expr_const_get(prepared, id - 1u64).kind == |pside|::CONST_UINT -> true,
-        |pside|::expr_const_get(prepared, id - 1u64).kind == |pside|::CONST_INT && |pside|::expr_const_get(prepared, id - 1u64).i64_val >= 0i64 -> true,
-        _ -> false
-    }
-}
-
-machine clamped_upper(
-    tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    handle: |rel|::PageHandle
-) -> bool8 {
-    let id: u64 = handle.arena_index as u64;
-    transition {
-        id == 0 || id > tables.expressions.nodes.length -> false,
-        |exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Name -> true,
-        |exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Member ->
-            id <= typed.member_fields.length && id <= typed.expr_types.length && |tside|::expr_types_get(typed, id - 1) == |tside|::TYPE_U64,
-        _ -> is_integer_literal(tables, handle) || is_const_natural(prepared, handle)
-    }
-}
-
 machine is_integer_literal(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle
+) -> bool8 {
+    natural_literal_at_most(tables, handle, 18446744073709551615u64)
+}
+
+machine natural_literal_at_most(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    maximum: u64
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
     match id > 0 && id <= tables.expressions.nodes.length {
@@ -494,7 +487,10 @@ machine is_integer_literal(
                     (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
                         @tables.expressions,
                         int_slot as u64
-                    ).value.is_large && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative,
+                    ).value.is_large && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative && |exprs|::expr_integer_expressions_get(
+                        @tables.expressions,
+                        int_slot as u64
+                    ).value.magnitude <= maximum,
                 _ -> false
             }
     }
@@ -583,7 +579,8 @@ public machine refusal(
     declaration: @|machines|::Machine,
     owner: u64
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition owner > 0 && owner <= 4294967295 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
         false -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         true -> {
@@ -649,7 +646,8 @@ machine tuple_inputs(
     remaining: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 {
         true -> |lpir|::LOWER_REFUSAL_NONE,
         false -> {
@@ -715,7 +713,8 @@ machine catalog_view(
         at: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             at < (pool.args_count as u64) && at < pool.args.length && |tside|::pool_args_get(pool, at) == |tside|::TYPE_U64 ->
@@ -779,7 +778,8 @@ machine distance(
     first: u64,
     second: u64
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let lower: Operand = operand(tables, typed, first);
     let upper: Operand = operand(tables, typed, second);
     let plan: |rankings|::DistanceOrderPlan = |rankings|::plan_distance_operands(lower.anonymous, upper.anonymous);
@@ -826,7 +826,8 @@ machine range_refusal(
     ty: u32,
     kind: u8
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = bounds.arena_index as u64;
     let result: u32 = match kind == |tside|::TY_KIND_INT {
         true -> ty,
@@ -893,36 +894,32 @@ machine inspect(
                 _ -> actual
             };
             transition {
-                ty == |tside|::TYPE_NONE -> invalid,
+                ty == |tside|::TYPE_NONE || index > typed.call_targets.length -> invalid,
+                |tside|::call_targets_get(typed, index - 1) != 0 -> unsupported,
                 !(role in InputRole::CastSource) && ty != item.expected -> unsupported,
                 role in InputRole::CastSource && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> unsupported,
                 _ ->
                     match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                            match (int_slot as u64) < tables.expressions.integer_expressions.length && fits(
-                                    @typed.pool,
-                                    |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value,
-                                    ty
-                                ) {
+                            match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && (int_slot as u64) < tables.expressions.integer_expressions.length
+                                    && fits(@typed.pool, |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value, ty) {
                                 true -> Step { .. },
                                 false -> unsupported
                             },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            let admitted: bool8 = match expression.operator {
-                                |exprs|::BinaryOperator::Add -> true,
-                                |exprs|::BinaryOperator::Subtract -> true,
-                                |exprs|::BinaryOperator::Multiply -> true,
-                                _ -> false
-                            };
+                            // Strict integer operations take the same carrier on both
+                            // sides. The policy belongs to the operation, never to a
+                            // particular field width or position in the expression.
+                            let arithmetic: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                                || expression.operator in |exprs|::BinaryOperator::Multiply;
+                            let exact: bool8 = expression.policy == |numeric|::ARITH_EXACT;
+                            let total: bool8 = expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_WRAPPING;
                             transition {
-                                // Only a whole distance has a clamped ranking
-                                // representation. Its operands still use ordinary checks.
-                                expression.policy != |numeric|::ARITH_EXACT && !(role in InputRole::Subject && expression.policy == |numeric|::ARITH_SATURATING && expression.operator in |exprs|::BinaryOperator::Subtract && clamped_upper(tables, typed, prepared, expression.left) && catalog_natural(@typed.pool, ty)) ->
-                                    unsupported,
+                                !arithmetic || expression.negation || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> unsupported,
+                                !exact && (!total || |tside|::type_data_b(@typed.pool, ty) == 0) -> unsupported,
                                 // Anonymous calculations land as a whole. Their
                                 // intermediates need not fit the destination.
-                                actual == |tside|::TYPE_UNTYPED_INT -> folded(@typed.pool, prepared, index, ty),
-                                !admitted -> unsupported,
+                                actual == |tside|::TYPE_UNTYPED_INT && exact -> folded(@typed.pool, prepared, index, ty),
                                 _ ->
                                     Step {
                                         children: 2,
@@ -932,16 +929,19 @@ machine inspect(
                                     }
                             }
                         },
-                        |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
-                            Step {
-                                children: 1,
-                                first: Pending {
-                                    handle: |exprs|::cast_at(@tables.expressions, cast_slot).value,
-                                    expected: ty
-                                },
-                                first_role: InputRole::CastSource,
-                                ..
-                            },
+                        |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                            let cast: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                            match (cast_slot as u64) < tables.expressions.cast_expressions.length && cast.form.tag == |semantics|::CAST_FORM_VALUE
+                                    && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT {
+                                false -> unsupported,
+                                true -> Step {
+                                        children: 1,
+                                        first: Pending { handle: cast.value, expected: ty },
+                                        first_role: InputRole::CastSource,
+                                        ..
+                                    }
+                            }
+                        },
                         |exprs|::ExpressionNode::Unary { expression } -> {
                             let operand_handle: |rel|::PageHandle = expression.operand;
                             match expression.operator {
@@ -952,13 +952,147 @@ machine inspect(
                                         first_role: InputRole::Referent,
                                         ..
                                     },
-                                _ -> unsupported
+                                |exprs|::UnaryOperator::LogicalNot -> unsupported,
+                                |exprs|::UnaryOperator::BitwiseNot -> unsupported
                             }
                         },
-                        _ -> Step { .. }
+                        |exprs|::ExpressionNode::Name { .. } -> Step { .. },
+                        |exprs|::ExpressionNode::Member { .. } -> Step { error: place_refusal(tables, typed, item.handle, index), .. },
+                        |exprs|::ExpressionNode::Indexed { .. } -> Step { error: place_refusal(tables, typed, item.handle, index), .. },
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> unsupported,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Match { .. } -> unsupported,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Block { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Float { .. } -> unsupported,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> unsupported,
+                        |exprs|::ExpressionNode::String { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Call { .. } -> unsupported,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Boolean { .. } -> unsupported,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Range { .. } -> unsupported,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Membership { .. } -> unsupported,
+                        |exprs|::ExpressionNode::Borrow { .. } -> unsupported
                     }
             }
         }
+    }
+}
+
+// A field read is pure only if the entire receiver is a place. In
+// particular, a call returning a record must not hide under a projection.
+// Receiver handles precede the member, so a stale or cyclic path refuses.
+machine place_refusal(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    limit: u64
+) -> u8
+    terminates by limit
+{
+    let id: u64 = handle.arena_index as u64;
+    transition id == 0 || id > limit || id > tables.expressions.nodes.length || id > typed.expr_types.length || id > typed.call_targets.length
+            || handle.generation != tables.text.sources[0].generation {
+        true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        false -> {
+            transition |tside|::call_targets_get(typed, id - 1) != 0 {
+                true -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
+                        |exprs|::ExpressionNode::Name { .. } -> |lpir|::LOWER_REFUSAL_NONE,
+                        |exprs|::ExpressionNode::Unary { expression } ->
+                            match expression.operator in |exprs|::UnaryOperator::Dereference {
+                                true -> place_refusal(tables, typed, expression.operand, id - 1),
+                                false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                            },
+                        |exprs|::ExpressionNode::Indexed { expression } ->
+                            match fixed_index(tables, typed, expression, id - 1) {
+                                true -> place_refusal(tables, typed, expression.collection, id - 1),
+                                false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                            },
+                        |exprs|::ExpressionNode::Member { slot } -> {
+                            transition (slot as u64) >= tables.expressions.member_expressions.length || id > typed.member_fields.length {
+                                true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                false -> {
+                                    let receiver: |rel|::PageHandle = |exprs|::member_at(@tables.expressions, slot).receiver;
+                                    let base: u64 = receiver.arena_index as u64;
+                                    transition base == 0 || base >= id || base > typed.expr_types.length {
+                                        true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                        false ->
+                                            match |tside|::member_fields_get(typed, id - 1) != 0 || length_member(typed, id - 1, base - 1) {
+                                                false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                true -> place_refusal(tables, typed, receiver, id - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Match { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Block { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Float { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Integer { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::String { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Call { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Boolean { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Range { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Membership { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Cast { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Borrow { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        |exprs|::ExpressionNode::Binary { .. } -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                    }
+            }
+        }
+    }
+
+    // The compact progress row has no execution site for a runtime index
+    // obligation. Admit a fixed-array read only when its bound is known here.
+    machine fixed_index(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        expression: |exprs|::TableIndexedExpression,
+        slot: u64
+    ) -> bool8 {
+        let base: u64 = expression.collection.arena_index as u64;
+        let index: u64 = expression.index.arena_index as u64;
+        transition base == 0 || base > slot || index == 0 || index > slot || expression.index.generation != tables.text.sources[0].generation
+                || index > tables.expressions.nodes.length || index > typed.call_targets.length || slot >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let array: u32 = |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, base - 1));
+                let index_type: u32 = |tside|::expr_types_get(typed, index - 1);
+                let extent: u64 = match |tside|::array_length(@typed.pool, array) {
+                    |tside|::FixedArrayLength::Literal { value } -> value,
+                    |tside|::FixedArrayLength::Missing -> 0,
+                    |tside|::FixedArrayLength::ConstParameter { .. } -> 0,
+                    |tside|::FixedArrayLength::Expression { .. } -> 0
+                };
+                extent > 0 && |tside|::type_data_a(@typed.pool, array) == |tside|::expr_types_get(typed, slot) && |tside|::call_targets_get(typed, index - 1) == 0
+                    && (index_type == |tside|::TYPE_UNTYPED_INT || catalog_natural(@typed.pool, index_type)) && natural_literal_at_most(
+                    tables,
+                    expression.index,
+                    extent - 1
+                )
+            }
+        }
+    }
+
+    machine length_member(
+        typed: @|tside|::TypedSyntaxSideTable,
+        member: u64,
+        receiver: u64
+    ) -> bool8 {
+        let ty: u32 = |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, receiver));
+        let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+        |tside|::expr_types_get(typed, member) == |tside|::TYPE_U64 && (kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_SLICE)
     }
 }
 
@@ -1027,7 +1161,8 @@ machine visit_pending(
     depth: u64,
     remaining: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,
@@ -1058,7 +1193,8 @@ machine check_input_large(
     enter: u8
 ) -> u8
     reaches |vm|::OsPageMemory
-    terminates by enter as u64 {
+    terminates by enter as u64
+{
     transition enter > 1u8 {
         true -> check_input_large(tables, typed, prepared, root, budget, enter - 1u8),
         false -> {
@@ -1066,7 +1202,7 @@ machine check_input_large(
                 true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 false ->
                     match |dyn|::allocate_zeroed::<Pending>(budget) {
-                        |dyn|::CreateOutcome::Failed -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                        |dyn|::CreateOutcome::Failed -> |lpir|::LOWER_REFUSAL_CAPACITY,
                         |dyn|::CreateOutcome::Ok { buffer } -> {
                             mutable pending: |dyn|::DynamicBuffer<Pending> = move buffer;
                             let status: u8 = visit_pending(tables, typed, prepared, root, |dyn|::as_mut_slice::<Pending>(@mutable pending), 0, budget);
@@ -1090,7 +1226,8 @@ machine check_input(
     expected: u32,
     role: InputRole
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let root: Step = inspect(tables, typed, prepared, Pending { handle: handle, expected: expected }, role);
     transition {
         root.children == 0 -> root.error,
