@@ -5,7 +5,10 @@ use super::*;
 
 pub(super) fn publish_envelopes_and_reach(
     context: &mut SideTableContext<'_>,
-    selected_call_bodies: &[(MachineId, crate::body::Body)],
+    projected_record_invocations: &[(
+        MachineId,
+        Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
+    )],
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     activation_steps: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     elaboration: &mut Elaboration,
@@ -240,16 +243,12 @@ pub(super) fn publish_envelopes_and_reach(
                     .iter()
                     .any(|ty| matches!(ty, crate::ValueType::Record(..)))
                 && let Ok(position) =
-                    selected_call_bodies.binary_search_by_key(&machine_id, |(id, _)| *id)
+                    projected_record_invocations.binary_search_by_key(&machine_id, |(id, _)| *id)
             {
-                crate::read::services::projected_invocations(
-                    machine_id,
-                    signature,
-                    &selected_call_bodies[position].1,
-                    &context.records,
-                    &context.callables,
-                    &mut invocations,
-                )?;
+                match &projected_record_invocations[position].1 {
+                    Ok(projected) => invocations.extend(projected.iter().cloned()),
+                    Err(error) => return Err(error.clone()),
+                }
             }
         }
         let mut service_reach = machine_slot

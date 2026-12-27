@@ -45,63 +45,157 @@ mod goals;
 mod type_lookup;
 mod validator;
 
-use codec::write_operation_evidence_seal_parts;
 pub use codec::{decode_operation_evidence, encode_operation_evidence};
+use codec::{
+    decode_operation_evidence_goal, decode_operation_evidence_payload_parts,
+    write_operation_evidence_payload_parts,
+};
 pub(crate) use codec::{read_seals, write_seal_chunks};
 #[cfg(test)]
 use goals::WantedObligations;
 
 const DOMAIN: &[u8] = b"psi-obligation-evidence-fingerprint\0";
 
-/// One accepted obligation's evidence and its fingerprint.
-///
-/// Separate from the semantic module's bytes. An optional companion record
-/// preserves it for later attachment to the exact authorized artifact.
+/// Materialized parts of an [`ObligationEvidenceSeal`], decoded on demand when
+/// replaying Section 6 certificates or inspecting proof payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObligationEvidenceSeal {
-    pub machine: MachineId,
-    pub obligation: ObligationId,
+pub struct ObligationEvidenceParts {
     pub goal: Proposition,
     /// The kernel's assumptions, in the order the proof evidence cites them.
     pub assumptions: Vec<Proposition>,
     /// The kernel's semantic axioms, in the order the proof evidence cites them.
     pub axioms: Vec<Proposition>,
     pub proof_evidence: ProofEvidenceEnvelope,
+}
+
+/// One accepted obligation's evidence and its fingerprint.
+///
+/// Separate from the semantic module's bytes. Stores its canonical wire payload
+/// (`goal || assumptions || axioms || proof_evidence`) as one compact boxed byte
+/// slice instead of unpacked `Proposition`/`ProofNode` trees so Stage 06/07 and
+/// `CanonicalTerminalArtifact` avoid holding millions of proof AST nodes in RAM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObligationEvidenceSeal {
+    pub machine: MachineId,
+    pub obligation: ObligationId,
+    /// Canonical wire bytes for `goal || assumptions || axioms || proof_evidence`.
+    pub(crate) payload: Box<[u8]>,
+    /// Byte offset inside `payload` immediately after the encoded `goal` proposition.
+    pub(crate) goal_end: u32,
     pub fingerprint: [u8; 32],
 }
 
 impl ObligationEvidenceSeal {
-    /// Seals accepted evidence, computing its fingerprint.
+    /// Seals accepted evidence into canonical wire payload bytes, computing its fingerprint.
     pub fn seal(
         machine: MachineId,
         obligation: ObligationId,
-        goal: Proposition,
-        assumptions: Vec<Proposition>,
-        axioms: Vec<Proposition>,
-        proof_evidence: ProofEvidenceEnvelope,
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        axioms: &[Proposition],
+        proof_evidence: &ProofEvidenceEnvelope,
     ) -> Result<Self, CodecError> {
-        let mut seal = Self {
+        let mut seal = Self::from_unsealed_parts(
             machine,
             obligation,
             goal,
             assumptions,
             axioms,
             proof_evidence,
-            fingerprint: [0; 32],
-        };
+            [0; 32],
+        )?;
         seal.fingerprint = seal.recompute()?;
         Ok(seal)
     }
 
+    /// Builds a seal from parts with an explicit caller-provided fingerprint
+    /// (used by tests verifying tampered or stale fingerprints).
+    pub fn from_unsealed_parts(
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        axioms: &[Proposition],
+        proof_evidence: &ProofEvidenceEnvelope,
+        fingerprint: [u8; 32],
+    ) -> Result<Self, CodecError> {
+        let mut writer = Writer::default();
+        let goal_end = write_operation_evidence_payload_parts(
+            &mut writer,
+            goal,
+            assumptions,
+            axioms,
+            proof_evidence,
+        )?;
+        let payload = writer.finish().into_boxed_slice();
+        Ok(Self {
+            machine,
+            obligation,
+            payload,
+            goal_end,
+            fingerprint,
+        })
+    }
+
+    /// Replaces the encoded payload parts while keeping the existing
+    /// `machine`, `obligation`, and `fingerprint`.
+    pub fn with_parts(
+        self,
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        axioms: &[Proposition],
+        proof_evidence: &ProofEvidenceEnvelope,
+    ) -> Result<Self, CodecError> {
+        Self::from_unsealed_parts(
+            self.machine,
+            self.obligation,
+            goal,
+            assumptions,
+            axioms,
+            proof_evidence,
+            self.fingerprint,
+        )
+    }
+
+    /// Canonical wire bytes for this seal's encoded `goal` proposition.
+    pub fn goal_bytes(&self) -> &[u8] {
+        &self.payload[..self.goal_end as usize]
+    }
+
+    /// Decodes only this seal's `goal` proposition without touching hypotheses
+    /// or proof evidence.
+    pub fn goal(&self) -> Result<Proposition, CodecError> {
+        decode_operation_evidence_goal(self.goal_bytes())
+    }
+
+    /// Checks whether this seal's encoded `goal` matches `expected`.
+    pub fn goal_matches(&self, expected: &Proposition) -> Result<bool, CodecError> {
+        Ok(self.goal()? == *expected)
+    }
+
+    /// Whether both `assumptions` and `axioms` are empty, checked in O(1)
+    /// directly from the wire counts following the encoded `goal`.
+    pub fn has_no_hypotheses(&self) -> bool {
+        let start = self.goal_end as usize;
+        self.payload.get(start..start + 8) == Some(&[0u8; 8])
+    }
+
+    /// Decodes all payload parts (`goal`, `assumptions`, `axioms`, `proof_evidence`).
+    pub fn decode_parts(&self) -> Result<ObligationEvidenceParts, CodecError> {
+        decode_operation_evidence_payload_parts(&self.payload)
+    }
+
     /// The fingerprint of the seal's parts as they are now.
     pub fn recompute(&self) -> Result<[u8; 32], CodecError> {
-        let mut writer = Writer::default();
-        write_operation_evidence_seal_parts(&mut writer, self)?;
-        let bytes = writer.finish();
+        let total_len = 16usize
+            .checked_add(self.payload.len())
+            .ok_or(CodecError::NonCanonicalEncoding)?;
+        let length = u64::try_from(total_len).map_err(|_| CodecError::NonCanonicalEncoding)?;
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-        let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
         digest.raw(&length.to_le_bytes());
-        digest.raw(&bytes);
+        digest.raw(&self.machine.get().to_le_bytes());
+        digest.raw(&self.obligation.get().to_le_bytes());
+        digest.raw(&self.payload);
         Ok(digest.finish())
     }
 

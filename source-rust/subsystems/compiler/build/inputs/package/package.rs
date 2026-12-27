@@ -1250,6 +1250,10 @@ pub(super) fn search_sorted_by<T>(
     }
 }
 
+pub(crate) fn clear_compatible_nested_cache() {
+    graph::clear_compatible_nested_cache();
+}
+
 #[cfg(test)]
 mod acquisition_tests {
     use super::*;

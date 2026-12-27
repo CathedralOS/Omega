@@ -257,14 +257,9 @@ impl MachineProofs {
         axioms: &[Proposition],
         proof: &proof_admission::ProofEvidenceEnvelope,
     ) {
-        if let Ok(seal) = ObligationEvidenceSeal::seal(
-            machine,
-            obligation,
-            goal.clone(),
-            assumptions.to_vec(),
-            axioms.to_vec(),
-            proof.clone(),
-        ) {
+        if let Ok(seal) =
+            ObligationEvidenceSeal::seal(machine, obligation, goal, assumptions, axioms, proof)
+        {
             self.record_seal(seal);
         }
     }
@@ -281,7 +276,7 @@ impl MachineProofs {
                 .binary_search_by_key(&obligation, |seal| seal.obligation)
                 .ok()?,
         )?;
-        (seal.machine == machine && seal.goal == *goal).then_some(seal)
+        (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)).then_some(seal)
     }
 
     pub fn verify_candidate(
@@ -295,9 +290,10 @@ impl MachineProofs {
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
     ) -> Option<super::Discharged> {
-        if seal.machine != machine || seal.goal != *goal {
+        if seal.machine != machine || seal.goal_matches(goal).ok() != Some(true) {
             return None;
         }
+        let parts = seal.decode_parts().ok()?;
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
@@ -309,16 +305,16 @@ impl MachineProofs {
         let mut axiom_rows = Vec::new();
         match live {
             None => {
-                if !seal.assumptions.is_empty() || !seal.axioms.is_empty() {
+                if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
                     return None;
                 }
             }
             Some(live) => {
                 if needs_rows {
-                    assumption_rows.reserve(seal.assumptions.len());
-                    axiom_rows.reserve(seal.axioms.len());
+                    assumption_rows.reserve(parts.assumptions.len());
+                    axiom_rows.reserve(parts.axioms.len());
                 }
-                for wanted in &seal.assumptions {
+                for wanted in &parts.assumptions {
                     let position = live
                         .assumptions
                         .iter()
@@ -328,7 +324,7 @@ impl MachineProofs {
                         assumption_rows.push(row);
                     }
                 }
-                for wanted in &seal.axioms {
+                for wanted in &parts.axioms {
                     let position = live.axioms.iter().position(|present| present == wanted)?;
                     let row = live.axiom_rows.get(position).copied()?;
                     if needs_rows {
@@ -337,17 +333,18 @@ impl MachineProofs {
                 }
             }
         }
-        let observed_axioms = super::knowledge_index::formed_observation_axioms(goal, &seal.axioms);
+        let observed_axioms =
+            super::knowledge_index::formed_observation_axioms(goal, &parts.axioms);
         artifacts::compile_timings::counters::record_kernel_verification();
         #[cfg(feature = "publication-profile")]
         let _sample =
-            crate::reports::profile::VERIFY.start(seal.assumptions.len() + observed_axioms.len());
+            crate::reports::profile::VERIFY.start(parts.assumptions.len() + observed_axioms.len());
         let route = proof_admission::verify_proof_evidence_borrowed(
             context,
             goal,
-            &seal.assumptions,
+            &parts.assumptions,
             &observed_axioms,
-            seal.proof_evidence.as_ref(),
+            parts.proof_evidence.as_ref(),
         )
         .ok()?;
         let discharged = match seal_mode {
@@ -360,10 +357,10 @@ impl MachineProofs {
                     let publication_seal = ObligationEvidenceSeal::seal(
                         machine,
                         obligation,
-                        goal.clone(),
-                        seal.assumptions.clone(),
-                        observed,
-                        seal.proof_evidence.clone(),
+                        goal,
+                        &parts.assumptions,
+                        &observed,
+                        &parts.proof_evidence,
                     )
                     .ok()?;
                     super::Discharged::OperationSeal(Arc::new(publication_seal))
@@ -375,7 +372,7 @@ impl MachineProofs {
                     goal: goal.clone(),
                     assumptions: Arc::from(assumption_rows),
                     axioms: Arc::from(axiom_rows),
-                    proof_evidence: seal.proof_evidence.clone(),
+                    proof_evidence: parts.proof_evidence,
                     fact: proof_admission::AcceptedFact {
                         obligation,
                         proposition: goal.clone(),
@@ -386,7 +383,7 @@ impl MachineProofs {
             }
         };
         if let Some(verified) = verified {
-            verified.insert(goal.clone(), seal.assumptions.clone(), seal.axioms.clone());
+            verified.insert(goal.clone(), parts.assumptions, parts.axioms);
         }
         self.output.lock().ok()?.push(seal.clone());
         self.hits.fetch_add(1, Ordering::Relaxed);

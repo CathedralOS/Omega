@@ -485,6 +485,13 @@ impl PlannedProduct {
         }
     }
 
+    /// Take sole ownership of this product's parsed syntax trees (leaving `files`,
+    /// `roots`, and `imports` intact for diagnostics and binding) so the final
+    /// consumer can materialize deferred parse pages in place and drop them after Psi.
+    pub fn take_source_syntax(&mut self) -> source_compiler::SourceSyntax {
+        std::mem::take(&mut self.source.parsed.syntax)
+    }
+
     /// Release Build-stage frontend snapshots on this Product and its dependency
     /// suppliers while keeping the shared source catalogue and parsed-unit table
     /// intact for any packages or targets still opening.

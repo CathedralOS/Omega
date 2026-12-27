@@ -658,5 +658,9 @@ impl<'a> DescriptorDataflow<'a> {
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    states::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod snapshot_tests;

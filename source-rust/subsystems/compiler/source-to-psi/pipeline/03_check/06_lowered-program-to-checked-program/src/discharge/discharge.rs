@@ -254,11 +254,18 @@ impl PassOneMachineReuse {
         changed_cfg_or_non_scalar: Vec<bool>,
     ) -> Self {
         let count = snapshots.slots.len();
+        let slot_reusable = |slot: usize| -> bool {
+            changed_machines.get(slot) == Some(&false)
+                && snapshots
+                    .slots
+                    .get(slot)
+                    .is_some_and(|captured| captured.machine.is_some())
+        };
         let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =
             (0..count).map(|_| Vec::new()).collect();
         for seal in seals {
             let slot = (seal.machine.get() - 1) as usize;
-            if changed_machines.get(slot) == Some(&false)
+            if slot_reusable(slot)
                 && let Some(bucket) = seals_by_slot.get_mut(slot)
             {
                 bucket.push(seal);
@@ -273,19 +280,19 @@ impl PassOneMachineReuse {
         if let (Some(all_facts), Some(by_slot)) = (semantic_facts, facts_by_slot.as_mut()) {
             for fact in all_facts.facts {
                 let slot = usize::try_from(fact.machine.get() - 1).unwrap_or(usize::MAX);
-                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                if slot_reusable(slot) {
                     by_slot[slot].facts.push(fact);
                 }
             }
             for unresolved in all_facts.unresolved {
                 let slot = usize::try_from(unresolved.machine.get() - 1).unwrap_or(usize::MAX);
-                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                if slot_reusable(slot) {
                     by_slot[slot].unresolved.push(unresolved);
                 }
             }
             for withheld in all_facts.withheld_guarantees {
                 let slot = usize::try_from(withheld.machine.get() - 1).unwrap_or(usize::MAX);
-                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                if slot_reusable(slot) {
                     by_slot[slot].withheld_guarantees.push(withheld);
                 }
             }
@@ -294,7 +301,9 @@ impl PassOneMachineReuse {
             (0..count).map(|_| None).collect();
         for (machine_id, machine_discharge) in discharge.machines.into_rows() {
             let slot = usize::try_from(machine_id.get() - 1).unwrap_or(usize::MAX);
-            if let Some(target) = discharge_by_slot.get_mut(slot) {
+            if slot_reusable(slot)
+                && let Some(target) = discharge_by_slot.get_mut(slot)
+            {
                 *target = Some(machine_discharge);
             }
         }
@@ -983,14 +992,14 @@ impl Discharge {
             };
             let assumptions = resolve(&assumption_rows)?;
             let axioms = resolve(&axiom_rows)?;
-            let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
+            let axioms = formed_observation_axioms(&sealed_goal, axioms);
             ObligationEvidenceSeal::seal(
                 machine,
                 obligation,
-                sealed_goal,
-                assumptions,
-                axioms,
-                sealed_proof_evidence,
+                &sealed_goal,
+                &assumptions,
+                &axioms,
+                &sealed_proof_evidence,
             )
             .map_err(|error| Refusal {
                 reason: RefusalReason::ForeignIdentity,
@@ -1177,14 +1186,14 @@ fn build_machine_seals(
         };
         let assumptions = resolve(&assumption_rows)?;
         let axioms = resolve(&axiom_rows)?;
-        let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
+        let axioms = formed_observation_axioms(&sealed_goal, axioms);
         ObligationEvidenceSeal::seal(
             machine,
             obligation,
-            sealed_goal,
-            assumptions,
-            axioms,
-            sealed_proof_evidence,
+            &sealed_goal,
+            &assumptions,
+            &axioms,
+            &sealed_proof_evidence,
         )
         .map_err(|error| Refusal {
             reason: RefusalReason::ForeignIdentity,

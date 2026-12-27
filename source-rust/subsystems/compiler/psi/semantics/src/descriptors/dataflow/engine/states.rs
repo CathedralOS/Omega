@@ -194,6 +194,14 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = DATAFLOW_FRAME_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 struct PendingRanks<'a> {
     words: &'a mut [RankWord],
     /// Exclusive upper bound on words that may still have pending bits.

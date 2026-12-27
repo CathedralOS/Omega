@@ -447,6 +447,7 @@ dependencies = [
  "terminal-psi",
  "terminal-runtime",
  "terminal-work",
+ "worker-budget",
 ]
 
 [[package]]

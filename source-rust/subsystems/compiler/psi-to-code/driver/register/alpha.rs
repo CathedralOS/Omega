@@ -22,7 +22,7 @@ use terminal_codec::CanonicalTerminalArtifact;
 pub(super) fn produce<'contract>(
     artifact: &Arc<CanonicalTerminalArtifact>,
     realization: AdmittedRealization<'contract>,
-    planning: &NativeProgramPlanningRequest<'_, 'contract>,
+    planning: &NativeProgramPlanningRequest<'_, '_, 'contract>,
     observation: &NativePipelineObservation,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let planned = plan_program(realization.admitted, planning, observation)?;

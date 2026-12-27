@@ -43,8 +43,8 @@ impl RetainedAllocation {
                 work_schedule: selected.work_schedule,
             },
             effects: &current.effects,
-            ranges: current.ranges.plan(),
-            legality: current.legality.plan(),
+            ranges: &current.range_roots,
+            legality: &current.legality_roots,
             homes: &current.program.homes,
         }
     }
@@ -61,10 +61,10 @@ impl RetainedAllocation {
         let (framed, replay) = if self.body.retains_stage_inputs() {
             (plan_frame(), Some(self))
         } else {
-            (
-                crate::allocation::while_releasing(|| self.parallel_drop(), plan_frame),
-                None,
-            )
+            {
+                self.parallel_drop();
+                (plan_frame(), None)
+            }
         };
         Ok(AllocationResult {
             program: framed.map_err(crate::RegisterAllocationError::Frame)?,
@@ -126,8 +126,9 @@ impl RetainedAllocation {
             current.budget_per_pass(),
         )
         .map_err(AllocationAdmissionError::Preservation)?;
+        let retain_replay = body.retains_stage_inputs() || cfg!(feature = "allocation-research");
         let captured = Arc::new(
-            super::current::CurrentAllocation::capture(&current, publication)
+            super::current::CurrentAllocation::capture(&current, publication, retain_replay)
                 .map_err(AllocationAdmissionError::MachineEffects)?,
         );
         staged.parallel_drop();

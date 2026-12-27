@@ -28,6 +28,14 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PAGE_SCRATCH.try_with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            scratch.take();
+        }
+    });
+}
+
 fn new_page_scratch() -> PageScratch {
     (
         Vec::new(),

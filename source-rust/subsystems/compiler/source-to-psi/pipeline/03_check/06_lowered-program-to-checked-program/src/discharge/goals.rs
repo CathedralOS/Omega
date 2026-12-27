@@ -1271,8 +1271,7 @@ pub(crate) fn decide_indexed_discharged(
     let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
-        && seal.assumptions.is_empty()
-        && seal.axioms.is_empty()
+        && seal.has_no_hypotheses()
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
         let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
@@ -1373,10 +1372,10 @@ pub(crate) fn decide_indexed_discharged(
                         let seal = terminal_codec::ObligationEvidenceSeal::seal(
                             id,
                             obligation,
-                            goal,
-                            used_assumptions,
-                            used_axioms,
-                            accepted_proof,
+                            &goal,
+                            &used_assumptions,
+                            &used_axioms,
+                            &accepted_proof,
                         )
                         .map_err(encoding_refusal)?;
                         if let Some(proofs) = proofs {
@@ -1398,10 +1397,10 @@ pub(crate) fn decide_indexed_discharged(
                         terminal_codec::ObligationEvidenceSeal::seal(
                             id,
                             obligation,
-                            goal,
-                            used_assumptions,
-                            observed_axioms,
-                            accepted_proof,
+                            &goal,
+                            &used_assumptions,
+                            &observed_axioms,
+                            &accepted_proof,
                         )
                         .map_err(encoding_refusal)?
                     }

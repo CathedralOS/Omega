@@ -53,7 +53,7 @@ pub(super) fn render_machine_symbol_map(
     let provenance = psi_artifact
         .publication_metadata()
         .map(|metadata| metadata.machine_provenance());
-    let semantic_module = psi_artifact.semantic_module();
+    let closed_module = psi_artifact.view().closed_module();
     let symbols = &object_artifact.object().layout.symbols;
     let functions = object_artifact.functions();
     let mut ordered_indices: Vec<usize> = (0..functions.len()).collect();
@@ -80,15 +80,7 @@ pub(super) fn render_machine_symbol_map(
                 .unwrap_or_else(|| provenance.label(location.machine)),
             None => format!("Terminal machine {}", location.machine.get()),
         };
-        let declaration_text = semantic_module
-            .machine(location.machine)
-            .and_then(|machine| machine.declaration.as_ref())
-            .and_then(|declaration| {
-                semantic_module
-                    .identities
-                    .text(declaration.machine.identity())
-            })
-            .unwrap_or("");
+        let declaration_text = closed_module.machine_declaration_text(location.machine);
         (
             symbol_name,
             location.machine.get(),

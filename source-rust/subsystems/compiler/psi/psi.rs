@@ -132,3 +132,8 @@ impl Psi {
             .sum()
     }
 }
+
+/// Release thread-local proof-node iterative drop scratch on this thread.
+pub fn purge_thread_local_scratch() {
+    proofs::purge_thread_local_scratch();
+}

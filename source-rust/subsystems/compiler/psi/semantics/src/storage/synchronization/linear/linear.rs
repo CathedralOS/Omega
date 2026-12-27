@@ -316,5 +316,9 @@ impl Snapshot {
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    flow::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod tests;

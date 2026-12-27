@@ -48,3 +48,8 @@ pub use error::CodecError;
 use error::malformed;
 pub use integer_types::EncodedIntegerTypes;
 pub use quotients::encode_quotient_catalog;
+
+/// Release thread-local term decoding scratch retained on this thread.
+pub fn purge_thread_local_scratch() {
+    terms::purge_thread_local_scratch();
+}

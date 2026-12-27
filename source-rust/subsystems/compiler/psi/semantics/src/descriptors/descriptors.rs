@@ -25,3 +25,8 @@ pub(crate) mod row_source;
 
 #[path = "descriptor_results/descriptor_results.rs"]
 pub mod descriptor_results;
+
+pub(crate) fn purge_thread_local_scratch() {
+    dataflow::purge_thread_local_scratch();
+    descriptor_lifetimes::purge_thread_local_scratch();
+}

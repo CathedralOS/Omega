@@ -830,6 +830,23 @@ impl CanonicalTerminalArtifact {
         }
     }
 
+    /// Compact the embedded `ClosedTerminalModule` to its canonical Format 330
+    /// wire bytes so downstream native emission stages do not hold the unpacked
+    /// `TerminalModule` in RAM once Native 03 target lowering has finished.
+    pub fn compact_to_wire(&self) -> Result<Self, CodecError> {
+        let compacted = std::sync::Arc::new(self.semantic_module.compact_to_wire()?);
+        Ok(Self {
+            ledger_bytes: self.ledger_bytes.clone(),
+            ledger: self.ledger.clone(),
+            headers: std::sync::Arc::clone(&self.headers),
+            pending: self.pending.clone(),
+            debug_bytes: self.debug_bytes.clone(),
+            published_manifest: std::sync::Arc::clone(&self.published_manifest),
+            publication: self.publication.clone(),
+            semantic_module: compacted,
+        })
+    }
+
     pub fn into_semantics(self) -> ClosedTerminalModule {
         std::sync::Arc::unwrap_or_clone(self.semantic_module)
     }

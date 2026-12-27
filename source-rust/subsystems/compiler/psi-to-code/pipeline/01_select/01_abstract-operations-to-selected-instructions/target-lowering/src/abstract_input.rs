@@ -711,14 +711,14 @@ fn source_checked_obligation_facts(
                             obligation: *obligation,
                         });
                     };
-                    terminal_codec::canonical_proposition_order_key(&seals[position].goal)?
+                    terminal_codec::canonical_proposition_order_key(&seals[position].goal()?)?
                 } else if let Ok(whole_representation_position) =
                     whole_reps.binary_search_by_key(&key, |(candidate, _)| *candidate)
                 {
                     if let Some(position) = seal_position {
                         // EvidenceSealValidator already checked this seal's goal against
                         // `whole_representation_region_goal` on the authoritative module.
-                        terminal_codec::canonical_proposition_order_key(&seals[position].goal)?
+                        terminal_codec::canonical_proposition_order_key(&seals[position].goal()?)?
                     } else if let abstract_operations::AbstractOperation::EstablishElementView {
                         source,
                         element,
@@ -994,6 +994,9 @@ fn sealed_index_order(
     let optimization_unit::AcceptedObligationOwner::Operation(operation) = fact.owner else {
         return None;
     };
+    let Ok(goal) = seal.goal() else {
+        return None;
+    };
     let Proposition::LessThan(
         ScalarTerm::Value {
             id: index,
@@ -1003,7 +1006,7 @@ fn sealed_index_order(
             id: length,
             scalar_type: ScalarType::Integer(length_type),
         },
-    ) = &seal.goal
+    ) = &goal
     else {
         return None;
     };
@@ -1146,14 +1149,14 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     let seal = terminal_codec::ObligationEvidenceSeal::seal(
         machine(),
         obligation,
-        goal.clone(),
-        vec![goal.clone()],
-        Vec::new(),
-        ProofEvidenceEnvelope {
+        &goal,
+        std::slice::from_ref(&goal),
+        &[],
+        &ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).unwrap(),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof: ProofNode {
-                conclusion: goal,
+                conclusion: goal.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             },
         },
@@ -1256,13 +1259,21 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
             if machine == dormant_machine
     ));
 
-    let mut stale = seal;
-    stale.goal = Proposition::LessThan(
+    let stale_parts = seal.decode_parts().unwrap();
+    let stale_goal = Proposition::LessThan(
         ScalarTerm::value(length, scalar_type),
         ScalarTerm::value(index, scalar_type),
     );
     // An intact digest alone cannot authorize a different goal at this site.
-    stale.fingerprint = stale.recompute().unwrap();
+    let stale = terminal_codec::ObligationEvidenceSeal::seal(
+        seal.machine,
+        seal.obligation,
+        &stale_goal,
+        &stale_parts.assumptions,
+        &stale_parts.axioms,
+        &stale_parts.proof_evidence,
+    )
+    .unwrap();
     assert!(matches!(
         admit(&[stale]),
         Err(AbstractInputError::EvidenceSealMismatch { .. })

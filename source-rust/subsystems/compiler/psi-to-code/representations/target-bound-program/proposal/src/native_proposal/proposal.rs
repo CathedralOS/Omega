@@ -155,7 +155,7 @@ impl super::RetainedTerminalArtifact {
                 package_terminal_authority_permission_identities: identities,
                 behavior_exclusions: body.behavior_exclusions,
             },
-            shared_analyses: std::sync::Mutex::new(None),
+            shared_analyses: super::OffloadedSharedAnalyses(std::sync::Mutex::new(None)),
         })
     }
 }

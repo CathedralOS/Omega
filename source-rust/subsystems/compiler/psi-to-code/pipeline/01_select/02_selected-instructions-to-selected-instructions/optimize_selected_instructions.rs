@@ -169,7 +169,11 @@ pub fn optimize_selected_instructions_in<
     }
     verify_selected_plan_invariants_parallel(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
-    let verified_input_plan = std::sync::Arc::clone(&program.plan);
+    // Only retain the pre-rewrite plan when an explicit stage replay or dag-bytes
+    // census needs it; ordinary builds verify the rewritten plan directly so
+    // pre-optimization `SelectedInstructionPlan` pages are not pinned during rewrites.
+    let retain_verified_input = retained.is_some() || cfg!(feature = "dag-bytes");
+    let verified_input_plan = retain_verified_input.then(|| std::sync::Arc::clone(&program.plan));
     let input = SelectedOptimizationInput {
         program,
         custody,
@@ -207,7 +211,11 @@ pub fn optimize_selected_instructions_in<
                 selected: initial_plan,
                 after_simd,
                 after_addressing: post_baseline_plan,
-                after_structural: std::sync::Arc::clone(&verified_input_plan),
+                after_structural: std::sync::Arc::clone(
+                    verified_input_plan
+                        .as_ref()
+                        .expect("retained selection keeps verified input plan"),
+                ),
                 optimized: std::sync::Arc::clone(&facts.selected.plan),
             })
         });
@@ -224,7 +232,11 @@ pub fn optimize_selected_instructions_in<
     let selections = ranges.selections();
     if !has_executed_selections(selections) {
         #[cfg(feature = "dag-bytes")]
-        census.finish(&verified_input_plan);
+        census.finish(
+            verified_input_plan
+                .as_ref()
+                .expect("dag-bytes keeps verified input plan"),
+        );
         return publish(publish_live_ranges(ranges));
     }
     if !compatible_allocation_recovery(selections) {
@@ -247,7 +259,11 @@ pub fn optimize_selected_instructions_in<
                 // These rewrites require legal views. Preserve the unmodified live ranges
                 // so allocation must split or spill the conflicting range before emission.
                 #[cfg(feature = "dag-bytes")]
-                census.finish(&verified_input_plan);
+                census.finish(
+                    verified_input_plan
+                        .as_ref()
+                        .expect("dag-bytes keeps verified input plan"),
+                );
                 let mut facts = publish_live_ranges(ranges);
                 // A phase with no admissible rewrite ends at its input plan. Record the
                 // exact handle without claiming a transformation or issuing legality.
@@ -292,11 +308,16 @@ pub fn optimize_selected_instructions_in<
             return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
         }
     };
-    selected_instructions::verify_selected_plan_invariants_delta(
-        current.selected().selected_plan(),
-        &verified_input_plan,
-    )
-    .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+    if let Some(baseline) = verified_input_plan.as_ref() {
+        selected_instructions::verify_selected_plan_invariants_delta(
+            current.selected().selected_plan(),
+            baseline,
+        )
+        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+    } else {
+        verify_selected_plan_invariants_parallel(current.selected().selected_plan())
+            .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+    }
     #[cfg(feature = "dag-bytes")]
     census.finish(current.selected().selected_plan());
     publish(publish_legality(current))

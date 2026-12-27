@@ -1061,6 +1061,23 @@ impl ProjectProducts {
         }
     }
 
+    /// Take sole ownership of `SourceSyntax` from each uniquely-owned opened
+    /// `PlannedProduct` so single-use product stages materialize deferred parse
+    /// pages in place and drop them right after Psi lowering instead of keeping
+    /// a duplicate copy pinned through Psi and Native compilation.
+    pub fn take_unique_source_syntax(&mut self) -> Vec<(usize, project_build::SourceSyntax)> {
+        let mut taken = Vec::new();
+        for (_, deployment) in &mut self.0 {
+            if let Ok(planned_rc) = deployment
+                && let Some(planned) = Rc::get_mut(planned_rc)
+            {
+                let key = (planned as *const project_build::PlannedProduct) as usize;
+                taken.push((key, planned.take_source_syntax()));
+            }
+        }
+        taken
+    }
+
     /// Tear down opened target plans and their syntax/preparation tables in parallel.
     pub fn parallel_drop(self) {
         let Self(deployments, rechecks, timings) = self;

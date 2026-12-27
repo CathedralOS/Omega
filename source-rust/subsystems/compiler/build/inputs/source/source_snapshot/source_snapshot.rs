@@ -86,12 +86,23 @@ impl RetainedSourceInputCache {
     }
 }
 
+static RETAINED_SOURCE_INPUT_CACHE: std::sync::OnceLock<
+    std::sync::RwLock<RetainedSourceInputCache>,
+> = std::sync::OnceLock::new();
+
+pub(crate) fn clear_retained_source_input_cache() {
+    if let Some(cache) = RETAINED_SOURCE_INPUT_CACHE.get() {
+        let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
+        guard.entries = Vec::new();
+        guard.sweep_threshold = 64;
+    }
+}
+
 pub(crate) fn retained_source_input_cached(
     tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 ) -> Result<CapturedBuildSourceInput, String> {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<RetainedSourceInputCache>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(RetainedSourceInputCache::new()));
+    let cache = RETAINED_SOURCE_INPUT_CACHE
+        .get_or_init(|| std::sync::RwLock::new(RetainedSourceInputCache::new()));
     let tree_ptr = Arc::as_ptr(tree) as usize;
     {
         let guard = cache.read().unwrap_or_else(|error| error.into_inner());

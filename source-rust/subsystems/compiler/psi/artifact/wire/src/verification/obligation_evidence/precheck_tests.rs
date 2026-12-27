@@ -85,14 +85,14 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
             ObligationEvidenceSeal::seal(
                 machine,
                 obligation_id,
-                goal.clone(),
-                vec![goal.clone()],
-                Vec::new(),
-                ProofEvidenceEnvelope {
+                &goal,
+                std::slice::from_ref(&goal),
+                &[],
+                &ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(obligation_id.get()).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
-                        conclusion: goal,
+                        conclusion: goal.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     },
                 },
@@ -232,14 +232,14 @@ fn weighted_encoding_matches_serial_and_copy_on_write_isolates_mutations() {
         ObligationEvidenceSeal::seal(
             machine,
             obligation_id,
-            goal.clone(),
-            assumptions,
-            Vec::new(),
-            ProofEvidenceEnvelope {
+            &goal,
+            &assumptions,
+            &[],
+            &ProofEvidenceEnvelope {
                 identity: EvidenceIdentity::new(seal_index + 1).unwrap(),
                 proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                 proof: ProofNode {
-                    conclusion: goal,
+                    conclusion: goal.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 },
             },
@@ -322,10 +322,10 @@ fn stage06_obligation_evidence_digest_is_deterministic_non_zero_and_sensitive() 
     let seal = ObligationEvidenceSeal::seal(
         machine,
         obligation_one,
-        Proposition::Truth,
-        Vec::new(),
-        Vec::new(),
-        proof_one,
+        &Proposition::Truth,
+        &[],
+        &[],
+        &proof_one,
     )
     .unwrap();
     assert_ne!(digest_one, seal.fingerprint);
@@ -403,14 +403,14 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
         ObligationEvidenceSeal::seal(
             machine_id,
             obl,
-            goal.clone(),
-            Vec::new(),
-            Vec::new(),
-            ProofEvidenceEnvelope {
+            &goal,
+            &[],
+            &[],
+            &ProofEvidenceEnvelope {
                 identity: EvidenceIdentity::new(1).unwrap(),
                 proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                 proof: ProofNode {
-                    conclusion: goal,
+                    conclusion: goal.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 },
             },

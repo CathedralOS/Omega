@@ -53,3 +53,8 @@ pub use execution_code::{
     InvocationTerminalCode, RetainedTerminalCode, TerminalExecutionIdentity, TerminalExecutionView,
     TerminalProgramProduct, TerminalPublication,
 };
+
+/// Release thread-local Psi wire scratch retained on this thread.
+pub fn purge_thread_local_scratch() {
+    terminal_wire::purge_thread_local_scratch();
+}

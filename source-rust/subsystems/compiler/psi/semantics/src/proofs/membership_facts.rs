@@ -76,3 +76,7 @@ use crate::descriptors::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition, StructuralTypeIndex,
 };
 use crate::descriptors::row_source::DescriptorRowSource;
+
+pub(crate) fn purge_thread_local_scratch() {
+    analysis::purge_thread_local_scratch();
+}

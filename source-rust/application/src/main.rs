@@ -53,11 +53,17 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 unsafe extern "C" {
     fn omega_set_mimalloc_defaults();
+    fn omega_collect_mimalloc();
 }
 
 fn main() -> ExitCode {
     // SAFETY: Configure process-wide options once, before starting any workers.
     unsafe { omega_set_mimalloc_defaults() };
+    worker_budget::register_phase_purge_hook(|| {
+        // SAFETY: `mi_collect(true)` is thread-safe and reclaims only freed pages.
+        unsafe { omega_collect_mimalloc() };
+    });
+    compiler::register_phase_purge_hooks();
     build_program_launch::run_worker_if_requested();
     terminal_runtime::run_native_provider_worker_if_requested();
     let (invocation, output) = match arguments::parse(std::env::args_os().skip(1)) {
@@ -203,7 +209,7 @@ fn mimalloc_defaults_respect_environment() {
         }
     };
     #[cfg(not(target_os = "macos"))]
-    let (delay, decommits) = (-1, false);
+    let (delay, decommits) = (3_600_000, true);
     #[cfg(target_os = "macos")]
     let (delay, decommits) = (1000, true);
     check(&mut child, delay, decommits, cfg!(target_os = "linux"));

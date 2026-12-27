@@ -74,6 +74,15 @@ thread_local! {
     static STAGE1_START_MASKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Release thread-local lexer scratch buffers retained on this thread.
+pub fn purge_thread_local_scratch() {
+    let _ = STAGE1_START_MASKS.try_with(|cell| {
+        if let Ok(mut masks) = cell.try_borrow_mut() {
+            *masks = Vec::new();
+        }
+    });
+}
+
 const COMPACT_DEC_INT: u8 = CompactTokenKind::from_token_kind(TokenKind::NumericLiteral(
     NumericLiteralKind::Integer(IntegerLiteralKind {
         base: NumericBase::Decimal,

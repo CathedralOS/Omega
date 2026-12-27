@@ -107,8 +107,8 @@ use register_model::{
     RegisterViewId, RegisterWriteSemantics, TargetRegisterEnvironmentIdentity,
 };
 use selected_instructions::{
-    CurrentSelectedProgram, LiveRangePlan, PreAllocationMachineEffectPlan, SelectedBlockId,
-    SelectedInstructionId, SelectedInstructionPlan, VirtualRegisterId,
+    CurrentSelectedProgram, PreAllocationMachineEffectPlan, SelectedBlockId, SelectedInstructionId,
+    SelectedInstructionPlan, VirtualRegisterId,
 };
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
 use target::NativeTarget;
@@ -141,6 +141,25 @@ pub struct AllocatedProgramRef<'program> {
     pub homes: &'program RegisterHomePlan,           // Borrowed register home plan
 }
 
+/// Root custody identities extracted from `LiveRangePlan` so downstream
+/// post-allocation lowering verifies root provenance without keeping per-function
+/// live-range tables pinned in memory.
+#[derive(Debug, Clone)]
+pub struct LiveRangeRoots {
+    pub selected: Arc<SelectedInstructionPlan>,
+    pub optimization_unit: OptimizationUnitIdentity,
+    pub work_schedule: WorkScheduleIdentity,
+}
+
+/// Root custody identities extracted from `AllocationLegalityPlan` so downstream
+/// post-allocation lowering verifies root provenance without keeping per-function
+/// legality tables pinned in memory.
+#[derive(Debug, Clone)]
+pub struct AllocationLegalityRoots {
+    pub selected: Arc<SelectedInstructionPlan>,
+    pub register_environment: TargetRegisterEnvironmentIdentity,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AllocatedProgramFacts<'program> {
     pub publication: &'program Arc<AllocationPublicationFacts>,
@@ -148,8 +167,8 @@ pub struct AllocatedProgramFacts<'program> {
     pub environment: &'program register_environment::ValidatedTargetRegisterEnvironment,
     pub selected: CurrentSelectedProgram<'program>, // Current selected program
     pub effects: &'program Arc<PreAllocationMachineEffectPlan>, // Pre-allocation machine effects
-    pub ranges: &'program LiveRangePlan,            // Live-range plan
-    pub legality: &'program AllocationLegalityPlan, // Allocation-legality plan
+    pub ranges: &'program LiveRangeRoots,           // Live-range root provenance
+    pub legality: &'program AllocationLegalityRoots, // Allocation-legality root provenance
     pub homes: &'program Arc<RegisterHomePlan>,     // Register-home plan
 }
 

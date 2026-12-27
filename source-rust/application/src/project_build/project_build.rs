@@ -758,7 +758,7 @@ fn execute_targets<Observer: BuildObserver>(
 fn compile_subject(
     request: &ProjectBuildRequest,
     options: &ExecutionOptions,
-    plans: Option<OpenedProduct>,
+    mut plans: Option<OpenedProduct>,
     targets: &CompilationTargets<'_>,
     observer: &mut impl BuildObserver,
     declaration_usage: &mut DeclarationUsageAdvisories,
@@ -772,8 +772,20 @@ fn compile_subject(
     } else {
         CompileTimings::default()
     };
+    let tests_requested = request.test_selection.is_some() || request.compare_tests;
+    let owned_syntax = if !tests_requested && let Some(Ok(products)) = plans.as_mut() {
+        products.take_unique_source_syntax()
+    } else {
+        Vec::new()
+    };
     let prepared = observer.record_timeline("prepare_targets", || {
-        preparation::prepare_targets(request, plans.as_ref(), targets, &mut test_timings)
+        preparation::prepare_targets(
+            request,
+            plans.as_ref(),
+            owned_syntax,
+            targets,
+            &mut test_timings,
+        )
     });
     if !test_timings.phases().is_empty() {
         observer.on_phase_timings("Registered tests", &test_timings);
@@ -817,6 +829,8 @@ fn compile_subject(
     if let Some(Ok(products)) = plans.as_ref() {
         products.release_catalogues();
     }
+    package_compilation::clear_build_input_caches();
+    worker_budget::purge_phase_memory();
 
     let mut failures = Vec::new();
     let mut failed_targets = Vec::new();
@@ -1001,7 +1015,7 @@ fn compile_target(
                 compiler::ProofSession::new(compiler_identity::compiler_identity(), prior);
             let compiled = observer.record_timeline("compile_psi", || {
                 compiler::compile_with_timings(
-                    CompileRequest::Psi(stage.source()),
+                    CompileRequest::Psi(stage.source_consuming()),
                     compiler::CompileOptions {
                         proof_session: Some(&session),
                         advisories: Some(&mut advisories),

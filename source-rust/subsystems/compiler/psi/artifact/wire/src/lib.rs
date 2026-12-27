@@ -94,8 +94,8 @@ pub mod sealing {
     pub use crate::sections::artifact_manifest::manifest_for_semantic;
     pub use crate::semantic_module::{
         close_execution_module, decode_closed_parts, decode_closed_parts_within,
-        encode_closed_execution_module, encoded_fingerprint, portable_semantic_identity,
-        prepare_received_execution, prepare_received_execution_within,
+        decode_verified_module_bytes, encode_closed_execution_module, encoded_fingerprint,
+        portable_semantic_identity, prepare_received_execution, prepare_received_execution_within,
     };
 }
 
@@ -114,9 +114,9 @@ pub(crate) use ::wire::digest_encoder;
 pub use codec_error::CodecError;
 pub use obligation_evidence::{
     EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError, EvidenceSealValidator,
-    EvidenceSeals, ObligationEvidenceSeal, STAGE06_OBLIGATION_EVIDENCE_DIGEST_DOMAIN,
-    canonical_proof_evidence_bytes, decode_operation_evidence, encode_operation_evidence,
-    stage06_obligation_evidence_digest,
+    EvidenceSeals, ObligationEvidenceParts, ObligationEvidenceSeal,
+    STAGE06_OBLIGATION_EVIDENCE_DIGEST_DOMAIN, canonical_proof_evidence_bytes,
+    decode_operation_evidence, encode_operation_evidence, stage06_obligation_evidence_digest,
 };
 pub use observation_profile::{
     OBSERVATION_PROFILE_DOMAIN, OBSERVATION_PROFILE_SCHEMA_VERSION, ObservationBoundaryCrashSite,
@@ -189,3 +189,9 @@ pub use sections::semantic_module::module_wire::callable_values_wire::encode_cal
 pub use sections::semantic_module::module_wire::quotient_wire::{
     decode_quotient_catalog, encode_quotient_catalog,
 };
+
+/// Release thread-local wire packing and declaration decoding scratch on this thread.
+pub fn purge_thread_local_scratch() {
+    packed::purge_thread_local_scratch();
+    psi_declaration_encoding::purge_thread_local_scratch();
+}

@@ -385,3 +385,14 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
 pub use driver::compile_product::policy::declaration_lookup::opaque_representations::OpaqueRepresentationCopyDisposition;
 
 pub use driver::stage_sources::{SourceFrontends, SourcePreparation};
+
+/// Release thread-local frontend, proof, semantic, and wire scratch retained on this thread.
+pub fn purge_thread_local_scratch() {
+    driver::parse_source_batch::purge_thread_local_scratch();
+    source_lexer::purge_thread_local_scratch();
+    source_parser::purge_thread_local_scratch();
+    terminal_semantics::purge_thread_local_scratch();
+    terminal_codec::purge_thread_local_scratch();
+    terminal_psi::purge_thread_local_scratch();
+    semantic_vocabulary::purge_thread_local_scratch();
+}

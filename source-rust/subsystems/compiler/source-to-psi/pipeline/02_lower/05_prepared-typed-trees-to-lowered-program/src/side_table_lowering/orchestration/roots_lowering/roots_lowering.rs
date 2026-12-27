@@ -825,10 +825,37 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         Vec<std::sync::Arc<str>>,
     )> = None;
     let record_declarations = collect_record_declaration_identities(&context);
-    let selected_call_bodies: Vec<(MachineId, crate::body::Body)> = bodies
+    // Precompute projected record-parameter invocations before `lower_side_table_program`
+    // streams and frees each `Body`'s `slots` and `statements` arenas.
+    let projected_record_invocations: Vec<(
+        MachineId,
+        Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
+    )> = bodies
         .iter()
-        .filter(|(_, body)| body.has_selected_call)
-        .map(|(machine_id, body)| (machine_id, body.clone()))
+        .filter_map(|(machine_id, body)| {
+            if !body.has_selected_call {
+                return None;
+            }
+            let signature = signatures.get(machine_id)?;
+            if !signature
+                .parameters
+                .iter()
+                .any(|value_type| matches!(value_type, crate::ValueType::Record(..)))
+            {
+                return None;
+            }
+            let mut projected = Vec::new();
+            let result = crate::read::services::projected_invocations(
+                machine_id,
+                signature,
+                body,
+                &context.records,
+                &context.callables,
+                &mut projected,
+            )
+            .map(|()| projected);
+            Some((machine_id, result))
+        })
         .collect();
     let mut elaboration = crate::elaboration::lower_side_table_program(
         &mut bodies,
@@ -895,12 +922,12 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     let identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let (machine_envelopes, callback_plans) = envelopes_and_reach::publish_envelopes_and_reach(
         &mut context,
-        &selected_call_bodies,
+        &projected_record_invocations,
         &signatures,
         &activation_steps,
         &mut elaboration,
     )?;
-    drop(selected_call_bodies);
+    drop(projected_record_invocations);
     drop(activation_steps);
     services_and_primitives::publish_services_and_primitives(
         &mut context,

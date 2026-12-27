@@ -28,20 +28,62 @@ impl BuildTransfer {
 /// fingerprint computed from one module with another module's storage.
 #[derive(Debug, Clone)]
 pub(crate) struct SemanticImage {
-    module: Arc<TerminalModule>,
+    module: Arc<std::sync::OnceLock<Arc<TerminalModule>>>,
     bytes: Arc<std::sync::OnceLock<Result<Vec<u8>, CodecError>>>,
     identity: Arc<std::sync::OnceLock<TerminalPsiIdentity>>,
 }
 
 impl SemanticImage {
+    fn from_module(
+        module: TerminalModule,
+        wire: std::sync::OnceLock<Result<Vec<u8>, CodecError>>,
+    ) -> Self {
+        let module_cell = std::sync::OnceLock::new();
+        let _ = module_cell.set(Arc::new(module));
+        Self {
+            module: Arc::new(module_cell),
+            bytes: Arc::new(wire),
+            identity: Arc::default(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn wire_is_deferred(&self) -> bool {
         self.bytes.get().is_none()
     }
+
+    pub(crate) fn module_arc(&self) -> Arc<TerminalModule> {
+        Arc::clone(self.module.get_or_init(|| {
+            let bytes = self
+                .bytes
+                .get()
+                .and_then(|result| result.as_deref().ok())
+                .expect("compacted SemanticImage must carry canonical wire bytes");
+            let decoded = terminal_wire::sealing::decode_verified_module_bytes(bytes)
+                .expect("compacted SemanticImage bytes must decode");
+            Arc::new(decoded)
+        }))
+    }
+
+    pub(crate) fn module(&self) -> &TerminalModule {
+        self.module
+            .get_or_init(|| {
+                let bytes = self
+                    .bytes
+                    .get()
+                    .and_then(|result| result.as_deref().ok())
+                    .expect("compacted SemanticImage must carry canonical wire bytes");
+                let decoded = terminal_wire::sealing::decode_verified_module_bytes(bytes)
+                    .expect("compacted SemanticImage bytes must decode");
+                Arc::new(decoded)
+            })
+            .as_ref()
+    }
+
     fn bytes(&self) -> Result<&[u8], CodecError> {
         self.bytes
             .get_or_init(|| {
-                terminal_wire::sealing::encode_closed_execution_module(&self.module)
+                terminal_wire::sealing::encode_closed_execution_module(self.module())
                     .map(|(bytes, _)| bytes)
             })
             .as_deref()
@@ -49,17 +91,33 @@ impl SemanticImage {
     }
 
     pub(crate) fn identity(&self) -> TerminalPsiIdentity {
-        *self.identity.get_or_init(|| TerminalPsiIdentity {
-            vocabulary_marker: self.module.vocabulary_marker,
-            program_fingerprint: terminal_wire::sealing::encoded_fingerprint(
-                &self.module,
-                self.bytes().expect("validated module must encode"),
-            ),
+        *self.identity.get_or_init(|| {
+            let module = self.module();
+            TerminalPsiIdentity {
+                vocabulary_marker: module.vocabulary_marker,
+                program_fingerprint: terminal_wire::sealing::encoded_fingerprint(
+                    module,
+                    self.bytes().expect("validated module must encode"),
+                ),
+            }
         })
     }
 
     pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.module, &other.module)
+        Arc::ptr_eq(&self.module, &other.module) || Arc::ptr_eq(&self.bytes, &other.bytes)
+    }
+
+    /// Ensure canonical wire bytes and semantic identity are materialized, then
+    /// return a handle sharing those cells with an empty in-memory module cell
+    /// so dropping the previous handle frees `TerminalModule`.
+    pub(crate) fn compact_to_wire(&self) -> Result<Self, CodecError> {
+        let _ = self.bytes()?;
+        let _ = self.identity();
+        Ok(Self {
+            module: Arc::new(std::sync::OnceLock::new()),
+            bytes: Arc::clone(&self.bytes),
+            identity: Arc::clone(&self.identity),
+        })
     }
 }
 
@@ -116,6 +174,9 @@ pub struct ClosedTerminalModule {
     /// A received module the host admitted only for contained interpretation,
     /// without trusting its producer.
     contained: bool,
+    /// Sorted `(MachineId, declaration_text)` retained when compacted to wire so
+    /// sidecar symbol maps never need to rehydrate the full `TerminalModule`.
+    compacted_machine_declarations: Option<Arc<[(semantic_vocabulary::MachineId, Arc<str>)]>>,
 }
 
 /// Equality compares the program. Where its bytes came from does not change
@@ -202,14 +263,11 @@ impl ClosedTerminalModule {
             synchronization,
             package_policies: None,
             build_waits: None,
-            image: SemanticImage {
-                module: Arc::new(module),
-                bytes: Arc::new(wire),
-                identity: Arc::default(),
-            },
+            image: SemanticImage::from_module(module, wire),
             types,
             received,
             contained: false,
+            compacted_machine_declarations: None,
         }
     }
 
@@ -252,7 +310,7 @@ impl ClosedTerminalModule {
     fn prepared(&self, contained: bool) -> Result<Self, CodecError> {
         if let Some(mut account) = self.received {
             terminal_wire::sealing::prepare_received_execution_within(
-                &self.image.module,
+                self.image.module(),
                 &mut account,
             )?;
         }
@@ -285,7 +343,7 @@ impl ClosedTerminalModule {
     /// an ABI plan only with a declared, independently checked policy.
     pub fn admits_published_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
         !self.requires_host_trust()
-            && self.image.module.entry.is_some()
+            && self.image.module().entry.is_some()
             && self.synchronization.admit_publication().is_ok()
             && crate::synchronization::admits_published_policy_entry(self.module(), entry)
     }
@@ -307,7 +365,7 @@ impl ClosedTerminalModule {
         entry: semantic_vocabulary::MachineId,
         installed: impl Fn(&BuildTransfer) -> bool,
     ) -> bool {
-        self.image.module.entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
+        self.image.module().entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
             && self
                 .build_waits
                 .as_ref()
@@ -320,11 +378,11 @@ impl ClosedTerminalModule {
     }
 
     pub fn module(&self) -> &TerminalModule {
-        &self.image.module
+        self.image.module()
     }
 
     pub fn module_arc(&self) -> Arc<TerminalModule> {
-        Arc::clone(&self.image.module)
+        self.image.module_arc()
     }
 
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
@@ -335,10 +393,11 @@ impl ClosedTerminalModule {
         &self,
         root: Option<terminal_psi::TargetMachineCallable>,
     ) -> Option<(u64, u8)> {
-        if root == self.image.module.entry {
+        let module = self.image.module();
+        if root == module.entry {
             self.synchronization.native
         } else {
-            crate::synchronization::first_unreviewed_publication_row(&self.image.module, root)
+            crate::synchronization::first_unreviewed_publication_row(module, root)
         }
     }
 
@@ -346,6 +405,69 @@ impl ClosedTerminalModule {
     /// final strong reference, enabling callers to drop large IR tables in parallel.
     pub fn into_unique_module(self) -> Option<TerminalModule> {
         Arc::into_inner(self.image.module)
+            .and_then(std::sync::OnceLock::into_inner)
+            .and_then(Arc::into_inner)
+    }
+
+    /// Compact this closed module to its canonical Format 330 wire bytes,
+    /// releasing the unpacked in-memory `TerminalModule` while keeping lazy
+    /// rehydration and symbol-map declaration coordinates available.
+    pub fn compact_to_wire(&self) -> Result<Self, CodecError> {
+        let declarations = if let Some(existing) = &self.compacted_machine_declarations {
+            Some(Arc::clone(existing))
+        } else if let Some(module) = self.image.module.get() {
+            let mut rows: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
+                .machines
+                .iter()
+                .filter_map(|machine| {
+                    let declaration = machine.declaration.as_ref()?;
+                    let text = module.identities.text(declaration.machine.identity())?;
+                    (!text.is_empty()).then(|| (machine.id, Arc::<str>::from(text)))
+                })
+                .collect();
+            if !rows.is_sorted_by_key(|(machine_id, _)| *machine_id) {
+                rows.sort_unstable_by_key(|(machine_id, _)| *machine_id);
+            }
+            Some(rows.into())
+        } else {
+            None
+        };
+        let compacted_image = self.image.compact_to_wire()?;
+        Ok(Self {
+            image: compacted_image,
+            types: self.types.clone(),
+            synchronization: self.synchronization,
+            package_policies: self.package_policies.clone(),
+            build_waits: self.build_waits.clone(),
+            received: self.received,
+            contained: self.contained,
+            compacted_machine_declarations: declarations,
+        })
+    }
+
+    /// Return the authored declaration text for `machine_id` without rehydrating
+    /// a compacted `TerminalModule`.
+    pub fn machine_declaration_text(&self, machine_id: semantic_vocabulary::MachineId) -> &str {
+        if let Some(module) = self.image.module.get() {
+            return module
+                .machine(machine_id)
+                .and_then(|machine| machine.declaration.as_ref())
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .unwrap_or("");
+        }
+        if let Some(rows) = &self.compacted_machine_declarations {
+            return rows
+                .binary_search_by_key(&machine_id, |(id, _)| *id)
+                .ok()
+                .map(|index| rows[index].1.as_ref())
+                .unwrap_or("");
+        }
+        let module = self.module();
+        module
+            .machine(machine_id)
+            .and_then(|machine| machine.declaration.as_ref())
+            .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+            .unwrap_or("")
     }
 
     pub const fn closed_types(&self) -> &ClosedTypeCatalog {

@@ -169,6 +169,19 @@ pub fn decode_module(bytes: &[u8]) -> Result<TerminalModule, CodecError> {
     decode_closed_parts(bytes).map(|(module, _)| module)
 }
 
+/// Decodes canonical Format 330 semantic bytes that were already verified and
+/// sealed inside this process (for transparent lazy rehydration after
+/// in-process wire compaction) without re-running whole-module analyses or
+/// hitting default external receive work limits.
+pub fn decode_verified_module_bytes(bytes: &[u8]) -> Result<TerminalModule, CodecError> {
+    let limits = crate::PsiLoadLimits {
+        max_input_bytes: None,
+        work_units: u64::MAX,
+    };
+    let mut account = crate::LoadAccount::open(limits, bytes.len())?;
+    decode_module_body(bytes, &mut account).map(|(module, _)| module)
+}
+
 pub fn decode_closed_parts(
     bytes: &[u8],
 ) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {

@@ -2118,3 +2118,11 @@ thread_local! {
     pub(super) static PLAIN_AFFINE_POOL: std::cell::RefCell<Vec<PlainAffineArena>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PLAIN_AFFINE_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}

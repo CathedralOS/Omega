@@ -306,3 +306,7 @@ pub use witnesses::{
     CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness, IntegerAffineWitness,
     IntegerCastChainWitness, IntegerCorrelatedForbiddenRootWitness,
 };
+
+pub(crate) fn purge_thread_local_scratch() {
+    node_ops::purge_thread_local_scratch();
+}

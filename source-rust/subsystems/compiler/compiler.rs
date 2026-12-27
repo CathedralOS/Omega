@@ -824,10 +824,14 @@ impl Program<'_> {
                 closed: settled.closed.clone(),
                 analyses: settled.take_analyses(),
             });
+        let behavior_exclusions = compiled.behavior_exclusions.clone();
+        let runtime_declarations = compiled.runtime_declarations.clone();
+        drop(compiled);
+        worker_budget::purge_phase_memory();
         native_compiler::prepare_source_cohort_program(
             native_compiler::SourceCohortProgramRequest {
                 authorization: authorized,
-                exclusions: &compiled.behavior_exclusions,
+                exclusions: &behavior_exclusions,
                 native_bindings,
                 precomputed_reach,
                 target,
@@ -842,11 +846,25 @@ impl Program<'_> {
                     subject,
                     policy,
                     &semantic_bindings,
-                    &compiled.runtime_declarations,
+                    &runtime_declarations,
                 )
             },
         )
     }
+}
+
+/// Register all compiler thread-local scratch drains with `worker_budget` so
+/// phase-boundary memory purges release worker-pinned pools before `mi_collect`.
+pub fn register_phase_purge_hooks() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        worker_budget::register_thread_local_purge_hook(
+            source_compiler::purge_thread_local_scratch,
+        );
+        worker_budget::register_thread_local_purge_hook(
+            native_compiler::purge_thread_local_scratch,
+        );
+    });
 }
 
 #[cfg(test)]

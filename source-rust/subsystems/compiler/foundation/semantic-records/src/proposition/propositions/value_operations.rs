@@ -14,6 +14,16 @@ thread_local! {
     static PROPOSITION_DROP_STACK: RefCell<Vec<Proposition>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PROPOSITION_DROP_STACK.try_with(|cell| {
+        if let Ok(mut stack) = cell.try_borrow_mut()
+            && stack.is_empty()
+        {
+            *stack = Vec::new();
+        }
+    });
+}
+
 #[inline]
 const fn is_atomic_proposition(proposition: &Proposition) -> bool {
     !matches!(

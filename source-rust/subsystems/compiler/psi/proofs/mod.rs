@@ -23,3 +23,7 @@ pub mod theorems;
 
 pub use declarations::{AssemblyLinearDisposal, ProgramProofs};
 pub use proposition_features::PropositionFeatures;
+
+pub(crate) fn purge_thread_local_scratch() {
+    proof_evidence::purge_thread_local_scratch();
+}

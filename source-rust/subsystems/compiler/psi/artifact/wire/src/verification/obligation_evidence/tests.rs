@@ -18,10 +18,10 @@ fn seal(proof: ProofNode) -> ObligationEvidenceSeal {
     ObligationEvidenceSeal::seal(
         MachineId::new(1).unwrap(),
         ObligationId::new(2).unwrap(),
-        Proposition::Truth,
-        Vec::new(),
-        Vec::new(),
-        ProofEvidenceEnvelope {
+        &Proposition::Truth,
+        &[],
+        &[],
+        &ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(2).unwrap(),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof,
@@ -33,25 +33,50 @@ fn seal(proof: ProofNode) -> ObligationEvidenceSeal {
 #[test]
 fn a_changed_part_no_longer_matches_its_fingerprint() {
     let sealed = seal(truth());
+    let parts = sealed.decode_parts().unwrap();
     assert!(sealed.intact().unwrap());
     assert_ne!(sealed.fingerprint, [0; 32]);
-    let mut goal = sealed.clone();
-    goal.goal = Proposition::Falsehood;
+    let goal = sealed
+        .clone()
+        .with_parts(
+            &Proposition::Falsehood,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .unwrap();
     assert!(!goal.intact().unwrap());
-    let mut hypotheses = sealed.clone();
-    hypotheses.assumptions.push(Proposition::Truth);
+    let mut changed_assumptions = parts.assumptions.clone();
+    changed_assumptions.push(Proposition::Truth);
+    let hypotheses = sealed
+        .clone()
+        .with_parts(
+            &parts.goal,
+            &changed_assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .unwrap();
     assert!(!hypotheses.intact().unwrap());
     let mut obligation = sealed.clone();
     obligation.obligation = ObligationId::new(3).unwrap();
     assert!(!obligation.intact().unwrap());
-    let mut proof_evidence = sealed;
-    proof_evidence.proof_evidence.proof = ProofNode {
+    let mut changed_proof = parts.proof_evidence;
+    changed_proof.proof = ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ConjunctionIntroduction(vec![
             std::sync::Arc::new(truth()),
             std::sync::Arc::new(truth()),
         ]),
     };
+    let proof_evidence = sealed
+        .with_parts(
+            &parts.goal,
+            &parts.assumptions,
+            &parts.axioms,
+            &changed_proof,
+        )
+        .unwrap();
     assert!(!proof_evidence.intact().unwrap());
 }
 

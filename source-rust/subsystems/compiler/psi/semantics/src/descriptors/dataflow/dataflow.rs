@@ -1756,6 +1756,10 @@ impl DescriptorSlotKind {
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    engine::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod target_sum_inline_storage_tests {
     use super::DescriptorSlotKind;

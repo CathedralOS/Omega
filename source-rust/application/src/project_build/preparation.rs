@@ -140,8 +140,12 @@ impl<'a> PreparedProduct<'a> {
         request: &ProjectBuildRequest,
         planned: &'a PlannedProduct,
         deployments: &[TargetProfile],
+        owned_syntax: Option<project_build::SourceSyntax>,
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
+        if let Some(syntax) = owned_syntax {
+            stage = stage.with_owned_syntax(syntax);
+        }
         if matches!(
             request.mode,
             ProjectBuildMode::Check {
@@ -244,6 +248,7 @@ struct ProductOutputs<'a> {
 pub(super) fn prepare_targets<'a>(
     request: &ProjectBuildRequest,
     plans: Option<&'a OpenedProduct>,
+    mut owned_syntax: Vec<(usize, project_build::SourceSyntax)>,
     targets: &CompilationTargets<'a>,
     test_timings: &mut CompileTimings,
 ) -> Vec<TargetResult<'a>> {
@@ -300,7 +305,13 @@ pub(super) fn prepare_targets<'a>(
                 .collect::<Vec<_>>();
             &owned_deployments
         };
-        let (products, rollback) = match PreparedProduct::new(request, planned, deployments) {
+        let planned_key = (planned as *const PlannedProduct) as usize;
+        let syntax = owned_syntax
+            .iter()
+            .position(|(key, _)| *key == planned_key)
+            .map(|position| owned_syntax.swap_remove(position).1);
+        let (products, rollback) = match PreparedProduct::new(request, planned, deployments, syntax)
+        {
             Ok(prepared) => prepared,
             Err(errors) => {
                 for (index, profile, _) in outputs {

@@ -55,3 +55,8 @@ pub(crate) mod owned_sequence_bounds;
 pub mod plain_affine;
 #[path = "synchronization/synchronization.rs"]
 pub mod synchronization;
+
+pub(crate) fn purge_thread_local_scratch() {
+    plain_affine::purge_thread_local_scratch();
+    synchronization::purge_thread_local_scratch();
+}
