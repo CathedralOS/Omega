@@ -2,6 +2,7 @@
 
 use super::*;
 use optimization_unit::OptimizationNode;
+use semantic_vocabulary::{ScalarTerm, ScalarType};
 
 #[derive(Clone, Copy)]
 enum ReferenceOrView {
@@ -673,12 +674,23 @@ where
     // expression. Record every stored value at its exact location.
     fn record_scalar(
         &mut self,
-        _position: (BlockId, u32),
+        position: (BlockId, u32),
         step: &mut DescriptorFlowStep,
         destination: DescriptorLocation,
         source: ValueId,
     ) {
         if self.retain_scalar_reachability {
+            // Callable provenance follows the SSA value stored at this
+            // location. Other scalar stores need no payload expression.
+            if !self.callables.contracts.is_empty()
+                && let Some(ty @ ScalarType::Callable(_)) =
+                    self.scalar_expressions.scalar_type(source)
+            {
+                self.graph.scalar_payload_writes.push(
+                    position,
+                    (destination.clone(), ScalarTerm::value(source, ty)),
+                );
+            }
             step.scalar_value_stores.push((destination, source));
         }
     }
@@ -709,6 +721,41 @@ where
             let _ = self.graph.place_types.get(source)?;
         }
         if self.retain_scalar_reachability {
+            let read = match operation {
+                O::PrimitiveScalarRead {
+                    source,
+                    path,
+                    result,
+                    ..
+                } if matches!(result.scalar_type, ScalarType::Callable(_)) => self
+                    .location(*source, path, None)
+                    .map(|location| (location, result)),
+                O::StructuralScalarFieldRead {
+                    source,
+                    path,
+                    field,
+                    result,
+                    ..
+                } if matches!(result.scalar_type, ScalarType::Callable(_)) => self
+                    .type_index
+                    .canonical_descriptor_location_with_field(
+                        *source,
+                        *self.graph.place_types.get(source)?,
+                        path,
+                        Some(*field),
+                    )
+                    .map(|location| (location, result)),
+                _ => None,
+            };
+            if let Some((location, result)) = read {
+                self.graph.scalar_payload_reads.push(
+                    position,
+                    (
+                        location,
+                        ScalarTerm::value(result.value, result.scalar_type),
+                    ),
+                );
+            }
             let field_store = if let O::StructuralScalarFieldStore {
                 destination,
                 path,

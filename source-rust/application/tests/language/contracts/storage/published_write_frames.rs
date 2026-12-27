@@ -896,3 +896,74 @@ machine main() {{}}
         "save-and-restore still writes slots.items, so caller cannot keep slots.items[1]: {report}"
     );
 }
+
+#[test]
+fn forwarded_buffer_writes_preserve_only_unmodified_cursor_bounds() {
+    let build = include_str!("../../../fixtures/ownership/run/provider_slice_store/build.omg");
+    // One helper forwards a whole view. Its caller sees an element write.
+    // Both describe the buffer's backing, separate from the cursor.
+    let source = r#"
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+
+public data State [linear] {
+    cursor: u64;
+    buffer: |dyn|::DynamicBuffer<u32>;
+}
+
+machine clear(slots: @mutable [u32], i: u64)
+    requires i <= slots.length
+    terminates by slots.length - i {
+    transition i < slots.length {
+        true -> {
+            slots[i] = 0u32;
+            clear(slots, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine clear_all(slots: @mutable [u32]) {
+    clear(slots, 0u64)
+}
+
+machine clear_forwarded(slots: @mutable [u32]) {
+    clear_all(slots)
+}
+
+machine reset(state: @mutable State) {
+    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable state.buffer);
+    clear_forwarded(slots)
+}
+
+public machine read(state: @mutable State, values: @[u32]) -> u32 {
+    transition state.cursor < values.length {
+        true -> {
+            reset(state);
+            values[state.cursor]
+        },
+        false -> 0u32
+    }
+}
+
+machine main() {}
+"#;
+    let check = |source: &str| {
+        let project = program::project::stage(
+            "forwarded-buffer-write",
+            &[("build.omg", build), ("main.omg", source)],
+        );
+        program::observations::run(&project, &["--check"], &["build.omg"])
+    };
+    let (output, report) = check(source);
+    assert!(output.status.success(), "{report}");
+
+    let changed = source.replace(
+        "clear_forwarded(slots)",
+        "clear_forwarded(slots); state.cursor = 18446744073709551615u64;",
+    );
+    let (output, report) = check(&changed);
+    assert!(
+        !output.status.success() && report.contains("cannot prove index is within length"),
+        "{report}"
+    );
+}
