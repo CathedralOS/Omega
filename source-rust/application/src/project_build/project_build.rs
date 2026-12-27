@@ -995,9 +995,7 @@ fn compile_target(
                 ));
             };
             let prior = std::fs::read(path).ok().and_then(|bytes| {
-                terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
-                    .ok()
-                    .and_then(|artifact| artifact.proof_ledger().cloned())
+                terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(&bytes)
             });
             let session =
                 compiler::ProofSession::new(compiler_identity::compiler_identity(), prior);

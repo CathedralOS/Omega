@@ -132,6 +132,8 @@ fn resolve_evidence_kind(
             .ok()?;
             Some(SupportingEvidenceKind::KernelProofDigest(digest))
         }
+        Discharged::OperationSeal(seal) => (seal.fingerprint != [0u8; 32])
+            .then_some(SupportingEvidenceKind::SealedObligation(seal.fingerprint)),
         Discharged::MixedConjunction(mixed) => {
             if mixed.proof_evidence.is_empty() {
                 return Some(SupportingEvidenceKind::CheckedObligationVerdict(
@@ -337,6 +339,7 @@ fn classify_obligation(
                 | Discharged::MixedConjunction(_)
                 | Discharged::ConservedContent(_)
                 | Discharged::ProofEvidence(_)
+                | Discharged::OperationSeal(_)
                 | Discharged::Law(_)
                 | Discharged::TargetCondition(_)
                 | Discharged::EveryExit(_)
@@ -365,6 +368,7 @@ fn classify_obligation(
                 | Discharged::Identities(_)
                 | Discharged::MixedConjunction(_)
                 | Discharged::ProofEvidence(_)
+                | Discharged::OperationSeal(_)
                 | Discharged::Law(_)
                 | Discharged::TargetCondition(_)
                 | Discharged::EveryExit(_)

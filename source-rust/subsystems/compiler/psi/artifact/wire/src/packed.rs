@@ -11,8 +11,77 @@ const UNIFORM: usize = 302;
 const PAGE: usize = 1 << 20;
 const MAX_COPY: usize = 256;
 mod interval;
-use interval::{Decoder, Encoder};
+use interval::{Decoder, Encoder, ProbabilityTable};
 const INVALID: CodecError = CodecError::NonCanonicalEncoding;
+
+struct PageScratch {
+    dictionary: Vec<[u32; 4]>,
+    dirty_slots: Vec<u32>,
+    probabilities: ProbabilityTable,
+}
+
+impl PageScratch {
+    fn new() -> Self {
+        Self {
+            dictionary: Vec::new(),
+            dirty_slots: Vec::new(),
+            probabilities: ProbabilityTable::new(),
+        }
+    }
+}
+
+std::thread_local! {
+    static PAGE_SCRATCH: std::cell::RefCell<Option<PageScratch>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct PageScratchGuard {
+    scratch: Option<PageScratch>,
+    dictionary_len: usize,
+    track_dirty: bool,
+}
+
+impl PageScratchGuard {
+    fn acquire(dictionary_len: usize) -> Self {
+        let mut scratch = PAGE_SCRATCH
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(PageScratch::new);
+        if scratch.dictionary.len() < dictionary_len {
+            scratch.dictionary.resize(dictionary_len, [0u32; 4]);
+        }
+        scratch.dirty_slots.clear();
+        Self {
+            scratch: Some(scratch),
+            dictionary_len,
+            track_dirty: dictionary_len > 0,
+        }
+    }
+}
+
+impl Drop for PageScratchGuard {
+    fn drop(&mut self) {
+        if let Some(mut scratch) = self.scratch.take() {
+            scratch.probabilities.reset();
+            if self.dictionary_len > 0 {
+                if self.track_dirty {
+                    for slot in scratch.dirty_slots.drain(..) {
+                        scratch.dictionary[slot as usize] = [0u32; 4];
+                    }
+                } else {
+                    scratch.dictionary[..self.dictionary_len].fill([0u32; 4]);
+                    scratch.dirty_slots.clear();
+                }
+            }
+            let _ = PAGE_SCRATCH.try_with(|slot| {
+                if let Ok(mut cell) = slot.try_borrow_mut()
+                    && cell.is_none()
+                {
+                    *cell = Some(scratch);
+                }
+            });
+        }
+    }
+}
 
 pub(crate) fn put(writer: &mut Writer, mut value: u64) {
     while value >= 128 {
@@ -50,16 +119,28 @@ pub(crate) fn write(writer: &mut Writer, bytes: &[u8]) -> Result<(), CodecError>
 /// model restart on each page. Only the table length and the order of the
 /// resulting page streams enter the wire image.
 pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
-    let pages = tables
+    let pages: Vec<&[u8]> = tables
         .iter()
         .filter(|table| table.len() > INLINE)
         .flat_map(|table| table.chunks(PAGE))
         .collect();
-    let mut packed = terminal_semantics::ordered_work::map_batches(pages, |page| {
-        let mut buffer = Writer::default();
-        encode_page(&mut buffer, page);
-        buffer.finish()
-    })
+    let total_bytes: usize = pages.iter().map(|page| page.len()).sum();
+    let mut packed = if pages.len() <= 1 || total_bytes < 64 * 1024 {
+        pages
+            .into_iter()
+            .map(|page| {
+                let mut buffer = Writer::default();
+                encode_page(&mut buffer, page);
+                buffer.finish()
+            })
+            .collect::<Vec<_>>()
+    } else {
+        terminal_semantics::ordered_work::map_batches(pages, |page| {
+            let mut buffer = Writer::default();
+            encode_page(&mut buffer, page);
+            buffer.finish()
+        })
+    }
     .into_iter();
     for table in tables {
         put(writer, table.len() as u64);
@@ -216,12 +297,21 @@ fn code_page(bytes: &[u8], emit: impl FnMut(u8)) {
         .next_power_of_two()
         .trailing_zeros()
         .clamp(4, 17);
-    let mut dictionary = vec![[0u32; 4]; 2 << bits];
+    let table_len = 2 << bits;
+    let dirty_limit = table_len / 4;
+    let mut scratch_guard = PageScratchGuard::acquire(table_len);
+    let PageScratchGuard {
+        scratch,
+        track_dirty,
+        ..
+    } = &mut scratch_guard;
+    let scratch = scratch.as_mut().expect("active page scratch");
+    let dictionary = &mut scratch.dictionary[..table_len];
+    let dirty_slots = &mut scratch.dirty_slots;
     let mut position = 0;
     let mut literal = 0;
     let mut recent = [1usize, 2, 3, 4];
-    let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
-    let mut codes = Encoder::new(&mut probabilities, emit);
+    let mut codes = Encoder::new(&mut scratch.probabilities, emit);
     let mut last = 0;
     while position + 8 <= bytes.len() {
         let keys = slots(word(bytes, position), bits);
@@ -238,6 +328,14 @@ fn code_page(bytes: &[u8], emit: impl FnMut(u8)) {
         }
         for key in keys {
             let entries = &mut dictionary[key];
+            if *track_dirty && entries[0] == 0 {
+                if dirty_slots.len() < dirty_limit {
+                    dirty_slots.push(key as u32);
+                } else {
+                    *track_dirty = false;
+                    dirty_slots.clear();
+                }
+            }
             for &entry in entries.iter() {
                 if entry == 0 || length == MAX_COPY {
                     break;
@@ -285,8 +383,17 @@ fn code_page(bytes: &[u8], emit: impl FnMut(u8)) {
         literal = position;
         if position + 7 <= bytes.len() {
             for key in slots(word(bytes, position - 1), bits) {
-                dictionary[key].rotate_right(1);
-                dictionary[key][0] = position as u32;
+                let entries = &mut dictionary[key];
+                if *track_dirty && entries[0] == 0 {
+                    if dirty_slots.len() < dirty_limit {
+                        dirty_slots.push(key as u32);
+                    } else {
+                        *track_dirty = false;
+                        dirty_slots.clear();
+                    }
+                }
+                entries.rotate_right(1);
+                entries[0] = position as u32;
             }
         }
     }
@@ -350,8 +457,9 @@ fn sequence(
 fn decode_page(bytes: &[u8], output: &mut [u8]) -> Result<(), CodecError> {
     let count = output.len();
     let mut position = 0;
-    let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
-    let mut reader = Decoder::new(bytes, &mut probabilities)?;
+    let mut scratch_guard = PageScratchGuard::acquire(0);
+    let scratch = scratch_guard.scratch.as_mut().expect("active page scratch");
+    let mut reader = Decoder::new(bytes, &mut scratch.probabilities)?;
     let mut recent = [1usize, 2, 3, 4];
     let mut remaining = count;
     let mut last = 0;

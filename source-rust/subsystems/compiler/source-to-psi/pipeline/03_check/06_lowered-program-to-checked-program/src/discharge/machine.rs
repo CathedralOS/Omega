@@ -836,6 +836,7 @@ fn check_prepared_machine(
                         | other @ Discharged::Preserved
                         | other @ Discharged::Lent
                         | other @ Discharged::FiniteIntegerRanking(_)
+                        | other @ Discharged::OperationSeal(_)
                         | other @ Discharged::Verified => return Ok(other),
                     }
                 }

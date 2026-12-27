@@ -328,6 +328,29 @@ pub fn terminal_psi_identity(module: &TerminalModule) -> Result<TerminalPsiIdent
     })
 }
 
+/// Reads the canonical header of a portable `PSITERM\0` section and computes
+/// its `TerminalPsiIdentity` directly from the wire bytes without decoding the
+/// six packed semantic tables. Used only to bind Section 6 proof-ledger bytes
+/// (`PSIALN\0\0`) to the semantic payload before kernel verification.
+pub fn portable_semantic_identity(bytes: &[u8]) -> Result<TerminalPsiIdentity, CodecError> {
+    let mut reader = Reader::new(bytes);
+    if reader.take(MAGIC.len())? != MAGIC {
+        return Err(CodecError::InvalidMagic);
+    }
+    let format_marker = reader.u16()?;
+    if format_marker != FORMAT_MARKER {
+        return Err(CodecError::UnsupportedFormatMarker(format_marker));
+    }
+    let vocabulary_raw = reader.u16()?;
+    if vocabulary_raw != terminal_psi::VocabularyMarker::CURRENT.get() {
+        return Err(CodecError::UnsupportedVocabularyMarker(vocabulary_raw));
+    }
+    Ok(TerminalPsiIdentity {
+        vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+        program_fingerprint: fingerprint_bytes(bytes),
+    })
+}
+
 pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> SemanticFingerprint {
     SemanticFingerprint::from_bytes(domain_fingerprint_bytes(FINGERPRINT_DOMAIN, bytes))
 }

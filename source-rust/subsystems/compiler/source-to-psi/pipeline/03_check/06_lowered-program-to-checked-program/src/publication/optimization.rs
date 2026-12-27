@@ -145,6 +145,137 @@ fn arithmetic_inputs(before: &mut OperationKind, after: &OperationKind) -> bool 
     !overflow && before == after
 }
 
+/// Plain computational scalars carry no package callable identity, native
+/// address authority, or structural ownership; substituting one in a scalar
+/// field initializer or store only changes scalar inputs and proof contents.
+fn is_plain_computational_scalar(tables: &MachineTables, value: ValueId) -> bool {
+    tables.values.get(value).is_some_and(|row| {
+        row.rigid.is_none()
+            && match row.scalar_type {
+                ScalarType::Integer(integer) => !integer.is_address(),
+                ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
+                ScalarType::Callable(_) => false,
+            }
+    })
+}
+
+/// Replacing only plain computational scalar operands inside a structural
+/// field store or constructor leaves control flow, places, paths, fields,
+/// ownership moves, and package-callable sites identical. Pass 2 still
+/// revalidates scalar memberships (`validate_for_bodies_keeping_memberships`)
+/// and runs full proof and storage-content discharge on the edited body.
+fn scalar_storage_inputs(
+    before: &mut OperationKind,
+    after: &OperationKind,
+    tables: &MachineTables,
+) -> bool {
+    match (before, after) {
+        (
+            OperationKind::StructuralScalarFieldStore {
+                destination: old_destination,
+                path: old_path,
+                field: old_field,
+                value: old_value,
+                range_obligation: old_obligation,
+            },
+            OperationKind::StructuralScalarFieldStore {
+                destination: new_destination,
+                path: new_path,
+                field: new_field,
+                value: new_value,
+                range_obligation: new_obligation,
+            },
+        ) if old_destination == new_destination
+            && old_path == new_path
+            && old_field == new_field
+            && old_obligation == new_obligation
+            && is_plain_computational_scalar(tables, *old_value)
+            && is_plain_computational_scalar(tables, *new_value) =>
+        {
+            *old_value = *new_value;
+            true
+        }
+        (
+            OperationKind::EstablishStructuralCase {
+                result_case: old_case,
+                fields: old_fields,
+            },
+            OperationKind::EstablishStructuralCase {
+                result_case: new_case,
+                fields: new_fields,
+            },
+        ) if old_case == new_case && old_fields.len() == new_fields.len() => {
+            replace_plain_record_field_scalars(old_fields, new_fields, tables)
+        }
+        (
+            OperationKind::EstablishRecord { fields: old_fields },
+            OperationKind::EstablishRecord { fields: new_fields },
+        ) if old_fields.len() == new_fields.len() => {
+            replace_plain_record_field_scalars(old_fields, new_fields, tables)
+        }
+        (
+            OperationKind::EstablishScalarCase {
+                result_case: old_case,
+                fields: old_fields,
+            },
+            OperationKind::EstablishScalarCase {
+                result_case: new_case,
+                fields: new_fields,
+            },
+        ) if old_case == new_case && old_fields.len() == new_fields.len() => {
+            for (old_field, new_field) in old_fields.iter_mut().zip(new_fields) {
+                if old_field.field != new_field.field {
+                    return false;
+                }
+                if old_field.value != new_field.value {
+                    if !is_plain_computational_scalar(tables, old_field.value)
+                        || !is_plain_computational_scalar(tables, new_field.value)
+                    {
+                        return false;
+                    }
+                    old_field.value = new_field.value;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn replace_plain_record_field_scalars(
+    old_fields: &mut [terminal_psi::RecordFieldInitializer],
+    new_fields: &[terminal_psi::RecordFieldInitializer],
+    tables: &MachineTables,
+) -> bool {
+    for (old_field, new_field) in old_fields.iter_mut().zip(new_fields) {
+        if old_field.field != new_field.field {
+            return false;
+        }
+        if old_field.value == new_field.value {
+            continue;
+        }
+        match (&mut old_field.value, &new_field.value) {
+            (
+                terminal_psi::RecordFieldValue::Scalar {
+                    value: old_value,
+                    range_obligation: old_obligation,
+                },
+                terminal_psi::RecordFieldValue::Scalar {
+                    value: new_value,
+                    range_obligation: new_obligation,
+                },
+            ) if old_obligation == new_obligation
+                && is_plain_computational_scalar(tables, *old_value)
+                && is_plain_computational_scalar(tables, *new_value) =>
+            {
+                *old_value = *new_value;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Check the actual edits, independent of pass selection. A locally typed
 /// constant replacing a total, unqualified scalar has no operand, qualification
 /// or safety precondition of its own. Other pure scalar edits still need
@@ -178,6 +309,10 @@ pub(super) fn classify_changes(
                 continue;
             }
             let Some(result) = old.result.scalar() else {
+                if scalar_storage_inputs(&mut old.kind, &new.kind, tables) {
+                    changed_operands = true;
+                    continue;
+                }
                 return Recheck::Body;
             };
             let valid_constant = matches!(
@@ -823,6 +958,81 @@ mod tests {
                 ParamSource::Varying,
                 ParamSource::Varying,
             ]
+        );
+    }
+
+    #[test]
+    fn plain_scalar_storage_operand_edits_classify_as_scalar_inputs_and_structural_edits_stay_body()
+    {
+        use super::{OperationKind, Recheck, classify_changes};
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "data Pair { left: u64; right: u64; }\n\
+             machine entry(pair: @mutable Pair, first: u64, second: u64) -> u64 {\n\
+                 pair.left = first;\n\
+                 let built: Pair = Pair { left: first, right: second };\n\
+                 built.left\n\
+             }",
+        );
+        let machine = lowered
+            .module
+            .machines
+            .iter()
+            .find(|machine| {
+                machine.operations().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        OperationKind::StructuralScalarFieldStore { .. }
+                    )
+                })
+            })
+            .expect("machine with structural scalar field store");
+        let tables = lowered.tables.machines.get(machine.id).unwrap();
+        let first_param = machine.parameters[0].id;
+        let second_param = machine.parameters[1].id;
+        assert_ne!(first_param, second_param);
+
+        // Replacing a plain u64 operand in a scalar field store needs scalar + proof recheck only.
+        let mut scalar_edit = machine.clone();
+        for block in &mut scalar_edit.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::StructuralScalarFieldStore { value, .. } = &mut operation.kind
+                {
+                    *value = if *value == first_param {
+                        second_param
+                    } else {
+                        first_param
+                    };
+                }
+            }
+        }
+        assert_eq!(
+            classify_changes(
+                machine.clone(),
+                &scalar_edit,
+                tables,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::ScalarInputs
+        );
+
+        // Changing the destination field identity must fail closed to a full Body recheck.
+        let mut field_edit = machine.clone();
+        for block in &mut field_edit.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::StructuralScalarFieldStore { field, .. } = &mut operation.kind
+                {
+                    *field = semantic_vocabulary::StructuralFieldId::new(field.get() + 1).unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            classify_changes(
+                machine.clone(),
+                &field_edit,
+                tables,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::Body
         );
     }
 

@@ -8,7 +8,12 @@ use terminal_psi::{
 };
 
 pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
-    validate(body)?;
+    let contract = if writer.masks_declaration_contract() {
+        &[1u8; 32]
+    } else {
+        &body.contract
+    };
+    validate_with_contract(body, contract)?;
     // Pre-reserve the exact encoded size in one grow: 59 fixed bytes (three
     // u32 identities, u32 param len, two u32 identities, 32-byte contract, two
     // booleans, extension bitmask), 4 bytes per parameter, 49 (or 117 with
@@ -37,7 +42,7 @@ pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(
     }
     writer.u32(body.callable.0);
     writer.u32(body.result_type.0);
-    writer.bytes(&body.contract);
+    writer.bytes(contract);
     writer.boolean(body.published_may_suspend);
     writer.boolean(body.published_may_block);
     // Extension bitmask: bit 0 = specialization present, bit 1 = crypto_round
@@ -147,7 +152,14 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
 // Both encode and decode call validate so all-zero 32-byte commitments and
 // absent template indices fail closed at the wire boundary.
 fn validate(body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
-    if body.contract == [0; 32]
+    validate_with_contract(body, &body.contract)
+}
+
+fn validate_with_contract(
+    body: &CheckedMachineDeclaration,
+    contract: &[u8; 32],
+) -> Result<(), CodecError> {
+    if *contract == [0; 32]
         || body.specialization.as_ref().is_some_and(|row| {
             row.commitment == [0; 32]
                 || row.template_entry.identity().is_absent()

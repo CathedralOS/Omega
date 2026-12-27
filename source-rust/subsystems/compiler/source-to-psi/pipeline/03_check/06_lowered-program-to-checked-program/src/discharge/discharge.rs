@@ -545,6 +545,10 @@ pub enum Discharged {
     ConservedContent(std::sync::Arc<[semantic_vocabulary::ClaimId]>),
     /// Proof evidence accepted by the kernel.
     ProofEvidence(std::sync::Arc<Evidence>),
+    /// Kernel-verified `OperationSafety` obligation already sealed in canonical
+    /// `ObligationEvidenceSeal` form, avoiding duplicate wire encoding and
+    /// hashing during machine seal publication.
+    OperationSeal(std::sync::Arc<ObligationEvidenceSeal>),
     /// A `NormalGuarantee` of a theorem over value-indexed data. The theorem's
     /// body is an induction over erased evidence that never runs; the math
     /// signature proves the clause for all formal values and the kernel checks
@@ -617,6 +621,7 @@ impl Discharged {
             | Self::Lent
             | Self::RetainedMembership
             | Self::FiniteIntegerRanking(_)
+            | Self::OperationSeal(_)
             | Self::Verified => None,
         }
     }
@@ -770,6 +775,7 @@ impl Discharge {
         elaboration: &Elaboration,
     ) -> Checked<Vec<ObligationEvidenceSeal>> {
         enum SealWork<'a> {
+            Ready(&'a ObligationEvidenceSeal),
             OperationSafety {
                 machine: MachineId,
                 tables: &'a MachineTables,
@@ -796,6 +802,10 @@ impl Discharge {
             )?;
             let lowered = terminal_machine(&elaboration.module.machines, machine, machine)?;
             for (obligation, verdict) in result.verdicts.iter() {
+                if let Ok(Discharged::OperationSeal(seal)) = verdict {
+                    work.push(SealWork::Ready(seal.as_ref()));
+                    continue;
+                }
                 let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
                     continue;
                 };
@@ -862,7 +872,7 @@ impl Discharge {
                 SealWork::CollectionRequirement { machine, .. } => {
                     usize::try_from(machine.get() - 1).ok()
                 }
-                SealWork::OperationSafety { .. } => None,
+                SealWork::Ready(_) | SealWork::OperationSafety { .. } => None,
             })
             .max();
         let mut collection_lookups: Vec<Option<CollectionSealLookup>> = max_collection_machine_slot
@@ -890,6 +900,7 @@ impl Discharge {
         let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
             let (machine, tables, obligation, evidence, sealed_goal, mut sealed_proof_evidence) =
                 match item {
+                    SealWork::Ready(seal) => return Ok(seal.clone()),
                     SealWork::OperationSafety {
                         machine,
                         tables,
@@ -1008,6 +1019,7 @@ fn build_machine_seals(
     result: &mut MachineDischarge,
 ) -> Checked<Vec<ObligationEvidenceSeal>> {
     enum MachineSealWork {
+        Ready(ObligationEvidenceSeal),
         OperationSafety {
             obligation: ObligationId,
             evidence: Evidence,
@@ -1022,6 +1034,17 @@ fn build_machine_seals(
     let mut seal_items = Vec::new();
     let mut needs_collection_lookup = false;
     for (obligation, verdict) in result.verdicts.iter_mut() {
+        if matches!(verdict, Ok(Discharged::OperationSeal(_))) {
+            let Ok(Discharged::OperationSeal(seal)) =
+                std::mem::replace(verdict, Ok(Discharged::Verified))
+            else {
+                unreachable!("checked OperationSeal above");
+            };
+            seal_items.push(MachineSealWork::Ready(std::sync::Arc::unwrap_or_clone(
+                seal,
+            )));
+            continue;
+        }
         if !matches!(verdict, Ok(Discharged::ProofEvidence(_))) {
             continue;
         }
@@ -1093,6 +1116,7 @@ fn build_machine_seals(
     let build_seal = |item: MachineSealWork| -> Checked<ObligationEvidenceSeal> {
         let (obligation, assumption_ids, axiom_ids, sealed_goal, mut sealed_proof_evidence) =
             match item {
+                MachineSealWork::Ready(seal) => return Ok(seal),
                 MachineSealWork::OperationSafety {
                     obligation,
                     evidence,
@@ -1184,6 +1208,7 @@ fn release_machine_proof_evidence(result: &mut MachineDischarge) {
         let replace = matches!(
             verdict,
             Ok(Discharged::ProofEvidence(_)
+                | Discharged::OperationSeal(_)
                 | Discharged::MixedConjunction(_)
                 | Discharged::Law(_)
                 | Discharged::SpecializedIndex(_)

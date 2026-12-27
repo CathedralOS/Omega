@@ -478,24 +478,25 @@ pub(crate) fn encode_machine_header(
     super::contract_wire::Contract::write(writer, &machine.contract)
 }
 
-/// Binary wire encoding of a `TerminalMachine` for fast cryptographic content
-/// digesting (reuses `buffer` across machines with zero `fmt::Debug` overhead).
+/// Binary wire encoding of a `TerminalMachine` for proof-ledger content
+/// digesting (reuses `buffer` across machines without cloning the machine).
 pub fn encode_machine_for_digest(
     machine: &TerminalMachine,
     buffer: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
-    let mut writer = Writer::checking_identity_with_bytes(std::mem::take(buffer));
+    let mut writer = Writer::proof_ledger_digest_with_bytes(std::mem::take(buffer));
     let result = encode_machine(&mut writer, machine);
     *buffer = writer.finish();
     result
 }
 
-/// Binary wire encoding of a `TerminalMachine`'s ABI header for fast hashing.
+/// Binary wire encoding of a `TerminalMachine`'s ABI header for proof-ledger
+/// hashing without cloning the machine.
 pub fn encode_machine_header_for_digest(
     machine: &TerminalMachine,
     buffer: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
-    let mut writer = Writer::checking_identity_with_bytes(std::mem::take(buffer));
+    let mut writer = Writer::proof_ledger_digest_with_bytes(std::mem::take(buffer));
     let result = encode_machine_header(&mut writer, machine);
     *buffer = writer.finish();
     result

@@ -431,6 +431,95 @@ mod tests {
         stage.open_product(None).unwrap()
     }
 
+    /// Repeat an edit from the same input bytes each time. Capture and Build
+    /// evaluation are outside the product driver, just as for CLI compile_psi.
+    /// Set `OMEGA_MODULAR_PROOF_TIMING_RUNS=21` to collect multi-run medians.
+    #[test]
+    fn modular_proof_edit_timings() {
+        use std::time::Instant;
+        use terminal_codec::CanonicalTerminalArtifact;
+
+        const ORIGINAL: &str = include_str!(
+            "../../../../../application/tests/fixtures/psi/run/modular_proofs/main.omg"
+        );
+        const IDENTITY: [u8; 32] = [0x61; 32];
+        let runs = std::env::var("OMEGA_MODULAR_PROOF_TIMING_RUNS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|&count| count > 0)
+            .unwrap_or(1);
+
+        let directory = TemporaryDirectory::create("modular-proofs", false).unwrap();
+        let input = directory.path().join("main.omg");
+        let target = TargetProfile::WindowsX64;
+        let leaf = ORIGINAL.replace("value + 1u64", "value + 2u64");
+        let contract = leaf.replace("20u64", "19u64");
+        let mut prior = Vec::new();
+        for (edit, source) in [
+            ("original", ORIGINAL),
+            ("leaf", &leaf),
+            ("contract", &contract),
+        ] {
+            std::fs::write(&input, source).unwrap();
+            let product = open_standalone_product(&input, target);
+            let stage = product.product_stage(&[target]).unwrap();
+            let publish =
+                |previous: Option<&[u8]>, timings: &mut source_compiler::CompileTimings| {
+                    let started = Instant::now();
+                    let ledger = previous.map(|bytes| {
+                        CanonicalTerminalArtifact::decode_proof_ledger(bytes).unwrap()
+                    });
+                    let session = compiler::ProofSession::new(IDENTITY, ledger);
+                    let decoded = Instant::now();
+                    let compiler::Artifact::Psi(artifact) = compiler::compile_with_timings(
+                        compiler::CompileRequest::Psi(stage.source()),
+                        compiler::CompileOptions {
+                            proof_session: Some(&session),
+                            advisories: Some(&mut Vec::new()),
+                            declaration_usage: Some(&mut Default::default()),
+                            ..Default::default()
+                        },
+                        timings,
+                    )
+                    .unwrap()
+                    .artifact
+                    else {
+                        panic!("expected portable Psi")
+                    };
+                    let compiled = Instant::now();
+                    let bytes = artifact.to_bytes();
+                    let finished = Instant::now();
+                    let times = [
+                        decoded - started,
+                        compiled - decoded,
+                        finished - compiled,
+                        finished - started,
+                    ];
+                    (bytes, times)
+                };
+            let (expected, _) = publish(None, &mut Default::default());
+            if !prior.is_empty() {
+                let mut samples = Vec::with_capacity(runs);
+                let mut timings = source_compiler::CompileTimings::enabled();
+                for _ in 0..runs {
+                    let (bytes, times) = publish(Some(&prior), &mut timings);
+                    assert_eq!(bytes, expected, "warm publication differs from cold");
+                    samples.push(times);
+                }
+                for (index, label) in ["decode", "driver", "encode", "total"].iter().enumerate() {
+                    samples.sort_unstable_by_key(|times| times[index]);
+                    let median = samples[runs / 2][index].as_secs_f64() * 1e6;
+                    eprintln!("{edit} median {label} {median:.3} us");
+                }
+                for row in timings.phases() {
+                    let mean = row.microseconds as f64 / runs as f64;
+                    eprintln!("{edit} mean {} {mean:.3} us", row.phase);
+                }
+            }
+            prior = expected;
+        }
+    }
+
     #[test]
     fn macos_arm64_wave_playback_admits_serial_psi_and_emits_native_audio() {
         let root = repo_root();
