@@ -518,7 +518,7 @@ pub(crate) fn box_body_type(
 mod judgments;
 
 pub(crate) use judgments::{
-    InferredTypes, JudgmentStack, VerifyScratch, check_formed_with_stack,
+    InferredTypes, JudgmentScratch, JudgmentStack, VerifyScratch, check_formed_with_stack,
     check_proof_evidence_context, check_proof_evidence_context_with_stack,
     infer_sort_handle_with_stack,
 };

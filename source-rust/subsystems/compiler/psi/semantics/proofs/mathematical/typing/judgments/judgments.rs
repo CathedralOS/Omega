@@ -183,6 +183,11 @@ impl JudgmentStack {
     }
 }
 
+pub(crate) struct JudgmentScratch<'a> {
+    pub(crate) stack: &'a mut JudgmentStack,
+    pub(crate) inferred: &'a mut InferredTypes,
+}
+
 pub(crate) struct VerifyScratch {
     pub(crate) inferred: InferredTypes,
     pub(crate) stack: JudgmentStack,
@@ -263,8 +268,7 @@ pub(crate) fn infer_sort_handle_with_stack(
     let ty = drive_in_mut_context(
         arena,
         context,
-        &mut stack.pending,
-        &mut stack.spines,
+        stack,
         Operation::Infer(term),
         budget,
         inferred,
@@ -274,29 +278,26 @@ pub(crate) fn infer_sort_handle_with_stack(
     inferred_sort_handle(arena, context, term, ty, budget)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_formed_with_stack(
     arena: &mut TermArena,
     context: &mut Context,
-    stack: &mut JudgmentStack,
+    scratch: JudgmentScratch<'_>,
     term: TermHandle,
     expected: TermHandle,
     expected_sort: TermHandle,
     budget: &mut Budget,
-    inferred: &mut InferredTypes,
 ) -> Result<(), CoreError> {
     drive_in_mut_context(
         arena,
         context,
-        &mut stack.pending,
-        &mut stack.spines,
+        scratch.stack,
         Operation::CheckFormed {
             term,
             expected,
             sort: Some(expected_sort),
         },
         budget,
-        inferred,
+        scratch.inferred,
         &|_| false,
     )
     .map(JudgmentValue::require_checked)
@@ -319,12 +320,13 @@ pub(crate) fn check_proof_evidence_context(
         term,
         expected,
         budget,
-        &mut scratch.stack,
-        &mut scratch.inferred,
+        JudgmentScratch {
+            stack: &mut scratch.stack,
+            inferred: &mut scratch.inferred,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_proof_evidence_context_with_stack(
     arena: &mut TermArena,
     context: &mut Context,
@@ -332,9 +334,9 @@ pub(crate) fn check_proof_evidence_context_with_stack(
     term: TermHandle,
     expected: TermHandle,
     budget: &mut Budget,
-    stack: &mut JudgmentStack,
-    inferred: &mut InferredTypes,
+    scratch: JudgmentScratch<'_>,
 ) -> Result<(), CoreError> {
+    let JudgmentScratch { stack, inferred } = scratch;
     // Each binding and the final proof use the same checked signature.
     // The scope key distinguishes terms under different binder prefixes.
     let checked_sig = context.signature().is_checked();
@@ -343,8 +345,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
         let ty = drive_in_mut_context(
             arena,
             context,
-            &mut stack.pending,
-            &mut stack.spines,
+            stack,
             Operation::Infer(binding),
             budget,
             inferred,
@@ -360,8 +361,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
     let result = drive_in_mut_context(
         arena,
         context,
-        &mut stack.pending,
-        &mut stack.spines,
+        stack,
         Operation::Check { term, expected },
         budget,
         inferred,

@@ -16,13 +16,11 @@ pub(super) fn drive_in_context(
     caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     let mut context = context.clone();
-    let mut pending = Vec::new();
-    let mut spines = SpineBuffers::default();
+    let mut stack = JudgmentStack::new();
     drive_in_mut_context(
         arena,
         &mut context,
-        &mut pending,
-        &mut spines,
+        &mut stack,
         operation,
         budget,
         inferred_types,
@@ -30,33 +28,30 @@ pub(super) fn drive_in_context(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn drive_in_mut_context(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending>,
-    spines: &mut SpineBuffers,
+    stack: &mut JudgmentStack,
     operation: Operation,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
     caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     let base_bindings = context.bindings.len();
-    pending.clear();
-    spines.clear();
+    stack.pending.clear();
+    stack.spines.clear();
     let result = drive_loop(
         arena,
         context,
-        pending,
-        spines,
+        stack,
         operation,
         budget,
         inferred_types,
         caller_retained,
     );
     context.bindings.truncate(base_bindings);
-    pending.clear();
-    spines.clear();
+    stack.pending.clear();
+    stack.spines.clear();
     result
 }
 
@@ -247,12 +242,10 @@ pub(super) fn advance_apply_spine(
     Ok(StepOutcome::Value(JudgmentValue::Inferred(result)))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn drive_loop(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending>,
-    spines: &mut SpineBuffers,
+    stack: &mut JudgmentStack,
     operation: Operation,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
@@ -268,12 +261,13 @@ fn drive_loop(
                 if let Some(ty) = inferred_types.get(scope, term) {
                     JudgmentValue::Inferred(ty)
                 } else {
-                    pending.push(Pending::RememberInference { scope, term });
+                    stack
+                        .pending
+                        .push(Pending::RememberInference { scope, term });
                     match step_operation(
                         arena,
                         context,
-                        pending,
-                        spines,
+                        stack,
                         inferred_types,
                         Operation::Infer(term),
                         budget,
@@ -291,8 +285,7 @@ fn drive_loop(
             match step_operation(
                 arena,
                 context,
-                pending,
-                spines,
+                stack,
                 inferred_types,
                 current,
                 budget,
@@ -305,6 +298,7 @@ fn drive_loop(
                 }
             }
         };
+        let JudgmentStack { pending, spines } = stack;
         loop {
             let Some(pending_frame) = pending.pop() else {
                 return Ok(value);

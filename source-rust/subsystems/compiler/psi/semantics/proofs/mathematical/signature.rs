@@ -374,8 +374,10 @@ pub fn check_signature_with_attribution(
         declarations,
         0,
         budget,
-        &mut scratch.stack,
-        &mut scratch.inferred,
+        crate::typing::JudgmentScratch {
+            stack: &mut scratch.stack,
+            inferred: &mut scratch.inferred,
+        },
         &mut scratch.verified_sort_tys,
     )
 }
@@ -394,8 +396,10 @@ pub(crate) fn check_signature_with_cache(
         declarations,
         0,
         budget,
-        &mut pending,
-        inferred,
+        crate::typing::JudgmentScratch {
+            stack: &mut pending,
+            inferred,
+        },
         &mut verified_sort_tys,
     )
 }
@@ -414,8 +418,10 @@ pub(crate) fn check_signature_extension_with_scratch(
         declarations,
         start,
         budget,
-        &mut scratch.stack,
-        &mut scratch.inferred,
+        crate::typing::JudgmentScratch {
+            stack: &mut scratch.stack,
+            inferred: &mut scratch.inferred,
+        },
         &mut scratch.verified_sort_tys,
     )
 }
@@ -446,8 +452,10 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
             &full,
             start,
             budget,
-            &mut scratch.stack,
-            &mut scratch.inferred,
+            crate::typing::JudgmentScratch {
+                stack: &mut scratch.stack,
+                inferred: &mut scratch.inferred,
+            },
             &mut scratch.verified_sort_tys,
         );
     }
@@ -486,12 +494,14 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                     crate::typing::check_formed_with_stack(
                         arena,
                         &mut context,
-                        &mut scratch.stack,
+                        crate::typing::JudgmentScratch {
+                            stack: &mut scratch.stack,
+                            inferred: &mut scratch.inferred,
+                        },
                         body,
                         declaration.ty,
                         ty_sort,
                         budget,
-                        &mut scratch.inferred,
                     )?;
                 }
             } else {
@@ -534,23 +544,27 @@ pub fn extend_signature(
         &declarations,
         start,
         budget,
-        &mut scratch.stack,
-        &mut scratch.inferred,
+        crate::typing::JudgmentScratch {
+            stack: &mut scratch.stack,
+            inferred: &mut scratch.inferred,
+        },
         &mut scratch.verified_sort_tys,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_from(
     arena: &mut TermArena,
     signature: Signature,
     declarations: &[Declaration],
     mut position: usize,
     budget: &mut Budget,
-    pending: &mut crate::typing::JudgmentStack,
-    inferred: &mut crate::typing::InferredTypes,
+    scratch: crate::typing::JudgmentScratch<'_>,
     verified_sort_tys: &mut arena::EpochMarks,
 ) -> Result<Signature, SignatureCheckError> {
+    let crate::typing::JudgmentScratch {
+        stack: pending,
+        inferred,
+    } = scratch;
     let checked_sig = signature.is_checked();
     let mut context = Context::empty().with_signature(signature);
     context.set_checked_environment(checked_sig);
@@ -587,12 +601,14 @@ fn check_from(
                             crate::typing::check_formed_with_stack(
                                 arena,
                                 &mut context,
-                                pending,
+                                crate::typing::JudgmentScratch {
+                                    stack: pending,
+                                    inferred,
+                                },
                                 body,
                                 declaration.ty,
                                 ty_sort,
                                 budget,
-                                inferred,
                             )?;
                         }
                     } else {

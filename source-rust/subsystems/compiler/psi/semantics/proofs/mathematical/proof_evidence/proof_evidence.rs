@@ -113,8 +113,7 @@ pub(crate) fn verify_proof_evidence_judgment(
             judgment.term,
             judgment.expected,
             budget,
-            stack,
-            inferred,
+            crate::typing::JudgmentScratch { stack, inferred },
         )?;
         Ok(context.into_signature())
     } else {
