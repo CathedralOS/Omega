@@ -15970,3 +15970,732 @@ public machine test_leaf_inline_refuses_entry_flag_read_and_allows_local_cmp(
     let pos_start: u64 = bufs.si_blocks[0u64].instructions_start;
     require_ok(pos_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[pos_start].opcode != |selected_ir|::SEL_OP_CALL_DIRECT);
 }
+
+public machine test_dead_compare_stops_at_implicit_flag_clobber_call_and_copy_bytes(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let dead_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL)
+    };
+    let repeated_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL)
+    };
+
+    // 1. Multi-block first_effect: CALL_DIRECT (writes_flags: false) blocks
+    //    backward flag demand from block 2 to block 0, so block 0's CMP_RI is removed.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 3u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_vreg: 2u16,
+        call_target_id: 99u64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3u16,
+        reads_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+    bufs.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 3u64,
+        ..
+    };
+    bufs.si_terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let mb_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        dead_only
+    );
+    require_ok(mb_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 0u64);
+
+    // 2. Negative twin for first_effect: ADD_RR (writes_flags: false) forwards
+    //    flag demand across block 1, so block 0's CMP_RI must survive.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 3u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3u16,
+        reads_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+    bufs.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 3u64,
+        ..
+    };
+    bufs.si_terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let mb_live_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        dead_only
+    );
+    let mb_live_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(mb_live_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && mb_live_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[mb_live_start].opcode == |selected_ir|::SEL_OP_CMP_RI);
+
+    // 3. Same-block sweep: CALL_DIRECT (writes_flags: false) kills liveness,
+    //    so the preceding CMP_RI is removed.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_vreg: 2u16,
+        call_target_id: 99u64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3u16,
+        reads_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let sb_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        dead_only
+    );
+    let sb_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(sb_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64 && sb_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[sb_start].opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
+
+    // 4. available_comparisons: COPY_BYTES (writes_flags: false) ends the earlier
+    //    comparison, so the second identical CMP_RI must survive.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 4u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_BYTES,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3u16,
+        reads_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let copy_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        repeated_only
+    );
+    let copy_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(copy_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 4u64 && copy_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 2u64
+        && bufs.si_instructions[copy_start + 2u64].opcode == |selected_ir|::SEL_OP_CMP_RI);
+
+    // 5. Negative twin for available_comparisons: ADD_RR into an unrelated vreg
+    //    leaves flags intact, so the second identical CMP_RI is removed.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 4u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_vreg: 0u16,
+        immediate_value: 5u64,
+        writes_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 3u16,
+        reads_flags: true,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let add_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        repeated_only
+    );
+    let add_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(add_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 3u64 && add_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 2u64
+        && bufs.si_instructions[add_start + 2u64].opcode == |selected_ir|::SEL_OP_MAT_BOOL);
+}
+
+public machine test_dce_preserves_trapping_pure_opcode_and_drops_clean_twin(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // 1. Positive twin: an unused ADD_RR carrying trap metadata must survive DCE.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 1u64;
+    bufs.selected_program.vreg_count = 3u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    let trap_id: u16 = |selected_ir|::record_trapping(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_trapping[..],
+        |selected_ir|::TrappingInteger {
+            psi_operation: 17u64,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_ADD,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
+    require_ok(trap_id != 0u16);
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        trapping_index: trap_id,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 0u64,
+        ..
+    };
+    let trap_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_opt_selections()
+    );
+    let trap_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(trap_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && trap_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[trap_start].opcode == |selected_ir|::SEL_OP_ADD_RR);
+
+    // 2. Negative twin: identical unused ADD_RR without trap metadata is eliminated.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 1u64;
+    bufs.selected_program.vreg_count = 3u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 0u64,
+        ..
+    };
+    let clean_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_opt_selections()
+    );
+    require_ok(clean_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 0u64);
+}
+
+public machine test_cse_preserves_trapping_pure_opcode_and_reuses_clean_twin(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // 1. Positive twin: duplicate ADD_RR rows carrying trap metadata are not CSE-folded.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        ..
+    };
+    let trap_id: u16 = |selected_ir|::record_trapping(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_trapping[..],
+        |selected_ir|::TrappingInteger {
+            psi_operation: 17u64,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_ADD,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
+    require_ok(trap_id != 0u16);
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        trapping_index: trap_id,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 3u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        trapping_index: trap_id,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let trap_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_opt_selections()
+    );
+    let trap_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(trap_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64 && trap_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 1u64
+        && bufs.si_instructions[trap_start].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.si_instructions[trap_start + 1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+
+    // 2. Negative twin: identical clean ADD_RR rows still reuse the first result.
+    seed_selected_for_rewrite(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        |selected_ir|::SEL_ARCH_AARCH64
+    );
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        ..
+    };
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 3u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let clean_status: u32 = |stage02|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_opt_selections()
+    );
+    let clean_start: u64 = bufs.si_blocks[0u64].instructions_start;
+    require_ok(clean_status == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 1u64 && clean_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && bufs.si_instructions[clean_start].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.si_terminators[0u64].condition_vreg == 2u64);
+}
