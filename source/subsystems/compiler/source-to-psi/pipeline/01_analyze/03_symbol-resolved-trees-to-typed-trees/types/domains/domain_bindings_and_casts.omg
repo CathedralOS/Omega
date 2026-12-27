@@ -1049,13 +1049,18 @@ machine check_record_cast(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     destination: |rel|::PageHandle,
+    destination_field: u32,
     expected: u32,
     outer: |rel|::PageHandle,
     base: |rel|::PageHandle,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     _ = |destinations|::case_destination_type(tables, resolved, base, expected, typed);
-    match |record_casts|::account(source, tables, resolved, destination, expected, outer, base, typed) {
+    let accounted: bool8 = match destination.arena_index != 0u32 {
+        true -> |record_casts|::account(source, tables, resolved, destination, expected, outer, base, typed),
+        false -> |record_casts|::account_field(source, tables, resolved, destination_field, expected, outer, base, typed)
+    };
+    match accounted {
         true -> {},
         false -> {
             let actual: u32 = |queries|::get_expr_type(typed, base);

@@ -1128,6 +1128,7 @@ machine drain_expr_worklist(
                                                 tables,
                                                 resolved,
                                                 local_ctx.return_type,
+                                                0u32,
                                                 work.expected_type,
                                                 work.handle,
                                                 base,
