@@ -199,75 +199,77 @@ public machine fnv1a_packed_range(
 
 public machine copy_bytes_simd(
     destination: @mutable [u8],
-    dst_off: u64,
+    destination_byte_offset: u64,
     source: @[u8],
-    src_off: u64,
-    count: u64
+    source_byte_offset: u64,
+    byte_count: u64
 )
-    requires dst_off <= destination.length, count <= destination.length - dst_off, src_off <= source.length, count <= source.length - src_off
+    requires destination_byte_offset <= destination.length, byte_count <= destination.length - destination_byte_offset, source_byte_offset <= source.length, byte_count <= source.length - source_byte_offset
     reaches none {
-    loop64(destination, source, dst_off, src_off, count)
+    copy_64_byte_blocks(destination, source, destination_byte_offset, source_byte_offset, byte_count)
 
-    machine loop64(
+    machine copy_64_byte_blocks(
         destination: @mutable [u8],
         source: @[u8],
-        doff: u64,
-        soff: u64,
-        remaining: u64
+        destination_byte_offset: u64,
+        source_byte_offset: u64,
+        remaining_bytes: u64
     )
-        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
+        requires destination_byte_offset <= destination.length, remaining_bytes <= destination.length - destination_byte_offset, source_byte_offset <= source.length, remaining_bytes <= source.length - source_byte_offset
         reaches none
-        terminates by remaining {
-        match remaining >= 64u64 && destination.length >= 64u64 && doff <= destination.length - 64u64 && source.length >= 64u64 && soff <= source.length - 64u64 {
+        terminates by remaining_bytes {
+        match remaining_bytes >= 64u64 && destination.length >= 64u64 && destination_byte_offset <= destination.length - 64u64 && source.length >= 64u64
+                && source_byte_offset <= source.length - 64u64 {
             true -> {
-                let first_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff);
-                let second_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 16u64);
-                let third_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 32u64);
-                let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 48u64);
-                |u8x16|::store_slice(destination, doff, @first_value);
-                |u8x16|::store_slice(destination, doff + 16u64, @second_value);
-                |u8x16|::store_slice(destination, doff + 32u64, @third_value);
-                |u8x16|::store_slice(destination, doff + 48u64, @v3);
-                loop64(destination, source, doff + 64u64, soff + 64u64, remaining - 64u64)
+                let bytes_0_to_15: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, source_byte_offset);
+                let bytes_16_to_31: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, source_byte_offset + 16u64);
+                let bytes_32_to_47: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, source_byte_offset + 32u64);
+                let bytes_48_to_63: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, source_byte_offset + 48u64);
+                |u8x16|::store_slice(destination, destination_byte_offset, @bytes_0_to_15);
+                |u8x16|::store_slice(destination, destination_byte_offset + 16u64, @bytes_16_to_31);
+                |u8x16|::store_slice(destination, destination_byte_offset + 32u64, @bytes_32_to_47);
+                |u8x16|::store_slice(destination, destination_byte_offset + 48u64, @bytes_48_to_63);
+                copy_64_byte_blocks(destination, source, destination_byte_offset + 64u64, source_byte_offset + 64u64, remaining_bytes - 64u64)
             },
-            _ -> loop16(destination, source, doff, soff, remaining)
+            _ -> copy_16_byte_blocks(destination, source, destination_byte_offset, source_byte_offset, remaining_bytes)
         }
     }
 
-    machine loop16(
+    machine copy_16_byte_blocks(
         destination: @mutable [u8],
         source: @[u8],
-        doff: u64,
-        soff: u64,
-        remaining: u64
+        destination_byte_offset: u64,
+        source_byte_offset: u64,
+        remaining_bytes: u64
     )
-        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
+        requires destination_byte_offset <= destination.length, remaining_bytes <= destination.length - destination_byte_offset, source_byte_offset <= source.length, remaining_bytes <= source.length - source_byte_offset
         reaches none
-        terminates by remaining {
-        match remaining >= 16u64 && destination.length >= 16u64 && doff <= destination.length - 16u64 && source.length >= 16u64 && soff <= source.length - 16u64 {
+        terminates by remaining_bytes {
+        match remaining_bytes >= 16u64 && destination.length >= 16u64 && destination_byte_offset <= destination.length - 16u64 && source.length >= 16u64
+                && source_byte_offset <= source.length - 16u64 {
             true -> {
-                let value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff);
-                |u8x16|::store_slice(destination, doff, @value);
-                loop16(destination, source, doff + 16u64, soff + 16u64, remaining - 16u64)
+                let source_block: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, source_byte_offset);
+                |u8x16|::store_slice(destination, destination_byte_offset, @source_block);
+                copy_16_byte_blocks(destination, source, destination_byte_offset + 16u64, source_byte_offset + 16u64, remaining_bytes - 16u64)
             },
-            _ -> tail1(destination, source, doff, soff, remaining)
+            _ -> copy_trailing_bytes(destination, source, destination_byte_offset, source_byte_offset, remaining_bytes)
         }
     }
 
-    machine tail1(
+    machine copy_trailing_bytes(
         destination: @mutable [u8],
         source: @[u8],
-        doff: u64,
-        soff: u64,
-        remaining: u64
+        destination_byte_offset: u64,
+        source_byte_offset: u64,
+        remaining_bytes: u64
     )
-        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
+        requires destination_byte_offset <= destination.length, remaining_bytes <= destination.length - destination_byte_offset, source_byte_offset <= source.length, remaining_bytes <= source.length - source_byte_offset
         reaches none
-        terminates by remaining {
-        match remaining > 0u64 && doff < destination.length && soff < source.length {
+        terminates by remaining_bytes {
+        match remaining_bytes > 0u64 && destination_byte_offset < destination.length && source_byte_offset < source.length {
             true -> {
-                destination[doff] = source[soff];
-                tail1(destination, source, doff + 1u64, soff + 1u64, remaining - 1u64)
+                destination[destination_byte_offset] = source[source_byte_offset];
+                copy_trailing_bytes(destination, source, destination_byte_offset + 1u64, source_byte_offset + 1u64, remaining_bytes - 1u64)
             },
             _ -> noop()
         }

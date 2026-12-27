@@ -962,22 +962,22 @@ machine u192_add(
 ) -> U192
     reaches none {
     let lo: u64 = left.lo +% right.lo;
-    let c0: u64 = match lo < left.lo {
+    let carry_from_low_word: u64 = match lo < left.lo {
         true -> 1u64,
         false -> 0u64
     };
-    let mid1: u64 = left.mid +% right.mid;
-    let c1a: u64 = match mid1 < left.mid {
+    let middle_sum_before_carry: u64 = left.mid +% right.mid;
+    let carry_from_middle_sum: u64 = match middle_sum_before_carry < left.mid {
         true -> 1u64,
         false -> 0u64
     };
-    let mid: u64 = mid1 +% c0;
-    let c1b: u64 = match mid < mid1 {
+    let mid: u64 = middle_sum_before_carry +% carry_from_low_word;
+    let carry_from_carry_in: u64 = match mid < middle_sum_before_carry {
         true -> 1u64,
         false -> 0u64
     };
-    let hi1: u64 = left.hi +% right.hi;
-    let hi: u64 = hi1 +% (c1a +% c1b);
+    let high_sum_before_carry: u64 = left.hi +% right.hi;
+    let hi: u64 = high_sum_before_carry +% (carry_from_middle_sum +% carry_from_carry_in);
     U192 { hi: hi, mid: mid, lo: lo }
 }
 
@@ -987,22 +987,22 @@ machine u192_sub(
 ) -> U192
     reaches none {
     let lo: u64 = left.lo -% right.lo;
-    let b0: u64 = match left.lo < right.lo {
+    let borrow_from_low_word: u64 = match left.lo < right.lo {
         true -> 1u64,
         false -> 0u64
     };
-    let mid1: u64 = left.mid -% right.mid;
-    let b1a: u64 = match left.mid < right.mid {
+    let middle_difference_before_borrow: u64 = left.mid -% right.mid;
+    let borrow_from_middle_difference: u64 = match left.mid < right.mid {
         true -> 1u64,
         false -> 0u64
     };
-    let mid: u64 = mid1 -% b0;
-    let b1b: u64 = match mid1 < b0 {
+    let mid: u64 = middle_difference_before_borrow -% borrow_from_low_word;
+    let borrow_from_borrow_in: u64 = match middle_difference_before_borrow < borrow_from_low_word {
         true -> 1u64,
         false -> 0u64
     };
-    let hi1: u64 = left.hi -% right.hi;
-    let hi: u64 = hi1 -% (b1a +% b1b);
+    let high_difference_before_borrow: u64 = left.hi -% right.hi;
+    let hi: u64 = high_difference_before_borrow -% (borrow_from_middle_difference +% borrow_from_borrow_in);
     U192 { hi: hi, mid: mid, lo: lo }
 }
 

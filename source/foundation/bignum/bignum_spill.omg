@@ -4425,25 +4425,25 @@ public machine bi_spill_write_decimal(
     machine collect_chunks(
         storage: @mutable [u64],
         work_offset: u64,
-        active_len: u64,
+        active_limb_count: u64,
         chunks_offset: u64,
         chunk_count: u64,
-        chunk_cap: u64
+        chunk_capacity: u64
     ) -> SpillChunksOutcome
-        requires work_offset <= storage.length && active_len <= storage.length - work_offset
-        requires chunks_offset <= storage.length && chunk_cap <= storage.length - chunks_offset && chunk_count <= chunk_cap
-        terminates by chunk_cap - chunk_count {
-        transition active_len == 0u64 {
+        requires work_offset <= storage.length && active_limb_count <= storage.length - work_offset
+        requires chunks_offset <= storage.length && chunk_capacity <= storage.length - chunks_offset && chunk_count <= chunk_capacity
+        terminates by chunk_capacity - chunk_count {
+        transition active_limb_count == 0u64 {
             true -> SpillChunksOutcome { ok: true, count: chunk_count },
             _ -> {
-                transition chunk_count < chunk_cap {
+                transition chunk_count < chunk_capacity {
                     false -> SpillChunksOutcome { ok: false, count: 0u64 },
                     true -> {
-                        let rem: u64 = div_work_by_1e9(storage, work_offset, active_len, 0u64);
-                        let next_len: u64 = trim_work_len(storage, work_offset, active_len);
-                        storage_write(storage, chunks_offset, chunk_count, rem);
-                        match next_len <= storage.length - work_offset {
-                            true -> collect_chunks(storage, work_offset, next_len, chunks_offset, chunk_count + 1u64, chunk_cap),
+                        let decimal_chunk: u64 = div_work_by_1e9(storage, work_offset, active_limb_count, 0u64);
+                        let remaining_limb_count: u64 = trim_work_len(storage, work_offset, active_limb_count);
+                        storage_write(storage, chunks_offset, chunk_count, decimal_chunk);
+                        match remaining_limb_count <= storage.length - work_offset {
+                            true -> collect_chunks(storage, work_offset, remaining_limb_count, chunks_offset, chunk_count + 1u64, chunk_capacity),
                             _ -> SpillChunksOutcome { ok: false, count: 0u64 }
                         }
                     }

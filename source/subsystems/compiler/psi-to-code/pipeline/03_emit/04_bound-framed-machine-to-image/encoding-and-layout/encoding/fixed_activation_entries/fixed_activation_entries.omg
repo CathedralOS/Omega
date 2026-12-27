@@ -829,13 +829,14 @@ public machine encode_aarch64_open_lease(
     match !s19.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
-            let first_param: bool8 = slice_patch_branch19(out, null_owner, failure);
-            let second_param: bool8 = slice_patch_branch19(out, null_anchor, failure);
-            let p2: bool8 = slice_patch_branch19(out, wrong_phase, failure);
-            let p3: bool8 = slice_patch_branch19(out, wrong_anchor, failure);
-            let p4: bool8 = slice_patch_branch19(out, wrong_type, failure);
-            let p5: bool8 = slice_patch_branch19(out, wrong_tag, failure);
-            match first_param && second_param && p2 && p3 && p4 && p5 {
+            let null_owner_branch_patched: bool8 = slice_patch_branch19(out, null_owner, failure);
+            let null_anchor_branch_patched: bool8 = slice_patch_branch19(out, null_anchor, failure);
+            let wrong_phase_branch_patched: bool8 = slice_patch_branch19(out, wrong_phase, failure);
+            let wrong_anchor_branch_patched: bool8 = slice_patch_branch19(out, wrong_anchor, failure);
+            let wrong_type_branch_patched: bool8 = slice_patch_branch19(out, wrong_type, failure);
+            let wrong_tag_branch_patched: bool8 = slice_patch_branch19(out, wrong_tag, failure);
+            match null_owner_branch_patched && null_anchor_branch_patched && wrong_phase_branch_patched && wrong_anchor_branch_patched && wrong_type_branch_patched
+                    && wrong_tag_branch_patched {
                 true -> s19,
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
@@ -886,12 +887,12 @@ public machine encode_aarch64_resume_lease(
     match !s24.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
-            let first_param: bool8 = slice_patch_branch19(out, back, copy_loop);
-            let second_param: bool8 = slice_patch_branch19(out, skip_copy, done_copy);
-            let p2: bool8 = slice_patch_branch19(out, wrong_type, trap);
-            let p3: bool8 = slice_patch_branch19(out, wrong_size, trap);
-            let p4: bool8 = slice_patch_branch19(out, wrong_tag, trap);
-            match first_param && second_param && p2 && p3 && p4 {
+            let copy_loop_back_branch_patched: bool8 = slice_patch_branch19(out, back, copy_loop);
+            let skip_copy_branch_patched: bool8 = slice_patch_branch19(out, skip_copy, done_copy);
+            let wrong_type_branch_patched: bool8 = slice_patch_branch19(out, wrong_type, trap);
+            let wrong_size_branch_patched: bool8 = slice_patch_branch19(out, wrong_size, trap);
+            let wrong_tag_branch_patched: bool8 = slice_patch_branch19(out, wrong_tag, trap);
+            match copy_loop_back_branch_patched && skip_copy_branch_patched && wrong_type_branch_patched && wrong_size_branch_patched && wrong_tag_branch_patched {
                 true -> s24,
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
@@ -948,15 +949,16 @@ public machine encode_aarch64_resume(
     match !s28.ok {
         true -> SliceEmitResult { ok: false, len: 0u64 },
         false -> {
-            let first_param: bool8 = slice_patch_branch19(out, back, copy_loop);
-            let second_param: bool8 = slice_patch_branch19(out, skip_copy, done_copy);
-            let p2: bool8 = slice_patch_branch19(out, null_anchor, failure);
-            let p3: bool8 = slice_patch_branch19(out, wrong_phase, failure);
-            let p4: bool8 = slice_patch_branch19(out, wrong_anchor, failure);
-            let p5: bool8 = slice_patch_branch19(out, wrong_type, failure);
-            let p6: bool8 = slice_patch_branch19(out, wrong_size, failure);
-            let p7: bool8 = slice_patch_branch19(out, wrong_lease, failure);
-            match first_param && second_param && p2 && p3 && p4 && p5 && p6 && p7 {
+            let copy_loop_back_branch_patched: bool8 = slice_patch_branch19(out, back, copy_loop);
+            let skip_copy_branch_patched: bool8 = slice_patch_branch19(out, skip_copy, done_copy);
+            let null_anchor_branch_patched: bool8 = slice_patch_branch19(out, null_anchor, failure);
+            let wrong_phase_branch_patched: bool8 = slice_patch_branch19(out, wrong_phase, failure);
+            let wrong_anchor_branch_patched: bool8 = slice_patch_branch19(out, wrong_anchor, failure);
+            let wrong_type_branch_patched: bool8 = slice_patch_branch19(out, wrong_type, failure);
+            let wrong_size_branch_patched: bool8 = slice_patch_branch19(out, wrong_size, failure);
+            let wrong_lease_branch_patched: bool8 = slice_patch_branch19(out, wrong_lease, failure);
+            match copy_loop_back_branch_patched && skip_copy_branch_patched && null_anchor_branch_patched && wrong_phase_branch_patched && wrong_anchor_branch_patched
+                    && wrong_type_branch_patched && wrong_size_branch_patched && wrong_lease_branch_patched {
                 true -> s28,
                 false -> SliceEmitResult { ok: false, len: 0u64 }
             }
@@ -1039,12 +1041,13 @@ public machine encode_aarch64_prepare(
             match !s30.ok {
                 true -> SliceEmitResult { ok: false, len: 0u64 },
                 false -> {
-                    let first_param: bool8 = slice_patch_branch19(out, rej_null, failure);
-                    let second_param: bool8 = slice_patch_branch19(out, rej_end, failure);
-                    let p2: bool8 = slice_patch_branch19(out, rej_align, failure);
-                    let p3: bool8 = slice_patch_branch19(out, rej_rem, failure);
-                    let p4: bool8 = slice_patch_branch19(out, rej_top, failure);
-                    match first_param && second_param && p2 && p3 && p4 {
+                    let null_base_branch_patched: bool8 = slice_patch_branch19(out, rej_null, failure);
+                    let end_overflow_branch_patched: bool8 = slice_patch_branch19(out, rej_end, failure);
+                    let alignment_overflow_branch_patched: bool8 = slice_patch_branch19(out, rej_align, failure);
+                    let insufficient_alignment_space_branch_patched: bool8 = slice_patch_branch19(out, rej_rem, failure);
+                    let insufficient_stack_space_branch_patched: bool8 = slice_patch_branch19(out, rej_top, failure);
+                    match null_base_branch_patched && end_overflow_branch_patched && alignment_overflow_branch_patched && insufficient_alignment_space_branch_patched
+                            && insufficient_stack_space_branch_patched {
                         true -> s30,
                         false -> SliceEmitResult { ok: false, len: 0u64 }
                     }

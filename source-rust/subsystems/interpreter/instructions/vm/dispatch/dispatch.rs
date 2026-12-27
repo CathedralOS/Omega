@@ -119,41 +119,58 @@ impl TerminalExecution<'_> {
             }
             CompiledOp::IntCmp {
                 width,
-                op,
-                dst,
-                lhs,
-                rhs,
+                op: comparison,
+                dst: destination_slot,
+                lhs: left_operand_slot,
+                rhs: right_operand_slot,
             } => {
                 let (
                     Some(TerminalScalarValue::Integer {
-                        scalar_type: lt,
-                        value: lv,
+                        scalar_type: left_scalar_type,
+                        value: left_integer,
                     }),
                     Some(TerminalScalarValue::Integer {
-                        scalar_type: rt,
-                        value: rv,
+                        scalar_type: right_scalar_type,
+                        value: right_integer,
                     }),
-                ) = (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
+                ) = (
+                    self.values.get_dense(*left_operand_slot),
+                    self.values.get_dense(*right_operand_slot),
+                )
                 else {
                     return Ok(None);
                 };
-                let (lt, lv, rt, rv) = (*lt, *lv, *rt, *rv);
-                let ordering = if lt == rt {
-                    match (lv, rv) {
-                        (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => a.cmp(&b),
-                        (IntegerValue::Signed(a), IntegerValue::Signed(b)) => a.cmp(&b),
+                let (left_scalar_type, left_integer, right_scalar_type, right_integer) = (
+                    *left_scalar_type,
+                    *left_integer,
+                    *right_scalar_type,
+                    *right_integer,
+                );
+                let ordering = if left_scalar_type == right_scalar_type {
+                    match (left_integer, right_integer) {
+                        (
+                            IntegerValue::Unsigned(left_value),
+                            IntegerValue::Unsigned(right_value),
+                        ) => left_value.cmp(&right_value),
+                        (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
+                            left_value.cmp(&right_value)
+                        }
                         _ => return Err(malformed()),
                     }
                 } else {
-                    lt.compare_with(lv, rt, rv).ok_or(malformed())?
+                    left_scalar_type
+                        .compare_with(left_integer, right_scalar_type, right_integer)
+                        .ok_or(malformed())?
                 };
-                let res = match op {
+                let comparison_result = match comparison {
                     FastIntCmpOp::Eq => ordering.is_eq(),
                     FastIntCmpOp::Lt => ordering.is_lt(),
                     FastIntCmpOp::Le => !ordering.is_gt(),
                 };
-                self.values
-                    .set_dense(*dst, TerminalScalarValue::BooleanBits(res, *width))?;
+                self.values.set_dense(
+                    *destination_slot,
+                    TerminalScalarValue::BooleanBits(comparison_result, *width),
+                )?;
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::IntBitNot { dst, src, ty } => {

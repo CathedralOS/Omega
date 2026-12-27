@@ -308,7 +308,7 @@ pub(crate) fn scan_unit_bitmask_into(
         all(target_arch = "aarch64", target_endian = "little"),
         target_arch = "x86_64"
     ))]
-    let fast_scan_result = scan_bitmask_into_buf_fast(source, starts_masks);
+    let fast_scan_result = scan_token_start_masks(source, starts_masks);
     #[cfg(not(any(
         all(target_arch = "aarch64", target_endian = "little"),
         target_arch = "x86_64"
@@ -399,10 +399,10 @@ pub(super) fn index_unit_non_trivia_bitmask_with_scan<'source>(
         NonTriviaScan::SplitRadix => None,
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
         NonTriviaScan::Neon => {
-            scan_bitmask_and_non_trivia_into_buf_with_tier(source, starts_masks, non_trivia_masks)?
+            scan_token_start_and_non_trivia_masks_with_tier(source, starts_masks, non_trivia_masks)?
         }
         #[cfg(target_arch = "x86_64")]
-        NonTriviaScan::X86(tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
+        NonTriviaScan::X86(tier) => scan_token_start_and_non_trivia_masks_with_tier(
             source,
             tier,
             starts_masks,
@@ -545,7 +545,7 @@ pub(crate) fn scan_split_radix_chunks_with_non_trivia(
     all(target_arch = "aarch64", target_endian = "little"),
     target_arch = "x86_64"
 ))]
-fn scan_bitmask_into_buf_fast(
+fn scan_token_start_masks(
     source: &str,
     starts_masks: &mut Vec<u64>,
 ) -> Result<Option<usize>, LexError> {
@@ -553,26 +553,26 @@ fn scan_bitmask_into_buf_fast(
         return Ok(None);
     }
     let bytes = source.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
+    let source_byte_count = bytes.len();
+    if source_byte_count == 0 {
         return Ok(Some(0));
     }
 
-    let full_chunks = len / 64;
+    let full_chunk_count = source_byte_count / 64;
     let mut state = simd::FastScanState::default();
     let mut pending_end: usize = 0;
     #[cfg(target_arch = "x86_64")]
     let x86_tier = simd::resolve_x86_simd_tier();
 
-    while state.chunk_idx < full_chunks {
+    while state.chunk_idx < full_chunk_count {
         // Skip any chunks completely covered by a multi-chunk `/*...*/` block comment or string.
-        while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
+        while state.chunk_idx < full_chunk_count && pending_end >= (state.chunk_idx + 1) * 64 {
             simd::write_reserved_mask_slot(starts_masks, state.chunk_idx, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
         }
-        if state.chunk_idx >= full_chunks {
+        if state.chunk_idx >= full_chunk_count {
             break;
         }
 
@@ -580,22 +580,30 @@ fn scan_bitmask_into_buf_fast(
             #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             {
                 if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
-                    let split_radix =
-                        simd::scan_fast_run_aarch64(source, full_chunks, starts_masks, &mut state);
+                    let split_radix = simd::scan_fast_run_aarch64(
+                        source,
+                        full_chunk_count,
+                        starts_masks,
+                        &mut state,
+                    );
                     if split_radix {
                         return Ok(None);
                     }
-                    if state.chunk_idx >= full_chunks {
+                    if state.chunk_idx >= full_chunk_count {
                         break;
                     }
                 }
                 let before_special = state.chunk_idx;
-                let split_radix =
-                    simd::scan_special_run_aarch64(source, full_chunks, starts_masks, &mut state);
+                let split_radix = simd::scan_special_run_aarch64(
+                    source,
+                    full_chunk_count,
+                    starts_masks,
+                    &mut state,
+                );
                 if split_radix {
                     return Ok(None);
                 }
-                if state.chunk_idx >= full_chunks {
+                if state.chunk_idx >= full_chunk_count {
                     break;
                 }
                 if state.chunk_idx > before_special
@@ -606,12 +614,17 @@ fn scan_bitmask_into_buf_fast(
             }
             #[cfg(target_arch = "x86_64")]
             {
-                let split_radix =
-                    simd::scan_run_x86_64(x86_tier, source, full_chunks, starts_masks, &mut state);
+                let split_radix = simd::scan_run_x86_64(
+                    x86_tier,
+                    source,
+                    full_chunk_count,
+                    starts_masks,
+                    &mut state,
+                );
                 if split_radix {
                     return Ok(None);
                 }
-                if state.chunk_idx >= full_chunks {
+                if state.chunk_idx >= full_chunk_count {
                     break;
                 }
             }
@@ -619,41 +632,42 @@ fn scan_bitmask_into_buf_fast(
 
         // Cold chunk at `state.chunk_idx`: bridge any carried string / comment / slash state
         // into `pending_end`, then resolve this single chunk via `process_masked_chunk`.
-        let chunk_idx = state.chunk_idx;
-        let chunk_start = chunk_idx * 64;
+        let chunk_index = state.chunk_idx;
+        let chunk_start = chunk_index * 64;
         let chunk_end = chunk_start + 64;
 
         if state.prev_in_string != 0 {
-            let start_scan = if state.prev_escaped != 0 {
+            let scan_start = if state.prev_escaped != 0 {
                 chunk_start - 1
             } else {
                 chunk_start
             };
-            let mut sc = ByteScanner::at(source, start_scan);
-            sc.scan_quoted_validate(state.open_string_start)?;
-            pending_end = sc.offset;
+            let mut scanner = ByteScanner::at(source, scan_start);
+            scanner.scan_quoted_validate(state.open_string_start)?;
+            pending_end = scanner.offset;
             state.prev_in_string = 0;
             state.prev_escaped = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_in_line_comment != 0 {
-            let rest = &bytes[chunk_start..];
-            pending_end = chunk_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+            let remaining_bytes = &bytes[chunk_start..];
+            pending_end = chunk_start
+                + crate::find_byte(b'\n', remaining_bytes).unwrap_or(remaining_bytes.len());
             state.prev_in_line_comment = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_slash != 0 {
-            let prev_pos = chunk_start - 1;
-            let mut sc = ByteScanner::at(source, chunk_start);
-            let _ = sc.scan_token(prev_pos, b'/')?;
-            pending_end = sc.offset;
+            let previous_byte_offset = chunk_start - 1;
+            let mut scanner = ByteScanner::at(source, chunk_start);
+            let _ = scanner.scan_token(previous_byte_offset, b'/')?;
+            pending_end = scanner.offset;
             state.prev_slash = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         }
 
         if pending_end >= chunk_end {
-            simd::write_reserved_mask_slot(starts_masks, chunk_idx, 0);
+            simd::write_reserved_mask_slot(starts_masks, chunk_index, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
@@ -671,14 +685,14 @@ fn scan_bitmask_into_buf_fast(
         let previous_multibyte_punctuation_carry =
             ((state.previous_byte_class & simd::CLS_MM) >> 3) as u64;
 
-        let boundary_mm = (previous_multibyte_punctuation_carry
+        let possible_multibyte_punctuation = (previous_multibyte_punctuation_carry
             & ((masks.maybe_multi | masks.ident_cont) & 1))
             != 0
             && (is_maybe_multi_non_colon(bytes[chunk_start])
                 || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
-        let boundary_float = (previous_identifier_continuation_carry & (masks.maybe_multi & 1))
-            != 0
-            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
+        let possible_float_continuation =
+            (previous_identifier_continuation_carry & (masks.maybe_multi & 1)) != 0
+                && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
 
         let (
             starts,
@@ -694,14 +708,14 @@ fn scan_bitmask_into_buf_fast(
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_colon_carry,
-            boundary_mm,
-            boundary_float,
+            possible_multibyte_punctuation,
+            possible_float_continuation,
             &mut pending_end,
         )?;
         if masks.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
             return Ok(None);
         }
-        simd::write_reserved_mask_slot(starts_masks, chunk_idx, starts);
+        simd::write_reserved_mask_slot(starts_masks, chunk_index, starts);
         state.token_count += starts.count_ones() as usize;
         if (next_whitespace_carry
             | next_identifier_continuation_carry
@@ -709,9 +723,9 @@ fn scan_bitmask_into_buf_fast(
             | next_colon_carry)
             != 0
         {
-            let last_b = bytes[chunk_end - 1];
-            state.prev_byte = last_b;
-            state.previous_byte_class = simd::ascii_class_byte(last_b);
+            let last_byte = bytes[chunk_end - 1];
+            state.prev_byte = last_byte;
+            state.previous_byte_class = simd::ascii_class_byte(last_byte);
         } else {
             state.prev_byte = 0;
             state.previous_byte_class = 0;
@@ -720,33 +734,34 @@ fn scan_bitmask_into_buf_fast(
     }
 
     // Bridge any active string/comment/slash carry at the boundary before the tail chunk (or EOF).
-    let tail_start = full_chunks * 64;
+    let tail_start = full_chunk_count * 64;
     if state.prev_in_string != 0 {
-        let start_scan = if state.prev_escaped != 0 {
+        let scan_start = if state.prev_escaped != 0 {
             tail_start - 1
         } else {
             tail_start
         };
-        let mut sc = ByteScanner::at(source, start_scan);
-        sc.scan_quoted_validate(state.open_string_start)?;
-        pending_end = sc.offset;
+        let mut scanner = ByteScanner::at(source, scan_start);
+        scanner.scan_quoted_validate(state.open_string_start)?;
+        pending_end = scanner.offset;
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_in_line_comment != 0 {
-        let rest = &bytes[tail_start..];
-        pending_end = tail_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+        let remaining_bytes = &bytes[tail_start..];
+        pending_end =
+            tail_start + crate::find_byte(b'\n', remaining_bytes).unwrap_or(remaining_bytes.len());
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_slash != 0 {
-        let prev_pos = tail_start - 1;
-        let mut sc = ByteScanner::at(source, tail_start);
-        let _ = sc.scan_token(prev_pos, b'/')?;
-        pending_end = sc.offset;
+        let previous_byte_offset = tail_start - 1;
+        let mut scanner = ByteScanner::at(source, tail_start);
+        let _ = scanner.scan_token(previous_byte_offset, b'/')?;
+        pending_end = scanner.offset;
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     }
 
-    if tail_start < len {
+    if tail_start < source_byte_count {
         let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
         let previous_identifier_continuation_carry =
             ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
@@ -756,14 +771,14 @@ fn scan_bitmask_into_buf_fast(
         let (starts, _, _, _) = scan_tail_chunk(
             source,
             tail_start,
-            len,
+            source_byte_count,
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_punctuation_or_colon_carry,
             &mut pending_end,
         )?;
         state.token_count += starts.count_ones() as usize;
-        simd::write_reserved_mask_slot(starts_masks, full_chunks, starts);
+        simd::write_reserved_mask_slot(starts_masks, full_chunk_count, starts);
     }
 
     Ok(Some(state.token_count))
@@ -873,7 +888,7 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
     all(target_arch = "aarch64", target_endian = "little"),
     target_arch = "x86_64"
 ))]
-fn scan_bitmask_and_non_trivia_into_buf_with_tier(
+fn scan_token_start_and_non_trivia_masks_with_tier(
     source: &str,
     #[cfg(target_arch = "x86_64")] x86_tier: simd::X86SimdTier,
     starts_masks: &mut Vec<u64>,
@@ -883,24 +898,24 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         return Ok(None);
     }
     let bytes = source.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
+    let source_byte_count = bytes.len();
+    if source_byte_count == 0 {
         return Ok(Some((0, 0)));
     }
 
-    let full_chunks = len / 64;
+    let full_chunk_count = source_byte_count / 64;
     let mut state = simd::FastScanState::default();
     let mut pending_end: usize = 0;
 
-    while state.chunk_idx < full_chunks {
-        while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
+    while state.chunk_idx < full_chunk_count {
+        while state.chunk_idx < full_chunk_count && pending_end >= (state.chunk_idx + 1) * 64 {
             simd::write_reserved_mask_slot(starts_masks, state.chunk_idx, 0);
             simd::write_reserved_mask_slot(non_trivia_masks, state.chunk_idx, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
         }
-        if state.chunk_idx >= full_chunks {
+        if state.chunk_idx >= full_chunk_count {
             break;
         }
 
@@ -908,7 +923,7 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
             #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             let split_radix = simd::scan_fast_run_aarch64_with_non_trivia(
                 source,
-                full_chunks,
+                full_chunk_count,
                 starts_masks,
                 non_trivia_masks,
                 &mut state,
@@ -917,7 +932,7 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
             let split_radix = simd::scan_run_x86_64_with_non_trivia(
                 x86_tier,
                 source,
-                full_chunks,
+                full_chunk_count,
                 starts_masks,
                 non_trivia_masks,
                 &mut state,
@@ -925,47 +940,48 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
             if split_radix {
                 return Ok(None);
             }
-            if state.chunk_idx >= full_chunks {
+            if state.chunk_idx >= full_chunk_count {
                 break;
             }
         }
 
-        let chunk_idx = state.chunk_idx;
-        let chunk_start = chunk_idx * 64;
+        let chunk_index = state.chunk_idx;
+        let chunk_start = chunk_index * 64;
         let chunk_end = chunk_start + 64;
 
         if state.prev_in_string != 0 {
-            let start_scan = if state.prev_escaped != 0 {
+            let scan_start = if state.prev_escaped != 0 {
                 chunk_start - 1
             } else {
                 chunk_start
             };
-            let mut sc = ByteScanner::at(source, start_scan);
-            sc.scan_quoted_validate(state.open_string_start)?;
-            pending_end = sc.offset;
+            let mut scanner = ByteScanner::at(source, scan_start);
+            scanner.scan_quoted_validate(state.open_string_start)?;
+            pending_end = scanner.offset;
             state.prev_in_string = 0;
             state.prev_escaped = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_in_line_comment != 0 {
-            let rest = &bytes[chunk_start..];
-            pending_end = chunk_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+            let remaining_bytes = &bytes[chunk_start..];
+            pending_end = chunk_start
+                + crate::find_byte(b'\n', remaining_bytes).unwrap_or(remaining_bytes.len());
             state.prev_in_line_comment = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_slash != 0 {
-            let prev_pos = chunk_start - 1;
-            let mut sc = ByteScanner::at(source, chunk_start);
-            let _ = sc.scan_token(prev_pos, b'/')?;
-            pending_end = sc.offset;
+            let previous_byte_offset = chunk_start - 1;
+            let mut scanner = ByteScanner::at(source, chunk_start);
+            let _ = scanner.scan_token(previous_byte_offset, b'/')?;
+            pending_end = scanner.offset;
             state.prev_slash = 0;
             state.previous_byte_class = 0;
             state.prev_byte = 0;
         }
 
         if pending_end >= chunk_end {
-            simd::write_reserved_mask_slot(starts_masks, chunk_idx, 0);
-            simd::write_reserved_mask_slot(non_trivia_masks, chunk_idx, 0);
+            simd::write_reserved_mask_slot(starts_masks, chunk_index, 0);
+            simd::write_reserved_mask_slot(non_trivia_masks, chunk_index, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
@@ -983,14 +999,14 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         let previous_multibyte_punctuation_carry =
             ((state.previous_byte_class & simd::CLS_MM) >> 3) as u64;
 
-        let boundary_mm = (previous_multibyte_punctuation_carry
+        let possible_multibyte_punctuation = (previous_multibyte_punctuation_carry
             & ((masks.maybe_multi | masks.ident_cont) & 1))
             != 0
             && (is_maybe_multi_non_colon(bytes[chunk_start])
                 || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
-        let boundary_float = (previous_identifier_continuation_carry & (masks.maybe_multi & 1))
-            != 0
-            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
+        let possible_float_continuation =
+            (previous_identifier_continuation_carry & (masks.maybe_multi & 1)) != 0
+                && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
 
         let (
             starts,
@@ -1007,15 +1023,15 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_colon_carry,
-            boundary_mm,
-            boundary_float,
+            possible_multibyte_punctuation,
+            possible_float_continuation,
             &mut pending_end,
         )?;
         if masks.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
             return Ok(None);
         }
-        simd::write_reserved_mask_slot(starts_masks, chunk_idx, starts);
-        simd::write_reserved_mask_slot(non_trivia_masks, chunk_idx, non_trivia);
+        simd::write_reserved_mask_slot(starts_masks, chunk_index, starts);
+        simd::write_reserved_mask_slot(non_trivia_masks, chunk_index, non_trivia);
         state.token_count += starts.count_ones() as usize;
         state.non_trivia_count += non_trivia.count_ones() as usize;
         if (next_whitespace_carry
@@ -1024,9 +1040,9 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
             | next_colon_carry)
             != 0
         {
-            let last_b = bytes[chunk_end - 1];
-            state.prev_byte = last_b;
-            state.previous_byte_class = simd::ascii_class_byte(last_b);
+            let last_byte = bytes[chunk_end - 1];
+            state.prev_byte = last_byte;
+            state.previous_byte_class = simd::ascii_class_byte(last_byte);
         } else {
             state.prev_byte = 0;
             state.previous_byte_class = 0;
@@ -1034,33 +1050,34 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         state.chunk_idx += 1;
     }
 
-    let tail_start = full_chunks * 64;
+    let tail_start = full_chunk_count * 64;
     if state.prev_in_string != 0 {
-        let start_scan = if state.prev_escaped != 0 {
+        let scan_start = if state.prev_escaped != 0 {
             tail_start - 1
         } else {
             tail_start
         };
-        let mut sc = ByteScanner::at(source, start_scan);
-        sc.scan_quoted_validate(state.open_string_start)?;
-        pending_end = sc.offset;
+        let mut scanner = ByteScanner::at(source, scan_start);
+        scanner.scan_quoted_validate(state.open_string_start)?;
+        pending_end = scanner.offset;
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_in_line_comment != 0 {
-        let rest = &bytes[tail_start..];
-        pending_end = tail_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+        let remaining_bytes = &bytes[tail_start..];
+        pending_end =
+            tail_start + crate::find_byte(b'\n', remaining_bytes).unwrap_or(remaining_bytes.len());
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_slash != 0 {
-        let prev_pos = tail_start - 1;
-        let mut sc = ByteScanner::at(source, tail_start);
-        let _ = sc.scan_token(prev_pos, b'/')?;
-        pending_end = sc.offset;
+        let previous_byte_offset = tail_start - 1;
+        let mut scanner = ByteScanner::at(source, tail_start);
+        let _ = scanner.scan_token(previous_byte_offset, b'/')?;
+        pending_end = scanner.offset;
         state.previous_byte_class = 0;
         state.prev_byte = 0;
     }
 
-    if tail_start < len {
+    if tail_start < source_byte_count {
         let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
         let previous_identifier_continuation_carry =
             ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
@@ -1070,7 +1087,7 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         let (starts, non_trivia, _, _, _) = scan_tail_chunk_with_non_trivia(
             source,
             tail_start,
-            len,
+            source_byte_count,
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_punctuation_or_colon_carry,
@@ -1078,8 +1095,8 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         )?;
         state.token_count += starts.count_ones() as usize;
         state.non_trivia_count += non_trivia.count_ones() as usize;
-        simd::write_reserved_mask_slot(starts_masks, full_chunks, starts);
-        simd::write_reserved_mask_slot(non_trivia_masks, full_chunks, non_trivia);
+        simd::write_reserved_mask_slot(starts_masks, full_chunk_count, starts);
+        simd::write_reserved_mask_slot(non_trivia_masks, full_chunk_count, non_trivia);
     }
 
     Ok(Some((state.token_count, state.non_trivia_count)))
@@ -1343,13 +1360,13 @@ fn process_masked_chunk_with_non_trivia(
 #[inline(always)]
 fn bit_range(low_bit: usize, high_bit: usize) -> u64 {
     debug_assert!(low_bit <= high_bit && high_bit <= 64);
-    let len = high_bit - low_bit;
-    if len == 0 {
+    let bit_count = high_bit - low_bit;
+    if bit_count == 0 {
         0
-    } else if len >= 64 {
+    } else if bit_count >= 64 {
         u64::MAX
     } else {
-        ((1u64 << len) - 1) << low_bit
+        ((1u64 << bit_count) - 1) << low_bit
     }
 }
 

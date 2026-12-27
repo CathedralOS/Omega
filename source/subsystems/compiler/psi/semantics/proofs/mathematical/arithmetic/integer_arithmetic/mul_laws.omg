@@ -45,19 +45,19 @@ public machine emit_mul(
 machine prove_int_mul_zero_right(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
+    declarations: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let az: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_0, third_value);
-    let identity: u32 = |ico|::term_id(arena, terms, integer, az, third_value);
-    let statement: u32 = |ico|::term_pi(arena, terms, integer, identity);
+    let integer_type: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let multiplicand: u32 = |ico|::term_variable(arena, terms, 0);
+    let integer_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let product_with_zero: u32 = |ico|::term_apply2(arena, terms, core.int_mul, multiplicand, integer_zero);
+    let identity: u32 = |ico|::term_id(arena, terms, integer_type, product_with_zero, integer_zero);
+    let statement: u32 = |ico|::term_pi(arena, terms, integer_type, identity);
 
-    let refl: u32 = |ico|::term_refl(arena, terms, integer, third_value);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, refl);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
+    let zero_reflexivity: u32 = |ico|::term_refl(arena, terms, integer_type, integer_zero);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, integer_type, zero_reflexivity);
+    |ico|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_succ_right : Π(a y : Int). Id Int (int_mul a (int_succ y)) (int_add (int_mul a y) a)
@@ -66,82 +66,135 @@ machine prove_int_mul_succ_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    declarations: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let sy: u32 = |ico|::term_apply1(arena, terms, core.int_succ, bound_0);
-    let lhs: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_1, sy);
-    let ay: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_1, bound_0);
-    let rhs: u32 = |ico|::term_apply2(arena, terms, core.int_add, ay, bound_1);
-    let identity: u32 = |ico|::term_id(arena, terms, integer, lhs, rhs);
-    let binder: u32 = |ico|::term_pi(arena, terms, integer, identity);
-    let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
+    let integer_type: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let variable_at_depth_one: u32 = |ico|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |ico|::term_variable(arena, terms, 0);
+    let successor_of_multiplier: u32 = |ico|::term_apply1(arena, terms, core.int_succ, innermost_variable);
+    let product_with_successor: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_one, successor_of_multiplier);
+    let original_product: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_one, innermost_variable);
+    let product_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, original_product, variable_at_depth_one);
+    let identity: u32 = |ico|::term_id(arena, terms, integer_type, product_with_successor, product_plus_multiplicand);
+    let statement_for_multiplier: u32 = |ico|::term_pi(arena, terms, integer_type, identity);
+    let statement: u32 = |ico|::term_pi(arena, terms, integer_type, statement_for_multiplier);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let lhs_2: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_2, sy);
-    let az: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_2, bound_0);
-    let rhs_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, az, bound_2);
-    let identity_2: u32 = |ico|::term_id(arena, terms, integer, lhs_2, rhs_2);
-    let imotive: u32 = |ico|::term_lambda(arena, terms, integer, identity_2);
-    let mask: u32 = |ico|::term_apply2(arena, terms, core.int_mul_nat, bound_2, bound_0);
-    let ma: u32 = |ico|::term_apply2(arena, terms, core.int_add, mask, bound_2);
-    let refl: u32 = |ico|::term_refl(arena, terms, integer, ma);
-    let nonneg: u32 = |ico|::term_lambda(arena, terms, natural, refl);
-    let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
-    let nj: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, bound_0);
-    let snj: u32 = |ico|::term_apply1(arena, terms, core.int_succ, nj);
-    let lhs_3: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_3, snj);
-    let anj: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_3, nj);
-    let rhs_3: u32 = |ico|::term_apply2(arena, terms, core.int_add, anj, bound_3);
-    let identity_3: u32 = |ico|::term_id(arena, terms, integer, lhs_3, rhs_3);
-    let nmotive: u32 = |ico|::term_lambda(arena, terms, natural, identity_3);
-    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let za: u32 = |ico|::term_apply2(arena, terms, core.int_add, third_value, bound_2);
-    let nza: u32 = |ico|::term_apply1(arena, terms, core.int_neg, za);
-    let na: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_2);
-    let rhs_4: u32 = |ico|::term_apply2(arena, terms, core.int_add, nza, bound_2);
-    let na_a: u32 = |ico|::term_apply2(arena, terms, core.int_add, na, bound_2);
-    let nw: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_0);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, nw, bound_3);
-    let wrap: u32 = |ico|::term_lambda(arena, terms, integer, apply2);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, bound_2);
-    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, wrap, za, bound_2, apply1);
-    let e2: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_left, bound_2);
-    let fwd: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, rhs_4, na_a, third_value, e1, e2);
-    let z_case: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, rhs_4, third_value, fwd);
-    let bound_4: u32 = |ico|::term_variable(arena, terms, 4);
-    let prod: u32 = |ico|::term_apply2(arena, terms, core.int_mul_nat, bound_4, bound_1);
-    let pa: u32 = |ico|::term_apply2(arena, terms, core.int_add, prod, bound_4);
-    let paa: u32 = |ico|::term_apply2(arena, terms, core.int_add, pa, bound_4);
-    let npa: u32 = |ico|::term_apply1(arena, terms, core.int_neg, pa);
-    let na_2: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_4);
-    let npaa: u32 = |ico|::term_apply1(arena, terms, core.int_neg, paa);
-    let rhs_5: u32 = |ico|::term_apply2(arena, terms, core.int_add, npaa, bound_4);
-    let npa_na: u32 = |ico|::term_apply2(arena, terms, core.int_add, npa, na_2);
-    let mid: u32 = |ico|::term_apply2(arena, terms, core.int_add, npa_na, bound_4);
-    let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, bound_5);
-    let add_a: u32 = |ico|::term_lambda(arena, terms, integer, apply2_2);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, order.int_neg_add, pa, bound_4);
-    let e1_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_a, npaa, npa_na, apply2_3);
-    let e2_2: u32 = |ico|::term_apply2(arena, terms, order.int_add_cancel_sub, npa, bound_4);
-    let fwd_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, rhs_5, mid, npa, e1_2, e2_2);
-    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, rhs_5, npa, fwd_2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, identity_3, sym);
-    let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, nmotive, z_case, s_case, bound_0);
-    let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_2);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
+    let natural_type: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
+    let natural_recursor: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
+    let variable_at_depth_two: u32 = |ico|::term_variable(arena, terms, 2);
+    let motive_successor_product: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_two, successor_of_multiplier);
+    let motive_original_product: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_two, innermost_variable);
+    let motive_product_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, motive_original_product, variable_at_depth_two);
+    let integer_motive_identity: u32 = |ico|::term_id(arena, terms, integer_type, motive_successor_product, motive_product_plus_multiplicand);
+    let integer_motive: u32 = |ico|::term_lambda(arena, terms, integer_type, integer_motive_identity);
+    let product_with_natural_multiplier: u32 = |ico|::term_apply2(arena, terms, core.int_mul_nat, variable_at_depth_two, innermost_variable);
+    let natural_product_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, product_with_natural_multiplier, variable_at_depth_two);
+    let nonnegative_reflexivity: u32 = |ico|::term_refl(arena, terms, integer_type, natural_product_plus_multiplicand);
+    let nonnegative_case: u32 = |ico|::term_lambda(arena, terms, natural_type, nonnegative_reflexivity);
+    let variable_at_depth_three: u32 = |ico|::term_variable(arena, terms, 3);
+    let negative_successor: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, innermost_variable);
+    let successor_of_negative_successor: u32 = |ico|::term_apply1(arena, terms, core.int_succ, negative_successor);
+    let negative_successor_product: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_three, successor_of_negative_successor);
+    let product_with_negative_multiplier: u32 = |ico|::term_apply2(arena, terms, core.int_mul, variable_at_depth_three, negative_successor);
+    let negative_product_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, product_with_negative_multiplier, variable_at_depth_three);
+    let negative_motive_identity: u32 = |ico|::term_id(arena, terms, integer_type, negative_successor_product, negative_product_plus_multiplicand);
+    let negative_motive: u32 = |ico|::term_lambda(arena, terms, natural_type, negative_motive_identity);
+    let integer_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let zero_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, integer_zero, variable_at_depth_two);
+    let negated_zero_sum: u32 = |ico|::term_apply1(arena, terms, core.int_neg, zero_plus_multiplicand);
+    let negated_multiplicand: u32 = |ico|::term_apply1(arena, terms, core.int_neg, variable_at_depth_two);
+    let negated_zero_sum_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, negated_zero_sum, variable_at_depth_two);
+    let additive_inverse_sum: u32 = |ico|::term_apply2(arena, terms, core.int_add, negated_multiplicand, variable_at_depth_two);
+    let negated_argument: u32 = |ico|::term_apply1(arena, terms, core.int_neg, innermost_variable);
+    let negated_argument_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, negated_argument, variable_at_depth_three);
+    let negate_then_add_multiplicand: u32 = |ico|::term_lambda(arena, terms, integer_type, negated_argument_plus_multiplicand);
+    let left_zero_identity: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, variable_at_depth_two);
+    let rewrite_zero_sum: u32 = |ico|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        negate_then_add_multiplicand,
+        zero_plus_multiplicand,
+        variable_at_depth_two,
+        left_zero_identity
+    );
+    let cancel_negated_multiplicand: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_left, variable_at_depth_two);
+    let zero_case_reduction: u32 = |ico|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        negated_zero_sum_plus_multiplicand,
+        additive_inverse_sum,
+        integer_zero,
+        rewrite_zero_sum,
+        cancel_negated_multiplicand
+    );
+    let zero_case: u32 = |ico|::proof_sym(arena, terms, memo, work, integer_type, negated_zero_sum_plus_multiplicand, integer_zero, zero_case_reduction);
+    let variable_at_depth_four: u32 = |ico|::term_variable(arena, terms, 4);
+    let induction_product: u32 = |ico|::term_apply2(arena, terms, core.int_mul_nat, variable_at_depth_four, variable_at_depth_one);
+    let product_after_one_addition: u32 = |ico|::term_apply2(arena, terms, core.int_add, induction_product, variable_at_depth_four);
+    let product_after_two_additions: u32 = |ico|::term_apply2(arena, terms, core.int_add, product_after_one_addition, variable_at_depth_four);
+    let negated_single_sum: u32 = |ico|::term_apply1(arena, terms, core.int_neg, product_after_one_addition);
+    let induction_negated_multiplicand: u32 = |ico|::term_apply1(arena, terms, core.int_neg, variable_at_depth_four);
+    let negated_double_sum: u32 = |ico|::term_apply1(arena, terms, core.int_neg, product_after_two_additions);
+    let negated_double_sum_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, negated_double_sum, variable_at_depth_four);
+    let sum_of_negations: u32 = |ico|::term_apply2(arena, terms, core.int_add, negated_single_sum, induction_negated_multiplicand);
+    let sum_of_negations_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, sum_of_negations, variable_at_depth_four);
+    let variable_at_depth_five: u32 = |ico|::term_variable(arena, terms, 5);
+    let argument_plus_multiplicand: u32 = |ico|::term_apply2(arena, terms, core.int_add, innermost_variable, variable_at_depth_five);
+    let add_multiplicand: u32 = |ico|::term_lambda(arena, terms, integer_type, argument_plus_multiplicand);
+    let distribute_negation: u32 = |ico|::term_apply2(arena, terms, order.int_neg_add, product_after_one_addition, variable_at_depth_four);
+    let rewrite_negated_sum: u32 = |ico|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        add_multiplicand,
+        negated_double_sum,
+        sum_of_negations,
+        distribute_negation
+    );
+    let cancel_last_addition: u32 = |ico|::term_apply2(arena, terms, order.int_add_cancel_sub, negated_single_sum, variable_at_depth_four);
+    let successor_case_reduction: u32 = |ico|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        negated_double_sum_plus_multiplicand,
+        sum_of_negations_plus_multiplicand,
+        negated_single_sum,
+        rewrite_negated_sum,
+        cancel_last_addition
+    );
+    let successor_case_equality: u32 = |ico|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        negated_double_sum_plus_multiplicand,
+        negated_single_sum,
+        successor_case_reduction
+    );
+    let induction_step: u32 = |ico|::term_lambda(arena, terms, negative_motive_identity, successor_case_equality);
+    let successor_case: u32 = |ico|::term_lambda(arena, terms, natural_type, induction_step);
+    let natural_induction: u32 = |ico|::term_apply_four(arena, terms, natural_recursor, negative_motive, zero_case, successor_case, innermost_variable);
+    let negative_case: u32 = |ico|::term_lambda(arena, terms, natural_type, natural_induction);
+    let integer_induction: u32 = |ico|::term_apply_four(arena, terms, integer_recursor, integer_motive, nonnegative_case, negative_case, innermost_variable);
+    let evidence_for_multiplier: u32 = |ico|::term_lambda(arena, terms, integer_type, integer_induction);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, integer_type, evidence_for_multiplier);
+    |ico|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_mul_pred_right : Π(a y : Int). Id Int (int_mul a (int_pred y)) (int_sub (int_mul a y) a)

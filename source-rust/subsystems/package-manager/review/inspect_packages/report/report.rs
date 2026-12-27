@@ -984,63 +984,102 @@ mod tests {
 
     #[test]
     fn accepted_occurrence_lookup_handles_linear_sorted_and_unsorted_slices() {
-        let ids: Vec<PackageKeyIdentity> = (0..12)
-            .map(|i| {
+        let package_identities: Vec<PackageKeyIdentity> = (0..12)
+            .map(|package_index| {
                 PackageKey::new(
-                    PackageName::parse(format!("pkg{i}")).unwrap(),
-                    SourceLineage::git(&format!("https://github.com/example/pkg{i}")).unwrap(),
+                    PackageName::parse(format!("pkg{package_index}")).unwrap(),
+                    SourceLineage::git(&format!("https://github.com/example/pkg{package_index}"))
+                        .unwrap(),
                 )
                 .identity()
             })
             .collect();
-        let missing = PackageKey::new(
+        let missing_package = PackageKey::new(
             PackageName::parse("missing").unwrap(),
             SourceLineage::git("https://github.com/example/missing").unwrap(),
         )
         .identity();
 
         // Linear path (<= 8 entries) with duplicate package identity
-        let small = [ids[2], ids[0], ids[2], ids[1]];
-        let lookup = AcceptedOccurrenceLookup::from_keys(small.len(), |i| small[i]);
+        let short_occurrences = [
+            package_identities[2],
+            package_identities[0],
+            package_identities[2],
+            package_identities[1],
+        ];
+        let lookup =
+            AcceptedOccurrenceLookup::from_keys(short_occurrences.len(), |occurrence_index| {
+                short_occurrences[occurrence_index]
+            });
         assert!(matches!(lookup, AcceptedOccurrenceLookup::Linear));
-        let mut hits = Vec::new();
-        lookup.for_each_package_index(small.len(), ids[2], |i| small[i], |i| hits.push(i));
-        assert_eq!(hits, vec![0, 2]);
+        let mut matching_indices = Vec::new();
+        lookup.for_each_package_index(
+            short_occurrences.len(),
+            package_identities[2],
+            |occurrence_index| short_occurrences[occurrence_index],
+            |occurrence_index| matching_indices.push(occurrence_index),
+        );
+        assert_eq!(matching_indices, vec![0, 2]);
 
         // DirectSorted path (> 8 entries already sorted)
-        let mut sorted = ids.clone();
-        sorted.push(ids[3]);
-        sorted.sort();
-        let lookup = AcceptedOccurrenceLookup::from_keys(sorted.len(), |i| sorted[i]);
+        let mut sorted_occurrences = package_identities.clone();
+        sorted_occurrences.push(package_identities[3]);
+        sorted_occurrences.sort();
+        let lookup =
+            AcceptedOccurrenceLookup::from_keys(sorted_occurrences.len(), |occurrence_index| {
+                sorted_occurrences[occurrence_index]
+            });
         assert!(matches!(lookup, AcceptedOccurrenceLookup::DirectSorted));
-        for &target in &ids {
-            let expected: Vec<usize> = sorted
+        for &target in &package_identities {
+            let expected_indices: Vec<usize> = sorted_occurrences
                 .iter()
                 .enumerate()
-                .filter_map(|(i, id)| (*id == target).then_some(i))
+                .filter_map(|(occurrence_index, package_identity)| {
+                    (*package_identity == target).then_some(occurrence_index)
+                })
                 .collect();
-            let mut got = Vec::new();
-            lookup.for_each_package_index(sorted.len(), target, |i| sorted[i], |i| got.push(i));
-            assert_eq!(got, expected);
+            let mut actual_indices = Vec::new();
+            lookup.for_each_package_index(
+                sorted_occurrences.len(),
+                target,
+                |occurrence_index| sorted_occurrences[occurrence_index],
+                |occurrence_index| actual_indices.push(occurrence_index),
+            );
+            assert_eq!(actual_indices, expected_indices);
         }
-        let mut empty = Vec::new();
-        lookup.for_each_package_index(sorted.len(), missing, |i| sorted[i], |i| empty.push(i));
-        assert!(empty.is_empty());
+        let mut missing_package_indices = Vec::new();
+        lookup.for_each_package_index(
+            sorted_occurrences.len(),
+            missing_package,
+            |occurrence_index| sorted_occurrences[occurrence_index],
+            |occurrence_index| missing_package_indices.push(occurrence_index),
+        );
+        assert!(missing_package_indices.is_empty());
 
         // Sorted indirect index path (> 8 entries in unsorted digest order)
-        let mut unsorted = sorted.clone();
-        unsorted.reverse();
-        let lookup = AcceptedOccurrenceLookup::from_keys(unsorted.len(), |i| unsorted[i]);
+        let mut unsorted_occurrences = sorted_occurrences.clone();
+        unsorted_occurrences.reverse();
+        let lookup =
+            AcceptedOccurrenceLookup::from_keys(unsorted_occurrences.len(), |occurrence_index| {
+                unsorted_occurrences[occurrence_index]
+            });
         assert!(matches!(lookup, AcceptedOccurrenceLookup::Sorted(_)));
-        for &target in &ids {
-            let expected: Vec<usize> = unsorted
+        for &target in &package_identities {
+            let expected_indices: Vec<usize> = unsorted_occurrences
                 .iter()
                 .enumerate()
-                .filter_map(|(i, id)| (*id == target).then_some(i))
+                .filter_map(|(occurrence_index, package_identity)| {
+                    (*package_identity == target).then_some(occurrence_index)
+                })
                 .collect();
-            let mut got = Vec::new();
-            lookup.for_each_package_index(unsorted.len(), target, |i| unsorted[i], |i| got.push(i));
-            assert_eq!(got, expected);
+            let mut actual_indices = Vec::new();
+            lookup.for_each_package_index(
+                unsorted_occurrences.len(),
+                target,
+                |occurrence_index| unsorted_occurrences[occurrence_index],
+                |occurrence_index| actual_indices.push(occurrence_index),
+            );
+            assert_eq!(actual_indices, expected_indices);
         }
     }
 }

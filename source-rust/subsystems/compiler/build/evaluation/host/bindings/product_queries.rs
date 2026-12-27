@@ -609,38 +609,50 @@ mod tests {
         use semantic_vocabulary::StructuralTypeId;
         use terminal_interpreter::TerminalStructuralValue;
 
-        let ty_a = StructuralTypeId::new(1).expect("non-zero");
-        let ty_b = StructuralTypeId::new(2).expect("non-zero");
-        let id_0 = crate::build_execution::host::descending_host_marker_identity(0).unwrap();
-        let id_1 = crate::build_execution::host::descending_host_marker_identity(1).unwrap();
-        let val_0 = TerminalStructuralValue::minted(id_0, ty_a, Vec::new());
-        let val_1 = TerminalStructuralValue::minted(id_1, ty_b, Vec::new());
-        let desc_0 = BuildProductDescription::Parameter(ParameterDescription {
-            requirement_identity: b"r0".to_vec(),
-            requirement_application: b"a0".to_vec(),
-            parameter_identity: b"p0".to_vec(),
-            qualified_type: b"u8".to_vec(),
-            declaration_position: 0,
-            source_revision: b"v0".to_vec(),
-        });
-        let desc_1 = BuildProductDescription::Parameter(ParameterDescription {
-            requirement_identity: b"r1".to_vec(),
-            requirement_application: b"a1".to_vec(),
-            parameter_identity: b"p1".to_vec(),
-            qualified_type: b"u16".to_vec(),
-            declaration_position: 1,
-            source_revision: b"v1".to_vec(),
-        });
+        let first_parameter_type = StructuralTypeId::new(1).expect("non-zero");
+        let second_parameter_type = StructuralTypeId::new(2).expect("non-zero");
+        let first_parameter_marker =
+            crate::build_execution::host::descending_host_marker_identity(0).unwrap();
+        let second_parameter_marker =
+            crate::build_execution::host::descending_host_marker_identity(1).unwrap();
+        let first_parameter_value = TerminalStructuralValue::minted(
+            first_parameter_marker,
+            first_parameter_type,
+            Vec::new(),
+        );
+        let second_parameter_value = TerminalStructuralValue::minted(
+            second_parameter_marker,
+            second_parameter_type,
+            Vec::new(),
+        );
+        let first_parameter_description =
+            BuildProductDescription::Parameter(ParameterDescription {
+                requirement_identity: b"r0".to_vec(),
+                requirement_application: b"a0".to_vec(),
+                parameter_identity: b"p0".to_vec(),
+                qualified_type: b"u8".to_vec(),
+                declaration_position: 0,
+                source_revision: b"v0".to_vec(),
+            });
+        let second_parameter_description =
+            BuildProductDescription::Parameter(ParameterDescription {
+                requirement_identity: b"r1".to_vec(),
+                requirement_application: b"a1".to_vec(),
+                parameter_identity: b"p1".to_vec(),
+                qualified_type: b"u16".to_vec(),
+                declaration_position: 1,
+                source_revision: b"v1".to_vec(),
+            });
         let state = BindingState {
             descriptions: vec![
                 IssuedDescription {
-                    value: val_0.clone(),
-                    description: desc_0,
+                    value: first_parameter_value.clone(),
+                    description: first_parameter_description,
                     _storage: None,
                 },
                 IssuedDescription {
-                    value: val_1.clone(),
-                    description: desc_1,
+                    value: second_parameter_value.clone(),
+                    description: second_parameter_description,
                     _storage: None,
                 },
             ],
@@ -648,18 +660,30 @@ mod tests {
         };
 
         assert_eq!(
-            state.issued_description(&val_0).map(|d| &d.value),
-            Some(&val_0)
+            state
+                .issued_description(&first_parameter_value)
+                .map(|issued_description| &issued_description.value),
+            Some(&first_parameter_value)
         );
         assert_eq!(
-            state.issued_description(&val_1).map(|d| &d.value),
-            Some(&val_1)
+            state
+                .issued_description(&second_parameter_value)
+                .map(|issued_description| &issued_description.value),
+            Some(&second_parameter_value)
         );
-        let wrong_type = TerminalStructuralValue::minted(id_0, ty_b, Vec::new());
+        let wrong_type = TerminalStructuralValue::minted(
+            first_parameter_marker,
+            second_parameter_type,
+            Vec::new(),
+        );
         assert!(state.issued_description(&wrong_type).is_none());
-        let out_of_bounds = TerminalStructuralValue::minted(id_1 - 1, ty_a, Vec::new());
+        let out_of_bounds = TerminalStructuralValue::minted(
+            second_parameter_marker - 1,
+            first_parameter_type,
+            Vec::new(),
+        );
         assert!(state.issued_description(&out_of_bounds).is_none());
-        let fabricated = TerminalStructuralValue::minted(0, ty_a, Vec::new());
+        let fabricated = TerminalStructuralValue::minted(0, first_parameter_type, Vec::new());
         assert!(state.issued_description(&fabricated).is_none());
     }
 }

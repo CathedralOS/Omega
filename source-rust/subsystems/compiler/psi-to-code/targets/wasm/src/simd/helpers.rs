@@ -3,25 +3,25 @@
 use super::*;
 
 pub(super) fn emit_shuffle_4x32(
-    alloc: &mut impl SimdScratchAlloc,
+    scratch_allocator: &mut impl SimdScratchAlloc,
     control: u8,
-    src_ptr: u32,
-    dst_ptr: u32,
-    out: &mut Vec<Instruction>,
+    source_pointer_local: u32,
+    destination_pointer_local: u32,
+    instructions: &mut Vec<Instruction>,
 ) {
-    let vector_local = alloc.alloc_local(ValType::V128);
-    let mask: [u8; 16] = std::array::from_fn(|byte_index| {
-        let lane = (control >> (2 * (byte_index / 4))) & 0x03;
-        lane * 4 + (byte_index % 4) as u8
+    let vector_local = scratch_allocator.alloc_local(ValType::V128);
+    let shuffle_mask: [u8; 16] = std::array::from_fn(|byte_index| {
+        let source_lane = (control >> (2 * (byte_index / 4))) & 0x03;
+        source_lane * 4 + (byte_index % 4) as u8
     });
-    out.extend([
-        Instruction::LocalGet(src_ptr),
+    instructions.extend([
+        Instruction::LocalGet(source_pointer_local),
         v128_load(0),
         Instruction::LocalSet(vector_local),
-        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(destination_pointer_local),
         Instruction::LocalGet(vector_local),
         Instruction::LocalGet(vector_local),
-        i8x16_shuffle(mask),
+        i8x16_shuffle(shuffle_mask),
         v128_store(0),
     ]);
 }
