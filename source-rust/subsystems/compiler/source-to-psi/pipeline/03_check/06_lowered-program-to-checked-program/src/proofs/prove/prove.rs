@@ -242,6 +242,7 @@ mod tests;
 
 pub(crate) use counterexample::{CallResultWitness, ResultWitness};
 pub(crate) use ordering::{CounterexampleSubject, OrderCounterexample};
+pub(crate) use search::CheckingScratch;
 pub use search::ProofSearchActivity;
 pub(crate) use search::fact_tables::PropositionSlice;
 #[cfg(test)]
@@ -1704,7 +1705,7 @@ const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
 const COMPACT_ARRIVAL_STEP_BUDGET: usize = 512;
 const COMPACT_ARRIVAL_CASE_COMBINATIONS: usize = 2;
 
-pub(in crate::proofs::prove) struct ProverScratchPool {
+pub(crate) struct ProverScratchPool {
     pub(in crate::proofs::prove) scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
     pub(in crate::proofs::prove) facts_bounding:
         [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
@@ -1734,25 +1735,11 @@ impl Default for ProverScratchPool {
     }
 }
 
-const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 4;
+pub(crate) const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 4;
 const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 2048;
 
-std::thread_local! {
-    static PROVER_SCRATCH_POOL: std::cell::RefCell<Vec<ProverScratchPool>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 impl ProverScratchPool {
-    pub(in crate::proofs::prove) fn acquire() -> Self {
-        PROVER_SCRATCH_POOL.with(|pool| {
-            pool.try_borrow_mut()
-                .ok()
-                .and_then(|mut stack| stack.pop())
-                .unwrap_or_default()
-        })
-    }
-
-    pub(in crate::proofs::prove) fn release(mut self) {
+    pub(crate) fn clear_for_reuse(&mut self) {
         if self.scoped_bounds.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
             self.scoped_bounds = CandidateMap::default();
         } else {
@@ -1784,13 +1771,6 @@ impl ProverScratchPool {
         self.unit_disjunction_state.clear();
         self.scoped_failed_head.clear();
         self.scoped_failed_nodes.clear();
-        let _ = PROVER_SCRATCH_POOL.try_with(|pool| {
-            if let Ok(mut stack) = pool.try_borrow_mut()
-                && stack.len() < MAX_PROVER_SCRATCH_POOL_SLOTS
-            {
-                stack.push(self);
-            }
-        });
     }
 }
 
@@ -1807,7 +1787,7 @@ impl<'a> Prover<'a> {
             scoped_failed_head: std::mem::take(&mut self.scoped_failed_head),
             scoped_failed_nodes: std::mem::take(&mut self.scoped_failed_nodes),
         };
-        scratch.release();
+        self.activity.scratch.release_prover(scratch);
     }
     pub(crate) fn new(
         context: &'a PropositionContext,
@@ -1886,12 +1866,13 @@ impl<'a> Prover<'a> {
             arrival_equations,
             arrival_definitions,
             transport,
-        } = crate::known::Known::prepare(
+        } = crate::known::Known::prepare_with_scratch(
             context,
             assumptions.iter_source(),
             axioms,
             values,
             Some(&mut branch),
+            &mut activity.scratch.known,
         );
         let exact_facts = ExactFacts::new(&facts);
         #[cfg(test)]
@@ -1920,7 +1901,7 @@ impl<'a> Prover<'a> {
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }));
         let mode = activity.mode();
-        let scratch = ProverScratchPool::acquire();
+        let scratch = activity.scratch.acquire_prover();
         Self {
             mode,
             activity,

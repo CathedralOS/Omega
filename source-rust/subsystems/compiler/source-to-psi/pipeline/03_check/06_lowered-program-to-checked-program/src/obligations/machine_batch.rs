@@ -53,6 +53,20 @@ pub(crate) fn for_each_ranked<T: Send>(ranked: Vec<T>, work: impl Fn(T) + Sync) 
         .for_each(|lane| lane.into_iter().for_each(&work));
 }
 
+pub(crate) fn for_each_ranked_with_scratch<T: Send, S: Default>(
+    ranked: Vec<T>,
+    work: impl Fn(&mut S, T) + Sync,
+) {
+    ranked_lanes(ranked, worker_budget::current_workers())
+        .into_par_iter()
+        .for_each(|lane| {
+            let mut scratch = S::default();
+            for item in lane {
+                work(&mut scratch, item);
+            }
+        });
+}
+
 /// Project each successful row into its final table in identity order. The
 /// projection may collect other ordered output (seals), private until success.
 pub(crate) fn check_with_formed<T: Send, Output>(
@@ -80,13 +94,24 @@ pub(crate) fn check_with_formed<T: Send, Output>(
     let mut formed_iter =
         formed.map(|structures| structures.into_values().into_iter().skip(skip_formed));
     if worker_budget::current_workers() == 1 || count < 2 {
+        let mut scratch = std::mem::take(&mut activity.scratch);
         for (id, tables) in tables.iter_mut() {
-            let mut local = activity.independent_scope();
+            let mut local = activity.independent_scope_with_scratch(scratch);
             let row = formed_iter.as_mut().and_then(Iterator::next);
             let checked = check(id, tables, row, &mut local);
+            scratch = std::mem::take(&mut local.scratch);
             activity.merge(local);
-            result.push(project(checked?));
+            match checked {
+                Ok(value) => {
+                    result.push(project(value));
+                }
+                Err(error) => {
+                    activity.scratch = scratch;
+                    return Err(error);
+                }
+            }
         }
+        activity.scratch = scratch;
         return Ok(result);
     }
 
@@ -126,17 +151,21 @@ pub(crate) fn check_with_formed<T: Send, Output>(
     if !jobs.is_sorted_by_key(|job| job.0) {
         jobs.sort_unstable_by_key(|job| job.0);
     }
-    for_each_ranked(jobs, |((_, id), tables, slot)| {
-        if id.get() > first_failure.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut local = activity.independent_scope();
-        let verdict = check(id, tables, slot.formed.take(), &mut local);
-        if verdict.is_err() {
-            first_failure.fetch_min(id.get(), Ordering::Relaxed);
-        }
-        slot.completed = Some((verdict, local));
-    });
+    for_each_ranked_with_scratch(
+        jobs,
+        |lane_scratch: &mut crate::CheckingScratch, ((_, id), tables, slot)| {
+            if id.get() > first_failure.load(Ordering::Relaxed) {
+                return;
+            }
+            let mut local = activity.independent_scope_with_scratch(std::mem::take(lane_scratch));
+            let verdict = check(id, tables, slot.formed.take(), &mut local);
+            *lane_scratch = std::mem::take(&mut local.scratch);
+            if verdict.is_err() {
+                first_failure.fetch_min(id.get(), Ordering::Relaxed);
+            }
+            slot.completed = Some((verdict, local));
+        },
+    );
     // Later jobs can finish before cancellation. Count all their searches
     // even after the lowest failing identity has fixed the refusal.
     let mut failure = None;

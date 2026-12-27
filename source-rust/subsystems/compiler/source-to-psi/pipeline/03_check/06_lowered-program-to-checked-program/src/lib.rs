@@ -375,6 +375,7 @@ pub use places::{ConflictingLoan, LoanConflict};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use places::{ConflictingLoan, LoanConflict};
 
+pub(crate) use prove::CheckingScratch;
 #[cfg(any(test, feature = "test-support"))]
 pub use prove::ProofSearchActivity;
 #[cfg(not(any(test, feature = "test-support")))]

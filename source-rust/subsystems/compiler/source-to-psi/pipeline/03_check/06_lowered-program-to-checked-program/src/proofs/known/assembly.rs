@@ -29,9 +29,9 @@ impl<'source> Known<'source> {
         premises: &[&Proposition],
         base_assumption_index: usize,
         facts: &mut Vec<Fact<'source>>,
+        scratch: &mut KnownScratch,
     ) {
         let start = facts.len();
-        let mut scratch = KnownScratch::acquire();
         scratch.conjuncts.clear();
         for (offset, &premise) in premises.iter().enumerate() {
             flatten(
@@ -54,13 +54,14 @@ impl<'source> Known<'source> {
                 });
             }
         }
-        scratch.release();
+        scratch.reset();
     }
 
     pub(crate) fn premise_needs_closed_normalization(proposition: &Proposition) -> bool {
         needs_closed_normalization(proposition)
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare<'v>(
         context: &PropositionContext,
         assumptions: impl Iterator<Item = &'source Proposition>,
@@ -68,12 +69,23 @@ impl<'source> Known<'source> {
         values: impl Into<ProofValues<'v>>,
         branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
+        let mut scratch = KnownScratch::default();
+        Self::prepare_with_scratch(context, assumptions, axioms, values, branch, &mut scratch)
+    }
+
+    pub(crate) fn prepare_with_scratch<'v>(
+        context: &PropositionContext,
+        assumptions: impl Iterator<Item = &'source Proposition>,
+        axioms: impl IntoIterator<Item = &'source Proposition>,
+        values: impl Into<ProofValues<'v>>,
+        branch: Option<&mut BranchPreparation<'_>>,
+        scratch: &mut KnownScratch,
+    ) -> Self {
         let values = values.into();
         let initial_capacity = branch
             .as_ref()
             .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
         let mut facts = Vec::with_capacity(initial_capacity);
-        let mut scratch = KnownScratch::acquire();
         scratch.conjuncts.clear();
         for (index, assumption) in assumptions.enumerate() {
             flatten(
@@ -96,15 +108,8 @@ impl<'source> Known<'source> {
                 &mut scratch.conjuncts,
             );
         }
-        let built = Self::finish(
-            context,
-            facts,
-            assumption_count,
-            &mut scratch,
-            values,
-            branch,
-        );
-        scratch.release();
+        let built = Self::finish(context, facts, assumption_count, scratch, values, branch);
+        scratch.reset();
         built
     }
 

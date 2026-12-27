@@ -1416,6 +1416,44 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
     candidates.into_iter().map(|entry| entry.value).collect()
 }
 
+/// Explicit per-worker scratch buffers carried through `ProofSearchActivity`
+/// so checking holds no hidden interior mutable state.
+#[derive(Default)]
+pub(crate) struct CheckingScratch {
+    pub(crate) knowledge: Option<crate::KnowledgeIndex>,
+    pub(crate) known: crate::known::KnownScratch,
+    pub(crate) prover_pool: Vec<crate::prove::ProverScratchPool>,
+}
+
+impl std::fmt::Debug for CheckingScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckingScratch").finish_non_exhaustive()
+    }
+}
+
+impl CheckingScratch {
+    pub(crate) fn take_knowledge(&mut self) -> Option<crate::KnowledgeIndex> {
+        self.knowledge.take()
+    }
+
+    pub(crate) fn return_knowledge(&mut self, index: crate::KnowledgeIndex) {
+        if self.knowledge.is_none() {
+            self.knowledge = Some(index);
+        }
+    }
+
+    pub(crate) fn acquire_prover(&mut self) -> crate::prove::ProverScratchPool {
+        self.prover_pool.pop().unwrap_or_default()
+    }
+
+    pub(crate) fn release_prover(&mut self, mut scratch: crate::prove::ProverScratchPool) {
+        scratch.clear_for_reuse();
+        if self.prover_pool.len() < crate::prove::MAX_PROVER_SCRATCH_POOL_SLOTS {
+            self.prover_pool.push(scratch);
+        }
+    }
+}
+
 /// Searches started during one explicit proof invocation. Callers retain the
 /// activity across proof evidence reuse to detect any additional search.
 #[derive(Debug, Default)]
@@ -1433,6 +1471,7 @@ pub struct ProofSearchActivity {
     /// Whether the current OS stack segment is a freshly spawned 8 MiB
     /// continuation stack.
     pub(in crate::proofs::prove) on_fresh_stack: bool,
+    pub(crate) scratch: CheckingScratch,
     #[cfg(test)]
     pub(in crate::proofs::prove) sign_queries: usize,
     #[cfg(test)]
@@ -1517,6 +1556,15 @@ impl ProofSearchActivity {
         }
     }
 
+    pub(crate) fn independent_scope_with_scratch(&self, scratch: CheckingScratch) -> Self {
+        Self {
+            mode: self.mode,
+            index_expansion_terms: self.index_expansion_terms,
+            scratch,
+            ..Self::default()
+        }
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
@@ -1532,6 +1580,7 @@ impl ProofSearchActivity {
         let mut work = std::mem::take(searched);
         searched.exhausted_steps = std::mem::take(&mut work.exhausted_steps);
         searched.mode = work.mode;
+        searched.scratch = std::mem::take(&mut work.scratch);
         self.merge(work);
     }
 
@@ -1551,6 +1600,14 @@ impl ProofSearchActivity {
     pub(crate) fn merge(&mut self, other: Self) {
         self.started = self.started.saturating_add(other.started);
         self.exhausted_steps = self.exhausted_steps.saturating_add(other.exhausted_steps);
+        if self.scratch.knowledge.is_none()
+            && let Some(knowledge) = other.scratch.knowledge
+        {
+            self.scratch.knowledge = Some(knowledge);
+        }
+        if self.scratch.prover_pool.is_empty() && !other.scratch.prover_pool.is_empty() {
+            self.scratch.prover_pool = other.scratch.prover_pool;
+        }
         #[cfg(test)]
         {
             self.sign_queries = self.sign_queries.saturating_add(other.sign_queries);

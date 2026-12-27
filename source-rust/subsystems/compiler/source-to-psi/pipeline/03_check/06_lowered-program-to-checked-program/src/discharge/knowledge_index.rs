@@ -277,13 +277,6 @@ pub(crate) struct SharedKnowledgeIndex {
     has_incomplete_rows: bool,
 }
 
-// Thread-local single-slot recycled `KnowledgeIndex` pool eliminating
-// per-machine `SharedKnowledgeIndex` and stamp-vector allocations.
-std::thread_local! {
-    static KNOWLEDGE_INDEX_POOL: std::cell::RefCell<Option<KnowledgeIndex>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 pub(crate) struct KnowledgeIndex {
     shared: std::sync::Arc<SharedKnowledgeIndex>,
     scratch: NarrowingScratch,
@@ -519,48 +512,6 @@ pub(crate) use search_evidence::{
     formed_observation_axioms, search_proof_evidence, search_proof_evidence_compact_fast_path,
     search_proof_evidence_full_budget, search_proof_evidence_with_witnesses, unproved,
 };
-
-/// RAII wrapper that returns a `KnowledgeIndex` to the calling thread's pool
-/// on drop so every machine exit path (including errors) recycles its buffers.
-pub(crate) struct PooledKnowledgeGuard {
-    index: Option<KnowledgeIndex>,
-}
-
-impl PooledKnowledgeGuard {
-    #[inline]
-    pub(crate) fn new(index: KnowledgeIndex) -> Self {
-        Self { index: Some(index) }
-    }
-}
-
-impl std::ops::Deref for PooledKnowledgeGuard {
-    type Target = KnowledgeIndex;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        self.index
-            .as_ref()
-            .expect("pooled knowledge index stays live until drop")
-    }
-}
-
-impl std::ops::DerefMut for PooledKnowledgeGuard {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.index
-            .as_mut()
-            .expect("pooled knowledge index stays live until drop")
-    }
-}
-
-impl Drop for PooledKnowledgeGuard {
-    #[inline]
-    fn drop(&mut self) {
-        if let Some(index) = self.index.take() {
-            index.return_pooled();
-        }
-    }
-}
 
 /// Searches with the full goal budget while omitting diagnostic refusal
 /// classification (`diagnose = false`). Used for required obligations on

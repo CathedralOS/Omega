@@ -237,7 +237,8 @@ impl<'machine> Analysis<'machine> {
             }
             self.points.dedup_by_key(|query| query.point);
         }
-        let mut local_index = KnowledgeIndex::checkout_pooled(self.graph, self.tables).ok();
+        let mut local_index =
+            KnowledgeIndex::checkout_from(&mut activity.scratch, self.graph, self.tables).ok();
         let mut impossible = Vec::new();
         let tables = self.tables;
         for branch in branches {
@@ -290,7 +291,7 @@ impl<'machine> Analysis<'machine> {
             }
         }
         if let Some(index) = local_index {
-            index.return_pooled();
+            activity.scratch.return_knowledge(index);
         }
         impossible
     }

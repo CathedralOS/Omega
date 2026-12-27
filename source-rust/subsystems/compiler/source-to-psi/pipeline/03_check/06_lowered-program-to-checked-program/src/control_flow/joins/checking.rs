@@ -400,7 +400,11 @@ pub(crate) fn check<'a>(
                             None => match &shared_pool {
                                 Some(pool) => sequential_knowledge.insert(pool.checkout_owned()),
                                 None => sequential_knowledge.insert(
-                                    crate::KnowledgeIndex::checkout_pooled(machine.graph, tables)?,
+                                    crate::KnowledgeIndex::checkout_from(
+                                        &mut activity.scratch,
+                                        machine.graph,
+                                        tables,
+                                    )?,
                                 ),
                             },
                         };
