@@ -171,7 +171,6 @@ impl SourceInput {
         }
         let mut units = vec![None; files.len()];
         toolchain_store::load_retained_parses(&mut requests, &mut units);
-        requests.retain(|request| units[request.slot].is_none());
         if !requests.is_empty() {
             let inputs: LoadedSources = requests
                 .iter()

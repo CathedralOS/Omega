@@ -1,7 +1,7 @@
 // Open-addressed table retaining independent `RetainedSourceParse` units across package openings within one build invocation.
 
 use super::{RetainedSourceParse, SourceInput};
-use arena::{Arena, BuildIndexHasher};
+use arena::{Arena, BuildIndexHasher, InlineProbeTable};
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_files::{LoadedSource, LoadedSources, SourceOrigin};
@@ -11,8 +11,6 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Arc;
 
-// Bound the retained syntax kept alive by large builds.
-const MAX_RETAINED_UNITS: usize = 16_384;
 const INITIAL_UNIT_BUCKETS: usize = 32;
 
 struct RetainedUnitEntry {
@@ -49,56 +47,55 @@ fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
     left.as_os_str() == right.as_os_str() || left == right
 }
 
+// One immutable path index per worker batch. Releasing a batch removes one
+// handle, even when the parser has failed part way through its input.
+type ParseClaims = InlineProbeTable<(RetainedUnitKey, Arc<Path>)>;
+
 #[derive(Default)]
 struct InFlightParses {
-    active: std::sync::Mutex<Vec<(RetainedUnitKey, Arc<Path>)>>, // Currently-parsing keys; workers always parse & release own claims before waiting.
+    active: std::sync::Mutex<Vec<Arc<ParseClaims>>>,
     ready: std::sync::Condvar,
 }
 
 impl InFlightParses {
-    fn contains(
-        active: &[(RetainedUnitKey, Arc<Path>)],
-        key: RetainedUnitKey,
-        path: &std::path::Path,
-    ) -> bool {
-        active.iter().any(|(existing_key, existing_path)| {
-            *existing_key == key && paths_equal(existing_path, path)
+    fn contains(active: &[Arc<ParseClaims>], key: RetainedUnitKey, path: &Path) -> bool {
+        active.iter().any(|batch| {
+            batch.contains(key.hash, |(candidate, claimed)| {
+                *candidate == key && paths_equal(claimed, path)
+            })
         })
     }
 
-    fn release(&self, claimed: &[(RetainedUnitKey, Arc<Path>)]) {
-        if claimed.is_empty() {
-            return;
-        }
+    fn release(&self, claimed: &Arc<ParseClaims>) {
         let mut guard = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        for (key, path) in claimed {
-            if let Some(position) = guard.iter().position(|(existing_key, existing_path)| {
-                *existing_key == *key && paths_equal(existing_path, path)
-            }) {
-                guard.swap_remove(position);
-            }
-        }
+        let position = guard
+            .iter()
+            .position(|batch| Arc::ptr_eq(batch, claimed))
+            .expect("each parse batch releases its own claim once");
+        guard.swap_remove(position);
+        drop(guard);
         self.ready.notify_all();
     }
 }
 
 struct InFlightClaimGuard<'a> {
     in_flight: &'a InFlightParses,
-    claimed: Vec<(RetainedUnitKey, Arc<Path>)>,
+    batch: Arc<ParseClaims>,
+    claimed: Vec<usize>, // Input slots in the batch index's insertion order.
 }
 
 impl Drop for InFlightClaimGuard<'_> {
     fn drop(&mut self) {
-        self.in_flight.release(&self.claimed);
+        self.in_flight.release(&self.batch);
     }
 }
 
 #[derive(Default)]
 pub(super) struct ParsedUnitTable {
-    entries: Vec<RetainedUnitEntry>, // Bounded to `MAX_RETAINED_UNITS`; cleared wholesale if a batch would exceed it.
+    entries: Vec<RetainedUnitEntry>,
     // One-based handles let a zeroed bucket directory represent an empty table.
     buckets: Arc<[Option<NonZeroU32>]>, // Power-of-two open-addressed directory kept at <= 50% load.
     in_flight: Arc<InFlightParses>, // Coordinates concurrent misses without holding the table lock.
@@ -159,25 +156,16 @@ impl ParsedUnitTable {
         Err(key)
     }
 
-    // Reserve once after successful parsing. The reset threshold applies to
-    // the whole incoming batch, including duplicate misses, before any insert.
+    // Retain every admitted parse until the compilation owner clears the table.
     fn prepare_batch(&mut self, misses: usize) {
-        let reset = self.entries.len() + misses > MAX_RETAINED_UNITS;
-        if reset {
-            self.entries.clear();
-        }
         self.entries.reserve(misses);
         let required = (self.entries.len() + misses) * 2;
         if required <= self.buckets.len() {
-            if reset {
-                Arc::get_mut(&mut self.buckets)
-                    .expect("unique ParsedUnitTable buckets")
-                    .fill(None);
-            }
             return;
         }
         let capacity = required.next_power_of_two().max(INITIAL_UNIT_BUCKETS);
-        let mut buckets = vec![None; capacity];
+        self.buckets = std::iter::repeat_n(None, capacity).collect();
+        let buckets = Arc::get_mut(&mut self.buckets).expect("fresh bucket directory");
         let mask = capacity - 1;
         for (index, entry) in self.entries.iter().enumerate() {
             let mut bucket = (entry.key.hash as usize) & mask;
@@ -186,7 +174,6 @@ impl ParsedUnitTable {
             }
             buckets[bucket] = Some(entry_handle(index));
         }
-        self.buckets = Arc::from(buckets);
     }
 
     fn insert_retained(
@@ -194,6 +181,7 @@ impl ParsedUnitTable {
         file: &LoadedSource,
         key: RetainedUnitKey,
         unit: Arc<RetainedSourceParse>,
+        path: Arc<Path>,
     ) -> Arc<RetainedSourceParse> {
         let bucket = self.find_slot(file, &key);
         if let Some(handle) = self.buckets[bucket] {
@@ -201,7 +189,7 @@ impl ParsedUnitTable {
         } else {
             let handle = entry_handle(self.entries.len());
             self.entries.push(RetainedUnitEntry {
-                path: Arc::from(file.path.as_ref()),
+                path,
                 key,
                 unit: Arc::clone(&unit),
             });
@@ -246,7 +234,12 @@ impl ParsedUnitTable {
                 Ok(unit) => unit,
                 Err(key) => {
                     let unit = Arc::new(fresh.next().expect("one parse per missing source"));
-                    self.insert_retained(files[file_index], key, unit)
+                    self.insert_retained(
+                        files[file_index],
+                        key,
+                        unit,
+                        Arc::from(files[file_index].path.as_ref()),
+                    )
                 }
             })
             .collect())
@@ -270,15 +263,16 @@ impl ParsedUnitTable {
                 Arc::clone(&guard.in_flight),
             )
         };
-        if results.iter().all(Result::is_ok) {
+        let mut misses = results.iter().filter(|slot| slot.is_err()).count();
+        if misses == 0 {
             return Ok(results.into_iter().filter_map(Result::ok).collect());
         }
 
         loop {
-            let mut claimed_indices = Vec::new();
-            let mut claimed_keys: Vec<(RetainedUnitKey, Arc<Path>)> = Vec::new();
+            let mut claimed_indices = Vec::with_capacity(misses);
+            let mut batch = ParseClaims::with_capacity(misses);
             let mut waited_indices = Vec::new();
-            {
+            let claimed_keys = {
                 let mut active = in_flight
                     .active
                     .lock()
@@ -286,39 +280,57 @@ impl ParsedUnitTable {
                 for (index, slot) in results.iter().enumerate() {
                     let Err(key) = *slot else { continue };
                     let path = &files[index].path;
-                    if InFlightParses::contains(&active, key, path) {
+                    if InFlightParses::contains(&active, key, path)
+                        || !batch
+                            .insert_or_get_index(
+                                key.hash,
+                                |(candidate, claimed)| {
+                                    *candidate == key && paths_equal(claimed, path)
+                                },
+                                || (key, Arc::from(path.as_ref())),
+                            )
+                            .1
+                    {
                         waited_indices.push(index);
                     } else {
-                        let entry = (key, Arc::<Path>::from(path.as_ref()));
-                        active.push(entry.clone());
-                        claimed_keys.push(entry);
                         claimed_indices.push(index);
                     }
                 }
-            }
+                let claimed = Arc::new(batch);
+                if !claimed.is_empty() {
+                    active.push(Arc::clone(&claimed));
+                }
+                claimed
+            };
 
             // Phase 1: Parse and publish every file this worker claimed BEFORE
             // waiting on any peer-claimed file, guaranteeing a cycle-free wait graph.
             if !claimed_indices.is_empty() {
                 let claim_guard = InFlightClaimGuard {
                     in_flight: &in_flight,
-                    claimed: claimed_keys,
+                    batch: claimed_keys,
+                    claimed: claimed_indices,
                 };
                 // Re-check once under read lock in case a peer published between our initial lookup and claim.
-                let mut to_parse = Vec::with_capacity(claimed_indices.len());
+                let mut to_parse = Vec::with_capacity(claim_guard.claimed.len());
                 {
                     let guard = table.read().unwrap_or_else(|error| error.into_inner());
-                    for index in claimed_indices {
+                    for (index, (_, path)) in claim_guard
+                        .claimed
+                        .iter()
+                        .copied()
+                        .zip(claim_guard.batch.iter())
+                    {
                         match guard.lookup(files[index]) {
                             Ok(unit) => results[index] = Ok(unit),
-                            Err(key) => to_parse.push((index, key)),
+                            Err(key) => to_parse.push((index, key, path)),
                         }
                     }
                 }
                 if !to_parse.is_empty() {
                     let mut sources = Arena::with_capacity(to_parse.len());
                     let batch = sources.insert_many(to_parse.iter().enumerate().map(
-                        |(offset, &(file_index, _))| LoadedSource {
+                        |(offset, &(file_index, _, _))| LoadedSource {
                             source_id: SourceId(usize::MAX - offset),
                             ..(*files[file_index]).clone()
                         },
@@ -327,8 +339,13 @@ impl ParsedUnitTable {
                         SourceInput(LoadedSources { sources, batch }).into_parsed_units(timings)?;
                     let mut guard = table.write().unwrap_or_else(|error| error.into_inner());
                     guard.prepare_batch(to_parse.len());
-                    for ((file_index, key), parsed) in to_parse.into_iter().zip(fresh) {
-                        let unit = guard.insert_retained(files[file_index], key, Arc::new(parsed));
+                    for ((file_index, key, path), parsed) in to_parse.into_iter().zip(fresh) {
+                        let unit = guard.insert_retained(
+                            files[file_index],
+                            key,
+                            Arc::new(parsed),
+                            Arc::clone(path),
+                        );
                         results[file_index] = Ok(unit);
                     }
                 }
@@ -358,17 +375,17 @@ impl ParsedUnitTable {
                 }
             }
             let guard = table.read().unwrap_or_else(|error| error.into_inner());
-            let mut unresolved = false;
+            misses = 0;
             for index in waited_indices {
                 match guard.lookup(files[index]) {
                     Ok(unit) => results[index] = Ok(unit),
                     Err(key) => {
                         results[index] = Err(key);
-                        unresolved = true;
+                        misses += 1;
                     }
                 }
             }
-            if !unresolved {
+            if misses == 0 {
                 break;
             }
         }
@@ -466,24 +483,37 @@ mod tests {
         table.prepare_batch(2);
         assert!(table.buckets.iter().all(Option::is_none));
         let colliding = RetainedUnitKey { hash: 31, ..key };
-        table.insert_retained(&file, colliding, Arc::clone(&unit));
-        table.insert_retained(&other, colliding, Arc::clone(&replacement));
+        table.insert_retained(
+            &file,
+            colliding,
+            Arc::clone(&unit),
+            Arc::from(file.path.as_ref()),
+        );
+        table.insert_retained(
+            &other,
+            colliding,
+            Arc::clone(&replacement),
+            Arc::from(other.path.as_ref()),
+        );
         assert_eq!(table.find_slot(&file, &colliding), 31);
         assert_eq!(table.find_slot(&other, &colliding), 0);
         assert_eq!(table.buckets[31], NonZeroU32::new(1));
         assert_eq!(table.buckets[0], NonZeroU32::new(2));
 
-        table.prepare_batch(MAX_RETAINED_UNITS - 2);
+        table.prepare_batch(16_385);
         assert_eq!(table.entries.len(), 2);
-        table.prepare_batch(MAX_RETAINED_UNITS - 1);
-        assert!(table.entries.is_empty());
-        assert!(table.buckets.iter().all(Option::is_none));
+        assert_ne!(
+            table.find_slot(&file, &colliding),
+            table.find_slot(&other, &colliding)
+        );
+        table.clear();
+        table.prepare_batch(1);
 
         // Reinserting the same source replaces that entry without consuming another handle.
-        table.insert_retained(&file, key, Arc::clone(&unit));
+        table.insert_retained(&file, key, Arc::clone(&unit), Arc::from(file.path.as_ref()));
         assert_eq!(table.entries.len(), 1);
         assert!(table.cached_parse(&other).is_none());
-        table.insert_retained(&file, key, Arc::clone(&unit));
+        table.insert_retained(&file, key, Arc::clone(&unit), Arc::from(file.path.as_ref()));
         assert_eq!(table.entries.len(), 1);
         assert!(Arc::ptr_eq(&table.cached_parse(&file).unwrap(), &unit));
     }
@@ -574,6 +604,36 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&left_unit, &right_unit));
         assert!(!Arc::ptr_eq(&left_unit, &changed_unit));
+    }
+
+    #[test]
+    fn shared_batch_reuses_duplicates_and_releases_failed_claims() {
+        let table = std::sync::RwLock::new(ParsedUnitTable::default());
+        let mut timings = CompileTimings::default();
+        let original = file(1);
+        let mut changed = original.clone();
+        changed.source = Arc::from("data Else {}");
+        let mut invalid = file(2);
+        invalid.source = Arc::from("machine");
+        assert!(
+            ParsedUnitTable::parse_shared(&table, &[&original, &invalid], &mut timings).is_err()
+        );
+        assert!(
+            table
+                .read()
+                .unwrap()
+                .in_flight
+                .active
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+        let units =
+            ParsedUnitTable::parse_shared(&table, &[&original, &changed, &original], &mut timings)
+                .unwrap();
+        assert!(Arc::ptr_eq(&units[0], &units[2]));
+        assert!(!Arc::ptr_eq(&units[0], &units[1]));
+        assert_eq!(units[1].source(), &changed.source);
     }
 
     #[test]

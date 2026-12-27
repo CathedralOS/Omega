@@ -13,25 +13,12 @@ pub(crate) fn issue(
     let view = artifact.view().into();
     let contracts = &module.interfaces.program_entry_contracts;
     let mut entry_custody = Vec::with_capacity(contracts.len());
-    // Dedup schema declarations in-place via linear scan when there are <= 8
-    // contracts, switching to a sorted `seen_declarations` Vec with binary
-    // search above that to avoid quadratic scans on large modules.
-    let mut seen_declarations = if contracts.len() > 8 {
-        Vec::with_capacity(contracts.len())
-    } else {
-        Vec::new()
-    };
+    // Preserve the first contract for each declaration without shifting a
+    // sorted prefix or allocating space for unrelated module identities.
+    let mut seen = arena::DirectProbeTable::<u32, ()>::with_capacity(contracts.len());
     for entry in contracts {
         let declaration = entry.schema_declaration;
-        if contracts.len() > 8 {
-            match seen_declarations.binary_search(&declaration) {
-                Ok(_) => continue,
-                Err(insert_pos) => {
-                    seen_declarations.push(declaration);
-                    seen_declarations[insert_pos..].rotate_right(1);
-                }
-            }
-        } else if entry_custody.iter().any(|(known, _)| *known == declaration) {
+        if seen.insert(declaration.0, ()).is_some() {
             continue;
         }
         let custody = match owners {

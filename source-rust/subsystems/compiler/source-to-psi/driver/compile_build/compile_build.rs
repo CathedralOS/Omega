@@ -1476,8 +1476,9 @@ fn resolve_and_type_stage_via_side_tables(
     let imports = parsed.imports;
     let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&syntax)
         .total_node_count;
-    // Only a deferred import can require a second resolution from pristine syntax.
-    let retry = (!deferred.is_empty()).then(|| (syntax.clone(), imports.clone()));
+    // Resolution and typing borrow the frozen syntax. On a deferred refusal
+    // reclaim it from the typed program and change only the selected roots.
+    let retry = (!deferred.is_empty()).then(|| imports.clone());
     let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
         syntax,
         sources: Some(Arc::clone(&files)),
@@ -1499,16 +1500,13 @@ fn resolve_and_type_stage_via_side_tables(
         },
     );
     if !resolved.is_ok() {
-        let Some((syntax, imports)) =
-            retry.filter(|_| deferred.all_refusals_are_deferred(&resolved))
-        else {
+        let Some(imports) = retry.filter(|_| deferred.all_refusals_are_deferred(&resolved)) else {
             return Err(diagnostics::DiagnosticStage::Checking
                 .attribute(deferred.resolution_diagnostics(&resolved)));
         };
         let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
         let pruned = prune_unreachable_deferred_build_declarations(
-            syntax,
-            &program,
+            program,
             files.as_ref(),
             entry,
             providers,
@@ -1622,9 +1620,9 @@ fn root_item_anchor_span(
 
 /// Computes each root item's half-open byte range `(source_id, start, end)` within
 /// its source file from sorted root anchor positions.
-fn root_item_ranges(
-    syntax: &syntax_trees::SyntaxTrees,
-) -> Vec<(source_text::SourceId, usize, usize)> {
+type RootRange = (source_text::SourceId, usize, usize);
+
+fn root_item_ranges(syntax: &syntax_trees::SyntaxTrees) -> (Vec<RootRange>, Vec<usize>) {
     let handles = syntax.root_item_handles();
     let mut order: Vec<(usize, source_text::SourceId, usize)> = handles
         .iter()
@@ -1645,13 +1643,13 @@ fn root_item_ranges(
             .map_or(usize::MAX, |&(_, _, next_start)| next_start);
         ranges[index] = (source_id, start, end);
     }
-    ranges
+    (
+        ranges,
+        order.into_iter().map(|(index, _, _)| index).collect(),
+    )
 }
 
-fn range_contains(
-    range: (source_text::SourceId, usize, usize),
-    span: source_text::SourceSpan,
-) -> bool {
+fn range_contains(range: RootRange, span: source_text::SourceSpan) -> bool {
     range.0 == span.source_id && range.1 <= span.span.start && span.span.end <= range.2
 }
 
@@ -1662,8 +1660,7 @@ fn range_contains(
 /// with their import refusal; unreachable ones are pruned before clean
 /// re-resolution and typing.
 fn prune_unreachable_deferred_build_declarations(
-    mut syntax: syntax_trees::SyntaxTrees,
-    program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
     entry: source_text::SourceSpan,
     providers: &crate::InterpretedProviderSelections,
@@ -1673,7 +1670,7 @@ fn prune_unreachable_deferred_build_declarations(
     use syntax_trees::item::Item;
 
     let root_handles = program.ast.root_item_handles();
-    let ranges = root_item_ranges(&program.ast);
+    let (ranges, order) = root_item_ranges(&program.ast);
 
     let mut is_deferred = vec![false; root_handles.len()];
     for (index, &(source_id, start, end)) in ranges.iter().enumerate() {
@@ -1693,38 +1690,51 @@ fn prune_unreachable_deferred_build_declarations(
         }
     }
 
-    // Map Stage 02 SymbolId -> root item index.
-    let mut symbol_to_root: Vec<(u32, usize)> = root_handles
+    // Stage 02 assigns one-based symbol IDs. Only item symbols can own roots.
+    let last_symbol = program
+        .resolved
+        .item_syms
+        .as_slice()
         .iter()
         .copied()
-        .enumerate()
-        .filter_map(|(index, handle)| {
-            program
-                .resolved
-                .item_symbol(&program.dense_index, handle)
-                .map(|sym| (sym.raw(), index))
-        })
-        .collect();
-    symbol_to_root.sort_unstable_by_key(|&(sym, _)| sym);
-    let lookup_root = |sym: u32| -> Option<usize> {
+        .max()
+        .unwrap_or(0);
+    let mut symbol_to_root = vec![usize::MAX; last_symbol as usize + 1];
+    for (index, &handle) in root_handles.iter().enumerate() {
+        if let Some(symbol) = program.resolved.item_symbol(&program.dense_index, handle) {
+            symbol_to_root[symbol.raw() as usize] = index;
+        }
+    }
+    let lookup_root = |symbol: u32| {
         symbol_to_root
-            .binary_search_by_key(&sym, |&(key, _)| key)
-            .ok()
-            .map(|position| symbol_to_root[position].1)
+            .get(symbol as usize)
+            .copied()
+            .filter(|&index| index != usize::MAX)
     };
 
     let owner_of = |span: source_text::SourceSpan| -> Option<usize> {
-        ranges
+        // An empty span on a shared endpoint belongs to the first matching
+        // declaration in root order, just as for the refusal check above.
+        let first = order.partition_point(|&index| {
+            let (source, _, end) = ranges[index];
+            (source.0, end) < (span.source_id.0, span.span.end)
+        });
+        order[first..]
             .iter()
-            .enumerate()
-            .find(|&(_, &range)| range_contains(range, span))
-            .map(|(index, _)| index)
+            .copied()
+            .take_while(|&index| range_contains(ranges[index], span))
+            .min()
     };
 
     // Build adjacency list between root items from typed call targets,
     // resolved expression symbols, and resolved type references.
-    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); root_handles.len()];
-    let mut resolved_call_callees: Vec<u32> = Vec::new();
+    let mut heads = vec![None; root_handles.len()];
+    let mut edges = Vec::with_capacity(root_handles.len());
+    let mut link = |owner: usize, target: usize| {
+        let previous = heads[owner].replace(edges.len());
+        edges.push((target, previous));
+    };
+    let mut resolved_call_callees = vec![false; program.dense_index.expressions.len()];
     for dense_idx in 0..program.dense_index.expressions.len() {
         let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
             continue;
@@ -1736,22 +1746,20 @@ fn prune_unreachable_deferred_build_declarations(
             if let ExpressionNode::Call(call) = expr_node
                 && let Some(callee_slot) = program.dense_index.expression_slot(call.callee)
             {
-                resolved_call_callees.push(callee_slot);
+                resolved_call_callees[callee_slot as usize] = true;
             }
             if let (Some(owner), Some(target)) = (owner_of(expr_span), lookup_root(target_sym)) {
-                adjacency[owner].push(target);
+                link(owner, target);
             }
         }
     }
-    resolved_call_callees.sort_unstable();
-    for dense_idx in 0..program.dense_index.expressions.len() {
+    for (dense_idx, resolved_callee) in resolved_call_callees.into_iter().enumerate() {
+        if resolved_callee {
+            continue;
+        }
         let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
             continue;
         };
-        let expr_slot = dense_idx as u32;
-        if resolved_call_callees.binary_search(&expr_slot).is_ok() {
-            continue;
-        }
         if let Some(target_sym) = program
             .resolved
             .expression_symbol(&program.dense_index, expr_handle)
@@ -1760,7 +1768,7 @@ fn prune_unreachable_deferred_build_declarations(
             if let (Some(owner), Some(target)) =
                 (owner_of(expr_span), lookup_root(target_sym.raw()))
             {
-                adjacency[owner].push(target);
+                link(owner, target);
             }
         }
     }
@@ -1793,7 +1801,7 @@ fn prune_unreachable_deferred_build_declarations(
                 && let (Some(owner), Some(target)) =
                     (owner_of(ty_span), lookup_root(target_sym.raw()))
             {
-                adjacency[owner].push(target);
+                link(owner, target);
             }
         }
     }
@@ -1811,7 +1819,7 @@ fn prune_unreachable_deferred_build_declarations(
     }
     if !providers.is_empty() {
         let BuildProviders { explicit, defaults } =
-            BuildProviders::resolve(program, files, providers)?;
+            BuildProviders::resolve(&program, files, providers)?;
         for selection in explicit.iter().chain(defaults.iter()) {
             if let Some(target) = lookup_root(selection.provider.symbol.raw())
                 && !visited[target]
@@ -1823,7 +1831,10 @@ fn prune_unreachable_deferred_build_declarations(
     }
 
     while let Some(current) = worklist.pop() {
-        for &next in &adjacency[current] {
+        let mut cursor = heads[current];
+        while let Some(edge) = cursor {
+            let (next, previous) = edges[edge];
+            cursor = previous;
             if !visited[next] {
                 visited[next] = true;
                 worklist.push(next);
@@ -1841,21 +1852,12 @@ fn prune_unreachable_deferred_build_declarations(
         deferred.require_in_ranges(&reached_deferred_ranges)?;
     }
 
-    let prune_anchors: Vec<source_text::SourceSpan> = root_handles
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|&(index, _)| is_deferred[index] && !visited[index])
-        .map(|(_, handle)| root_item_anchor_span(&program.ast, handle))
-        .collect();
-    let kept: Vec<_> = syntax
-        .roots
-        .items
-        .iter()
-        .copied()
-        .filter(|&handle| !prune_anchors.contains(&root_item_anchor_span(&syntax, handle)))
-        .collect();
-    syntax.roots.items = kept;
+    let mut indices = 0..root_handles.len();
+    let mut syntax = program.ast;
+    syntax.roots.items.retain(|_| {
+        let index = indices.next().expect("one reachability row per root");
+        !is_deferred[index] || visited[index]
+    });
     Ok(syntax)
 }
 
@@ -2084,6 +2086,59 @@ mod tests {
             entry: source_text::SourceSpan::new(source_id, entry_span),
         };
         (stage, source_id, entry_span)
+    }
+
+    #[test]
+    fn deferred_build_import_follows_transitive_calls() {
+        for (body, reachable) in [("7u64", false), ("helper()", true)] {
+            let text = format!(
+                "use missing.omg;\n\
+                 machine helper() -> u64 reaches none {{ |missing|::value() }}\n\
+                 machine build() -> u64 reaches none {{ {body} }}\n"
+            );
+            let (mut stage, source, _) = build_stage_from_source(
+                "package/build.omg",
+                "package",
+                None,
+                SourceOrigin::User,
+                &text,
+            );
+            let syntax = &stage.parsed.syntax.trees;
+            let syntax_trees::item::Item::Use(import) =
+                syntax.root_item(syntax.root_item_handles()[0])
+            else {
+                panic!("fixture starts with a file import");
+            };
+            stage.pending_imports.push(PendingBuildImport {
+                source,
+                span: import.span.span,
+                target: crate::SourceImportTarget {
+                    root: None,
+                    alias: "missing".into(),
+                    path: "missing.omg".into(),
+                },
+                declarations: syntax
+                    .items
+                    .file_qualifiers(import.qualifiers)
+                    .iter()
+                    .map(|usage| usage.declaration)
+                    .collect(),
+            });
+            let result =
+                stage.prepare_side_table(&Default::default(), &mut CompileTimings::default());
+            if reachable {
+                let errors = result
+                    .err()
+                    .expect("the reachable call requires its import");
+                assert!(
+                    errors.iter().any(|error| error.refusal_kind
+                        == Some(DriverRefusalKind::MissingBuildImport.into())),
+                    "{errors:?}"
+                );
+            } else {
+                result.expect("an unused helper does not require its import");
+            }
+        }
     }
 
     #[test]

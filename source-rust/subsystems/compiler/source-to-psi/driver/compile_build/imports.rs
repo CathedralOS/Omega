@@ -57,17 +57,30 @@ impl DeferredBuildImports {
         self.imports.is_empty()
     }
 
+    fn declarations_in_range(
+        &self,
+        source: source_text::SourceId,
+        start: usize,
+        end: usize,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let first = self
+            .by_declaration
+            .partition_point(|&((file, offset, _), _)| (file, offset) < (source.0, start));
+        self.by_declaration[first..]
+            .iter()
+            .take_while(move |&&((file, offset, _), _)| file == source.0 && offset <= end)
+            .filter_map(move |&((_, _, last), index)| (last <= end).then_some(index))
+    }
+
     pub(super) fn has_declaration_in_range(
         &self,
         source: source_text::SourceId,
         start: usize,
         end: usize,
     ) -> bool {
-        self.by_declaration
-            .iter()
-            .any(|&((decl_source, decl_start, decl_end), _)| {
-                decl_source == source.0 && decl_start >= start && decl_end <= end
-            })
+        self.declarations_in_range(source, start, end)
+            .next()
+            .is_some()
     }
 
     pub(super) fn require_in_ranges(
@@ -79,11 +92,7 @@ impl DeferredBuildImports {
         }
         let mut missing = Vec::new();
         for &(source, start, end) in ranges {
-            for &((decl_source, decl_start, decl_end), index) in &self.by_declaration {
-                if decl_source == source.0 && decl_start >= start && decl_end <= end {
-                    missing.push(index);
-                }
-            }
+            missing.extend(self.declarations_in_range(source, start, end));
         }
         if missing.is_empty() {
             Ok(())
