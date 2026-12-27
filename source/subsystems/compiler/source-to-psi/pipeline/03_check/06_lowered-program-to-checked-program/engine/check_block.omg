@@ -1,3 +1,5 @@
+use engine/dominance.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use results/result_fields.omg;
 use borrows/field_restoration.omg;
@@ -85,11 +87,12 @@ machine check_block(
     return_type: u32,
     local_start: u32,
     local_count: u32,
-    current: |check_workspace|::Dominators,
+    scratch: @mutable |dominance|::Scratch,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
+    reaches |vm|::OsPageMemory
     requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
     let block_id: u32 = (block_slot + 1u64) as u32;
     let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_slot);
@@ -112,7 +115,7 @@ machine check_block(
                 icount,
                 local_start,
                 local_count,
-                @current,
+                scratch,
                 states,
                 workspace,
                 verdict
@@ -120,6 +123,7 @@ machine check_block(
         },
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
     };
+    let current: |check_workspace|::Dominators = |check_workspace|::current_dominators(scratch);
     match block.terminator_kind != |lpir|::TERM_CRASH {
         true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
         false -> {}
@@ -332,11 +336,12 @@ machine check_block(
         icount: u64,
         local_start: u32,
         local_count: u32,
-        current: @|check_workspace|::Dominators,
+        scratch: @mutable |dominance|::Scratch,
         states: @mutable |check_workspace|::LocalStateTable,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
+        reaches |vm|::OsPageMemory
         requires offset <= icount && ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
         terminates by icount - offset {
@@ -349,7 +354,8 @@ machine check_block(
                     true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
                     false -> {}
                 };
-                match |cverdict|::is_ok(verdict) {
+                let current: |check_workspace|::Dominators = |check_workspace|::current_dominators(scratch);
+                let completed_callee: u32 = match |cverdict|::is_ok(verdict) {
                     true ->
                         |check_instruction|::check_instruction(
                             program,
@@ -360,11 +366,34 @@ machine check_block(
                             ibase + offset,
                             local_start,
                             local_count,
-                            current,
+                            @current,
                             states,
                             workspace,
                             verdict
                         ),
+                    false -> |lpir|::MACHINE_NONE
+                };
+                match completed_callee != |lpir|::MACHINE_NONE && machine_idx > 0 && workspace.normal_path && |cverdict|::is_ok(verdict) {
+                    true -> {
+                        let callee: |lpir|::LoweredMachine = |lpir|::machines_at(program, (completed_callee as u64) - 1);
+                        |ssa|::apply_returned_truths(
+                            program,
+                            facts,
+                            verdict,
+                            |lpir|::machines_at(program, (machine_idx as u64) - 1),
+                            block_local_slot,
+                            callee,
+                            |lpir|::insts_at(program, ibase + offset).arg_b,
+                            0,
+                            scratch,
+                            workspace,
+                            states
+                        );
+                        match |dominance|::failed(scratch) {
+                            true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0, 0),
+                            false -> {}
+                        };
+                    },
                     false -> {}
                 };
                 verdict.checked_inst_count = verdict.checked_inst_count +| 1u32;
@@ -379,7 +408,7 @@ machine check_block(
                     icount,
                     local_start,
                     local_count,
-                    current,
+                    scratch,
                     states,
                     workspace,
                     verdict
