@@ -901,7 +901,7 @@ public machine flow_check_kept_decrement(
         true -> {
             let b_start: u64 = block_starts[span_block];
             let b_end: u64 = block_starts[span_block + 1u64];
-            match b_start <= b_end && span_start < b_end - b_start && span_start <= FLOW_U64_MAX - b_start {
+            match b_start <= b_end && span_start < b_end - b_start && b_start <= 18446744073709551615u64 - span_start {
                 false -> 0u64,
                 true -> {
                     let position: u64 = b_start + span_start;

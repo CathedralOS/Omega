@@ -1157,7 +1157,7 @@ public machine append_linux_system_call_rows(
                 // 1 rip use + 1 rip def + n_clobs
                 let n_units: u64 = 2u64 + n_clobs;
                 match current.row_len >= rows.length || current.row_len > 65535u64 || current.op_len > 1000000000u64 || current.unit_len > 1000000000u64
-                        || current.op_len + n_ops > op_pool.length || current.unit_len + n_units > unit_pool.length {
+                        || current.op_len + n_ops > op_pool.length || current.unit_len + 2u64 > unit_pool.length || current.unit_len + n_units > unit_pool.length {
                     true -> CallRowPoolCursor {
                             ok: false,
                             row_len: current.row_len,

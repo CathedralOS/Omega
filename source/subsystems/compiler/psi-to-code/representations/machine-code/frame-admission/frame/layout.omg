@@ -383,23 +383,21 @@ public machine unwind_restores_match(
     reaches none
 {
     let has_saved_link: bool8 = return_address.kind == RET_SAVED_LINK_REGISTER;
-    let extra: u64 = match has_saved_link {
-        true -> 1u64,
-        false -> 0u64
-    };
-    let outcome: bool8 = match callee_save_slots.length <= U64_MAX - extra && expected.length == callee_save_slots.length + extra {
-        false -> false,
-        true -> {
-            let link_ok: bool8 = match has_saved_link {
-                false -> true,
-                true ->
-                    (expected[0].view == return_address.view && expected[0].frame_offset_bytes == return_address.frame_offset_bytes && expected[0].size_bytes == (return_address.size_bytes as u64))
-            };
-            match link_ok {
+    let outcome: bool8 = match has_saved_link {
+        true ->
+            match callee_save_slots.length <= U64_MAX - 1u64 && expected.length == callee_save_slots.length + 1u64 {
                 false -> false,
-                true -> check_slots_rev(callee_save_slots, expected, extra, 0u64)
+                true ->
+                    match expected[0].view == return_address.view && expected[0].frame_offset_bytes == return_address.frame_offset_bytes && expected[0].size_bytes == (return_address.size_bytes as u64) {
+                        false -> false,
+                        true -> check_slots_rev(callee_save_slots, expected, 1u64, 0u64)
+                    }
+            },
+        false ->
+            match expected.length == callee_save_slots.length {
+                false -> false,
+                true -> check_slots_rev(callee_save_slots, expected, 0u64, 0u64)
             }
-        }
     };
     outcome
 
