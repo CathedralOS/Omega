@@ -3,12 +3,13 @@
 
 use byte_buffers.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 95u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 96u64;
 
 public machine source_package_dir_at(
     index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition index {
         0u64 -> "source/library/system",
         1u64 -> "source/library/hardware",
@@ -105,6 +106,7 @@ public machine source_package_dir_at(
         92u64 -> "source/foundation/arena",
         93u64 -> "source/subsystems/compiler/psi/types/descriptor-locations",
         94u64 -> "source/foundation/page-slab",
+        95u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-riscv64",
         _ -> ""
     }
 }
@@ -112,7 +114,8 @@ public machine source_package_dir_at(
 public machine source_package_name_at(
     index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition index {
         0u64 -> "system",
         1u64 -> "hardware",
@@ -209,6 +212,7 @@ public machine source_package_name_at(
         92u64 -> "omega_arena",
         93u64 -> "psi_descriptor_locations",
         94u64 -> "omega_page_slab",
+        95u64 -> "backend_isa_riscv64",
         _ -> ""
     }
 }
@@ -216,7 +220,8 @@ public machine source_package_name_at(
 public machine catalog_name(
     directory: @[u8]
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     scan(directory, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
 
     machine scan(
@@ -226,7 +231,8 @@ public machine catalog_name(
     ) -> @[u8]
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: @[u8] = match remaining > 0u64 {
             false -> "",
             true ->
@@ -242,7 +248,8 @@ public machine catalog_name(
 public machine owner_directory_for_name(
     name: @[u8]
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     scan(name, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
 
     machine scan(
@@ -252,7 +259,8 @@ public machine owner_directory_for_name(
     ) -> @[u8]
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: @[u8] = match remaining > 0u64 {
             false -> "",
             true ->
@@ -269,7 +277,8 @@ public machine contains_pair(
     directory: @[u8],
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(directory, name, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
 
     machine scan(
@@ -280,7 +289,8 @@ public machine contains_pair(
     ) -> bool8
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->

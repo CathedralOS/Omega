@@ -1,0 +1,2053 @@
+// Standalone static Linux RV64IM lowering backend for `canonical_native_pipeline`.
+// Lowers admitted single-function `AdmittedNativeInputProgram` bodies targeting
+// `PROFILE_LINUX_RISCV64` through `backend_isa_riscv64` into a static `EM_RISCV`
+// ELF64 executable via `native_image_elf/static_executable.omg`.
+// Fails closed on target mismatches, external imports/callbacks, multi-function
+// calls, unsupported operations, capacity exhaustion, or out-of-range branches.
+
+use {backend_isa_riscv64}/isa_riscv64.omg as rv;
+use {backend_isa_riscv64}/encoding.omg as rv_enc;
+use {native_image_elf}/static_executable.omg as elf;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_machine_forms}/entry.omg as publication;
+use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
+use canonical_native_pipeline.omg as pipeline;
+
+const MAX_RV_WORDS: u64 = 1024u64;
+const MAX_RV_TEXT_BYTES: u64 = 4096u64;
+const MAX_RV_BLOCKS: u64 = 64u64;
+const MAX_RV_STAGE: u64 = 48u64;
+const LINUX_RISCV64_SYS_EXIT_GROUP: i64 = 94i64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const I64_MIN_MAG: u64 = 9223372036854775808u64;
+const I64_MAX_U64: u64 = 9223372036854775807u64;
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+
+const FIXUP_JAL_BLOCK: u8 = 0u8;
+
+data RvFixup [copy] {
+    kind: u8;
+    word_index: u64;
+    target_block_index: u64;
+    reg_num: u8;
+}
+
+data RvStatus [copy] {
+    ok: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+}
+
+data RvState {
+    words: [u32; 1024];
+    word_count: u64;
+    slot_ids: [u64; 200];
+    slot_count: u64;
+    stage_base_slot: u64;
+    max_edge_count: u64;
+    frame_size: i64;
+    ra_offset: i64;
+    block_offsets: [u64; 64];
+    fixups: [RvFixup; 128];
+    fixup_count: u64;
+    op_count: u64;
+    status: RvStatus;
+}
+
+data RvSlotLookup [copy] {
+    found: bool8;
+    slot: u64;
+}
+
+data RvImmResult [copy] {
+    ok: bool8;
+    value: i64;
+}
+
+machine status_ok(
+) -> RvStatus {
+    RvStatus {
+        ok: true,
+        failed_stage: |pipeline|::STAGE_NONE,
+        status_code: |stage04_emit|::EMIT_OK,
+        refusal_site: 0u64
+    }
+}
+
+machine status_err(
+    stage: u8,
+    code: u32,
+    site: u64
+) -> RvStatus {
+    RvStatus {
+        ok: false,
+        failed_stage: stage,
+        status_code: code,
+        refusal_site: site
+    }
+}
+
+machine fail_code(
+    selected_profile: u8,
+    entry_machine_id: u64,
+    machine_count: u64,
+    fingerprint: [u8; 32],
+    stage: u8,
+    code: u32,
+    site: u64
+) -> |pipeline|::CanonicalNativeResult {
+    fail_result(selected_profile, entry_machine_id, machine_count, fingerprint, status_err(stage, code, site))
+}
+
+machine fail_result(
+    selected_profile: u8,
+    entry_machine_id: u64,
+    machine_count: u64,
+    fingerprint: [u8; 32],
+    status: RvStatus
+) -> |pipeline|::CanonicalNativeResult {
+    |pipeline|::CanonicalNativeResult {
+        admitted: false,
+        failed_stage: status.failed_stage,
+        status_code: status.status_code,
+        refusal_site: status.refusal_site,
+        entry_machine_id: entry_machine_id,
+        machine_count: machine_count,
+        target_profile: selected_profile,
+        program_fingerprint: fingerprint,
+        ..
+    }
+}
+
+machine emit_word(
+    state: @mutable RvState,
+    word: u32,
+    site: u64
+) -> bool8 {
+    transition !state.status.ok {
+        true -> false,
+        false -> emit_word_checked(state, word, site)
+    }
+
+    machine emit_word_checked(
+        state: @mutable RvState,
+        word: u32,
+        site: u64
+    ) -> bool8 {
+        transition state.word_count >= state.words.length {
+            true -> record_emit_capacity(state, site),
+            false -> store_word(state, word)
+        }
+    }
+
+    machine record_emit_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site);
+        false
+    }
+
+    machine store_word(
+        state: @mutable RvState,
+        word: u32
+    ) -> bool8 {
+        let index: u64 = state.word_count;
+        let outcome: bool8 = match index < state.words.length {
+            true -> {
+                state.words[index] = word;
+                state.word_count = index + 1u64;
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
+}
+
+machine emit_constant(
+    state: @mutable RvState,
+    destination: u8,
+    value: i64,
+    site: u64
+) -> bool8 {
+    mutable scratch: [u32; 16];
+    let emitted: u64 = |rv|::riscv64_constant_into(@mutable scratch[..], 0u64, destination, value);
+    transition emitted == 0u64 || emitted > scratch.length {
+        true -> record_const_err(state, site),
+        false -> append_words(state, @scratch[..], emitted, 0u64, site)
+    }
+
+    machine record_const_err(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine append_words(
+        state: @mutable RvState,
+        source: @[u32],
+        count: u64,
+        index: u64,
+        site: u64
+    ) -> bool8
+        requires count <= source.length
+        requires index <= count
+        terminates by count - index
+    {
+        transition index == count {
+            true -> true,
+            false -> emit_and_continue(state, source, count, index, site)
+        }
+    }
+
+    machine emit_and_continue(
+        state: @mutable RvState,
+        source: @[u32],
+        count: u64,
+        index: u64,
+        site: u64
+    ) -> bool8
+        requires count <= source.length
+        requires index < count
+        terminates by count - index
+    {
+        let ok: bool8 = emit_word(state, source[index], site);
+        transition ok {
+            false -> false,
+            true -> append_words(state, source, count, index + 1u64, site)
+        }
+    }
+}
+
+machine addi_word(
+    destination: u8,
+    source: u8,
+    immediate: i64
+) -> u32 {
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 0u32, destination, source, 0u8), immediate)
+}
+
+machine xori_word(
+    destination: u8,
+    source: u8,
+    immediate: i64
+) -> u32 {
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 4u32, destination, source, 0u8), immediate)
+}
+
+machine slli_word(
+    destination: u8,
+    source: u8,
+    shift: i64
+) -> u32 {
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 1u32, destination, source, 0u8), shift)
+}
+
+machine srli_word(
+    destination: u8,
+    source: u8,
+    shift: i64
+) -> u32 {
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 5u32, destination, source, 0u8), shift)
+}
+
+machine srai_word(
+    destination: u8,
+    source: u8,
+    shift: i64
+) -> u32
+    requires shift >= 0i64 && shift < 64i64
+{
+    |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 5u32, destination, source, 0u8), 1024i64 + shift)
+}
+
+machine slot_offset_i64(
+    slot: u64
+) -> i64
+    requires slot < 256u64
+{
+    (slot as i64) * 8i64
+}
+
+machine load_slot(
+    state: @mutable RvState,
+    destination: u8,
+    slot: u64,
+    site: u64
+) -> bool8 {
+    transition slot >= 256u64 {
+        true -> fail_slot_cap(state, site),
+        false -> emit_load_checked(state, destination, slot, site)
+    }
+
+    machine emit_load_checked(
+        state: @mutable RvState,
+        destination: u8,
+        slot: u64,
+        site: u64
+    ) -> bool8
+        requires slot < 256u64
+    {
+        let word: u32 = |rv_enc|::rv_load(|rv_enc|::ACCESS_DOUBLE, destination, |rv_enc|::RV_SP, slot_offset_i64(slot));
+        emit_word(state, word, site)
+    }
+
+    machine fail_slot_cap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+}
+
+machine store_slot(
+    state: @mutable RvState,
+    slot: u64,
+    source: u8,
+    site: u64
+) -> bool8 {
+    transition slot >= 256u64 {
+        true -> fail_slot_cap(state, site),
+        false -> emit_store_checked(state, slot, source, site)
+    }
+
+    machine emit_store_checked(
+        state: @mutable RvState,
+        slot: u64,
+        source: u8,
+        site: u64
+    ) -> bool8
+        requires slot < 256u64
+    {
+        let word: u32 = |rv_enc|::rv_store(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_SP, source, slot_offset_i64(slot));
+        emit_word(state, word, site)
+    }
+
+    machine fail_slot_cap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+}
+
+machine find_slot_step(
+    slot_ids: @[u64],
+    count: u64,
+    value_id: u64,
+    index: u64
+) -> RvSlotLookup
+    requires count <= slot_ids.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> RvSlotLookup { found: false, slot: 0u64 },
+        false -> check_slot(slot_ids, count, value_id, index)
+    }
+
+    machine check_slot(
+        slot_ids: @[u64],
+        count: u64,
+        value_id: u64,
+        index: u64
+    ) -> RvSlotLookup
+        requires count <= slot_ids.length
+        requires index < count
+        terminates by count - index
+    {
+        let matched: bool8 = slot_ids[index] == value_id;
+        transition matched {
+            true -> RvSlotLookup { found: true, slot: index },
+            false -> find_slot_step(slot_ids, count, value_id, index + 1u64)
+        }
+    }
+}
+
+machine lookup_slot(
+    state: @RvState,
+    value_id: u64
+) -> RvSlotLookup {
+    transition value_id == 0u64 || state.slot_count > state.slot_ids.length {
+        true -> RvSlotLookup { found: false, slot: 0u64 },
+        false -> find_slot_step(@state.slot_ids[..], state.slot_count, value_id, 0u64)
+    }
+}
+
+machine ensure_slot(
+    state: @mutable RvState,
+    value_id: u64,
+    site: u64
+) -> RvSlotLookup {
+    let existing: RvSlotLookup = lookup_slot(@($state), value_id);
+    transition {
+        value_id == 0u64 -> fail_invalid_slot(state, site),
+        existing.found -> existing,
+        state.slot_count >= state.slot_ids.length -> fail_slot_capacity(state, site),
+        _ -> insert_slot(state, value_id)
+    }
+
+    machine fail_invalid_slot(
+        state: @mutable RvState,
+        site: u64
+    ) -> RvSlotLookup {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        RvSlotLookup { found: false, slot: 0u64 }
+    }
+
+    machine fail_slot_capacity(
+        state: @mutable RvState,
+        site: u64
+    ) -> RvSlotLookup {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        RvSlotLookup { found: false, slot: 0u64 }
+    }
+
+    machine insert_slot(
+        state: @mutable RvState,
+        value_id: u64
+    ) -> RvSlotLookup {
+        let index: u64 = state.slot_count;
+        let outcome: RvSlotLookup = match index < state.slot_ids.length {
+            true -> {
+                state.slot_ids[index] = value_id;
+                state.slot_count = index + 1u64;
+                RvSlotLookup { found: true, slot: index }
+            },
+            false -> RvSlotLookup { found: false, slot: 0u64 }
+        };
+        outcome
+    }
+}
+
+machine decode_immediate(
+    negative: bool8,
+    magnitude: u64
+) -> RvImmResult {
+    let positive_val: i64 = |rv_enc|::rv_bits_to_i64(magnitude);
+    transition {
+        !negative -> RvImmResult { ok: true, value: positive_val },
+        magnitude == I64_MIN_MAG -> RvImmResult { ok: true, value: I64_MIN_VAL },
+        magnitude <= I64_MAX_U64 -> RvImmResult { ok: true, value: 0i64 - (magnitude as i64) },
+        _ -> RvImmResult { ok: false, value: 0i64 }
+    }
+}
+
+machine find_block_index_step(
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    blocks_start: u64,
+    blocks_len: u64,
+    block_id: u64,
+    offset: u64
+) -> RvSlotLookup
+    requires blocks_start <= ad_blks.length
+    requires blocks_len <= ad_blks.length - blocks_start
+    requires offset <= blocks_len
+    terminates by blocks_len - offset
+{
+    transition offset == blocks_len {
+        true -> RvSlotLookup { found: false, slot: 0u64 },
+        false -> check_block(ad_blks, blocks_start, blocks_len, block_id, offset)
+    }
+
+    machine check_block(
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        block_id: u64,
+        offset: u64
+    ) -> RvSlotLookup
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires offset < blocks_len
+        terminates by blocks_len - offset
+    {
+        let matched: bool8 = ad_blks[blocks_start + offset].block_id == block_id;
+        transition matched {
+            true -> RvSlotLookup { found: true, slot: offset },
+            false -> find_block_index_step(ad_blks, blocks_start, blocks_len, block_id, offset + 1u64)
+        }
+    }
+}
+
+machine record_fixup(
+    state: @mutable RvState,
+    kind: u8,
+    word_index: u64,
+    target_block_index: u64,
+    reg_num: u8,
+    site: u64
+) -> bool8 {
+    transition state.fixup_count >= state.fixups.length {
+        true -> fail_fixup_cap(state, site),
+        false -> insert_fixup(state, kind, word_index, target_block_index, reg_num)
+    }
+
+    machine fail_fixup_cap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
+    machine insert_fixup(
+        state: @mutable RvState,
+        kind: u8,
+        word_index: u64,
+        target_block_index: u64,
+        reg_num: u8
+    ) -> bool8 {
+        let index: u64 = state.fixup_count;
+        let outcome: bool8 = match index < state.fixups.length {
+            true -> {
+                state.fixups[index] = RvFixup {
+                    kind: kind,
+                    word_index: word_index,
+                    target_block_index: target_block_index,
+                    reg_num: reg_num
+                };
+                state.fixup_count = index + 1u64;
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
+}
+
+machine emit_normalize_width(
+    state: @mutable RvState,
+    register: u8,
+    scalar_type: u8,
+    site: u64
+) -> bool8 {
+    let is_bool: bool8 = scalar_type == |ir|::SCALAR_TYPE_BOOL;
+    let bits: u16 = |ir|::integer_bits(scalar_type);
+    let is_signed: bool8 = |ir|::signed_integer(scalar_type);
+    let bool_mask_word: u32 = |rv_enc|::rv_immediate(|rv_enc|::rv_fields(19u32, 7u32, register, register, 0u8), 1i64);
+    transition {
+        is_bool -> emit_word(state, bool_mask_word, site),
+        bits == 0u16 || bits == 64u16 -> true,
+        bits > 64u16 -> fail_bad_width(state, site),
+        _ -> emit_shift_pair(state, register, (64u16 - bits) as i64, is_signed, site)
+    }
+
+    machine fail_bad_width(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_shift_pair(
+        state: @mutable RvState,
+        register: u8,
+        shift: i64,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8
+        requires shift >= 0i64 && shift < 64i64
+    {
+        let sll_ok: bool8 = emit_word(state, slli_word(register, register, shift), site);
+        let right_word: u32 = match is_signed {
+            true -> srai_word(register, register, shift),
+            false -> srli_word(register, register, shift)
+        };
+        transition sll_ok {
+            false -> false,
+            true -> emit_word(state, right_word, site)
+        }
+    }
+}
+
+machine emit_load_value_or_fail(
+    state: @mutable RvState,
+    register: u8,
+    value_id: u64,
+    site: u64
+) -> bool8 {
+    let found: RvSlotLookup = lookup_slot(@($state), value_id);
+    transition !found.found {
+        true -> fail_missing_value(state, site),
+        false -> load_slot(state, register, found.slot, site)
+    }
+
+    machine fail_missing_value(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+}
+
+machine emit_load_right_operand(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    transition op.has_immediate {
+        false -> emit_load_value_or_fail(state, |rv_enc|::RV_T1, op.right_value_id, site),
+        true -> emit_imm_right(state, op, site)
+    }
+
+    machine emit_imm_right(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let imm: RvImmResult = decode_immediate(op.immediate_negative, op.immediate_magnitude);
+        transition !imm.ok {
+            true -> fail_bad_imm(state, site),
+            false -> emit_constant(state, |rv_enc|::RV_T1, imm.value, site)
+        }
+    }
+
+    machine fail_bad_imm(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+}
+
+machine emit_store_result(
+    state: @mutable RvState,
+    result_value_id: u64,
+    scalar_type: u8,
+    site: u64
+) -> bool8 {
+    let norm_ok: bool8 = emit_normalize_width(state, |rv_enc|::RV_T2, scalar_type, site);
+    let dest: RvSlotLookup = ensure_slot(state, result_value_id, site);
+    transition !norm_ok || !dest.found {
+        true -> false,
+        false -> store_slot(state, dest.slot, |rv_enc|::RV_T2, site)
+    }
+}
+
+machine emit_binary_int_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    alu_op: u8,
+    trap_div_zero: bool8,
+    site: u64
+) -> bool8 {
+    let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+    let right_ok: bool8 = left_ok && emit_load_right_operand(state, op, site);
+    let guard_ok: bool8 = right_ok && emit_div_guard_if_needed(state, trap_div_zero, site);
+    let alu_ok: bool8 = guard_ok && emit_word(state, |rv|::riscv64_binary_word(alu_op, |rv_enc|::RV_T2, |rv_enc|::RV_T0, |rv_enc|::RV_T1), site);
+    transition alu_ok {
+        false -> false,
+        true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+    }
+
+    machine emit_div_guard_if_needed(
+        state: @mutable RvState,
+        trap_div_zero: bool8,
+        site: u64
+    ) -> bool8 {
+        transition trap_div_zero {
+            false -> true,
+            true -> emit_div_zero_trap(state, site)
+        }
+    }
+
+    machine emit_div_zero_trap(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let skip: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_NE, |rv_enc|::RV_T1, |rv_enc|::RV_ZERO, 8i64);
+        let br_ok: bool8 = skip.ok && emit_word(state, skip.word, site);
+        let trap_word: u32 = |rv_enc|::rv_trap_word();
+        transition br_ok {
+            false -> false,
+            true -> emit_word(state, trap_word, site)
+        }
+    }
+}
+
+machine emit_compare_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let left_ty: u8 = op.comparison.left_type;
+    let right_ty: u8 = op.comparison.right_type;
+    let pred: u8 = op.comparison.predicate;
+    let both_bool: bool8 = left_ty == |ir|::SCALAR_TYPE_BOOL && right_ty == |ir|::SCALAR_TYPE_BOOL;
+    let both_int: bool8 = |ir|::is_integer(left_ty) && |ir|::is_integer(right_ty);
+    let left_signed: bool8 = |ir|::signed_integer(left_ty);
+    let right_signed: bool8 = |ir|::signed_integer(right_ty);
+    let supported: bool8 = op.result_scalar_type == |ir|::SCALAR_TYPE_BOOL && ((both_bool && pred == |ir|::COMPARE_EQUAL) || (both_int && left_signed == right_signed
+        && pred <= |ir|::COMPARE_LESS_OR_EQUAL));
+    transition !supported {
+        true -> fail_cmp(state, site),
+        false -> emit_cmp_words(state, op, pred, both_int && left_signed, site)
+    }
+
+    machine fail_cmp(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_cmp_words(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        pred: u8,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let right_ok: bool8 = left_ok && emit_load_right_operand(state, op, site);
+        let set_one: bool8 = right_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 1i64), site);
+        let cond: u8 = match {
+            pred == |ir|::COMPARE_EQUAL -> |rv_enc|::COND_EQ,
+            pred == |ir|::COMPARE_LESS_THAN && is_signed -> |rv_enc|::COND_LT,
+            pred == |ir|::COMPARE_LESS_THAN -> |rv_enc|::COND_LTU,
+            is_signed -> |rv_enc|::COND_GE,
+            _ -> |rv_enc|::COND_GEU
+        };
+        let lhs: u8 = match pred == |ir|::COMPARE_LESS_OR_EQUAL {
+            true -> |rv_enc|::RV_T1,
+            false -> |rv_enc|::RV_T0
+        };
+        let rhs: u8 = match pred == |ir|::COMPARE_LESS_OR_EQUAL {
+            true -> |rv_enc|::RV_T0,
+            false -> |rv_enc|::RV_T1
+        };
+        let skip: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(cond, lhs, rhs, 8i64);
+        let br_ok: bool8 = set_one && skip.ok && emit_word(state, skip.word, site);
+        let set_zero: bool8 = br_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_ZERO, 0i64), site);
+        transition set_zero {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, |ir|::SCALAR_TYPE_BOOL, site)
+        }
+    }
+}
+
+machine emit_minmax_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    is_min: bool8,
+    site: u64
+) -> bool8 {
+    let is_int: bool8 = |ir|::is_integer(op.result_scalar_type);
+    let is_signed: bool8 = |ir|::signed_integer(op.result_scalar_type);
+    transition !is_int {
+        true -> fail_minmax(state, site),
+        false -> emit_minmax_words(state, op, is_min, is_signed, site)
+    }
+
+    machine fail_minmax(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_minmax_words(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        is_min: bool8,
+        is_signed: bool8,
+        site: u64
+    ) -> bool8 {
+        let left_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let right_ok: bool8 = left_ok && emit_load_right_operand(state, op, site);
+        let mv_left: bool8 = right_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, 0i64), site);
+        let keep_cond: u8 = match {
+            is_min && is_signed -> |rv_enc|::COND_LT,
+            is_min -> |rv_enc|::COND_LTU,
+            is_signed -> |rv_enc|::COND_GE,
+            _ -> |rv_enc|::COND_GEU
+        };
+        let skip: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(keep_cond, |rv_enc|::RV_T0, |rv_enc|::RV_T1, 8i64);
+        let br_ok: bool8 = mv_left && skip.ok && emit_word(state, skip.word, site);
+        let mv_right: bool8 = br_ok && emit_word(state, addi_word(|rv_enc|::RV_T2, |rv_enc|::RV_T1, 0i64), site);
+        transition mv_right {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine emit_op(
+    state: @mutable RvState,
+    op: |ir|::AdmittedOpInput,
+    site: u64
+) -> bool8 {
+    let kind: u8 = op.operation_kind;
+    transition {
+        kind == |ir|::ADMIT_OP_CONST_INT -> emit_const_int(state, op, site),
+        kind == |ir|::ADMIT_OP_CONST_BOOL -> emit_const_bool(state, op, site),
+        kind == |ir|::ADMIT_OP_COPY_VALUE -> emit_copy(state, op, site),
+        kind == |ir|::ADMIT_OP_ADD -> emit_binary_int_op(state, op, |rv_enc|::ALU_ADD, false, site),
+        kind == |ir|::ADMIT_OP_SUB -> emit_binary_int_op(state, op, |rv_enc|::ALU_SUB, false, site),
+        kind == |ir|::ADMIT_OP_MUL -> emit_binary_int_op(state, op, |rv_enc|::ALU_MUL, false, site),
+        kind == |ir|::ADMIT_OP_DIV -> emit_div_or_rem(state, op, true, site),
+        kind == |ir|::ADMIT_OP_REM -> emit_div_or_rem(state, op, false, site),
+        kind == |ir|::ADMIT_OP_BIT_AND -> emit_binary_int_op(state, op, |rv_enc|::ALU_AND, false, site),
+        kind == |ir|::ADMIT_OP_BIT_OR -> emit_binary_int_op(state, op, |rv_enc|::ALU_OR, false, site),
+        kind == |ir|::ADMIT_OP_BIT_XOR -> emit_binary_int_op(state, op, |rv_enc|::ALU_XOR, false, site),
+        kind == |ir|::ADMIT_OP_SHIFT -> emit_shift_op(state, op, site),
+        kind == |ir|::ADMIT_OP_NOT -> emit_not_op(state, op, site),
+        kind == |ir|::ADMIT_OP_COMPARE -> emit_compare_op(state, op, site),
+        kind == |ir|::ADMIT_OP_ZEXT || kind == |ir|::ADMIT_OP_SEXT -> emit_copy(state, op, site),
+        kind == |ir|::ADMIT_OP_MIN -> emit_minmax_op(state, op, true, site),
+        kind == |ir|::ADMIT_OP_MAX -> emit_minmax_op(state, op, false, site),
+        kind == |ir|::ADMIT_OP_CPU_PAUSE -> emit_nop(state, site),
+        _ -> fail_unsupported_op(state, site)
+    }
+
+    machine emit_nop(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        emit_word(state, addi_word(|rv_enc|::RV_ZERO, |rv_enc|::RV_ZERO, 0i64), site)
+    }
+
+    machine fail_unsupported_op(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, site);
+        false
+    }
+
+    machine emit_const_int(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let imm: RvImmResult = decode_immediate(op.immediate_negative, op.immediate_magnitude);
+        let const_ok: bool8 = imm.ok && emit_constant(state, |rv_enc|::RV_T2, imm.value, site);
+        transition !imm.ok {
+            true -> fail_unsupported_op(state, site),
+            false -> emit_store_after_const(state, const_ok, op, site)
+        }
+    }
+
+    machine emit_const_bool(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let bool_val: i64 = match op.immediate_magnitude != 0u64 {
+            true -> 1i64,
+            false -> 0i64
+        };
+        let const_ok: bool8 = emit_constant(state, |rv_enc|::RV_T2, bool_val, site);
+        emit_store_after_const(state, const_ok, op, site)
+    }
+
+    machine emit_store_after_const(
+        state: @mutable RvState,
+        const_ok: bool8,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        transition const_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_copy(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T2, op.left_value_id, site);
+        transition load_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+
+    machine emit_div_or_rem(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        is_div: bool8,
+        site: u64
+    ) -> bool8 {
+        let is_signed: bool8 = |ir|::signed_integer(op.result_scalar_type);
+        let alu_op: u8 = match {
+            is_div && is_signed -> |rv_enc|::ALU_DIV,
+            is_div -> |rv_enc|::ALU_DIVU,
+            is_signed -> |rv_enc|::ALU_REM,
+            _ -> |rv_enc|::ALU_REMU
+        };
+        emit_binary_int_op(state, op, alu_op, true, site)
+    }
+
+    machine emit_shift_op(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let is_signed: bool8 = |ir|::signed_integer(op.result_scalar_type);
+        let alu_op: u8 = match {
+            !op.shift_site.right -> |rv_enc|::ALU_SLL,
+            is_signed -> |rv_enc|::ALU_SRA,
+            _ -> |rv_enc|::ALU_SRL
+        };
+        emit_binary_int_op(state, op, alu_op, false, site)
+    }
+
+    machine emit_not_op(
+        state: @mutable RvState,
+        op: |ir|::AdmittedOpInput,
+        site: u64
+    ) -> bool8 {
+        let load_ok: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, op.left_value_id, site);
+        let mask: i64 = match op.result_scalar_type == |ir|::SCALAR_TYPE_BOOL {
+            true -> 1i64,
+            false -> -1i64
+        };
+        let xor_ok: bool8 = load_ok && emit_word(state, xori_word(|rv_enc|::RV_T2, |rv_enc|::RV_T0, mask), site);
+        transition xor_ok {
+            false -> false,
+            true -> emit_store_result(state, op.result_value_id, op.result_scalar_type, site)
+        }
+    }
+}
+
+machine precollect_edge_slots(
+    state: @mutable RvState,
+    ad_bindings: @[|ir|::ScalarBinding],
+    edge: |ir|::ScalarEdge,
+    site: u64
+) -> bool8 {
+    let start: u64 = edge.start as u64;
+    let count: u64 = edge.count as u64;
+    transition start > ad_bindings.length || count > ad_bindings.length - start || count > MAX_RV_STAGE {
+        true -> fail_edge_span(state, site),
+        false -> collect_and_record(state, ad_bindings, start, count, site)
+    }
+
+    machine fail_edge_span(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+
+    machine collect_and_record(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        start: u64,
+        count: u64,
+        site: u64
+    ) -> bool8
+        requires start <= ad_bindings.length
+        requires count <= ad_bindings.length - start
+    {
+        match count > state.max_edge_count {
+            true -> {
+                state.max_edge_count = count;
+            },
+            false -> {}
+        };
+        collect_edge_targets(state, ad_bindings, start, count, 0u64, site)
+    }
+
+    machine collect_edge_targets(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        start: u64,
+        count: u64,
+        offset: u64,
+        site: u64
+    ) -> bool8
+        requires start <= ad_bindings.length
+        requires count <= ad_bindings.length - start
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> register_edge_param(state, ad_bindings, start, count, offset, site)
+        }
+    }
+
+    machine register_edge_param(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        start: u64,
+        count: u64,
+        offset: u64,
+        site: u64
+    ) -> bool8
+        requires start <= ad_bindings.length
+        requires count <= ad_bindings.length - start
+        requires offset < count
+        terminates by count - offset
+    {
+        let binding: |ir|::ScalarBinding = ad_bindings[start + offset];
+        let ensured: RvSlotLookup = ensure_slot(state, binding.parameter as u64, site);
+        transition ensured.found {
+            false -> false,
+            true -> collect_edge_targets(state, ad_bindings, start, count, offset + 1u64, site)
+        }
+    }
+}
+
+machine precollect_block_slots(
+    state: @mutable RvState,
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
+    blocks_start: u64,
+    blocks_len: u64,
+    block_offset: u64
+) -> bool8
+    requires blocks_start <= ad_blks.length
+    requires blocks_len <= ad_blks.length - blocks_start
+    requires block_offset <= blocks_len
+    terminates by blocks_len - block_offset
+{
+    transition block_offset == blocks_len {
+        true -> true,
+        false -> scan_one_block(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset)
+    }
+
+    machine scan_one_block(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        block_offset: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires block_offset < blocks_len
+        terminates by blocks_len - block_offset
+    {
+        let blk: |ir|::AdmittedBlockInput = ad_blks[blocks_start + block_offset];
+        let op_start: u64 = blk.operations_start as u64;
+        let op_len: u64 = blk.operations_len as u64;
+        transition op_start > ad_ops.length || op_len > ad_ops.length - op_start || op_len > MAX_U64 - state.op_count {
+            true -> fail_block_span(state, blocks_start + block_offset),
+            false -> scan_block_ops_and_edges(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset, blk, op_start, op_len)
+        }
+    }
+
+    machine fail_block_span(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+
+    machine scan_block_ops_and_edges(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        block_offset: u64,
+        blk: |ir|::AdmittedBlockInput,
+        op_start: u64,
+        op_len: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires block_offset < blocks_len
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        requires op_len <= MAX_U64 - state.op_count
+        terminates by blocks_len - block_offset
+    {
+        state.op_count = state.op_count + op_len;
+        let ops_ok: bool8 = scan_op_results(state, ad_ops, op_start, op_len, 0u64);
+        let taken_ok: bool8 = ops_ok && precollect_edge_slots(state, ad_bindings, blk.scalar_edges.taken, blk.block_id);
+        let other_ok: bool8 = taken_ok && precollect_edge_slots(state, ad_bindings, blk.scalar_edges.other, blk.block_id);
+        transition other_ok {
+            false -> false,
+            true -> precollect_block_slots(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset + 1u64)
+        }
+    }
+
+    machine scan_op_results(
+        state: @mutable RvState,
+        ad_ops: @[|ir|::AdmittedOpInput],
+        op_start: u64,
+        op_len: u64,
+        offset: u64
+    ) -> bool8
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        requires offset <= op_len
+        terminates by op_len - offset
+    {
+        transition offset == op_len {
+            true -> true,
+            false -> scan_one_op_result(state, ad_ops, op_start, op_len, offset)
+        }
+    }
+
+    machine scan_one_op_result(
+        state: @mutable RvState,
+        ad_ops: @[|ir|::AdmittedOpInput],
+        op_start: u64,
+        op_len: u64,
+        offset: u64
+    ) -> bool8
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        requires offset < op_len
+        terminates by op_len - offset
+    {
+        let res_id: u64 = ad_ops[op_start + offset].result_value_id;
+        let ok: bool8 = match res_id != 0u64 {
+            true -> ensure_slot(state, res_id, op_start + offset).found,
+            false -> true
+        };
+        transition ok {
+            false -> false,
+            true -> scan_op_results(state, ad_ops, op_start, op_len, offset + 1u64)
+        }
+    }
+}
+
+machine emit_edge_copies(
+    state: @mutable RvState,
+    ad_bindings: @[|ir|::ScalarBinding],
+    edge: |ir|::ScalarEdge,
+    site: u64
+) -> bool8 {
+    let start: u64 = edge.start as u64;
+    let count: u64 = edge.count as u64;
+    transition {
+        count == 0u64 -> true,
+        start > ad_bindings.length || count > ad_bindings.length - start || count > state.max_edge_count || count > 256u64 || state.stage_base_slot > 256u64 - count ->
+            fail_edge(state, site),
+        _ -> stage_and_commit_edge(state, state.stage_base_slot, ad_bindings, start, count, site)
+    }
+
+    machine fail_edge(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+
+    machine stage_and_commit_edge(
+        state: @mutable RvState,
+        stage_base: u64,
+        ad_bindings: @[|ir|::ScalarBinding],
+        start: u64,
+        count: u64,
+        site: u64
+    ) -> bool8 {
+        let staged: bool8 = stage_loop(state, stage_base, ad_bindings, start, count, site);
+        transition staged {
+            false -> false,
+            true -> commit_loop(state, stage_base, ad_bindings, start, count, site)
+        }
+    }
+
+    machine stage_loop(
+        state: @mutable RvState,
+        next_slot: u64,
+        ad_bindings: @[|ir|::ScalarBinding],
+        next_binding: u64,
+        remaining: u64,
+        site: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            next_binding >= ad_bindings.length || next_slot >= 256u64 -> fail_edge(state, site),
+            _ -> stage_one(state, next_slot, ad_bindings, next_binding, remaining, site)
+        }
+    }
+
+    machine stage_one(
+        state: @mutable RvState,
+        next_slot: u64,
+        ad_bindings: @[|ir|::ScalarBinding],
+        next_binding: u64,
+        remaining: u64,
+        site: u64
+    ) -> bool8
+        requires next_binding < ad_bindings.length
+        requires next_slot < 256u64
+        requires remaining > 0u64
+        terminates by remaining
+    {
+        let binding: |ir|::ScalarBinding = ad_bindings[next_binding];
+        let loaded: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, binding.argument as u64, site);
+        let stored: bool8 = loaded && store_slot(state, next_slot, |rv_enc|::RV_T0, site);
+        transition stored {
+            false -> false,
+            true -> stage_loop(state, next_slot + 1u64, ad_bindings, next_binding + 1u64, remaining - 1u64, site)
+        }
+    }
+
+    machine commit_loop(
+        state: @mutable RvState,
+        next_slot: u64,
+        ad_bindings: @[|ir|::ScalarBinding],
+        next_binding: u64,
+        remaining: u64,
+        site: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            next_binding >= ad_bindings.length || next_slot >= 256u64 -> fail_edge(state, site),
+            _ -> commit_one(state, next_slot, ad_bindings, next_binding, remaining, site)
+        }
+    }
+
+    machine commit_one(
+        state: @mutable RvState,
+        next_slot: u64,
+        ad_bindings: @[|ir|::ScalarBinding],
+        next_binding: u64,
+        remaining: u64,
+        site: u64
+    ) -> bool8
+        requires next_binding < ad_bindings.length
+        requires next_slot < 256u64
+        requires remaining > 0u64
+        terminates by remaining
+    {
+        let binding: |ir|::ScalarBinding = ad_bindings[next_binding];
+        let dest: RvSlotLookup = lookup_slot(@($state), binding.parameter as u64);
+        let loaded: bool8 = dest.found && load_slot(state, |rv_enc|::RV_T0, next_slot, site);
+        let stored: bool8 = loaded && store_slot(state, dest.slot, |rv_enc|::RV_T0, site);
+        transition stored {
+            false -> false,
+            true -> commit_loop(state, next_slot + 1u64, ad_bindings, next_binding + 1u64, remaining - 1u64, site)
+        }
+    }
+}
+
+machine emit_epilogue(
+    state: @mutable RvState,
+    site: u64
+) -> bool8 {
+    let ld_ra: bool8 = emit_word(state, |rv_enc|::rv_load(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_RA, |rv_enc|::RV_SP, state.ra_offset), site);
+    let restore_sp: bool8 = ld_ra && emit_word(state, addi_word(|rv_enc|::RV_SP, |rv_enc|::RV_SP, state.frame_size), site);
+    let ret_word: u32 = |rv_enc|::rv_return_word();
+    transition restore_sp {
+        false -> false,
+        true -> emit_word(state, ret_word, site)
+    }
+}
+
+machine emit_jump_placeholder(
+    state: @mutable RvState,
+    target_block_index: u64,
+    site: u64
+) -> bool8 {
+    let fix_word: u64 = state.word_count;
+    let word_ok: bool8 = emit_word(state, 0u32, site);
+    transition word_ok {
+        false -> false,
+        true -> record_fixup(state, FIXUP_JAL_BLOCK, fix_word, target_block_index, |rv_enc|::RV_ZERO, site)
+    }
+}
+
+machine emit_terminator(
+    state: @mutable RvState,
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    blocks_start: u64,
+    blocks_len: u64,
+    blk: |ir|::AdmittedBlockInput,
+    site: u64
+) -> bool8
+    requires blocks_start <= ad_blks.length
+    requires blocks_len <= ad_blks.length - blocks_start
+{
+    let term: u8 = blk.terminator_kind;
+    transition {
+        term == |ir|::ADMIT_TERM_RETURN_VALUE -> emit_return_value(state, blk, site),
+        term == |ir|::ADMIT_TERM_RETURN_UNIT -> emit_return_unit(state, site),
+        term == |ir|::ADMIT_TERM_CRASH -> emit_trap_term(state, site),
+        term == |ir|::ADMIT_TERM_JUMP -> emit_jump_term(state, ad_bindings, ad_blks, blocks_start, blocks_len, blk, site),
+        term == |ir|::ADMIT_TERM_BRANCH -> emit_branch_term(state, ad_bindings, ad_blks, blocks_start, blocks_len, blk, site),
+        _ -> fail_term(state, site)
+    }
+
+    machine emit_trap_term(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        emit_word(state, |rv_enc|::rv_trap_word(), site)
+    }
+
+    machine fail_term(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_TERMINATOR, site);
+        false
+    }
+
+    machine emit_return_value(
+        state: @mutable RvState,
+        blk: |ir|::AdmittedBlockInput,
+        site: u64
+    ) -> bool8 {
+        let loaded: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_A0, blk.terminator_value_id as u64, site);
+        transition loaded {
+            false -> false,
+            true -> emit_epilogue(state, site)
+        }
+    }
+
+    machine emit_return_unit(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        let zeroed: bool8 = emit_word(state, addi_word(|rv_enc|::RV_A0, |rv_enc|::RV_ZERO, 0i64), site);
+        transition zeroed {
+            false -> false,
+            true -> emit_epilogue(state, site)
+        }
+    }
+
+    machine emit_jump_term(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        blk: |ir|::AdmittedBlockInput,
+        site: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        let target: RvSlotLookup = find_block_index_step(ad_blks, blocks_start, blocks_len, blk.true_target_block, 0u64);
+        transition !target.found {
+            true -> fail_term(state, site),
+            false -> emit_edge_and_jump(state, ad_bindings, blk.scalar_edges.taken, target.slot, site)
+        }
+    }
+
+    machine emit_edge_and_jump(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        edge: |ir|::ScalarEdge,
+        target_index: u64,
+        site: u64
+    ) -> bool8 {
+        let copied: bool8 = emit_edge_copies(state, ad_bindings, edge, site);
+        transition copied {
+            false -> false,
+            true -> emit_jump_placeholder(state, target_index, site)
+        }
+    }
+
+    machine emit_branch_term(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        blk: |ir|::AdmittedBlockInput,
+        site: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        let true_target: RvSlotLookup = find_block_index_step(ad_blks, blocks_start, blocks_len, blk.true_target_block, 0u64);
+        let false_target: RvSlotLookup = find_block_index_step(ad_blks, blocks_start, blocks_len, blk.false_target_block, 0u64);
+        transition !true_target.found || !false_target.found {
+            true -> fail_term(state, site),
+            false -> emit_branch_paths(state, ad_bindings, blk, true_target.slot, false_target.slot, site)
+        }
+    }
+
+    machine emit_branch_paths(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        blk: |ir|::AdmittedBlockInput,
+        true_index: u64,
+        false_index: u64,
+        site: u64
+    ) -> bool8 {
+        let loaded: bool8 = emit_load_value_or_fail(state, |rv_enc|::RV_T0, blk.terminator_value_id as u64, site);
+        let br_word_index: u64 = state.word_count;
+        let br_placeholder: bool8 = loaded && emit_word(state, 0u32, site);
+        let true_ok: bool8 = br_placeholder && emit_edge_and_jump(state, ad_bindings, blk.scalar_edges.taken, true_index, site);
+        let false_offset_words: u64 = state.word_count;
+        let byte_delta: u64 = match false_offset_words >= br_word_index && false_offset_words - br_word_index <= MAX_RV_WORDS {
+            true -> (false_offset_words - br_word_index) * 4u64,
+            false -> 4096u64
+        };
+        let patched_br: bool8 = true_ok && patch_local_beq_zero(state, br_word_index, byte_delta, site);
+        transition patched_br {
+            false -> false,
+            true -> emit_edge_and_jump(state, ad_bindings, blk.scalar_edges.other, false_index, site)
+        }
+    }
+
+    machine patch_local_beq_zero(
+        state: @mutable RvState,
+        word_index: u64,
+        byte_delta: u64,
+        site: u64
+    ) -> bool8 {
+        transition byte_delta >= 4096u64 || word_index >= state.words.length {
+            true -> fail_branch_range(state, site),
+            false -> write_patched_beq(state, word_index, byte_delta as i64, site)
+        }
+    }
+
+    machine fail_branch_range(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, site);
+        false
+    }
+
+    machine write_patched_beq(
+        state: @mutable RvState,
+        word_index: u64,
+        offset: i64,
+        site: u64
+    ) -> bool8
+        requires word_index < state.words.length
+    {
+        let encoded: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_EQ, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, offset);
+        transition !encoded.ok {
+            true -> fail_branch_range(state, site),
+            false -> store_patched_word(state, word_index, encoded.word)
+        }
+    }
+
+    machine store_patched_word(
+        state: @mutable RvState,
+        word_index: u64,
+        word: u32
+    ) -> bool8
+        requires word_index < state.words.length
+    {
+        state.words[word_index] = word;
+        true
+    }
+}
+
+machine emit_blocks(
+    state: @mutable RvState,
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
+    blocks_start: u64,
+    blocks_len: u64,
+    block_offset: u64
+) -> bool8
+    requires blocks_start <= ad_blks.length
+    requires blocks_len <= ad_blks.length - blocks_start
+    requires block_offset <= blocks_len
+    terminates by blocks_len - block_offset
+{
+    transition block_offset == blocks_len {
+        true -> true,
+        false -> emit_one_block(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset)
+    }
+
+    machine emit_one_block(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        block_offset: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires block_offset < blocks_len
+        terminates by blocks_len - block_offset
+    {
+        let blk: |ir|::AdmittedBlockInput = ad_blks[blocks_start + block_offset];
+        let op_start: u64 = blk.operations_start as u64;
+        let op_len: u64 = blk.operations_len as u64;
+        transition block_offset >= state.block_offsets.length || op_start > ad_ops.length || op_len > ad_ops.length - op_start {
+            true -> fail_blk(state, blocks_start + block_offset),
+            false -> run_block_body(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset, blk, op_start, op_len)
+        }
+    }
+
+    machine fail_blk(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, site);
+        false
+    }
+
+    machine run_block_body(
+        state: @mutable RvState,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        block_offset: u64,
+        blk: |ir|::AdmittedBlockInput,
+        op_start: u64,
+        op_len: u64
+    ) -> bool8
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+        requires block_offset < blocks_len
+        requires block_offset < state.block_offsets.length
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        terminates by blocks_len - block_offset
+    {
+        state.block_offsets[block_offset] = state.word_count;
+        let ops_ok: bool8 = emit_block_ops(state, ad_ops, op_start, op_len, 0u64);
+        let term_ok: bool8 = ops_ok && emit_terminator(state, ad_bindings, ad_blks, blocks_start, blocks_len, blk, blk.block_id);
+        transition term_ok {
+            false -> false,
+            true -> emit_blocks(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, block_offset + 1u64)
+        }
+    }
+
+    machine emit_block_ops(
+        state: @mutable RvState,
+        ad_ops: @[|ir|::AdmittedOpInput],
+        op_start: u64,
+        op_len: u64,
+        offset: u64
+    ) -> bool8
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        requires offset <= op_len
+        terminates by op_len - offset
+    {
+        transition offset == op_len {
+            true -> true,
+            false -> emit_one_op_and_next(state, ad_ops, op_start, op_len, offset)
+        }
+    }
+
+    machine emit_one_op_and_next(
+        state: @mutable RvState,
+        ad_ops: @[|ir|::AdmittedOpInput],
+        op_start: u64,
+        op_len: u64,
+        offset: u64
+    ) -> bool8
+        requires op_start <= ad_ops.length
+        requires op_len <= ad_ops.length - op_start
+        requires offset < op_len
+        terminates by op_len - offset
+    {
+        let ok: bool8 = emit_op(state, ad_ops[op_start + offset], op_start + offset);
+        transition ok {
+            false -> false,
+            true -> emit_block_ops(state, ad_ops, op_start, op_len, offset + 1u64)
+        }
+    }
+}
+
+machine apply_fixups(
+    state: @mutable RvState,
+    index: u64
+) -> bool8
+    requires index <= state.fixups.length
+    terminates by state.fixups.length - index
+{
+    transition index >= state.fixup_count || index == state.fixups.length {
+        true -> true,
+        false -> patch_one_fixup(state, index)
+    }
+
+    machine patch_one_fixup(
+        state: @mutable RvState,
+        index: u64
+    ) -> bool8
+        requires index < state.fixups.length
+        terminates by state.fixups.length - index
+    {
+        let fix: RvFixup = state.fixups[index];
+        transition fix.word_index >= state.word_count || fix.word_index >= state.words.length || fix.target_block_index >= state.block_offsets.length {
+            true -> fail_fixup(state, fix.word_index),
+            false -> apply_encoded_fixup(state, index, fix)
+        }
+    }
+
+    machine fail_fixup(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.status = status_err(|pipeline|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, site);
+        false
+    }
+
+    machine apply_encoded_fixup(
+        state: @mutable RvState,
+        index: u64,
+        fix: RvFixup
+    ) -> bool8
+        requires index < state.fixups.length
+        requires fix.word_index < state.words.length
+        requires fix.target_block_index < state.block_offsets.length
+        terminates by state.fixups.length - index
+    {
+        let target_word: u64 = state.block_offsets[fix.target_block_index];
+        let diff_ok: bool8 = match target_word >= fix.word_index {
+            true -> target_word - fix.word_index <= 262143u64,
+            false -> fix.word_index - target_word <= 262144u64
+        };
+        let byte_offset: i64 = match diff_ok {
+            false -> 0i64,
+            true ->
+                match target_word >= fix.word_index {
+                    true -> ((target_word - fix.word_index) as i64) * 4i64,
+                    false -> 0i64 - (((fix.word_index - target_word) as i64) * 4i64)
+                }
+        };
+        let encoded: |rv_enc|::EncodeWordResult = match {
+            fix.kind == FIXUP_JAL_BLOCK -> |rv|::riscv64_jal_word(|rv_enc|::RV_ZERO, byte_offset),
+            _ -> |rv_enc|::EncodeWordResult { word: 0u32, ok: false }
+        };
+        transition !diff_ok || !encoded.ok {
+            true -> fail_fixup(state, fix.word_index),
+            false -> write_and_next(state, index, fix.word_index, encoded.word)
+        }
+    }
+
+    machine write_and_next(
+        state: @mutable RvState,
+        index: u64,
+        word_index: u64,
+        word: u32
+    ) -> bool8
+        requires index < state.fixups.length
+        requires word_index < state.words.length
+        terminates by state.fixups.length - index
+    {
+        state.words[word_index] = word;
+        apply_fixups(state, index + 1u64)
+    }
+}
+
+machine encode_words_le(
+    words: @[u32],
+    word_count: u64,
+    out_bytes: @mutable [u8],
+    index: u64,
+    byte_index: u64
+) -> bool8
+    requires word_count <= words.length
+    requires index <= word_count
+    terminates by word_count - index
+{
+    transition {
+        index == word_count -> true,
+        out_bytes.length < 4u64 || byte_index > out_bytes.length - 4u64 -> false,
+        _ -> write_word_le(words, word_count, out_bytes, index, byte_index)
+    }
+
+    machine write_word_le(
+        words: @[u32],
+        word_count: u64,
+        out_bytes: @mutable [u8],
+        index: u64,
+        byte_index: u64
+    ) -> bool8
+        requires word_count <= words.length
+        requires index < word_count
+        requires out_bytes.length >= 4u64
+        requires byte_index <= out_bytes.length - 4u64
+        terminates by word_count - index
+    {
+        let word: u32 = words[index];
+        out_bytes[byte_index] = (word & 255u32) as u8;
+        out_bytes[byte_index + 1u64] = ((word >> 8u32) & 255u32) as u8;
+        out_bytes[byte_index + 2u64] = ((word >> 16u32) & 255u32) as u8;
+        out_bytes[byte_index + 3u64] = ((word >> 24u32) & 255u32) as u8;
+        encode_words_le(words, word_count, out_bytes, index + 1u64, byte_index + 4u64)
+    }
+}
+
+machine compile_riscv64(
+    input: @|ir|::AdmittedNativeInputProgram,
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> |pipeline|::CanonicalNativeResult {
+    let published: |publication|::PublishedEntry = match input.entry {
+        |ir|::EntryInput::Published { entry } -> entry,
+        _ -> |publication|::PublishedEntry { .. }
+    };
+    let fingerprint: [u8; 32] = published.terminal.program_fingerprint;
+    let target_mismatch: bool8 = selected_profile != |target_profile_mod|::PROFILE_LINUX_RISCV64 || (published.target_profile != 0u8 && published.target_profile != |target_profile_mod|::PROFILE_LINUX_RISCV64)
+        || input.target_arch != |target_profile_mod|::ARCH_RISCV64;
+    transition {
+        target_mismatch ->
+            fail_code(
+                selected_profile,
+                input.entry_machine_id,
+                input.function_count,
+                fingerprint,
+                |pipeline|::STAGE_ADMIT,
+                |ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                0u64
+            ),
+        input.external_imports.count != 0u64 ->
+            fail_code(
+                selected_profile,
+                input.entry_machine_id,
+                input.function_count,
+                fingerprint,
+                |pipeline|::STAGE_ADMIT,
+                |ir|::ADMIT_REFUSAL_CALLING_POLICY,
+                0u64
+            ),
+        input.function_count != 1u64 || ad_fns.length == 0u64 || input.entry_machine_id == 0u64 ->
+            fail_code(
+                selected_profile,
+                input.entry_machine_id,
+                input.function_count,
+                fingerprint,
+                |pipeline|::STAGE_ADMIT,
+                |ir|::ADMIT_REFUSAL_MISSING_ENTRY,
+                0u64
+            ),
+        _ -> compile_single_function(input, ad_bindings, ad_fns[0u64], ad_blks, ad_ops, selected_profile, fingerprint, image_output)
+    }
+
+    machine compile_single_function(
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|ir|::ScalarBinding],
+        entry_fn: |ir|::AdmittedFunctionInput,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult {
+        let blocks_start: u64 = entry_fn.blocks_start;
+        let blocks_len: u64 = entry_fn.blocks_len;
+        transition {
+            entry_fn.machine_id != input.entry_machine_id ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_ADMIT,
+                    |ir|::ADMIT_REFUSAL_MISSING_ENTRY,
+                    0u64
+                ),
+            entry_fn.assembly_target_req != |ir|::TARGET_REQ_ANY || entry_fn.parameter_types.count != 0u64 ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_ADMIT,
+                    |ir|::ADMIT_REFUSAL_CALLING_POLICY,
+                    0u64
+                ),
+            blocks_len == 0u64 || blocks_len > MAX_RV_BLOCKS || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_ADMIT,
+                    |ir|::ADMIT_REFUSAL_INVALID_SPAN,
+                    0u64
+                ),
+            _ -> lower_and_emit(input, ad_bindings, entry_fn, ad_blks, ad_ops, blocks_start, blocks_len, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine lower_and_emit(
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|ir|::ScalarBinding],
+        entry_fn: |ir|::AdmittedFunctionInput,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        let entry_blk: RvSlotLookup = find_block_index_step(ad_blks, blocks_start, blocks_len, entry_fn.entry_block_id, 0u64);
+        transition !entry_blk.found {
+            true ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_ADMIT,
+                    |ir|::ADMIT_REFUSAL_MISSING_ENTRY,
+                    0u64
+                ),
+            false -> run_lowering(input, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, entry_blk.slot, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine run_lowering(
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        entry_block_index: u64,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        mutable state: RvState = RvState { status: status_ok(), .. };
+        let pre_ok: bool8 = precollect_block_slots(@mutable state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, 0u64);
+        transition !pre_ok {
+            true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, state.status),
+            false ->
+                emit_program_and_elf(
+                    @mutable state,
+                    input,
+                    ad_bindings,
+                    ad_blks,
+                    ad_ops,
+                    blocks_start,
+                    blocks_len,
+                    entry_block_index,
+                    selected_profile,
+                    fingerprint,
+                    image_output
+                )
+        }
+    }
+
+    machine emit_program_and_elf(
+        state: @mutable RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        entry_block_index: u64,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        let total_slots: u64 = state.slot_count +| state.max_edge_count +| 1u64;
+        transition total_slots > 255u64 {
+            true ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_SELECT,
+                    |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                    0u64
+                ),
+            false ->
+                emit_with_frame(
+                    state,
+                    total_slots,
+                    input,
+                    ad_bindings,
+                    ad_blks,
+                    ad_ops,
+                    blocks_start,
+                    blocks_len,
+                    entry_block_index,
+                    selected_profile,
+                    fingerprint,
+                    image_output
+                )
+        }
+    }
+
+    machine emit_with_frame(
+        state: @mutable RvState,
+        total_slots: u64,
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        blocks_start: u64,
+        blocks_len: u64,
+        entry_block_index: u64,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires total_slots <= 255u64
+        requires blocks_start <= ad_blks.length
+        requires blocks_len <= ad_blks.length - blocks_start
+    {
+        let raw_bytes: u64 = total_slots * 8u64;
+        let aligned_bytes: u64 = (raw_bytes + 15u64) & 18446744073709551600u64;
+        let frame_size: i64 = aligned_bytes as i64;
+        state.stage_base_slot = state.slot_count;
+        state.frame_size = frame_size;
+        state.ra_offset = frame_size - 8i64;
+
+        // `_start`: jal ra, +16; addi a7, x0, 94 (exit_group); ecall; ebreak
+        let stub_jal: |rv_enc|::EncodeWordResult = |rv|::riscv64_jal_word(|rv_enc|::RV_RA, 16i64);
+        let ok0: bool8 = stub_jal.ok && emit_word(state, stub_jal.word, 0u64);
+        let ok1: bool8 = ok0 && emit_word(state, addi_word(|rv_enc|::RV_A7, |rv_enc|::RV_ZERO, LINUX_RISCV64_SYS_EXIT_GROUP), 0u64);
+        let ok2: bool8 = ok1 && emit_word(state, |rv_enc|::rv_ecall_word(), 0u64);
+        let ok3: bool8 = ok2 && emit_word(state, |rv_enc|::rv_trap_word(), 0u64);
+
+        // Function prologue: addi sp, sp, -frame_size; sd ra, ra_offset(sp)
+        let ok4: bool8 = ok3 && emit_word(state, addi_word(|rv_enc|::RV_SP, |rv_enc|::RV_SP, 0i64 - frame_size), 0u64);
+        let ok5: bool8 = ok4 && emit_word(state, |rv_enc|::rv_store(|rv_enc|::ACCESS_DOUBLE, |rv_enc|::RV_SP, |rv_enc|::RV_RA, state.ra_offset), 0u64);
+        let entry_ok: bool8 = ok5 && match entry_block_index != 0u64 {
+            true -> emit_jump_placeholder(state, entry_block_index, 0u64),
+            false -> true
+        };
+        let body_ok: bool8 = entry_ok && emit_blocks(state, ad_bindings, ad_blks, ad_ops, blocks_start, blocks_len, 0u64);
+        let fix_ok: bool8 = body_ok && apply_fixups(state, 0u64);
+        transition !fix_ok {
+            true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, state.status),
+            false -> finish_elf(state, input, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine finish_elf(
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult {
+        transition state.word_count > MAX_RV_WORDS || state.word_count > state.words.length || state.frame_size < 0i64 {
+            true ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_EMIT,
+                    |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                    0u64
+                ),
+            false -> emit_static_elf(state, input, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine emit_static_elf(
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires state.word_count <= MAX_RV_WORDS
+        requires state.word_count <= state.words.length
+        requires state.frame_size >= 0i64
+    {
+        mutable text_bytes: [u8; 4096];
+        let encoded_ok: bool8 = encode_words_le(@state.words[..], state.word_count, @mutable text_bytes[..], 0u64, 0u64);
+        transition !encoded_ok {
+            true ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_EMIT,
+                    |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                    0u64
+                ),
+            false -> emit_encoded_text(state, input, selected_profile, fingerprint, @text_bytes[..], image_output)
+        }
+    }
+
+    machine emit_encoded_text(
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        text_bytes: @[u8],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires state.word_count <= MAX_RV_WORDS
+        requires state.word_count <= state.words.length
+        requires state.frame_size >= 0i64
+        requires text_bytes.length >= MAX_RV_TEXT_BYTES
+    {
+        let text_len: u64 = state.word_count * 4u64;
+        let emitted: |elf|::StaticEmitResult = |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]);
+        let emit_err_code: u32 = match emitted.status == |elf|::ELF_ERR_BUFFER_TOO_SMALL {
+            true -> |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+            false -> |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION
+        };
+        let fail_status: RvStatus = status_err(|pipeline|::STAGE_EMIT, emit_err_code, 0u64);
+        transition emitted.status != |elf|::ELF_OK {
+            true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, fail_status),
+            false ->
+                |pipeline|::CanonicalNativeResult {
+                    admitted: true,
+                    failed_stage: |pipeline|::STAGE_NONE,
+                    status_code: |stage04_emit|::EMIT_OK,
+                    refusal_site: 0u64,
+                    entry_machine_id: input.entry_machine_id,
+                    machine_count: input.function_count,
+                    abstract_operation_count: state.op_count,
+                    selected_instruction_count: state.word_count,
+                    allocated_vreg_count: state.slot_count,
+                    total_frame_bytes: state.frame_size as u64,
+                    encoded_instruction_count: state.word_count,
+                    target_profile: selected_profile,
+                    object_format: |target_profile_mod|::FMT_ELF,
+                    architecture: |target_profile_mod|::ARCH_RISCV64,
+                    text_byte_length: text_len,
+                    text_file_offset: emitted.sections.text_offset,
+                    entry_address: emitted.entry_address,
+                    image_byte_length: emitted.total_bytes,
+                    wit_byte_length: 0u64,
+                    program_fingerprint: fingerprint
+                }
+        }
+    }
+}

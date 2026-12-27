@@ -18,6 +18,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
+use lowering/riscv64.omg;
 use {omega_page_slab}/page_slab.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -286,17 +287,11 @@ machine run_canonical_native_pipeline(
 ) -> CanonicalNativeResult
     reaches |vm|::OsPageMemory
 {
-    let selected_outcome: CanonicalNativeResult = match alloc_canonical_hosted_arena() {
-        CanonicalHostedArenaOutcome::Failed ->
-            CanonicalNativeResult {
-                failed_stage: STAGE_ADMIT,
-                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
-                target_profile: selected_profile,
-                ..
-            },
-        CanonicalHostedArenaOutcome::Ok { arena as raw } -> {
-            mutable arena: CanonicalHostedArena = move raw;
-            let outcome: CanonicalNativeResult = run_canonical_native_pipeline_with_arena(
+    let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
+    transition riscv_target {
+        true -> run_riscv64_pipeline(input, ad_bindings, ad_fns, ad_blks, ad_ops, selected_profile, workspace, image_output),
+        false ->
+            run_non_riscv64_pipeline(
                 input,
                 ad_types,
                 ad_bindings,
@@ -308,15 +303,86 @@ machine run_canonical_native_pipeline(
                 ad_ops,
                 selected_profile,
                 selections,
-                @mutable arena,
                 workspace,
                 image_output
-            );
-            release_canonical_hosted_arena(move arena);
-            outcome
-        }
-    };
-    selected_outcome
+            )
+    }
+
+    machine run_riscv64_pipeline(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        selected_profile: u8,
+        workspace: @mutable CanonicalNativeWorkspace,
+        image_output: @mutable [u8]
+    ) -> CanonicalNativeResult {
+        workspace.completed = AllocationSummary { .. };
+        let res: CanonicalNativeResult = |riscv64|::compile_riscv64(input, ad_bindings, ad_fns, ad_blks, ad_ops, selected_profile, image_output);
+        match res.admitted {
+            true -> {
+                workspace.completed = AllocationSummary {
+                    admitted: true,
+                    argument_count: 0u64,
+                    function_count: res.machine_count,
+                    allocated_vreg_count: res.allocated_vreg_count
+                };
+            },
+            false -> {}
+        };
+        res
+    }
+
+    machine run_non_riscv64_pipeline(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        selected_profile: u8,
+        selections: |selections|::OptimizationSelections,
+        workspace: @mutable CanonicalNativeWorkspace,
+        image_output: @mutable [u8]
+    ) -> CanonicalNativeResult
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: CanonicalNativeResult = match alloc_canonical_hosted_arena() {
+            CanonicalHostedArenaOutcome::Failed ->
+                CanonicalNativeResult {
+                    failed_stage: STAGE_ADMIT,
+                    status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                    target_profile: selected_profile,
+                    ..
+                },
+            CanonicalHostedArenaOutcome::Ok { arena as raw } -> {
+                mutable arena: CanonicalHostedArena = move raw;
+                let outcome: CanonicalNativeResult = run_canonical_native_pipeline_with_arena(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    selected_profile,
+                    selections,
+                    @mutable arena,
+                    workspace,
+                    image_output
+                );
+                release_canonical_hosted_arena(move arena);
+                outcome
+            }
+        };
+        selected_outcome
+    }
 }
 
 machine run_canonical_native_pipeline_with_arena(
