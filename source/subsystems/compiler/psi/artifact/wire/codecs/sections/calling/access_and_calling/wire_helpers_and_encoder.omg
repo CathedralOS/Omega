@@ -80,18 +80,21 @@ public machine bytes_range_all_zero(
     ) -> bool8
         requires position <= view.length
         terminates by view.length - position {
-        transition {
-            view.length >= 8u64 && position <= view.length - 8u64 ->
-                match |byte_obs|::load_u64_le(view, position) != 0u64 {
-                    true -> false,
-                    false -> range_zero_words(view, position + 8u64)
-                },
-            position < view.length ->
-                match view[position] != 0u8 {
-                    true -> false,
-                    false -> range_zero_words(view, position + 1u64)
-                },
-            _ -> true
+        transition position < view.length {
+            false -> true,
+            true ->
+                match view.length >= 8u64 && position <= view.length - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(view, position) != 0u64 {
+                            true -> false,
+                            false -> range_zero_words(view, position + 8u64)
+                        },
+                    false ->
+                        match view[position] != 0u8 {
+                            true -> false,
+                            false -> range_zero_words(view, position + 1u64)
+                        }
+                }
         }
     }
 }
@@ -118,18 +121,21 @@ public machine bytes_ranges_equal(
     ) -> bool8
         requires left.length == right.length && position <= left.length
         terminates by left.length - position {
-        transition {
-            left.length >= 8u64 && position <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, position) != |byte_obs|::load_u64_le(right, position) {
-                    true -> false,
-                    false -> ranges_eq_words(left, right, position + 8u64)
-                },
-            position < left.length ->
-                match left[position] != right[position] {
-                    true -> false,
-                    false -> ranges_eq_words(left, right, position + 1u64)
-                },
-            _ -> true
+        transition position < left.length {
+            false -> true,
+            true ->
+                match left.length >= 8u64 && position <= left.length - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(left, position) != |byte_obs|::load_u64_le(right, position) {
+                            true -> false,
+                            false -> ranges_eq_words(left, right, position + 8u64)
+                        },
+                    false ->
+                        match left[position] != right[position] {
+                            true -> false,
+                            false -> ranges_eq_words(left, right, position + 1u64)
+                        }
+                }
         }
     }
 }

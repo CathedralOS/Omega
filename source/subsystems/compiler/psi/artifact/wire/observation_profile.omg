@@ -122,18 +122,21 @@ machine domain_matches(
     ) -> bool8
         requires buffer.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
         terminates by OBS_DOMAIN_LEN - byte_index {
-        transition {
-            byte_index <= OBS_DOMAIN_LEN - 8u64 ->
-                match |byte_obs|::load_u64_le(buffer, byte_index) != |byte_obs|::load_u64_le(expected, byte_index) {
-                    true -> false,
-                    false -> cmp(buffer, expected, byte_index + 8u64)
-                },
-            byte_index < OBS_DOMAIN_LEN ->
-                match buffer[byte_index] != expected[byte_index] {
-                    true -> false,
-                    false -> cmp(buffer, expected, byte_index + 1u64)
-                },
-            _ -> true
+        transition byte_index < OBS_DOMAIN_LEN {
+            false -> true,
+            true ->
+                match byte_index <= OBS_DOMAIN_LEN - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(buffer, byte_index) != |byte_obs|::load_u64_le(expected, byte_index) {
+                            true -> false,
+                            false -> cmp(buffer, expected, byte_index + 8u64)
+                        },
+                    false ->
+                        match buffer[byte_index] != expected[byte_index] {
+                            true -> false,
+                            false -> cmp(buffer, expected, byte_index + 1u64)
+                        }
+                }
         }
     }
 }
@@ -145,16 +148,19 @@ machine copy_domain(
 )
     requires destination.length == OBS_DOMAIN_LEN && source.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
     terminates by OBS_DOMAIN_LEN - byte_index {
-    transition {
-        byte_index <= OBS_DOMAIN_LEN - 8u64 -> {
-            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
-            copy_domain(destination, source, byte_index + 8u64)
-        },
-        byte_index < OBS_DOMAIN_LEN -> {
-            destination[byte_index] = source[byte_index];
-            copy_domain(destination, source, byte_index + 1u64)
-        },
-        _ -> {}
+    transition byte_index < OBS_DOMAIN_LEN {
+        false -> {},
+        true ->
+            match byte_index <= OBS_DOMAIN_LEN - 8u64 {
+                true -> {
+                    |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                    copy_domain(destination, source, byte_index + 8u64)
+                },
+                false -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_domain(destination, source, byte_index + 1u64)
+                }
+            }
     }
 }
 
@@ -165,19 +171,22 @@ machine copy_fp_out(
 )
     requires destination.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
-    transition {
-        byte_index == 0u64 -> {
-            let src_slice: @[u8] = @source[..];
-            |byte_obs|::store_u64_le(destination, 0u64, |byte_obs|::load_u64_le(src_slice, 0u64));
-            |byte_obs|::store_u64_le(destination, 8u64, |byte_obs|::load_u64_le(src_slice, 8u64));
-            |byte_obs|::store_u64_le(destination, 16u64, |byte_obs|::load_u64_le(src_slice, 16u64));
-            |byte_obs|::store_u64_le(destination, 24u64, |byte_obs|::load_u64_le(src_slice, 24u64));
-        },
-        byte_index < 32u64 -> {
-            destination[byte_index] = source[byte_index];
-            copy_fp_out(destination, source, byte_index + 1u64)
-        },
-        _ -> {}
+    transition byte_index < 32u64 {
+        false -> {},
+        true ->
+            match byte_index == 0u64 {
+                true -> {
+                    let src_slice: @[u8] = @source[..];
+                    |byte_obs|::store_u64_le(destination, 0u64, |byte_obs|::load_u64_le(src_slice, 0u64));
+                    |byte_obs|::store_u64_le(destination, 8u64, |byte_obs|::load_u64_le(src_slice, 8u64));
+                    |byte_obs|::store_u64_le(destination, 16u64, |byte_obs|::load_u64_le(src_slice, 16u64));
+                    |byte_obs|::store_u64_le(destination, 24u64, |byte_obs|::load_u64_le(src_slice, 24u64));
+                },
+                false -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_fp_out(destination, source, byte_index + 1u64)
+                }
+            }
     }
 }
 
@@ -188,19 +197,22 @@ machine copy_fp_in(
 )
     requires source.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
-    transition {
-        byte_index == 0u64 -> {
-            let dst_slice: @mutable [u8] = @mutable destination[..];
-            |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
-            |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
-            |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
-            |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
-        },
-        byte_index < 32u64 -> {
-            destination[byte_index] = source[byte_index];
-            copy_fp_in(destination, source, byte_index + 1u64)
-        },
-        _ -> {}
+    transition byte_index < 32u64 {
+        false -> {},
+        true ->
+            match byte_index == 0u64 {
+                true -> {
+                    let dst_slice: @mutable [u8] = @mutable destination[..];
+                    |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+                    |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+                    |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
+                    |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
+                },
+                false -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_fp_in(destination, source, byte_index + 1u64)
+                }
+            }
     }
 }
 

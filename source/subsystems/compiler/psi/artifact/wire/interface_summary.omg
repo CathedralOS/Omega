@@ -488,18 +488,21 @@ machine magic_matches(
     ) -> bool8
         requires encoded.length >= expected.length && byte_index <= expected.length
         terminates by expected.length - byte_index {
-        transition {
-            expected.length >= 8u64 && byte_index <= expected.length - 8u64 ->
-                match |byte_obs|::load_u64_le(encoded, byte_index) == |byte_obs|::load_u64_le(expected, byte_index) {
-                    true -> cmp_loop(encoded, expected, byte_index + 8u64),
-                    _ -> false
-                },
-            byte_index < expected.length ->
-                match encoded[byte_index] == expected[byte_index] {
-                    true -> cmp_loop(encoded, expected, byte_index + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition byte_index < expected.length {
+            false -> true,
+            true ->
+                match expected.length >= 8u64 && byte_index <= expected.length - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(encoded, byte_index) == |byte_obs|::load_u64_le(expected, byte_index) {
+                            true -> cmp_loop(encoded, expected, byte_index + 8u64),
+                            false -> false
+                        },
+                    false ->
+                        match encoded[byte_index] == expected[byte_index] {
+                            true -> cmp_loop(encoded, expected, byte_index + 1u64),
+                            false -> false
+                        }
+                }
         }
     }
 }

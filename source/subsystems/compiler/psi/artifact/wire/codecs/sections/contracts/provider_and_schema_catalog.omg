@@ -326,18 +326,21 @@ machine all_zero_bytes(
 ) -> bool8
     requires byte_index <= slice.length
     terminates by slice.length - byte_index {
-    transition {
-        slice.length >= 8u64 && byte_index <= slice.length - 8u64 ->
-            match |byte_obs|::load_u64_le(slice, byte_index) == 0u64 {
-                false -> false,
-                true -> all_zero_bytes(slice, byte_index + 8u64)
-            },
-        byte_index < slice.length ->
-            match slice[byte_index] == 0u8 {
-                false -> false,
-                true -> all_zero_bytes(slice, byte_index + 1u64)
-            },
-        _ -> true
+    transition byte_index < slice.length {
+        false -> true,
+        true ->
+            match slice.length >= 8u64 && byte_index <= slice.length - 8u64 {
+                true ->
+                    match |byte_obs|::load_u64_le(slice, byte_index) == 0u64 {
+                        false -> false,
+                        true -> all_zero_bytes(slice, byte_index + 8u64)
+                    },
+                false ->
+                    match slice[byte_index] == 0u8 {
+                        false -> false,
+                        true -> all_zero_bytes(slice, byte_index + 1u64)
+                    }
+            }
     }
 }
 
@@ -349,18 +352,21 @@ machine same_bytes_equal_length(
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
-    transition {
-        left.length >= 8u64 && byte_index <= left.length - 8u64 ->
-            match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                false -> false,
-                true -> same_bytes_equal_length(left, right, byte_index + 8u64)
-            },
-        byte_index < left.length ->
-            match left[byte_index] == right[byte_index] {
-                false -> false,
-                true -> same_bytes_equal_length(left, right, byte_index + 1u64)
-            },
-        _ -> true
+    transition byte_index < left.length {
+        false -> true,
+        true ->
+            match left.length >= 8u64 && byte_index <= left.length - 8u64 {
+                true ->
+                    match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                        false -> false,
+                        true -> same_bytes_equal_length(left, right, byte_index + 8u64)
+                    },
+                false ->
+                    match left[byte_index] == right[byte_index] {
+                        false -> false,
+                        true -> same_bytes_equal_length(left, right, byte_index + 1u64)
+                    }
+            }
     }
 }
 
@@ -404,19 +410,22 @@ machine copy_digest_32(
     requires source.length == DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
-    transition {
-        byte_index == 0u64 -> {
-            let dst_slice: @mutable [u8] = @mutable destination[..];
-            |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
-            |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
-            |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
-            |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
-        },
-        byte_index < DIGEST_BYTES -> {
-            destination[byte_index] = source[byte_index];
-            copy_digest_32(source, destination, byte_index + 1u64)
-        },
-        _ -> {}
+    transition byte_index < DIGEST_BYTES {
+        false -> {},
+        true ->
+            match byte_index == 0u64 {
+                true -> {
+                    let dst_slice: @mutable [u8] = @mutable destination[..];
+                    |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+                    |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+                    |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
+                    |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
+                },
+                false -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_digest_32(source, destination, byte_index + 1u64)
+                }
+            }
     }
 }
 

@@ -719,8 +719,11 @@ public machine validate_theorem_supply_sites_flat(
                                     !operation.is_call -> STATUS_NOT_CALL_OP,
                                     callee_index >= machines.length -> STATUS_MISSING_CALLEE,
                                     !has_parameter_slice(parameters, operation.callee_machine_id, row.proof_position) -> STATUS_MISSING_PROOF_PARAM,
-                                    row.proof_position >= operation.actual_count -> STATUS_MISSING_ACTUAL_ARG,
-                                    _ -> STATUS_OK
+                                    _ ->
+                                        match row.proof_position < operation.actual_count {
+                                            true -> STATUS_OK,
+                                            false -> STATUS_MISSING_ACTUAL_ARG
+                                        }
                                 }
                             }
                         }
@@ -1553,10 +1556,13 @@ machine validate_forwarded_formal_source(
                 _ -> {
                     let source_type_id: u64 = formals[owner_formal_base + source_id].type_identity;
                     let source_carrier_index: u64 = find_carrier_index_fast(carriers, carriers_sorted, source_type_id);
-                    match {
-                        source_carrier_index >= carriers.length -> STATUS_MISSING_CARRIER,
-                        carriers[source_carrier_index].carrier_key != carriers[expected_carrier_index].carrier_key -> STATUS_CARRIER_KEY_MISMATCH,
-                        _ -> STATUS_OK
+                    match source_carrier_index >= carriers.length {
+                        true -> STATUS_MISSING_CARRIER,
+                        false ->
+                            match carriers[source_carrier_index].carrier_key == carriers[expected_carrier_index].carrier_key {
+                                true -> STATUS_OK,
+                                false -> STATUS_CARRIER_KEY_MISMATCH
+                            }
                     }
                 }
             }

@@ -128,21 +128,27 @@ machine ps_zero_u8_slice(
     requires index <= limit && limit <= array.length
     reaches none
     terminates by limit - index {
-    transition {
-        limit >= 16u64 && index <= limit - 16u64 -> {
-            |byte_obs|::store_u64_le(array, index, 0u64);
-            |byte_obs|::store_u64_le(array, index + 8u64, 0u64);
-            ps_zero_u8_slice(array, index + 16u64, limit)
-        },
-        limit >= 8u64 && index <= limit - 8u64 -> {
-            |byte_obs|::store_u64_le(array, index, 0u64);
-            ps_zero_u8_slice(array, index + 8u64, limit)
-        },
-        index < limit -> {
-            array[index] = 0u8;
-            ps_zero_u8_slice(array, index + 1u64, limit)
-        },
-        _ -> {}
+    transition index < limit {
+        false -> {},
+        true ->
+            match limit >= 16u64 && index <= limit - 16u64 {
+                true -> {
+                    |byte_obs|::store_u64_le(array, index, 0u64);
+                    |byte_obs|::store_u64_le(array, index + 8u64, 0u64);
+                    ps_zero_u8_slice(array, index + 16u64, limit)
+                },
+                false ->
+                    match limit >= 8u64 && index <= limit - 8u64 {
+                        true -> {
+                            |byte_obs|::store_u64_le(array, index, 0u64);
+                            ps_zero_u8_slice(array, index + 8u64, limit)
+                        },
+                        false -> {
+                            array[index] = 0u8;
+                            ps_zero_u8_slice(array, index + 1u64, limit)
+                        }
+                    }
+            }
     }
 }
 
@@ -871,10 +877,13 @@ machine ps_check_single_plan_machine(
         _ -> {
             decl_flags[slot] = decl_flags[slot] | PS_FLAG_MACHINE;
             let claim_status: u8 = ps_claim_machine_states_slice(decls_len, plan_symbols, state_owners, row.machine, states_start, states_end);
-            match {
-                claim_status != PS_OK -> claim_status,
-                !ps_slice_all_distinct_u32(plan_symbols, binders_start, binders_end) -> PS_ERR_BINDER_DUP,
-                _ -> PS_OK
+            match claim_status != PS_OK {
+                true -> claim_status,
+                false ->
+                    match ps_slice_all_distinct_u32(plan_symbols, binders_start, binders_end) {
+                        true -> PS_OK,
+                        false -> PS_ERR_BINDER_DUP
+                    }
             }
         }
     }
