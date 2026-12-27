@@ -1,6 +1,6 @@
 // Anchor module for sharing completed per-machine borrowed-storage summaries,
-// validated flow graphs, precise write frames, and prepared flows across analyses
-// within one `TerminalModule` (including across parallel worker threads).
+// validated flow graphs, and precise write frames across analyses within one
+// `TerminalModule` (including across parallel worker threads).
 //
 // Each table indexes machines by dense rank in a sorted `machines` Vec and stores
 // per-machine `OnceLock` cells so the first worker to complete a machine publishes
@@ -13,8 +13,8 @@
 // `from_reusable_split` detaches the lifetime-free tables, runs CSR reverse-edge
 // reachability (`crate::dependents::mark_dependents`) over published callee edges
 // to clear summary-mutated machines and their transitive callers, clears only
-// local rows for local-only edits, and drops write frames and prepared flows
-// (which depend on direct callees outside dataflow summaries).
+// local rows for local-only edits, and drops write frames (which depend on direct
+// callees outside dataflow summaries).
 
 // Scope boundary: `ModuleSummaries` serves the exact `DescriptorSlotKind` it was built for (`BorrowedStorage` or `References`)
 // over unedited rows of the exact row family (or pointer-equal types/nominal-calls
@@ -27,9 +27,7 @@
 use super::StorageWriteTarget;
 use super::engine::Summary;
 use crate::dependents::mark_dependents;
-use crate::descriptors::descriptor_results::{
-    DescriptorFlowStep, DescriptorMachine, DescriptorPosition, DescriptorSlotKind, FlatIdMap,
-};
+use crate::descriptors::descriptor_results::{DescriptorMachine, DescriptorSlotKind};
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
 use std::sync::{Arc, OnceLock};
@@ -52,10 +50,8 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 #[derive(Default)]
 struct MachineSummarySlot {
     published: OnceLock<PublishedSummary>,
-    retained: OnceLock<Arc<super::engine::PreparedStates>>,
     validated_graph: OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>,
     precise_write_frame: OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>,
-    prepared_flow: OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
     // 0 = unknown, 1 = transitively typed-memory safe, 2 = reaches untyped/unknown/unresolved write.
     typed_storage_status: std::sync::atomic::AtomicU8,
     // 0 = unknown, 1 = transitively clean for empty_interface_summary, 2 = invalidates/fails.
@@ -99,9 +95,6 @@ pub struct ModuleSummaries<'m> {
     /// The bundle row family this table serves, or `None` for a table that
     /// serves caller-built rows.
     family: Option<RowFamilyIdentity>,
-    /// True only when serving `for_native_returned_views` analyses; keeps
-    /// returned-view summaries/states isolated from `ModuleAnalyses`.
-    returned_views: bool,
     /// Sorted, unique: an entry's index is its machine's rank here.
     machines: Vec<MachineId>,
     /// Sorted: machines whose bodies make a dynamic call.
@@ -179,7 +172,6 @@ impl<'m> ModuleSummaries<'m> {
             types,
             nominal_calls,
             family: None,
-            returned_views: false,
             machines,
             dynamic,
             tables,
@@ -217,7 +209,6 @@ impl<'m> ModuleSummaries<'m> {
     }
 
     /// Scoped table shared across workers during native returned-view resolution.
-    /// Every machine retains its prepared states for the duration of that single pass.
     pub(crate) fn for_returned_views(
         types: &'m [StructuralTypeDeclaration],
         machines: impl IntoIterator<Item = MachineId>,
@@ -233,15 +224,10 @@ impl<'m> ModuleSummaries<'m> {
             types,
             nominal_calls: &[],
             family: None,
-            returned_views: true,
             machines,
             dynamic: Vec::new(),
             tables,
         }
-    }
-
-    pub(crate) const fn follows_current_returns(&self) -> bool {
-        self.returned_views
     }
 
     /// Detach the lifetime-free summary cache before editing specific machine
@@ -309,13 +295,6 @@ impl<'m> ModuleSummaries<'m> {
                             }
                         }
                     }
-                    if let Some(entry) = slot.retained.get() {
-                        for &callee in entry.callees.iter() {
-                            if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
-                                reverse_edges.push((callee_rank as u32, caller_rank as u32));
-                            }
-                        }
-                    }
                 }
                 // An unreadable edge leaves no way to tell what is stale.
                 if mark_dependents(&reverse_edges, &mut invalidated).is_err() {
@@ -332,17 +311,15 @@ impl<'m> ModuleSummaries<'m> {
                         }
                         if is_self_invalidated(rank) {
                             slot.validated_graph = OnceLock::new();
-                            slot.retained = OnceLock::new();
                         }
                     }
-                    // Precise write frames and prepared flows depend transitively on
-                    // direct callees (which may differ from dataflow callees). Build
-                    // the direct reverse-call closure from warm row callees for
+                    // Precise write frames depend transitively on direct callees
+                    // (which may differ from dataflow callees). Build the direct
+                    // reverse-call closure from warm row callees for
                     // summary-changed slots; local-only slots invalidate only themselves.
                     if !carried.dynamic.is_empty() {
                         for slot in &mut carried.tables.slots {
                             slot.precise_write_frame = OnceLock::new();
-                            slot.prepared_flow = OnceLock::new();
                         }
                     } else {
                         let mut flow_invalidated = invalidated;
@@ -376,7 +353,6 @@ impl<'m> ModuleSummaries<'m> {
                         for (rank, slot) in carried.tables.slots.iter_mut().enumerate() {
                             if flow_invalidated[rank] || local_invalidated[rank] {
                                 slot.precise_write_frame = OnceLock::new();
-                                slot.prepared_flow = OnceLock::new();
                             }
                         }
                     }
@@ -388,7 +364,6 @@ impl<'m> ModuleSummaries<'m> {
             types: &[],
             nominal_calls: &[],
             family: Some(family),
-            returned_views: false,
             machines: carried.machines,
             dynamic: carried.dynamic,
             tables: carried.tables,
@@ -490,9 +465,6 @@ impl<'m> ModuleSummaries<'m> {
         }
     }
 
-    /// Returns a shared prepared flow for `machine` when this table serves a
-    /// `ModuleAnalyses` row family (where every analysis shares identical
-    /// package-site bindings).
     /// Shared transitive typed-memory check result for `machine` in a
     /// `ModuleAnalyses` row family (where every reachable `Machine` callee is
     /// present in every closure reaching `machine`).
@@ -551,63 +523,6 @@ impl<'m> ModuleSummaries<'m> {
             self.tables.slots[rank]
                 .empty_interface_body_status
                 .store(encoded, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn retained_states(
-        &self,
-        machine: MachineId,
-    ) -> Option<&Arc<super::engine::PreparedStates>> {
-        if self.family.is_none() && !self.returned_views {
-            return None;
-        }
-        if !self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok() {
-            return None;
-        }
-        self.tables.slots.get(self.rank(machine)?)?.retained.get()
-    }
-
-    pub(crate) fn publish_retained_states(
-        &self,
-        machine: MachineId,
-        states: Arc<super::engine::PreparedStates>,
-    ) {
-        if (self.family.is_none() && !self.returned_views)
-            || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
-        {
-            return;
-        }
-        if let Some(rank) = self.rank(machine) {
-            let _ = self.tables.slots[rank].retained.set(states);
-        }
-    }
-
-    pub(crate) fn prepared_flow(
-        &self,
-        machine: MachineId,
-    ) -> Option<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
-        self.family?;
-        self.tables
-            .slots
-            .get(self.rank(machine)?)?
-            .prepared_flow
-            .get()
-            .cloned()
-    }
-
-    pub(crate) fn publish_prepared_flow(
-        &self,
-        machine: MachineId,
-        flow: Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-    ) {
-        if self.family.is_none() {
-            return;
-        }
-        if let Some(slot) = self
-            .rank(machine)
-            .and_then(|rank| self.tables.slots.get(rank))
-        {
-            let _ = slot.prepared_flow.set(flow);
         }
     }
 

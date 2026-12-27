@@ -34,6 +34,11 @@ struct OriginArena {
 }
 
 impl OriginArena {
+    fn reset(&mut self) {
+        self.extended.clear();
+        self.next_field_seq = 0;
+    }
+
     fn intern(&mut self, path: PlacePath) -> OriginHandle {
         if path.path.is_empty() {
             return match path.root {
@@ -178,6 +183,39 @@ struct State {
 }
 
 impl State {
+    fn clear(&mut self) {
+        self.live.clear();
+        self.origins.clear();
+        self.fields.clear();
+        self.origin_meta.clear();
+    }
+
+    fn copy_from(&mut self, source: &Self) {
+        self.live.clear();
+        self.live.extend_from_slice(&source.live);
+        self.origins.clear();
+        self.origins.extend_from_slice(&source.origins);
+        self.fields.clear();
+        self.fields.extend_from_slice(&source.fields);
+        self.origin_meta.clear();
+        self.origin_meta.extend_from_slice(&source.origin_meta);
+    }
+
+    fn trim_oversized(&mut self, limit: usize) {
+        self.clear();
+        if self.live.capacity() > limit {
+            self.live = Vec::new();
+        }
+        if self.origins.capacity() > limit {
+            self.origins = Vec::new();
+        }
+        if self.fields.capacity() > limit {
+            self.fields = Vec::new();
+        }
+        if self.origin_meta.capacity() > limit {
+            self.origin_meta = Vec::new();
+        }
+    }
     fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: OriginHandle) {
         for &kind in kinds {
             let entry = (place, HeldKey::new(kind, resource));
@@ -680,6 +718,88 @@ impl State {
     }
 }
 
+/// Reusable per-machine arena for linear synchronization token flow.
+/// Keeps `OriginArena`, per-block entry states, work/edge states, worklist, and
+/// call-argument buffers warm across machines via `MachineSemanticArena`.
+struct SyncLinearArena {
+    pool: OriginArena,
+    join_scratch: State,
+    work_state: State,
+    outgoing_state: State,
+    entries: Vec<State>,
+    entry_seen: arena::EpochMarks,
+    pending: Vec<usize>,
+    actual_keys: Vec<OriginHandle>,
+    visited_token_free: arena::EpochMarks,
+}
+
+impl Default for SyncLinearArena {
+    fn default() -> Self {
+        Self {
+            pool: OriginArena::default(),
+            join_scratch: State::default(),
+            work_state: State::default(),
+            outgoing_state: State::default(),
+            entries: Vec::new(),
+            entry_seen: arena::EpochMarks::new(0),
+            pending: Vec::new(),
+            actual_keys: Vec::new(),
+            visited_token_free: arena::EpochMarks::new(0),
+        }
+    }
+}
+
+const SYNC_LINEAR_ENTRY_RETENTION_LIMIT: usize = 512;
+const SYNC_LINEAR_STATE_RETENTION_LIMIT: usize = 2_048;
+
+impl crate::machine_arena::ReusableArena for SyncLinearArena {
+    fn reset(&mut self) {
+        self.pool.reset();
+        self.join_scratch.clear();
+        self.work_state.clear();
+        self.outgoing_state.clear();
+        self.pending.clear();
+        self.actual_keys.clear();
+    }
+
+    fn trim_oversized(&mut self) {
+        self.reset();
+        if self.pool.extended.capacity() > SYNC_LINEAR_STATE_RETENTION_LIMIT {
+            self.pool.extended = Vec::new();
+        }
+        self.join_scratch
+            .trim_oversized(SYNC_LINEAR_STATE_RETENTION_LIMIT);
+        self.work_state
+            .trim_oversized(SYNC_LINEAR_STATE_RETENTION_LIMIT);
+        self.outgoing_state
+            .trim_oversized(SYNC_LINEAR_STATE_RETENTION_LIMIT);
+        if self.entries.len() > SYNC_LINEAR_ENTRY_RETENTION_LIMIT {
+            self.entries.truncate(SYNC_LINEAR_ENTRY_RETENTION_LIMIT);
+            self.entries.shrink_to_fit();
+        }
+        for entry_state in &mut self.entries {
+            entry_state.trim_oversized(SYNC_LINEAR_STATE_RETENTION_LIMIT);
+        }
+        if self.pending.capacity() > SYNC_LINEAR_STATE_RETENTION_LIMIT {
+            self.pending = Vec::new();
+        }
+        if self.actual_keys.capacity() > SYNC_LINEAR_STATE_RETENTION_LIMIT {
+            self.actual_keys = Vec::new();
+        }
+        if self.entry_seen.len() > SYNC_LINEAR_ENTRY_RETENTION_LIMIT {
+            self.entry_seen = arena::EpochMarks::new(0);
+        }
+        if self.visited_token_free.len() > SYNC_LINEAR_ENTRY_RETENTION_LIMIT {
+            self.visited_token_free = arena::EpochMarks::new(0);
+        }
+    }
+}
+
+thread_local! {
+    static SYNC_LINEAR_POOL: std::cell::RefCell<Vec<SyncLinearArena>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 type CallbackProgram<'a> = (
     crate::callable_values::CallableValueProgram<'a>,
     Option<terminal_psi::execution::callable_reach::ReachableCallableInvocations>,
@@ -866,27 +986,27 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
         state.resolve_field(pool, origin)
     }
 
-    fn arguments_keys(
+    fn arguments_keys_into(
         &self,
         pool: &mut OriginArena,
         machine_slot: usize,
         machine: &TerminalMachine,
         state: &State,
         arguments: &[StructuralArgument],
-    ) -> Vec<OriginHandle> {
-        arguments
-            .iter()
-            .map(|argument| {
-                self.project(
-                    pool,
-                    machine_slot,
-                    machine,
-                    state,
-                    argument.place,
-                    &argument.path,
-                )
-            })
-            .collect()
+        out: &mut Vec<OriginHandle>,
+    ) {
+        out.clear();
+        out.reserve(arguments.len());
+        for argument in arguments {
+            out.push(self.project(
+                pool,
+                machine_slot,
+                machine,
+                state,
+                argument.place,
+                &argument.path,
+            ));
+        }
     }
 
     fn materialize_keys(&self, pool: &OriginArena, keys: &[OriginHandle]) -> Vec<PlacePath> {
@@ -1102,13 +1222,19 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             inputs: machine.structural_parameters.len(),
             ..Default::default()
         };
-        let mut visited = vec![false; machine.blocks.len()];
+        let mut arena = crate::machine_arena::MachineSemanticArena::acquire(&SYNC_LINEAR_POOL);
+        let SyncLinearArena {
+            visited_token_free,
+            pending,
+            ..
+        } = &mut *arena;
+        visited_token_free.clear_and_resize(machine.blocks.len());
         let entry = machine.block_slot(machine.entry).expect("checked entry");
-        visited[entry] = true;
+        visited_token_free.mark(entry as u32);
         let dominators = (machine.termination == Termination::NoGuarantee
             && machine.ranked_scc.is_none())
         .then(|| crate::control_graph::dominators(machine));
-        let mut pending = vec![entry];
+        pending.push(entry);
         while let Some(slot) = pending.pop() {
             let block = &machine.blocks[slot];
             let mut at = location(machine);
@@ -1222,8 +1348,8 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         spawned: false,
                     });
                 }
-                if !visited[next] {
-                    visited[next] = true;
+                if !visited_token_free.is_marked(next as u32) {
+                    visited_token_free.mark(next as u32);
                     pending.push(next);
                 }
             }

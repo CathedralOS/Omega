@@ -33,16 +33,32 @@ pub(super) fn index(raw: u64) -> Result<usize, Error> {
         .ok_or(Error::malformed("zero or oversized dense identity"))
 }
 
-/// Sorted table mapping descriptor positions to unique backing root places.
+/// Flat CSR table mapping sorted descriptor positions to unique backing root
+/// places, reused across machines via `PlainAffineArena`.
 #[derive(Default)]
 pub(super) struct ReferenceBackingUses {
-    entries: Vec<(
-        crate::descriptor_lifetimes::DescriptorPosition,
-        Vec<PlaceId>,
-    )>,
+    entries: Vec<(crate::descriptor_lifetimes::DescriptorPosition, u32, u32)>,
+    places: Vec<PlaceId>,
 }
 
+const BACKING_RETENTION_LIMIT: usize = 4_096;
+
 impl ReferenceBackingUses {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.places.clear();
+    }
+
+    pub(super) fn trim_oversized(&mut self) {
+        self.clear();
+        if self.entries.capacity() > BACKING_RETENTION_LIMIT {
+            self.entries = Vec::new();
+        }
+        if self.places.capacity() > BACKING_RETENTION_LIMIT {
+            self.places = Vec::new();
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -52,9 +68,64 @@ impl ReferenceBackingUses {
         position: crate::descriptor_lifetimes::DescriptorPosition,
     ) -> &[PlaceId] {
         self.entries
-            .binary_search_by_key(&position, |(entry_position, _)| *entry_position)
+            .binary_search_by_key(&position, |(entry_position, _, _)| *entry_position)
             .ok()
-            .map_or(&[], |entry_index| self.entries[entry_index].1.as_slice())
+            .map_or(&[], |entry_index| {
+                let (_, start, len) = self.entries[entry_index];
+                let start = start as usize;
+                &self.places[start..start + len as usize]
+            })
+    }
+
+    fn append_sorted_dedup_slice(
+        &mut self,
+        position: crate::descriptor_lifetimes::DescriptorPosition,
+        roots: &[PlaceId],
+    ) {
+        if roots.is_empty() {
+            return;
+        }
+        let start = u32::try_from(self.places.len()).expect("backing places slab fits in u32");
+        let len = u32::try_from(roots.len()).expect("backing place count fits in u32");
+        self.places.extend_from_slice(roots);
+        self.entries.push((position, start, len));
+    }
+
+    fn finalize(&mut self, scratch: &mut Vec<PlaceId>) {
+        if self.entries.len() <= 1 || self.entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            return;
+        }
+        if !self.entries.is_sorted_by_key(|(position, _, _)| *position) {
+            self.entries
+                .sort_unstable_by_key(|(position, _, _)| *position);
+        }
+        let mut merged_entries: Vec<(crate::descriptor_lifetimes::DescriptorPosition, u32, u32)> =
+            Vec::with_capacity(self.entries.len());
+        let mut merged_places: Vec<PlaceId> = Vec::with_capacity(self.places.len());
+        let mut index = 0usize;
+        while index < self.entries.len() {
+            let position = self.entries[index].0;
+            let mut end_group = index + 1;
+            while end_group < self.entries.len() && self.entries[end_group].0 == position {
+                end_group += 1;
+            }
+            scratch.clear();
+            for &(_, start, len) in &self.entries[index..end_group] {
+                let start = start as usize;
+                scratch.extend_from_slice(&self.places[start..start + len as usize]);
+            }
+            if scratch.len() > 1 && !scratch.windows(2).all(|pair| pair[0] < pair[1]) {
+                scratch.sort_unstable();
+                scratch.dedup();
+            }
+            let start = u32::try_from(merged_places.len()).expect("backing slab fits in u32");
+            let len = u32::try_from(scratch.len()).expect("backing count fits in u32");
+            merged_places.extend_from_slice(scratch);
+            merged_entries.push((position, start, len));
+            index = end_group;
+        }
+        self.entries = merged_entries;
+        self.places = merged_places;
     }
 }
 
@@ -73,31 +144,103 @@ impl<const COUNT: usize>
             Vec<PlaceId>,
         ); COUNT],
     ) -> Self {
-        let mut entries = rows.into_iter().collect::<Vec<_>>();
-        entries.sort_unstable_by_key(|(position, _)| *position);
-        for (_, places) in &mut entries {
+        let mut uses = Self::default();
+        let mut sorted = rows.into_iter().collect::<Vec<_>>();
+        sorted.sort_unstable_by_key(|(position, _)| *position);
+        for (position, mut places) in sorted {
             places.sort_unstable();
             places.dedup();
+            uses.append_sorted_dedup_slice(position, &places);
         }
-        Self { entries }
+        let mut scratch = Vec::new();
+        uses.finalize(&mut scratch);
+        uses
+    }
+}
+
+/// Reusable scratch buffers for `populate_reference_backing_uses`.
+#[derive(Default)]
+pub(super) struct BackingScratch {
+    local_formations: Vec<(semantic_vocabulary::OperationId, PlaceId)>,
+    position_roots: Vec<PlaceId>,
+    subject_buf: Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
+    origins_buf: Vec<crate::descriptor_results::DescriptorSourceOrigin>,
+    candidate_locations: Vec<crate::descriptor_lifetimes::DescriptorLocation>,
+    deferred_fallbacks: Vec<(
+        crate::descriptor_lifetimes::DescriptorPosition,
+        PlaceId,
+        Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
+    )>,
+    fallback_steps: Vec<(
+        crate::descriptor_lifetimes::DescriptorPosition,
+        Vec<crate::descriptor_lifetimes::DescriptorLocation>,
+    )>,
+}
+
+impl BackingScratch {
+    pub(super) fn clear(&mut self) {
+        self.local_formations.clear();
+        self.position_roots.clear();
+        self.subject_buf.clear();
+        self.origins_buf.clear();
+        self.candidate_locations.clear();
+        self.deferred_fallbacks.clear();
+        self.fallback_steps.clear();
+    }
+
+    pub(super) fn trim_oversized(&mut self) {
+        self.clear();
+        if self.local_formations.capacity() > BACKING_RETENTION_LIMIT {
+            self.local_formations = Vec::new();
+        }
+        if self.position_roots.capacity() > BACKING_RETENTION_LIMIT {
+            self.position_roots = Vec::new();
+        }
+        if self.subject_buf.capacity() > BACKING_RETENTION_LIMIT {
+            self.subject_buf = Vec::new();
+        }
+        if self.origins_buf.capacity() > BACKING_RETENTION_LIMIT {
+            self.origins_buf = Vec::new();
+        }
+        if self.candidate_locations.capacity() > BACKING_RETENTION_LIMIT {
+            self.candidate_locations = Vec::new();
+        }
+        if self.deferred_fallbacks.capacity() > BACKING_RETENTION_LIMIT {
+            self.deferred_fallbacks = Vec::new();
+        }
+        if self.fallback_steps.capacity() > BACKING_RETENTION_LIMIT {
+            self.fallback_steps = Vec::new();
+        }
     }
 }
 
 /// A carrier's use also keeps its original storage alive. Descriptor homes
 /// and their backing are different owners: disposing the latter just because
 /// its authored name is dead invalidates a still-live reference.
-pub(super) fn reference_backing_uses(
+pub(super) fn populate_reference_backing_uses(
     machine: &TerminalMachine,
     graph: &crate::descriptor_results::DescriptorMachine,
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     candidates: Option<&crate::reference_ends::Candidates>,
-) -> Result<ReferenceBackingUses, Error> {
+    scratch: &mut BackingScratch,
+    output: &mut ReferenceBackingUses,
+) -> Result<(), Error> {
     use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
-    use crate::descriptor_results::{DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility};
+    use crate::descriptor_results::{DescriptorSlotKind, FlowFeasibility};
+    output.clear();
+    scratch.clear();
     // A placed view has a distinct access origin even when interpreting local
     // RAM. A use of that descriptor also observes its original lender.
-    let mut local_formations: Vec<(semantic_vocabulary::OperationId, PlaceId)> = Vec::new();
+    let BackingScratch {
+        local_formations,
+        position_roots,
+        subject_buf,
+        origins_buf,
+        candidate_locations,
+        deferred_fallbacks,
+        fallback_steps,
+    } = scratch;
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             if let terminal_psi::OperationKind::EstablishAccessReference {
@@ -135,20 +278,13 @@ pub(super) fn reference_backing_uses(
     if local_formations.len() > 1 && !local_formations.is_sorted_by_key(|(op_id, _)| *op_id) {
         local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
     }
-    let mut entries: Vec<(
-        crate::descriptor_lifetimes::DescriptorPosition,
-        Vec<PlaceId>,
-    )> = Vec::new();
     let mut templates_by_root: Vec<
         Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
     > = Vec::new();
-    let mut position_roots: Vec<PlaceId> = Vec::new();
     let mut slot_buf = DescriptorLocation {
         root: PlaceId::new(1).ok_or(Error::malformed("zero place identity"))?,
         path: Vec::new(),
     };
-    let mut subject_buf: Vec<DescriptorPathSegment> = Vec::new();
-    let mut origins_buf: Vec<DescriptorSourceOrigin> = Vec::new();
     enum PendingInput<'a> {
         Observed(&'a DescriptorLocation),
         Candidate(usize),
@@ -156,16 +292,6 @@ pub(super) fn reference_backing_uses(
     let mut pending_inputs: Vec<(
         PendingInput<'_>,
         &crate::descriptor_lifetimes::locations::SlotInventoryTemplate,
-    )> = Vec::new();
-    let mut candidate_locations: Vec<DescriptorLocation> = Vec::new();
-    let mut deferred_fallbacks: Vec<(
-        crate::descriptor_lifetimes::DescriptorPosition,
-        PlaceId,
-        Vec<DescriptorPathSegment>,
-    )> = Vec::new();
-    let mut fallback_steps: Vec<(
-        crate::descriptor_lifetimes::DescriptorPosition,
-        Vec<DescriptorLocation>,
     )> = Vec::new();
     // Prepare snapshots once per machine lazily on the first non-empty slot.
     let mut backing_session = None;
@@ -319,7 +445,7 @@ pub(super) fn reference_backing_uses(
                                 input.root,
                                 subject_path,
                                 case,
-                                &mut subject_buf,
+                                subject_buf,
                             ) {
                                 impossible_prefix = Some(&slot_path[..=position]);
                                 return Ok(());
@@ -331,10 +457,10 @@ pub(super) fn reference_backing_uses(
                         slot_buf.path.extend_from_slice(slot_path);
                         let collected = backing_state.collect_slot_roots(
                             graph.id,
-                            &local_formations,
+                            local_formations,
                             &mut slot_buf,
-                            &mut origins_buf,
-                            &mut position_roots,
+                            origins_buf,
+                            position_roots,
                         );
                         match collected {
                             Ok(true) => Ok(()),
@@ -405,7 +531,7 @@ pub(super) fn reference_backing_uses(
                 position_roots.sort_unstable();
                 position_roots.dedup();
             }
-            entries.push((*at, position_roots.clone()));
+            output.append_sorted_dedup_slice(*at, position_roots);
         }
     }
     for (at, root, path) in deferred_fallbacks.drain(..) {
@@ -432,7 +558,7 @@ pub(super) fn reference_backing_uses(
             }
         }
         if !position_roots.is_empty() {
-            entries.push((at, position_roots.clone()));
+            output.append_sorted_dedup_slice(at, position_roots);
         }
     }
     for (at, inputs) in fallback_steps.drain(..) {
@@ -545,50 +671,157 @@ pub(super) fn reference_backing_uses(
             }
         }
         if !position_roots.is_empty() {
-            entries.push((at, position_roots.clone()));
+            output.append_sorted_dedup_slice(at, position_roots);
         }
     }
-    if !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        if !entries.is_sorted_by_key(|(position, _)| *position) {
-            entries.sort_unstable_by_key(|(position, _)| *position);
-        }
-        let mut merged: Vec<(
-            crate::descriptor_lifetimes::DescriptorPosition,
-            Vec<PlaceId>,
-        )> = Vec::with_capacity(entries.len());
-        for (position, roots) in entries {
-            if let Some(last) = merged.last_mut()
-                && last.0 == position
-            {
-                last.1.extend(roots);
-                if last.1.len() > 1 && !last.1.windows(2).all(|pair| pair[0] < pair[1]) {
-                    last.1.sort_unstable();
-                    last.1.dedup();
-                }
-            } else {
-                merged.push((position, roots));
-            }
-        }
-        entries = merged;
-    }
-    Ok(ReferenceBackingUses { entries })
+    output.finalize(position_roots);
+    Ok(())
 }
 
-pub(super) fn live_entries(
+/// Flat bitset + CSR backward liveness table reused across machines via
+/// `PlainAffineArena`. Replaces per-block `BlockTransfer` and `Vec<IdSet<PlaceId>>`.
+#[derive(Default)]
+pub(super) struct LiveBits {
+    block_count: usize,
+    words_per_block: usize,
+    live_words: Vec<u64>,
+    uses_words: Vec<u64>,
+    defs_words: Vec<u64>,
+    succ_offsets: Vec<u32>,
+    succ_targets: Vec<u32>,
+    pred_offsets: Vec<u32>,
+    pred_sources: Vec<u32>,
+    pred_write_cursors: Vec<u32>,
+    queued: Vec<u8>,
+    work_queue: std::collections::VecDeque<u32>,
+    header_backing: Vec<Option<(BlockId, Option<Vec<PlaceId>>)>>,
+}
+
+const LIVE_WORDS_RETENTION_LIMIT: usize = 16_384;
+const LIVE_BLOCKS_RETENTION_LIMIT: usize = 4_096;
+
+impl LiveBits {
+    pub(super) fn clear(&mut self) {
+        self.block_count = 0;
+        self.words_per_block = 0;
+        self.live_words.clear();
+        self.uses_words.clear();
+        self.defs_words.clear();
+        self.succ_offsets.clear();
+        self.succ_targets.clear();
+        self.pred_offsets.clear();
+        self.pred_sources.clear();
+        self.pred_write_cursors.clear();
+        self.queued.clear();
+        self.work_queue.clear();
+        self.header_backing.clear();
+    }
+
+    pub(super) fn trim_oversized(&mut self) {
+        self.clear();
+        if self.live_words.capacity() > LIVE_WORDS_RETENTION_LIMIT {
+            self.live_words = Vec::new();
+        }
+        if self.uses_words.capacity() > LIVE_WORDS_RETENTION_LIMIT {
+            self.uses_words = Vec::new();
+        }
+        if self.defs_words.capacity() > LIVE_WORDS_RETENTION_LIMIT {
+            self.defs_words = Vec::new();
+        }
+        if self.succ_offsets.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.succ_offsets = Vec::new();
+        }
+        if self.succ_targets.capacity() > LIVE_WORDS_RETENTION_LIMIT {
+            self.succ_targets = Vec::new();
+        }
+        if self.pred_offsets.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.pred_offsets = Vec::new();
+        }
+        if self.pred_sources.capacity() > LIVE_WORDS_RETENTION_LIMIT {
+            self.pred_sources = Vec::new();
+        }
+        if self.pred_write_cursors.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.pred_write_cursors = Vec::new();
+        }
+        if self.queued.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.queued = Vec::new();
+        }
+        if self.work_queue.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.work_queue = std::collections::VecDeque::new();
+        }
+        if self.header_backing.capacity() > LIVE_BLOCKS_RETENTION_LIMIT {
+            self.header_backing = Vec::new();
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, block_slot: usize, place: PlaceId) -> bool {
+        if block_slot >= self.block_count || self.words_per_block == 0 {
+            return false;
+        }
+        let Some(raw) = usize::try_from(place.get() - 1).ok() else {
+            return false;
+        };
+        let word = raw / 64;
+        if word >= self.words_per_block {
+            return false;
+        }
+        (self.live_words[block_slot * self.words_per_block + word] & (1u64 << (raw % 64))) != 0
+    }
+
+    #[inline]
+    pub(super) fn block_count(&self) -> usize {
+        self.block_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn empty_for_blocks(block_count: usize) -> Self {
+        Self {
+            block_count,
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) fn populate_live_entries(
     machine: &TerminalMachine,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     reference_backing: &ReferenceBackingUses,
-) -> Result<Vec<IdSet<PlaceId>>, Error> {
-    let valid = |place: PlaceId| -> Result<PlaceId, Error> {
-        if index(place.get())? < machine.structural_places.len() {
-            Ok(place)
+    live: &mut LiveBits,
+) -> Result<(), Error> {
+    let place_count = machine.structural_places.len();
+    let block_count = machine.blocks.len();
+    let words_per_block = place_count.div_ceil(64);
+    let total_words = block_count.saturating_mul(words_per_block);
+
+    live.block_count = block_count;
+    live.words_per_block = words_per_block;
+    live.live_words.clear();
+    live.live_words.resize(total_words, 0);
+    live.uses_words.clear();
+    live.uses_words.resize(total_words, 0);
+    live.defs_words.clear();
+    live.defs_words.resize(total_words, 0);
+    live.succ_offsets.clear();
+    live.succ_offsets.resize(block_count + 1, 0);
+    live.succ_targets.clear();
+    live.pred_offsets.clear();
+    live.pred_offsets.resize(block_count + 1, 0);
+    live.queued.clear();
+    live.queued.resize(block_count, 0);
+    live.work_queue.clear();
+    live.header_backing.clear();
+    live.header_backing.resize_with(place_count, || None);
+
+    let valid_slot = |place: PlaceId| -> Result<usize, Error> {
+        let slot = index(place.get())?;
+        if slot < place_count {
+            Ok(slot)
         } else {
             Err(Error::malformed("live place is outside the machine"))
         }
     };
-    let mut header_backing: Vec<Option<(BlockId, Option<Vec<PlaceId>>)>> =
-        vec![None; machine.structural_places.len()];
     for block in &machine.blocks {
         for parameter in &block.structural_parameters {
             if parameter.access == StructuralAccess::Owned
@@ -597,20 +830,22 @@ pub(super) fn live_entries(
                 continue;
             }
             if let Ok(slot) = index(parameter.place.get())
-                && slot < header_backing.len()
+                && slot < place_count
             {
-                header_backing[slot] = Some((block.id, None));
+                live.header_backing[slot] = Some((block.id, None));
             }
         }
     }
+    let header_backing = &mut live.header_backing;
+    let uses_words = &mut live.uses_words;
+    let defs_words = &mut live.defs_words;
     // A borrowed header observes its captured backing in any block that
     // uses it. Add those dependencies at each use, so preceding definitions
     // still stop the backward walk at their establishment points.
     let mut predecessors = None;
-    let mut observe = |before: &mut IdSet<PlaceId>, place| -> Result<(), Error> {
-        let place = valid(place)?;
-        before.insert(place);
-        let slot = index(place.get())?;
+    let mut observe = |uses_slice: &mut [u64], place: PlaceId| -> Result<(), Error> {
+        let slot = valid_slot(place)?;
+        uses_slice[slot / 64] |= 1u64 << (slot % 64);
         if let Some((block, backing)) = header_backing[slot].as_mut() {
             let roots = backing.get_or_insert_with(|| {
                 let incoming = predecessors.get_or_insert_with(|| {
@@ -625,53 +860,57 @@ pub(super) fn live_entries(
                 roots
             });
             for &root in roots.iter() {
-                before.insert(valid(root)?);
+                let root_slot = valid_slot(root)?;
+                uses_slice[root_slot / 64] |= 1u64 << (root_slot % 64);
             }
         }
         Ok(())
     };
-    // Walking backwards folds instruction order into one transfer per block:
-    // entry = local uses before a definition, plus successor liveness minus definitions.
-    #[derive(Default)]
-    struct BlockTransfer {
-        uses: IdSet<PlaceId>,
-        definitions: Vec<PlaceId>,
-        successors: Vec<usize>,
-    }
-    let block_count = machine.blocks.len();
-    let mut transfers = Vec::with_capacity(block_count);
-    transfers.resize_with(block_count, BlockTransfer::default);
-    let mut incoming_offsets = vec![0usize; block_count + 1];
-    let mut queued = vec![false; block_count];
-    let mut work = std::collections::VecDeque::with_capacity(block_count);
+
+    // First pass: validate block indices, count successor degrees & predecessor degrees,
+    // and populate per-block `uses_words` / `defs_words`.
     for block in machine.blocks.iter().rev() {
-        let mut transfer = BlockTransfer::default();
+        let block_index = index(block.id.get())?;
+        if block_index >= block_count {
+            return Err(Error::malformed("block is outside the machine"));
+        }
+        if live.queued[block_index] != 0 {
+            return Err(Error::malformed("block is not at its identity"));
+        }
+        live.queued[block_index] = 1;
+        live.work_queue.push_back(block_index as u32);
+
+        let mut succ_degree = 0u32;
         for target in block.terminator.successor_target_iter() {
-            let target = index(target.get())?;
-            if target >= block_count {
+            let target_slot = index(target.get())?;
+            if target_slot >= block_count {
                 return Err(Error::malformed("edge target is outside the machine"));
             }
-            transfer.successors.push(target);
+            succ_degree += 1;
+            live.pred_offsets[target_slot + 1] += 1;
         }
-        let before = &mut transfer.uses;
-        // Cleanup is output of this analysis, never an input that keeps its
-        // own root alive. Use the shared execution-input reader so forwarded
-        // case-arm arguments are counted alongside every other terminator use.
+        live.succ_offsets[block_index + 1] = succ_degree;
+
+        let word_start = block_index * words_per_block;
+        let word_end = word_start + words_per_block;
+        let block_uses = &mut uses_words[word_start..word_end];
+        let block_defs = &mut defs_words[word_start..word_end];
         for projection in block.terminator.execution_storage_uses() {
-            observe(before, projection.root)?;
+            observe(block_uses, projection.root)?;
         }
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
         if !reference_backing.is_empty() {
             for &root in reference_backing.get((block.id, end)) {
-                observe(before, root)?;
+                observe(block_uses, root)?;
             }
         }
         for (position, operation) in block.operations.iter().enumerate().rev() {
             if let Some(result) = operation.result.as_structural() {
-                let place = valid(result.place)?;
-                before.remove(place);
-                transfer.definitions.push(place);
+                let slot = valid_slot(result.place)?;
+                let mask = 1u64 << (slot % 64);
+                block_uses[slot / 64] &= !mask;
+                block_defs[slot / 64] |= mask;
             }
             for used in operation
                 .kind
@@ -679,17 +918,13 @@ pub(super) fn live_entries(
                 .into_iter()
                 .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
-                observe(before, used)?;
+                observe(block_uses, used)?;
             }
-            // A planned release is a real future use of its owned
-            // descriptor home. Keep that home until the planner can emit
-            // it; otherwise edge cleanup could close a parent while its
-            // child still runs. The final verifier reads emitted uses.
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference end position overflows"))?;
             if !reference_backing.is_empty() {
                 for &root in reference_backing.get((block.id, position)) {
-                    observe(before, root)?;
+                    observe(block_uses, root)?;
                 }
             }
             for candidate in reference_candidates
@@ -697,84 +932,107 @@ pub(super) fn live_entries(
                 .into_iter()
                 .flatten()
             {
-                observe(before, candidate.argument.place)?;
+                observe(block_uses, candidate.argument.place)?;
             }
         }
-        // A borrowed header receives an already captured address. Its
-        // backing must survive the incoming edge's cleanup even when
-        // the destination never reads its formal.
         for parameter in &block.structural_parameters {
             if parameter.access != StructuralAccess::Owned {
-                observe(before, parameter.place)?;
+                observe(block_uses, parameter.place)?;
             }
-            let place = valid(parameter.place)?;
-            before.remove(place);
-            transfer.definitions.push(place);
+            let slot = valid_slot(parameter.place)?;
+            let mask = 1u64 << (slot % 64);
+            block_uses[slot / 64] &= !mask;
+            block_defs[slot / 64] |= mask;
         }
-        let block_index = index(block.id.get())?;
-        let slot = transfers
-            .get_mut(block_index)
-            .ok_or(Error::malformed("block is outside the machine"))?;
-        if queued[block_index] {
-            return Err(Error::malformed("block is not at its identity"));
-        }
-        for &target in &transfer.successors {
-            incoming_offsets[target + 1] += 1;
-        }
-        *slot = transfer;
-        queued[block_index] = true;
-        work.push_back(block_index);
     }
+
+    // Build flat CSR successor and predecessor adjacency lists.
     for block_index in 0..block_count {
-        incoming_offsets[block_index + 1] += incoming_offsets[block_index];
+        live.succ_offsets[block_index + 1] += live.succ_offsets[block_index];
+        live.pred_offsets[block_index + 1] += live.pred_offsets[block_index];
     }
-    let mut incoming_slots = vec![0usize; incoming_offsets[block_count]];
-    let mut write_cursors = incoming_offsets[..block_count].to_vec();
-    for (block_index, transfer) in transfers.iter().enumerate() {
-        for &target in &transfer.successors {
-            let write_slot = write_cursors[target];
-            incoming_slots[write_slot] = block_index;
-            write_cursors[target] = write_slot + 1;
+    let total_edges = live.succ_offsets[block_count] as usize;
+    live.succ_targets.resize(total_edges, 0);
+    live.pred_sources.clear();
+    live.pred_sources.resize(total_edges, 0);
+    live.pred_write_cursors.clear();
+    live.pred_write_cursors
+        .extend_from_slice(&live.pred_offsets[..block_count]);
+    for block in &machine.blocks {
+        let block_index = index(block.id.get())?;
+        let succ_start = live.succ_offsets[block_index] as usize;
+        for (offset, target) in block.terminator.successor_target_iter().enumerate() {
+            let target_slot = index(target.get())?;
+            live.succ_targets[succ_start + offset] = target_slot as u32;
+            let pred_cursor = live.pred_write_cursors[target_slot] as usize;
+            live.pred_sources[pred_cursor] = block_index as u32;
+            live.pred_write_cursors[target_slot] = (pred_cursor + 1) as u32;
         }
     }
-    let mut live = vec![IdSet::new(); block_count];
-    let mut before = IdSet::new();
-    while let Some(block) = work.pop_front() {
-        queued[block] = false;
-        let transfer = &transfers[block];
-        let changed = if transfer.successors.is_empty() {
-            if live[block] != transfer.uses {
-                live[block] = transfer.uses.clone();
-                true
-            } else {
-                false
+
+    if words_per_block == 0 {
+        return Ok(());
+    }
+
+    while let Some(block_u32) = live.work_queue.pop_front() {
+        let block = block_u32 as usize;
+        live.queued[block] = 0;
+        let succ_start = live.succ_offsets[block] as usize;
+        let succ_end = live.succ_offsets[block + 1] as usize;
+        let block_word_base = block * words_per_block;
+        let mut changed = false;
+        if succ_start == succ_end {
+            for word_offset in 0..words_per_block {
+                let next_word = live.uses_words[block_word_base + word_offset];
+                if live.live_words[block_word_base + word_offset] != next_word {
+                    live.live_words[block_word_base + word_offset] = next_word;
+                    changed = true;
+                }
             }
         } else {
-            before.clear();
-            for &target in &transfer.successors {
-                before.union_with(&live[target]);
+            for word_offset in 0..words_per_block {
+                let mut acc = 0u64;
+                for &succ in &live.succ_targets[succ_start..succ_end] {
+                    acc |= live.live_words[succ as usize * words_per_block + word_offset];
+                }
+                let next_word = (acc & !live.defs_words[block_word_base + word_offset])
+                    | live.uses_words[block_word_base + word_offset];
+                if live.live_words[block_word_base + word_offset] != next_word {
+                    live.live_words[block_word_base + word_offset] = next_word;
+                    changed = true;
+                }
             }
-            for &place in &transfer.definitions {
-                before.remove(place);
-            }
-            before.union_with(&transfer.uses);
-            if live[block] != before {
-                std::mem::swap(&mut live[block], &mut before);
-                true
-            } else {
-                false
-            }
-        };
+        }
         if changed {
-            let preds = &incoming_slots[incoming_offsets[block]..incoming_offsets[block + 1]];
-            for &predecessor in preds {
-                if !queued[predecessor] {
-                    queued[predecessor] = true;
-                    work.push_back(predecessor);
+            let pred_start = live.pred_offsets[block] as usize;
+            let pred_end = live.pred_offsets[block + 1] as usize;
+            for &predecessor in &live.pred_sources[pred_start..pred_end] {
+                let predecessor_slot = predecessor as usize;
+                if live.queued[predecessor_slot] == 0 {
+                    live.queued[predecessor_slot] = 1;
+                    live.work_queue.push_back(predecessor);
                 }
             }
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn live_entries(
+    machine: &TerminalMachine,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    reference_backing: &ReferenceBackingUses,
+) -> Result<LiveBits, Error> {
+    let mut live = LiveBits::default();
+    populate_live_entries(
+        machine,
+        types,
+        reference_candidates,
+        reference_backing,
+        &mut live,
+    )?;
     Ok(live)
 }
 
@@ -876,8 +1134,10 @@ pub fn borrowed_address_liveness(
     if header_places.is_empty() {
         return Ok(result);
     }
-    let backing = Default::default();
-    let live = live_entries(machine, &type_index, None, &backing)?;
+    let mut arena_lease = crate::machine_arena::MachineSemanticArena::acquire(&PLAIN_AFFINE_POOL);
+    let PlainAffineArena { live, backing, .. } = &mut *arena_lease;
+    backing.clear();
+    populate_live_entries(machine, &type_index, None, backing, live)?;
     for block in &machine.blocks {
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
@@ -888,11 +1148,12 @@ pub fn borrowed_address_liveness(
             }
         };
         for target in block.terminator.successor_target_iter() {
-            let target_live = live
-                .get(index(target.get())?)
-                .ok_or(Error::malformed("edge target is outside the machine"))?;
+            let target_slot = index(target.get())?;
+            if target_slot >= live.block_count() {
+                return Err(Error::malformed("edge target is outside the machine"));
+            }
             for &place in &header_places {
-                if target_live.contains(place) {
+                if live.contains(target_slot, place) {
                     retain(place, end);
                 }
             }

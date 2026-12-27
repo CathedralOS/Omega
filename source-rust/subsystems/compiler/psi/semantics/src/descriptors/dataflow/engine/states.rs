@@ -85,20 +85,22 @@ impl RankLink {
 
 pub(crate) struct RankTable<'flow> {
     rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
-    links: std::sync::Arc<[RankLink]>, // Bijection between `rows` indices and DFS postorder ranks (higher rank = visited earlier in RPO).
+    links: &'flow [RankLink], // Bijection between `rows` indices and DFS postorder ranks (higher rank = visited earlier in RPO).
     /// Per-block `[start..end)` slice bounds in `rows` when block IDs are dense.
     block_offsets: &'flow [u32],
 }
 
 impl<'flow> RankTable<'flow> {
-    fn from_validated(
+    fn from_validated_into(
         rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
         validated: &'flow super::super::case_flow::ValidatedGraph,
+        links: &'flow mut Vec<RankLink>,
     ) -> Option<Self> {
         if validated.order_rows.len() != rows.len() {
             return None;
         }
-        let mut links = vec![RankLink::default(); rows.len()];
+        links.clear();
+        links.resize(rows.len(), RankLink::default());
         for (rank, &row) in validated.order_rows.iter().enumerate() {
             let row = row as usize;
             let link = links.get_mut(row)?;
@@ -110,7 +112,7 @@ impl<'flow> RankTable<'flow> {
         }
         Some(Self {
             rows,
-            links: std::sync::Arc::from(links),
+            links: links.as_slice(),
             block_offsets: &validated.block_offsets,
         })
     }
@@ -147,6 +149,49 @@ impl<'flow> RankTable<'flow> {
 struct RankWord {
     pending: u64,
     normal_exits: u64,
+}
+
+/// Reusable per-frame worklist and rank buffers pooled in `MachineSemanticArena`.
+/// Recursive `prepare_state_rows` calls lease independent warm frames without
+/// allocating fresh `Arc<[RankLink]>`, `Box<[RankWord]>`, or `Vec<Option<State>>`.
+#[derive(Default)]
+struct DataflowFrameScratch {
+    rank_links: Vec<RankLink>,
+    pending_words: Vec<RankWord>,
+    states_by_rank: Vec<Option<State>>,
+    assigned: Vec<(DescriptorLocation, Value)>,
+}
+
+const DATAFLOW_FRAME_RETENTION_LIMIT: usize = 8_192;
+
+impl crate::machine_arena::ReusableArena for DataflowFrameScratch {
+    fn reset(&mut self) {
+        self.rank_links.clear();
+        self.pending_words.clear();
+        self.states_by_rank.clear();
+        self.assigned.clear();
+    }
+
+    fn trim_oversized(&mut self) {
+        self.reset();
+        if self.rank_links.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.rank_links = Vec::new();
+        }
+        if self.pending_words.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.pending_words = Vec::new();
+        }
+        if self.states_by_rank.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.states_by_rank = Vec::new();
+        }
+        if self.assigned.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.assigned = Vec::new();
+        }
+    }
+}
+
+thread_local! {
+    static DATAFLOW_FRAME_POOL: std::cell::RefCell<Vec<DataflowFrameScratch>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 struct PendingRanks<'a> {
@@ -293,29 +338,6 @@ impl<'a> DescriptorDataflow<'a> {
         let share_eligible = depth == 0
             && self.requested_frame_starts.is_empty()
             && !matches!(self.summaries.get(&identity), Some(None));
-        let shared_state_owner = self.shared.filter(|owner| {
-            share_eligible
-                && self.slot_kind == DescriptorSlotKind::BorrowedStorage
-                && self.call_inputs.is_none()
-                && self.replaced_rows.is_none()
-                && self.follows_current_returns == owner.follows_current_returns()
-                && self.precomputed.is_none()
-        });
-        if let Some(owner) = shared_state_owner
-            && let Some(known) = owner.retained_states(identity)
-            && self.adopt_state_dependencies(&known.callees).is_some()
-        {
-            self.snapshots
-                .insert(identity, PreparedStateCache::Ready(Arc::clone(known)));
-            #[cfg(feature = "publication-profile")]
-            if let Some(start) = start {
-                crate::publication_profile::HISTORY_HIT.record(
-                    self.machine(identity).map_or(0, |row| row.flow.len()),
-                    start,
-                );
-            }
-            return Some(known.before.clone());
-        }
         let repeated = self
             .permission_states
             .filter(|_| share_eligible)
@@ -380,16 +402,12 @@ impl<'a> DescriptorDataflow<'a> {
                 .callees
                 .iter()
                 .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
+            && let Some(slot) = repeated
         {
-            if let Some(owner) = shared_state_owner {
-                owner.publish_retained_states(identity, Arc::clone(ready));
-            }
-            if let Some(slot) = repeated {
-                #[cfg(feature = "publication-profile")]
-                let _save = crate::publication_profile::HISTORY_SAVED
-                    .start(self.machine(identity).map_or(0, |row| row.flow.len()));
-                let _ = slot.prepared.set(Arc::clone(ready));
-            }
+            #[cfg(feature = "publication-profile")]
+            let _save = crate::publication_profile::HISTORY_SAVED
+                .start(self.machine(identity).map_or(0, |row| row.flow.len()));
+            let _ = slot.prepared.set(Arc::clone(ready));
         }
         #[cfg(feature = "publication-profile")]
         if let Some((counter, positions, start)) = measuring {
@@ -437,27 +455,26 @@ impl<'a> DescriptorDataflow<'a> {
         let mut pruned_edges = PrunedEdgeTable::default();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
-        let ranks = RankTable::from_validated(machine.flow.as_slice(), &validated)?;
+        let mut frame = crate::machine_arena::MachineSemanticArena::acquire(&DATAFLOW_FRAME_POOL);
+        let DataflowFrameScratch {
+            rank_links,
+            pending_words,
+            states_by_rank,
+            assigned,
+        } = &mut *frame;
+        let ranks =
+            RankTable::from_validated_into(machine.flow.as_slice(), &validated, rank_links)?;
         let entry_rank = ranks.get(&machine.entry)?;
         let row_count = validated.order_rows.len();
-        let mut states_by_rank = std::mem::take(&mut self.state_scratch);
         states_by_rank.resize_with(row_count, || None);
-        let mut assigned = std::mem::take(&mut self.assignment_scratch);
         let mut arrivals = States::new();
         let mut normal_exits = States::new();
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
         let mut states_populated = 1usize;
         let word_count = row_count.div_ceil(64);
-        let mut inline = [RankWord::default(); 2];
-        let mut larger;
-        let words = if word_count <= inline.len() {
-            &mut inline[..word_count]
-        } else {
-            larger = vec![RankWord::default(); word_count].into_boxed_slice();
-            &mut larger[..]
-        };
+        pending_words.resize(word_count, RankWord::default());
         let mut pending = PendingRanks {
-            words,
+            words: pending_words.as_mut_slice(),
             active_words: 0,
         };
         for exit in &machine.normal_exits {
@@ -506,7 +523,7 @@ impl<'a> DescriptorDataflow<'a> {
             }
             let after = {
                 let history = HistoryStates::Ranked {
-                    states: &states_by_rank,
+                    states: states_by_rank,
                     ranks: &ranks,
                 };
                 let reads = DescriptorReadDepth::at_history(machine, &before, Some(history));
@@ -527,7 +544,7 @@ impl<'a> DescriptorDataflow<'a> {
                         reads: &reads,
                     },
                     &case_storage,
-                    &mut assigned,
+                    assigned,
                 )?;
                 let unresolved_write =
                     has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
@@ -744,7 +761,7 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 let completed = if let Some(cleanups) = exit_cleanups {
                     let history = HistoryStates::Ranked {
-                        states: &states_by_rank,
+                        states: states_by_rank,
                         ranks: &ranks,
                     };
                     self.apply_cleanup_calls(
@@ -822,7 +839,7 @@ impl<'a> DescriptorDataflow<'a> {
                 let carried = if edge_is_passthrough(edge) {
                     if let Some(cleanups) = edge_cleanups {
                         let history = HistoryStates::Ranked {
-                            states: &states_by_rank,
+                            states: states_by_rank,
                             ranks: &ranks,
                         };
                         self.apply_cleanup_calls(
@@ -841,7 +858,7 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 } else {
                     let history = HistoryStates::Ranked {
-                        states: &states_by_rank,
+                        states: states_by_rank,
                         ranks: &ranks,
                     };
                     let cleanup_completed;
@@ -882,11 +899,9 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        let states = ranks.snapshots_with_count(&mut states_by_rank, states_populated);
+        let states = ranks.snapshots_with_count(states_by_rank, states_populated);
         states_by_rank.clear();
-        self.state_scratch = states_by_rank;
         assigned.clear();
-        self.assignment_scratch = assigned;
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
             &ranks,
@@ -1497,7 +1512,8 @@ mod rank_tests {
             order_rows: std::sync::Arc::from([2, 0, 1]),
             block_offsets: build_block_offsets(&rows),
         };
-        let ranks = RankTable::from_validated(&rows, &validated).unwrap();
+        let mut links = Vec::new();
+        let ranks = RankTable::from_validated_into(&rows, &validated, &mut links).unwrap();
         for (rank, &point) in order.iter().enumerate() {
             assert_eq!(ranks.get(&point), Some(rank));
             let (position, step) = ranks.at(rank);
@@ -1538,10 +1554,11 @@ mod rank_tests {
             order_rows: std::sync::Arc::from([]),
             block_offsets: std::sync::Arc::from([]),
         };
-        assert!(RankTable::from_validated(&rows, &oob).is_none());
-        assert!(RankTable::from_validated(&rows, &dup).is_none());
-        assert!(RankTable::from_validated(&rows, &short).is_none());
-        assert!(RankTable::from_validated(&[], &empty).is_some());
+        let mut scratch_links = Vec::new();
+        assert!(RankTable::from_validated_into(&rows, &oob, &mut scratch_links).is_none());
+        assert!(RankTable::from_validated_into(&rows, &dup, &mut scratch_links).is_none());
+        assert!(RankTable::from_validated_into(&rows, &short, &mut scratch_links).is_none());
+        assert!(RankTable::from_validated_into(&[], &empty, &mut scratch_links).is_some());
     }
 
     #[test]

@@ -135,6 +135,7 @@ impl PreparedFlowTable {
         self.rows.insert(identity.get(), flow);
     }
 
+    #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.rows.len()
     }
@@ -742,21 +743,14 @@ impl<'a> DescriptorAnalysis<'a> {
         self.flows.install(identity, flow);
     }
 
-    /// Number of per-machine prepared flows currently retained on this handle.
-    pub(crate) fn prepared_flow_count(&self) -> usize {
-        self.flows.len()
-    }
-
-    /// Drop per-machine prepared flows retained on this analysis handle.
-    pub(crate) fn clear_prepared_flows(&mut self) {
-        self.flows.clear();
-    }
-
-    /// Completed call summaries still describe this graph. Release the
-    /// operation-by-operation states when the current machine no longer needs them.
+    /// Completed call summaries still describe this graph. Release all
+    /// per-machine snapshots, query caches, prepared flows, and result-call
+    /// indices when the current machine no longer needs them.
     pub(crate) fn release_storage_snapshots(&mut self) {
         self.dataflow.snapshots.clear();
-        self.storage_queries = StorageQueries::default();
+        self.storage_queries.machines.clear();
+        self.flows.clear();
+        self.result_calls.rows.clear();
     }
 
     pub(crate) fn has_machine(&self, identity: MachineId) -> bool {

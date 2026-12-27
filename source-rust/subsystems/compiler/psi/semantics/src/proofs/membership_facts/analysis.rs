@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::hash::BuildHasher;
 
+use crate::machine_arena::ReusableArena;
 use arena::BuildIndexHasher;
 
 use super::*;
@@ -19,12 +20,35 @@ struct PositionMap<V> {
     filled: usize, // Count of `Occupied` + `Tombstone` slots; triggers rehash at 70% load.
 }
 
+impl<V> Default for PositionMap<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<V> PositionMap<V> {
     fn new() -> Self {
         Self {
             slots: Vec::new(),
             len: 0,
             filled: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.filled > 0 {
+            for slot in &mut self.slots {
+                *slot = PositionSlot::Empty;
+            }
+            self.len = 0;
+            self.filled = 0;
+        }
+    }
+
+    fn trim_oversized(&mut self, max_slots: usize) {
+        self.clear();
+        if self.slots.capacity() > max_slots {
+            self.slots = Vec::new();
         }
     }
 
@@ -178,12 +202,14 @@ impl<V> PositionMap<V> {
     }
 }
 
+#[derive(Default)]
 struct PendingPositions {
     heap: std::collections::BinaryHeap<std::cmp::Reverse<DescriptorPosition>>, // Min-heap by `(block, ordinal)` so earlier program points settle first.
     queued: PositionMap<()>, // Deduplicates pending positions so each cut is queued at most once.
 }
 
 impl PendingPositions {
+    #[cfg(test)]
     fn with_entry(entry: DescriptorPosition) -> Self {
         let mut pending = Self {
             heap: std::collections::BinaryHeap::with_capacity(8),
@@ -191,6 +217,24 @@ impl PendingPositions {
         };
         pending.insert(entry);
         pending
+    }
+
+    fn clear(&mut self) {
+        self.heap.clear();
+        self.queued.clear();
+    }
+
+    fn reset_with_entry(&mut self, entry: DescriptorPosition) {
+        self.clear();
+        self.insert(entry);
+    }
+
+    fn trim_oversized(&mut self, max_slots: usize) {
+        self.clear();
+        if self.heap.capacity() > max_slots {
+            self.heap = std::collections::BinaryHeap::new();
+        }
+        self.queued.trim_oversized(max_slots);
     }
 
     fn insert(&mut self, position: DescriptorPosition) {
@@ -205,6 +249,90 @@ impl PendingPositions {
         self.queued.remove(&position);
         Some(position)
     }
+}
+
+/// Reusable per-machine buffers for membership dataflow, pooled in
+/// `MachineSemanticArena` so per-machine maps and worklists stay warm across
+/// all machines without repeated heap allocation.
+#[derive(Default)]
+struct MembershipArena {
+    events: PositionMap<Event>,
+    arrivals: PositionMap<Vec<Fact>>,
+    returns: PositionMap<SubjectBinding>,
+    before: PositionMap<Facts>,
+    completed: PositionMap<bool>,
+    unsatisfied_calls: PositionMap<Option<CallSite>>,
+    pending: PendingPositions,
+    declarations: Vec<(PlaceId, Fact)>,
+    entries: Vec<semantic_vocabulary::BlockId>,
+    joins: Vec<DescriptorPosition>,
+    edge_facts: Vec<(DescriptorPosition, Option<Facts>)>,
+    goals: Vec<Fact>,
+    transfers: Vec<(DescriptorLocation, DescriptorLocation)>,
+}
+
+const MEMBERSHIP_ARENA_RETENTION_LIMIT: usize = 4_096;
+
+impl crate::machine_arena::ReusableArena for MembershipArena {
+    fn reset(&mut self) {
+        self.events.clear();
+        self.arrivals.clear();
+        self.returns.clear();
+        self.before.clear();
+        self.completed.clear();
+        self.unsatisfied_calls.clear();
+        self.pending.clear();
+        self.declarations.clear();
+        self.entries.clear();
+        self.joins.clear();
+        self.edge_facts.clear();
+        self.goals.clear();
+        self.transfers.clear();
+    }
+
+    fn trim_oversized(&mut self) {
+        self.events.trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.arrivals
+            .trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.returns
+            .trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.before.trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.completed
+            .trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.unsatisfied_calls
+            .trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.pending
+            .trim_oversized(MEMBERSHIP_ARENA_RETENTION_LIMIT);
+        self.declarations.clear();
+        if self.declarations.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.declarations = Vec::new();
+        }
+        self.entries.clear();
+        if self.entries.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.entries = Vec::new();
+        }
+        self.joins.clear();
+        if self.joins.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.joins = Vec::new();
+        }
+        self.edge_facts.clear();
+        if self.edge_facts.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.edge_facts = Vec::new();
+        }
+        self.goals.clear();
+        if self.goals.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.goals = Vec::new();
+        }
+        self.transfers.clear();
+        if self.transfers.capacity() > MEMBERSHIP_ARENA_RETENTION_LIMIT {
+            self.transfers = Vec::new();
+        }
+    }
+}
+
+thread_local! {
+    static MEMBERSHIP_ARENA_POOL: std::cell::RefCell<Vec<MembershipArena>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Prepared once for a module's qualification judgment. These are checking
@@ -781,6 +909,8 @@ pub(super) fn analyze_observations(
         changes_by_machine.sort_by_key(|change| change.machine);
     }
     let mut inhabitation = None;
+    let mut membership_arena =
+        crate::machine_arena::MachineSemanticArena::acquire(&MEMBERSHIP_ARENA_POOL);
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
             continue;
@@ -809,15 +939,27 @@ pub(super) fn analyze_observations(
             edges: Vec::new(),
             cast_sources: Vec::new(),
         };
-        let mut events: PositionMap<Event> = PositionMap::new();
-        let mut arrivals: PositionMap<Vec<Fact>> = PositionMap::new();
-        let mut returns: PositionMap<SubjectBinding> = PositionMap::new();
-        let mut declarations = Vec::new();
+        membership_arena.reset();
+        let MembershipArena {
+            events,
+            arrivals,
+            returns,
+            before,
+            completed,
+            unsatisfied_calls,
+            pending,
+            declarations,
+            entries,
+            joins,
+            edge_facts,
+            goals,
+            transfers,
+        } = &mut *membership_arena;
         // Only block entries can receive multiple edges. Count the initial
         // call as an arrival so a back edge also meets the entry facts.
-        let mut entries = vec![machine.entry];
+        entries.push(machine.entry);
         let entry_seed = seed_entry(module, type_index, machine)?;
-        declared_roots(&entry_seed, &mut declarations);
+        declared_roots(&entry_seed, declarations);
         for block in &machine.blocks {
             let mut declared = scalar_declarations(module, &block.parameters)?;
             declared.extend(parameter_declarations(
@@ -825,7 +967,7 @@ pub(super) fn analyze_observations(
                 machine.id,
                 &block.structural_parameters,
             )?);
-            declared_roots(&declared, &mut declarations);
+            declared_roots(&declared, declarations);
             if !declared.is_empty() {
                 arrivals.insert((block.id, 0), declared);
             }
@@ -834,7 +976,7 @@ pub(super) fn analyze_observations(
                     unavailable(machine.id, "membership operation ordinal overflow")
                 })?;
                 let event = operation_event(module, type_index, machine, operation)?;
-                declared_roots(&event.declared, &mut declarations);
+                declared_roots(&event.declared, declarations);
                 if !event.required.is_empty()
                     || !event.premises.is_empty()
                     || !event.produced.is_empty()
@@ -921,11 +1063,12 @@ pub(super) fn analyze_observations(
         if !entries.is_sorted() {
             entries.sort_unstable();
         }
-        let joins: Vec<_> = entries
-            .chunk_by(|a, b| a == b)
-            .filter(|incoming| incoming.len() > 1)
-            .map(|incoming| (incoming[0], 0))
-            .collect();
+        joins.extend(
+            entries
+                .chunk_by(|a, b| a == b)
+                .filter(|incoming| incoming.len() > 1)
+                .map(|incoming| (incoming[0], 0)),
+        );
         if !declarations.is_sorted_by_key(|(root, _)| *root) {
             declarations.sort_by_key(|(root, _)| *root);
         }
@@ -967,15 +1110,15 @@ pub(super) fn analyze_observations(
                 )?),
             &mut entry,
         );
-        let mut before: PositionMap<Facts> = PositionMap::new();
         before.insert(graph.entry, entry);
         // Casts read facts on edges. Edges leaving the same terminator share
         // one observation, and an unreachable terminator has no observation.
-        let mut edge_facts: Vec<(DescriptorPosition, Option<Facts>)> = machine_facts
-            .edges
-            .iter()
-            .map(|(_, position)| (*position, None))
-            .collect();
+        edge_facts.extend(
+            machine_facts
+                .edges
+                .iter()
+                .map(|(_, position)| (*position, None)),
+        );
         for test in tests {
             if !flow.contains_key(&test.position) {
                 return Err(unavailable(
@@ -989,12 +1132,10 @@ pub(super) fn analyze_observations(
             edge_facts.sort_unstable_by_key(|(position, _)| *position);
             edge_facts.dedup_by_key(|(position, _)| *position);
         }
-        let mut completed: PositionMap<bool> = PositionMap::new();
-        let mut unsatisfied_calls: PositionMap<Option<CallSite>> = PositionMap::new();
         let terminates =
             machine.contract.termination == semantic_vocabulary::Termination::Terminates;
         let mut uncovered = None;
-        let mut pending = PendingPositions::with_entry(graph.entry);
+        pending.reset_with_entry(graph.entry);
         let mut straight_line = None;
         loop {
             let (position, mut incoming) = if let Some(next) = straight_line.take() {
@@ -1040,7 +1181,7 @@ pub(super) fn analyze_observations(
                     &mut storage,
                     position,
                     source,
-                    &declarations,
+                    declarations,
                     &mut incoming,
                 );
             }
@@ -1052,12 +1193,12 @@ pub(super) fn analyze_observations(
                         &mut storage,
                         position,
                         source,
-                        &declarations,
+                        declarations,
                         &mut incoming,
                     );
                 }
             }
-            let mut goals = Vec::new();
+            goals.clear();
             if let Some(binding) = returns.get(&position) {
                 if let SubjectBinding::Structural { actual, .. } = binding {
                     observed_defaults(
@@ -1066,7 +1207,7 @@ pub(super) fn analyze_observations(
                         &mut storage,
                         position,
                         actual,
-                        &declarations,
+                        declarations,
                         &mut incoming,
                     );
                 }
@@ -1187,19 +1328,17 @@ pub(super) fn analyze_observations(
                 );
             }
             for (edge_ordinal, edge) in step.successors.iter().enumerate() {
-                let transfers = edge
-                    .derivations()
-                    .filter_map(|(source, destination)| {
-                        Some((
-                            storage.location(machine.id, position, source)?,
-                            storage.location(machine.id, edge.target, destination)?,
-                        ))
-                    })
-                    .collect::<Vec<_>>();
+                transfers.clear();
+                transfers.extend(edge.derivations().filter_map(|(source, destination)| {
+                    Some((
+                        storage.location(machine.id, position, source)?,
+                        storage.location(machine.id, edge.target, destination)?,
+                    ))
+                }));
                 let transported = if transfers.is_empty() {
                     Vec::new()
                 } else {
-                    after.transferred(&transfers)
+                    after.transferred(transfers)
                 };
                 let scalar_transfers = graph
                     .payload_scalar_bindings
@@ -1351,10 +1490,11 @@ pub(super) fn analyze_observations(
             }
         }
         machine_facts.before = edge_facts
-            .into_iter()
+            .drain(..)
             .filter_map(|(position, facts)| Some((position, facts?)))
             .collect();
         result.machines.push(machine_facts);
+        drop(flow);
         storage.release_storage_snapshots();
     }
     if !result.machines.is_sorted_by_key(|facts| facts.machine) {

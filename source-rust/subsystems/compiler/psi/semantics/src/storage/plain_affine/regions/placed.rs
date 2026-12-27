@@ -70,7 +70,7 @@ impl Analysis<'_> {
     /// proven resident storage and must retain the ordinary call checks.
     pub(super) fn placed_operation(
         &mut self,
-        state: &mut State,
+        state: &mut WorkState,
         operation: &terminal_psi::Operation,
         accessor: StableAccessor,
         settled: bool,
@@ -228,19 +228,32 @@ impl Analysis<'_> {
             }
             Kind::Write => {
                 let block = self.position.map(|(block, _)| block);
-                let Some(region) = &mut state.regions[index(place.get())?] else {
+                let raw = index(place.get())?;
+                let region = state.regions[raw];
+                if region.is_none() {
                     self.read(state, place, &selected, site)?;
                     return Ok(true);
-                };
+                }
                 let mut rel =
                     Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
-                if !region.base || region.contains_partition_with(&selected, &mut rel) {
+                if !self.regions.base(region)
+                    || self
+                        .regions
+                        .contains_partition_with(region, &selected, &mut rel)
+                {
                     return Err(Error::Violation {
                         detail: "stable write cannot reconstruct an ended owner",
                         site: Some(site),
                     });
                 }
-                match classify_store(self.type_index, root_type, region, &selected, &mut rel)? {
+                match classify_store(
+                    self.type_index,
+                    root_type,
+                    &self.regions,
+                    region,
+                    &selected,
+                    &mut rel,
+                )? {
                     StoreTarget::Occupied
                         if settled
                             && value.is_some_and(|value| {
@@ -266,7 +279,10 @@ impl Analysis<'_> {
                         });
                     }
                     StoreTarget::Occupied => (),
-                    StoreTarget::Vacant => region.set_with(&selected, true, &mut rel),
+                    StoreTarget::Vacant => {
+                        state.regions[raw] =
+                            self.regions.set_with(region, &selected, true, &mut rel);
+                    }
                     StoreTarget::AmbiguousIndex if settled => {
                         self.plan.unavailable.push(Unavailable {
                             site,
@@ -341,16 +357,16 @@ mod tests {
             field.field_type = StructuralFieldType::Scalar(ScalarType::Boolean);
         }
         let place = PlaceId::new(1).unwrap();
-        let mut state = State {
+        let mut state = WorkState {
             erased_sources: Default::default(),
-            regions: vec![Some(Region::new(true))],
+            regions: vec![RegionHandle::WHOLE_AVAILABLE],
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),
         };
         let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
         let mut check = super::super::tests::owned_analysis(&check_type_index);
-        let mut apply = |state: &mut State, kind, field, address| {
+        let apply = |check: &mut Analysis<'_>, state: &mut WorkState, kind, field, address| {
             let receiver = StructuralArgument {
                 place,
                 access: address,
@@ -389,26 +405,35 @@ mod tests {
             check.placed_operation(state, &operation, accessor, true)
         };
         let exclusive = StructuralAccess::MutableBorrow;
-        apply(&mut state, Kind::Take, 1, exclusive).unwrap();
-        assert!(!state.regions[0].as_ref().unwrap().available(&[]));
-        apply(&mut state, Kind::Swap, 2, exclusive).unwrap();
+        apply(&mut check, &mut state, Kind::Take, 1, exclusive).unwrap();
+        assert!(!check.regions.available_static(state.regions[0], &[]));
+        apply(&mut check, &mut state, Kind::Swap, 2, exclusive).unwrap();
         assert!(matches!(
-            apply(&mut state, Kind::Take, 1, exclusive),
+            apply(&mut check, &mut state, Kind::Take, 1, exclusive),
             Err(Error::Unavailable(Unavailable {
                 reason: UnavailableReason::Use,
                 ..
             }))
         ));
         assert!(matches!(
-            apply(&mut state, Kind::Swap, 1, exclusive),
+            apply(&mut check, &mut state, Kind::Swap, 1, exclusive),
             Err(Error::Unavailable(Unavailable {
                 reason: UnavailableReason::Use,
                 ..
             }))
         ));
-        apply(&mut state, Kind::Write, 1, exclusive).unwrap();
-        assert!(state.regions[0].as_ref().unwrap().available(&[]));
-        assert!(apply(&mut state, Kind::Take, 1, StructuralAccess::SharedBorrow).is_err());
+        apply(&mut check, &mut state, Kind::Write, 1, exclusive).unwrap();
+        assert!(check.regions.available_static(state.regions[0], &[]));
+        assert!(
+            apply(
+                &mut check,
+                &mut state,
+                Kind::Take,
+                1,
+                StructuralAccess::SharedBorrow
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -444,9 +469,9 @@ mod tests {
             schema: types[0].id,
             field: TerminalIdentityIndex(field),
         };
-        let fresh_state = || State {
+        let fresh_state = || WorkState {
             erased_sources: Default::default(),
-            regions: vec![Some(Region::new(true))],
+            regions: vec![RegionHandle::WHOLE_AVAILABLE],
             active: vec![place],
             claims: Default::default(),
             residents: Default::default(),
@@ -488,7 +513,7 @@ mod tests {
 
         // 3. Writing to an ended owner refuses as Violation.
         let mut ended_state = fresh_state();
-        ended_state.regions[0] = Some(Region::new(false));
+        ended_state.regions[0] = RegionHandle::WHOLE_VACANT;
         assert!(matches!(
             check.placed_operation(
                 &mut ended_state,

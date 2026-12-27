@@ -80,6 +80,15 @@ impl PrivateStorage {
     ) {
         self.call_restorations.record(position, rows);
     }
+
+    pub(crate) fn compact(&mut self) {
+        self.observations.shrink_to_fit();
+        self.roots.shrink_to_fit();
+        self.read_only_boundary_calls.shrink_to_fit();
+        self.closed_provider_calls.shrink_to_fit();
+        self.unexposed_locals.shrink_to_fit();
+        self.case_tags.shrink_to_fit();
+    }
 }
 
 impl super::DescriptorMachine {

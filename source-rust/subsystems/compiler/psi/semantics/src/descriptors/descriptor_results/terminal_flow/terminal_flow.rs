@@ -490,5 +490,6 @@ fn adapt_flow(
     for (_, step) in &mut adapter.graph.flow {
         step.compact();
     }
+    adapter.graph.compact();
     adapter.graph.finish_index_literals()
 }

@@ -42,14 +42,18 @@ pub fn immediate_dominators(
     ordered: &[usize],
     roots: &[bool],
 ) -> Option<Vec<Option<usize>>> {
-    let ranked = ranked_immediate_dominators_with(
+    let mut scratch = crate::machine_arena::MachineSemanticArena::acquire_dominance();
+    let scratch_ref = &mut *scratch;
+    fill_ranked_immediate_dominators(
         predecessors.len(),
         |block| predecessors[block].as_slice(),
         ordered,
         roots,
+        &mut scratch_ref.positions,
+        &mut scratch_ref.immediate,
     )?;
     let mut parents = vec![None; ordered.len()];
-    for (&block, &parent) in ordered.iter().zip(&ranked[1..]) {
+    for (&block, &parent) in ordered.iter().zip(&scratch_ref.immediate[1..]) {
         if parent != 0 {
             parents[block] = Some(ordered[(parent - 1) as usize]);
         }
@@ -60,16 +64,19 @@ pub fn immediate_dominators(
 /// Cooper, Harvey and Kennedy's iterative algorithm uses linear space.
 /// Parents are reverse-postorder ranks, with rank zero for the virtual entry.
 /// https://hipersoft.cs.rice.edu/grads/publications/dom14.pdf
-fn ranked_immediate_dominators_with<'a>(
+fn fill_ranked_immediate_dominators<'a>(
     count: usize,
     predecessors_of: impl Fn(usize) -> &'a [usize],
     ordered: &[usize],
     roots: &[bool],
-) -> Option<Vec<u32>> {
+    positions: &mut Vec<u32>,
+    immediate: &mut Vec<u32>,
+) -> Option<()> {
     if ordered.len() != count || roots.len() != count || count >= (UNSET - 1) as usize {
         return None;
     }
-    let mut positions = vec![UNSET; count];
+    positions.clear();
+    positions.resize(count, UNSET);
     for (position, &block) in ordered.iter().enumerate() {
         let slot = positions.get_mut(block)?;
         if *slot != UNSET {
@@ -84,7 +91,8 @@ fn ranked_immediate_dominators_with<'a>(
     }
     // Position zero is the virtual entry. Actual nodes are ranked from one,
     // so all roots meet there without inventing a dominating executable block.
-    let mut immediate = vec![UNSET; count + 1];
+    immediate.clear();
+    immediate.resize(count + 1, UNSET);
     immediate[0] = 0;
     for (block, &is_root) in roots.iter().enumerate() {
         if is_root {
@@ -107,7 +115,7 @@ fn ranked_immediate_dominators_with<'a>(
                 common = if common == UNSET {
                     predecessor
                 } else {
-                    intersect(common, predecessor, &immediate)
+                    intersect(common, predecessor, immediate)
                 };
             }
             // In a valid reverse postorder, every dominating ancestor has a
@@ -128,15 +136,23 @@ fn ranked_immediate_dominators_with<'a>(
     if immediate.contains(&UNSET) {
         return None;
     }
-    Some(immediate)
+    Some(())
 }
 
-fn dominance_forest_from_immediate(immediate: &[u32], ordered: &[usize]) -> Vec<DominanceInterval> {
+fn dominance_forest_from_immediate(
+    immediate: &[u32],
+    ordered: &[usize],
+    first_child: &mut Vec<u32>,
+    next_sibling: &mut Vec<u32>,
+    pending: &mut Vec<(u32, u32)>,
+) -> Vec<DominanceInterval> {
     let count = ordered.len();
     // The tree is construction scratch, represented by links rather than one
     // small allocation per block. Only the interval rows survive publication.
-    let mut first_child = vec![UNSET; count + 1];
-    let mut next_sibling = vec![UNSET; count + 1];
+    first_child.clear();
+    first_child.resize(count + 1, UNSET);
+    next_sibling.clear();
+    next_sibling.resize(count + 1, UNSET);
     for position in 1..=count {
         let parent = immediate[position] as usize;
         next_sibling[position] = first_child[parent];
@@ -151,7 +167,8 @@ fn dominance_forest_from_immediate(immediate: &[u32], ordered: &[usize]) -> Vec<
         })
         .collect();
     let mut clock = 0u32;
-    let mut pending = vec![(0u32, first_child[0])];
+    pending.clear();
+    pending.push((0u32, first_child[0]));
     while let Some((parent, child)) = pending.last_mut() {
         if *child == UNSET {
             if *parent != 0 {
@@ -179,10 +196,17 @@ fn dominance_forest_from_immediate(immediate: &[u32], ordered: &[usize]) -> Vec<
     nodes
 }
 
-fn dominance_forest_from_immediate_identity(immediate: &[u32]) -> Vec<DominanceInterval> {
+fn dominance_forest_from_immediate_identity(
+    immediate: &[u32],
+    first_child: &mut Vec<u32>,
+    next_sibling: &mut Vec<u32>,
+    pending: &mut Vec<(u32, u32)>,
+) -> Vec<DominanceInterval> {
     let count = immediate.len().saturating_sub(1);
-    let mut first_child = vec![UNSET; count + 1];
-    let mut next_sibling = vec![UNSET; count + 1];
+    first_child.clear();
+    first_child.resize(count + 1, UNSET);
+    next_sibling.clear();
+    next_sibling.resize(count + 1, UNSET);
     for position in 1..=count {
         let parent = immediate[position] as usize;
         next_sibling[position] = first_child[parent];
@@ -197,7 +221,8 @@ fn dominance_forest_from_immediate_identity(immediate: &[u32]) -> Vec<DominanceI
         })
         .collect();
     let mut clock = 0u32;
-    let mut pending = vec![(0u32, first_child[0])];
+    pending.clear();
+    pending.push((0u32, first_child[0]));
     while let Some((parent, child)) = pending.last_mut() {
         if *child == UNSET {
             if *parent != 0 {
@@ -252,10 +277,13 @@ pub(super) fn dominance_forest_rpo_u32_csr(
     if predecessors.iter().any(|&pred| pred >= count_u32) {
         return None;
     }
+    let mut scratch = crate::machine_arena::MachineSemanticArena::acquire_dominance();
+    let scratch_ref = &mut *scratch;
     // Position zero is the virtual entry; RPO block `b` has rank `b + 1`.
-    let mut immediate = vec![UNSET; count + 1];
-    immediate[0] = 0;
-    immediate[1] = 0;
+    scratch_ref.immediate.clear();
+    scratch_ref.immediate.resize(count + 1, UNSET);
+    scratch_ref.immediate[0] = 0;
+    scratch_ref.immediate[1] = 0;
     loop {
         let mut changed = false;
         for block in 1..count {
@@ -265,13 +293,13 @@ pub(super) fn dominance_forest_rpo_u32_csr(
             let mut common = UNSET;
             for &pred in &predecessors[start..end] {
                 let pred_rank = pred + 1;
-                if immediate[pred_rank as usize] == UNSET {
+                if scratch_ref.immediate[pred_rank as usize] == UNSET {
                     continue;
                 }
                 common = if common == UNSET {
                     pred_rank
                 } else {
-                    intersect(common, pred_rank, &immediate)
+                    intersect(common, pred_rank, &scratch_ref.immediate)
                 };
             }
             // In a valid reverse postorder, every dominating ancestor has a
@@ -280,8 +308,8 @@ pub(super) fn dominance_forest_rpo_u32_csr(
             if common != UNSET && common >= position {
                 return None;
             }
-            if immediate[position as usize] != common {
-                immediate[position as usize] = common;
+            if scratch_ref.immediate[position as usize] != common {
+                scratch_ref.immediate[position as usize] = common;
                 changed = true;
             }
         }
@@ -289,10 +317,15 @@ pub(super) fn dominance_forest_rpo_u32_csr(
             break;
         }
     }
-    if immediate.contains(&UNSET) {
+    if scratch_ref.immediate.contains(&UNSET) {
         return None;
     }
-    Some(dominance_forest_from_immediate_identity(&immediate))
+    Some(dominance_forest_from_immediate_identity(
+        &scratch_ref.immediate,
+        &mut scratch_ref.first_child,
+        &mut scratch_ref.next_sibling,
+        &mut scratch_ref.pending,
+    ))
 }
 
 /// Compute traversal intervals for the same prepared graph as [`immediate_dominators`].
@@ -301,13 +334,23 @@ pub fn dominance_forest(
     ordered: &[usize],
     roots: &[bool],
 ) -> Option<Vec<DominanceInterval>> {
-    let immediate = ranked_immediate_dominators_with(
+    let mut scratch = crate::machine_arena::MachineSemanticArena::acquire_dominance();
+    let scratch_ref = &mut *scratch;
+    fill_ranked_immediate_dominators(
         predecessors.len(),
         |block| predecessors[block].as_slice(),
         ordered,
         roots,
+        &mut scratch_ref.positions,
+        &mut scratch_ref.immediate,
     )?;
-    Some(dominance_forest_from_immediate(&immediate, ordered))
+    Some(dominance_forest_from_immediate(
+        &scratch_ref.immediate,
+        ordered,
+        &mut scratch_ref.first_child,
+        &mut scratch_ref.next_sibling,
+        &mut scratch_ref.pending,
+    ))
 }
 
 /// Compute traversal intervals from a flat CSR predecessor table without
@@ -326,13 +369,23 @@ pub fn dominance_forest_csr(
     {
         return None;
     }
-    let immediate = ranked_immediate_dominators_with(
+    let mut scratch = crate::machine_arena::MachineSemanticArena::acquire_dominance();
+    let scratch_ref = &mut *scratch;
+    fill_ranked_immediate_dominators(
         count,
         |block| &predecessors[predecessor_offsets[block]..predecessor_offsets[block + 1]],
         ordered,
         roots,
+        &mut scratch_ref.positions,
+        &mut scratch_ref.immediate,
     )?;
-    Some(dominance_forest_from_immediate(&immediate, ordered))
+    Some(dominance_forest_from_immediate(
+        &scratch_ref.immediate,
+        ordered,
+        &mut scratch_ref.first_child,
+        &mut scratch_ref.next_sibling,
+        &mut scratch_ref.pending,
+    ))
 }
 
 fn intersect(mut first: u32, mut second: u32, immediate: &[u32]) -> u32 {

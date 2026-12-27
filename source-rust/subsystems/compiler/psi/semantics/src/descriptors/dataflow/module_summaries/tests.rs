@@ -327,11 +327,14 @@ fn an_adopted_summary_is_the_one_its_caller_would_compute() {
     assert_eq!((answer, left(&first)), unshared(&types, &graph, TOP, 0));
     assert_eq!(shared.get(id(LEAF)).unwrap().height, Some(0));
     assert_eq!(shared.get(id(MIDDLE)).unwrap().height, Some(1));
-    let published = shared.get(id(MIDDLE)).unwrap();
-    let prepared = first.snapshots.get(&id(MIDDLE)).unwrap().ready().unwrap();
-    assert_eq!(&*published.callees, &[id(LEAF)]);
-    assert!(Arc::ptr_eq(&prepared.callees, &published.callees));
-    assert_eq!(shared.get(id(TOP)).unwrap().height, Some(2));
+    let published_middle = shared.get(id(MIDDLE)).unwrap();
+    assert_eq!(&*published_middle.callees, &[id(LEAF)]);
+    assert!(!first.snapshots.contains_key(&id(MIDDLE)));
+    assert!(!first.snapshots.contains_key(&id(LEAF)));
+    let published_top = shared.get(id(TOP)).unwrap();
+    let prepared_top = first.snapshots.get(&id(TOP)).unwrap().ready().unwrap();
+    assert!(Arc::ptr_eq(&prepared_top.callees, &published_top.callees));
+    assert_eq!(published_top.height, Some(2));
     assert!(shared.get(id(OTHER_TOP)).is_none());
 
     // The second top machine adopts the middle machine and its leaf rather
