@@ -107,7 +107,7 @@ pub(crate) struct SaturateScratch {
 }
 
 /// Saturates `graph` up to `max_iters` rounds, stopping early at fixed point.
-#[cfg(any(test, feature = "dag-profile", feature = "dag-bytes"))]
+#[cfg(test)]
 pub(crate) fn saturate(graph: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usize) {
     let _ = SaturateScratch::default().saturate(graph, caps, max_iters);
 }

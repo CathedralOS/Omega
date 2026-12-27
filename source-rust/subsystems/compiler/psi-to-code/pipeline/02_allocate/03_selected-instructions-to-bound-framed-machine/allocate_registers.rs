@@ -59,28 +59,8 @@ mod register_mask;
 #[macro_use]
 extern crate selected_instruction_analyses;
 
-#[cfg(feature = "allocation-research")]
-#[path = "src/measurements.rs"]
-mod measurements;
-#[cfg(feature = "allocation-research")]
-use measurements::record;
-
-/// Research captures distinguish private trials from a fresh final allocation.
-pub fn requires_publication_capture() -> bool {
-    cfg!(feature = "allocation-research") && std::env::var_os("OMEGA_ALLOCATION_DIR").is_some()
-}
-
-#[cfg(feature = "home-probes")]
-#[path = "src/home_probe.rs"]
-mod home_probe;
-#[cfg(feature = "home-probes")]
-pub use home_probe::{HomeCapture, HomeProbe};
-
 #[path = "src/spill_cost.rs"]
 mod spill_cost;
-#[cfg(feature = "allocation-research")]
-#[path = "src/traffic.rs"]
-mod traffic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameRecipeOrigin(());
@@ -377,30 +357,13 @@ pub fn stage_register_allocation(
 pub fn stage_register_allocation_in<Workers: optimization_core::function_ranges::FunctionRanges>(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
-    #[cfg(feature = "allocation-research")]
-    let start = std::time::Instant::now();
-    let result = allocate::<Workers>(input);
-    #[cfg(feature = "allocation-research")]
-    record(
-        "stage.csv",
-        "success,elapsed_ns,capture",
-        &format!(
-            "{},{},{}",
-            result.is_ok(),
-            start.elapsed().as_nanos(),
-            measurements::enabled()
-        ),
-    );
-    result
+    allocate::<Workers>(input)
 }
 
 fn allocate<Workers: optimization_core::function_ranges::FunctionRanges>(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
     let (body, facts) = input.into_parts();
-    #[cfg(feature = "allocation-research")]
-    let initial =
-        measurements::enabled().then(|| traffic::initial_copies(&facts.parts().selected.plan));
     let phase = facts
         .parts()
         .selections
@@ -468,11 +431,6 @@ fn allocate<Workers: optimization_core::function_ranges::FunctionRanges>(
     };
     let retained = RetainedAllocation::admit(staged, phase.selections().as_slice().into(), body)
         .map_err(RegisterAllocationError::Admission)?;
-    #[cfg(feature = "allocation-research")]
-    if let Some(initial) = initial {
-        traffic::capture(&retained, &initial);
-        allocation::research::capture(&retained);
-    }
     retained.publish()
 }
 

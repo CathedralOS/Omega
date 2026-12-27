@@ -24,33 +24,6 @@ The graph admits untied 128-bit vector arithmetic. The [counted-loop selector](.
 
 The [schedule walk](dp_extract/simd.rs) counts shared producers once, keeps inputs live to entry and outputs live through exit, and charges copies after placement. It uses the [same arithmetic and spill costs](../../../../../representations/selected-instructions/analyses/src/simd_cost.rs) as loop selection. The exact byte search proposes another cover. If the faster estimate wins with a larger cover, the audit reports `simd_bottleneck` and makes no claim of byte optimality.
 
-## Checking small Arm64 schedules
-
-When a multiply feeds two additions and the sums rejoin at an XOR, fusing each multiply-add saves four bytes. The two fused operations can also overlap. Across many independent invocations, however, they compete for multiply capacity. The [schedule oracle](schedule_oracle.rs) compares the extractor's actual proposal with the best schedule for each of two different questions.
-
-- **When is the result ready?** Issue instructions in order. Space successive issues by the preceding instruction's reciprocal throughput. Wait for every input to be ready. Take the latest completion or end of the last issue interval.
-- **How much work does each independent invocation require?** Sum reciprocal throughput for scalar integer multiply, immediate multiply and multiply-add in one group and all other operations in another. Take the larger sum. This simple model assumes the groups overlap. It omits caller dependencies and physical port assignment.
-
-Both scores use the target table in quarter cycles and break ties by encoded bytes. Each charges the target penalty for peak live values beyond the budget in each register bank. Inputs live from entry to their last use and outputs stay live through exit. The 16-class limit is below the current Arm64 register budgets, so only the tests with smaller budgets exercise spill penalties.
-
-The search works backwards from all outputs. It chooses one legal producer for each needed equivalence class and tries every valid order, counting shared computations once. For equal sets of defined and pending classes, it discards a suffix only when another is at least as good on every pending deadline, issue distance, work total, peak and byte count. An [independent check](schedule_oracle/tests.rs) enumerates assignments and forward orders and verifies both scores and the actual winning orders.
-
-Exactness covers the available graph alternatives **before placement** under these two models. Copies, final register allocation, later scheduling, memory traffic and runtime call frequency remain outside the comparison. Checked arithmetic, missing prices, more than 16 canonical classes, more than 128 raw classes, roots or candidate nodes, or exhaustion of 32,768 search work units produce a skip. A partial search never reports a minimum.
-
-Build a profiling compiler and use an application that reaches graph selection. From the repository root run
-
-```sh
-mbx build --release -p omega -p selected-instructions-to-selected-instructions \
-  --features selected-instructions-to-selected-instructions/dag-profile < /dev/null
-OMEGA_DAG_SCHEDULE_ORACLE=1 target/release/omega build --offline --target macos_arm64 \
-  path/to/build.omg < /dev/null 2>schedule.log
-grep '^DAG schedule ' schedule.log
-timeout 300 mbx test --release -p selected-instructions-to-selected-instructions \
-  --features dag-profile --lib schedule_oracle < /dev/null
-```
-
-Count `DAG schedule compared` and `DAG schedule skipped` separately. Each line describes one static compiler visit. A function may be visited more than once. Compare each selected score with its own `_min_quarter_cycles` field. A difference of four is one modeled cycle. The diagnostic prints the selected order and both witnesses without changing emitted code. Validate promising alternatives with separate timings for independent calls and calls that consume the previous result.
-
 ## Comparing Omega and NOLTIS on the same tiles
 
 The [expanded study](noltis/README.md) checks exact matching and minimum cut on 16,960 graphs per target and literal family. It also measures which certificates apply to captured Omega and Squalr graphs.

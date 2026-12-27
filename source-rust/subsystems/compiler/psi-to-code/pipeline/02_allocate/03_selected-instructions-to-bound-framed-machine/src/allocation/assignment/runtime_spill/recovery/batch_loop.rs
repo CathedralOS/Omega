@@ -238,8 +238,6 @@ pub(super) fn recover_over(
                         && base_fns[function_index] != next_fns[function_index]
                 })
         };
-        #[cfg(feature = "allocation-research")]
-        super::trace::event(format_args!("fixed changed={fixed_changed}"));
         let anchor_legality = resolved
             .legality
             .expect("recover_over requires legality-backed spill source");
@@ -491,9 +489,6 @@ fn recover_over_unsealed(
         let callees = ipra_ctx
             .as_ref()
             .map(|context| (context, home_reuse.ipra()));
-        #[cfg(feature = "allocation-research")]
-        let callees =
-            callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
         failing.sort_unstable_by_key(|(function_index, _, _)| *function_index);
         use worker_budget::prelude::*;
         // Call summaries are frozen before recovery. Build each single-function
@@ -547,7 +542,6 @@ fn recover_over_unsealed(
             });
             if let Some(refined) = item_refined.as_deref()
                 && search.post_coloring_coalescing
-                && crate::allocation::home_assignment::compute::placement::exchanges_enabled()
                 && home_reuse.ipra().get(item.legality.machine).is_none()
             {
                 crate::allocation::home_assignment::compute::placement::reuse_caller_scratch(
@@ -702,11 +696,6 @@ fn recover_over_unsealed(
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
                 .for_target(environment.target().architecture)
         });
-        #[cfg(feature = "allocation-research")]
-        super::trace::event(format_args!(
-            "global function={pressured} virtuals={old_vreg_len} failure={failure:?} pending={}",
-            pending_pressure.len()
-        ));
         let split = admissible_split(
             domain.as_ref(),
             RewriteScope::InterferingDomains,
@@ -983,12 +972,6 @@ fn recover_over_unsealed(
                 }
             }
         };
-        #[cfg(feature = "allocation-research")]
-        super::trace::event(format_args!(
-            "global_step victim={} kind={:?}",
-            rewritten_candidate.1.0,
-            rewrite.transformation()
-        ));
         if let Some(domain) = &domain {
             domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
         } else {

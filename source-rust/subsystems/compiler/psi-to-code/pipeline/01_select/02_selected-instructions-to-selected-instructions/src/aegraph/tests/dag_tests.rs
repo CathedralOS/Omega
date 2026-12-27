@@ -52,8 +52,6 @@ fn consumers_read_the_live_copy_after_its_input_can_be_overwritten() {
                 },
                 (&mut 3, &mut 5),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-profile")]
-                None,
                 #[cfg(feature = "dag-bytes")]
                 None,
             )
@@ -110,8 +108,6 @@ fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
                 },
                 (&mut 3, &mut 5),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-profile")]
-                None,
                 #[cfg(feature = "dag-bytes")]
                 None,
             )
@@ -182,8 +178,6 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
             },
             (&mut 3, &mut 5),
             &mut Vec::new(),
-            #[cfg(feature = "dag-profile")]
-            None,
             #[cfg(feature = "dag-bytes")]
             None,
         )
@@ -243,8 +237,6 @@ fn repeated_small_literals_can_copy_the_first_destination_on_x86() {
             },
             (&mut 3, &mut 3),
             &mut Vec::new(),
-            #[cfg(feature = "dag-profile")]
-            None,
             #[cfg(feature = "dag-bytes")]
             None,
         )
@@ -299,8 +291,6 @@ fn repeated_live_outputs_charge_the_preservation_copy() {
             },
             (&mut 2, &mut 3),
             &mut registers,
-            #[cfg(feature = "dag-profile")]
-            None,
             #[cfg(feature = "dag-bytes")]
             None,
         );

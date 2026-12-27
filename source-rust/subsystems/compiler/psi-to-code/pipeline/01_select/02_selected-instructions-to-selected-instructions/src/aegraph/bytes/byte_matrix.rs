@@ -506,8 +506,6 @@ pub(super) fn generate(
             },
             (&mut next_instruction, &mut next_register),
             &mut temporaries,
-            #[cfg(feature = "dag-profile")]
-            None,
             Some(&mut capture),
         );
         let rewrite = proposal

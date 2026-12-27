@@ -5,7 +5,7 @@ their final deltas then counts it twice. We predicted the size of a new
 Squalr ARM64 combination by adding changes before final alignment. It saved
 16 bytes as predicted. Adding the three final deltas predicted 32.
 
-The [test oracle](../trial/context.rs) uses static measurements only. It
+The historical `trial/context.rs` test oracle used static measurements only. It
 does not prune the [frontier](frontier.md) or change selection or publication.
 
 ## Model and limitations

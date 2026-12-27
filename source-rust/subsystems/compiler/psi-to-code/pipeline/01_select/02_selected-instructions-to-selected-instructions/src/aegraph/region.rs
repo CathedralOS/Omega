@@ -6,8 +6,6 @@ use super::MAX_SATURATION_ITERS;
 use super::byte_capture;
 use super::byte_cost;
 use super::copy_validation;
-#[cfg(feature = "dag-profile")]
-use super::dag_profile;
 use super::dp_extract::{self, DpExtraction, TargetCostModel};
 use super::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use super::emit_rows::{
@@ -16,10 +14,6 @@ use super::emit_rows::{
 };
 use super::placement;
 use super::rewrites::{self, KnownFlagOutcome};
-#[cfg(feature = "dag-profile")]
-use super::schedule_oracle;
-#[cfg(feature = "dag-trial")]
-use super::trial;
 use register_model::{RegisterClassId, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister,
@@ -75,8 +69,6 @@ impl Default for RegionClassSlot {
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
 /// only the `touched_vregs` indices in O(|region|) instead of O(virtual_register_capacity) per region.
 pub(super) struct RegionScratch {
-    #[cfg(feature = "dag-trial")]
-    pub(super) decision: Option<trial::Decision>, // Optional trial-mode acceptance filter.
     vregs: Vec<RegionVregSlot>, // Per-vreg region tracking, class map, external last-use, and peak-liveness flags.
     peak_remaining_uses: Vec<u32>, // Scratch remaining-use / SIMD tail buffer reused across regions.
     simd_costs: Vec<dp_extract::OpCost>, // Original followed by proposed arithmetic `OpCost`s for `placed_score`.
@@ -97,8 +89,6 @@ pub(super) struct RegionScratch {
 impl RegionScratch {
     pub(super) fn new(virtual_register_capacity: usize) -> Self {
         Self {
-            #[cfg(feature = "dag-trial")]
-            decision: None,
             vregs: vec![RegionVregSlot::default(); virtual_register_capacity],
             peak_remaining_uses: vec![0u32; virtual_register_capacity],
             simd_costs: Vec::new(),
@@ -169,11 +159,7 @@ impl RegionScratch {
     }
 }
 
-#[cfg(all(
-    not(feature = "dag-bytes"),
-    not(feature = "dag-profile"),
-    not(feature = "dag-trial")
-))]
+#[cfg(not(feature = "dag-bytes"))]
 pub(super) fn is_irreducible_single_inst(
     instruction: &SelectedInstruction,
     virtual_register_capacity: usize,
@@ -263,7 +249,6 @@ impl RegionScratch {
         context: RegionContext<'_>,
         (next_inst_id, next_vreg_id): (&mut u32, &mut u32),
         new_scratch_vregs: &mut Vec<VirtualRegister>,
-        #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
         #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
     ) -> Option<(Vec<SelectedInstruction>, i64)> {
         let scratch = self;
@@ -329,24 +314,12 @@ impl RegionScratch {
                 if let Some(capture) = capture {
                     capture.empty();
                 }
-                #[cfg(feature = "dag-trial")]
-                if scratch
-                    .decision
-                    .as_ref()
-                    .is_some_and(|control| !control.inspect(model.arch, region, &[], true))
-                {
-                    return None;
-                }
                 copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
                 return Some((Vec::new(), 0));
             }
             return None;
         }
-        #[cfg(all(
-            not(feature = "dag-bytes"),
-            not(feature = "dag-profile"),
-            not(feature = "dag-trial")
-        ))]
+        #[cfg(not(feature = "dag-bytes"))]
         if region.len() == 1
             && is_irreducible_single_inst(
                 &region[0],
@@ -961,11 +934,7 @@ impl RegionScratch {
             let pre_saturation_nodes = graph.node_count();
             let saturation_changed =
                 saturate_scratch_slot.saturate(&mut graph, caps, MAX_SATURATION_ITERS);
-            #[cfg(all(
-                not(feature = "dag-bytes"),
-                not(feature = "dag-profile"),
-                not(feature = "dag-trial")
-            ))]
+            #[cfg(not(feature = "dag-bytes"))]
             if region.len() == 1
                 && !saturation_changed
                 && graph.node_count() == pre_saturation_nodes
@@ -1051,27 +1020,6 @@ impl RegionScratch {
                 &mut dp_schedule_slot,
                 &mut dp_emitted_slot,
             );
-            #[cfg(feature = "dag-profile")]
-            if let Some(profile) = profile {
-                if profile.record(&graph, model, &scratch.root_classes, &dp, schedule) {
-                    return None;
-                }
-                if model.arch == Architecture::Aarch64 && schedule_oracle::enabled() {
-                    if checked_arithmetic.is_empty() {
-                        schedule_oracle::report(
-                            &graph,
-                            model,
-                            &scratch.root_classes,
-                            &dp,
-                            &schedule,
-                            emit_rows,
-                            &scratch.region_live_units,
-                        );
-                    } else {
-                        eprintln!("DAG schedule skipped checked_arithmetic");
-                    }
-                }
-            }
 
             // Track original last use of external virtual registers so we never define a
             // live-out root early in the schedule while an external register that
@@ -1876,10 +1824,6 @@ impl RegionScratch {
                     },
                 }
             };
-            #[cfg(feature = "dag-trial")]
-            let improved = scratch.decision.as_ref().map_or(improved, |control| {
-                control.inspect(model.arch, region, &emitted, improved)
-            });
             if !improved {
                 return None;
             }
@@ -1946,7 +1890,7 @@ fn region_peak_live_regs(
 }
 
 /// Measures peak live registers for non-External nodes in the extracted schedule.
-pub(super) fn schedule_peak_live_regs(
+fn schedule_peak_live_regs(
     graph: &AeGraph,
     dp: &DpExtraction,
     schedule: &[EClassId],

@@ -1447,6 +1447,7 @@ impl AeGraph {
     }
 
     /// Returns `true` iff no e-classes have been unioned.
+    #[cfg(not(feature = "dag-bytes"))]
     #[inline]
     pub(crate) fn all_canonical(&self) -> bool {
         self.parent
@@ -1891,7 +1892,7 @@ impl AeGraph {
 
     /// Computes a bottom-up topological order of all canonical e-classes
     /// (children always appear before parents).
-    #[cfg(any(test, feature = "dag-profile"))]
+    #[cfg(test)]
     pub(crate) fn topological_order(&self) -> Vec<EClassId> {
         let class_count = self.parent.len();
         let mut state = Vec::with_capacity(class_count);

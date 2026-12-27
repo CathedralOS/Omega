@@ -64,8 +64,6 @@ mod fixed_view_copy_recovery;
 #[path = "home_assignment/home_assignment.rs"]
 mod home_assignment;
 mod scalar;
-#[cfg(feature = "allocation-research")]
-pub(crate) use home_assignment::compute::research;
 pub use scalar::{ScalarHome, assign_scalar_homes, assign_scalar_homes_for_class};
 pub mod invariants;
 #[cfg(test)]

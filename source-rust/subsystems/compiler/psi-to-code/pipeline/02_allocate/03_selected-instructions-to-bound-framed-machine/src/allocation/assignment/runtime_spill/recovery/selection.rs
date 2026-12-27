@@ -1,8 +1,6 @@
 // Failed-domain interference pressure analysis, per-function candidate roster
 // bookkeeping, and spill/split/rematerialization ranking for recovery.
 
-#[cfg(feature = "allocation-research")]
-use super::retention::Retention;
 use super::*;
 use crate::register_mask::RegisterMask;
 
@@ -715,8 +713,6 @@ const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
 const REMAT_FRAME_ADDRESS: u8 = 5;
 
 pub(super) struct FunctionRoster {
-    #[cfg(feature = "allocation-research")]
-    retention: Retention,
     pub(super) priorities: Vec<VirtualRegisterId>, // Optional frontier-search override ordering.
     function: usize,
     architecture: target::Architecture,
@@ -749,8 +745,6 @@ impl FunctionRoster {
         }
         Self {
             function,
-            #[cfg(feature = "allocation-research")]
-            retention: Retention::default(),
             priorities: Vec::new(),
             architecture: target::Architecture::Aarch64,
             entries,
@@ -774,10 +768,6 @@ impl FunctionRoster {
         let Some(body) = body else {
             return roster;
         };
-        #[cfg(feature = "allocation-research")]
-        {
-            roster.retention = Retention::observe(body);
-        }
         let len = roster.pos_by_reg.len();
         roster.remat_kind_by_reg = vec![REMAT_NONE; len];
         // Precompute fixed-definition flags and dense instruction locations in a
@@ -1061,10 +1051,7 @@ impl FunctionRoster {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "allocation-research", derive(Debug))]
 struct SpillCandidateRank {
-    #[cfg(feature = "allocation-research")]
-    retain: bool,
     extra_occurrences: u32, // `occurrences.saturating_sub(2)`: proxy for reload sites beyond a single def+use.
     indirect: bool, // True when the candidate only shares a component with a neighbor, not direct interference.
     zero_relief: bool, // True for single-step def->use temps whose spill cannot reduce register pressure.
@@ -1096,14 +1083,10 @@ impl Ord for SpillCandidateRank {
         //    live range, deterministic VirtualRegisterId.
         let self_span = self.live_points.clamp(1, MAX_RELIEF_SPAN);
         let other_span = other.live_points.clamp(1, MAX_RELIEF_SPAN);
-        let relief = self
-            .indirect
+        self.indirect
             .cmp(&other.indirect)
             .then_with(|| self.zero_relief.cmp(&other.zero_relief))
-            .then_with(|| self.has_outside_views.cmp(&other.has_outside_views));
-        #[cfg(feature = "allocation-research")]
-        let relief = relief.then_with(|| self.retain.cmp(&other.retain));
-        relief
+            .then_with(|| self.has_outside_views.cmp(&other.has_outside_views))
             .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
                 let lhs = u128::from(self.weighted_uses) * u128::from(other_span);
@@ -1124,50 +1107,6 @@ impl Ord for SpillCandidateRank {
             .then_with(|| other.live_points.cmp(&self.live_points))
             .then_with(|| self.register.cmp(&other.register))
     }
-}
-
-#[cfg(all(test, feature = "allocation-research"))]
-#[test]
-fn retention_preserves_direct_pressure_and_positive_relief_priority() {
-    let ordinary = SpillCandidateRank {
-        retain: false,
-        extra_occurrences: 1,
-        indirect: false,
-        zero_relief: false,
-        has_outside_views: false,
-        next_use: None,
-        weighted_uses: 0,
-        static_accesses: 0,
-        live_points: 16,
-        not_member: false,
-        direct_relief: 1,
-        register: VirtualRegisterId(1),
-    };
-    let partial_sum = SpillCandidateRank {
-        extra_occurrences: 0,
-        register: VirtualRegisterId(2),
-        ..ordinary
-    };
-    assert!(partial_sum < ordinary);
-    let protected = SpillCandidateRank {
-        retain: true,
-        ..partial_sum
-    };
-    assert!(ordinary < protected);
-    assert!(
-        protected
-            < SpillCandidateRank {
-                indirect: true,
-                ..ordinary
-            }
-    );
-    assert!(
-        protected
-            < SpillCandidateRank {
-                zero_relief: true,
-                ..ordinary
-            }
-    );
 }
 
 impl PartialOrd for SpillCandidateRank {
@@ -1238,17 +1177,6 @@ pub(super) fn select_spill(
             super::next_use::range_for(domain.ranges, failed)?,
         )
     });
-    #[cfg(feature = "allocation-research")]
-    let price_reloads = std::env::var_os("OMEGA_RESEARCH_IGNORE_RELOADS").is_none();
-    #[cfg(not(feature = "allocation-research"))]
-    let price_reloads = true;
-    #[cfg(feature = "allocation-research")]
-    let priorities = if roster.priorities.is_empty() {
-        super::trace::priorities()
-    } else {
-        roster.priorities.clone()
-    };
-    #[cfg(not(feature = "allocation-research"))]
     let priorities = &roster.priorities;
     let mut preferred = None;
     let mut ordinary = None;
@@ -1260,13 +1188,7 @@ pub(super) fn select_spill(
             let occurrences = domain.occurrence_count_of(reg);
             let loop_uses = domain.loop_uses_of(reg);
             let key = SpillCandidateRank {
-                #[cfg(feature = "allocation-research")]
-                retain: roster.retention.protects(reg, live_points),
-                extra_occurrences: if price_reloads {
-                    occurrences.saturating_sub(2)
-                } else {
-                    0
-                },
+                extra_occurrences: occurrences.saturating_sub(2),
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
                 has_outside_views: domain.has_outside_views(reg),
@@ -1289,15 +1211,6 @@ pub(super) fn select_spill(
                 direct_relief,
                 register: reg,
             };
-            #[cfg(feature = "allocation-research")]
-            {
-                super::trace::event(format_args!(
-                    "candidate {key:?} split_excluded={} remat_kind={:?} remat_excluded={}",
-                    roster.is_split_inadmissible(reg),
-                    roster.remat_kind_by_reg.get(reg.0 as usize),
-                    roster.is_remat_inadmissible(reg)
-                ));
-            }
             consider(priorities.as_slice(), &mut preferred, reg);
             let neutral = SpillCandidateRank {
                 next_use: None,
@@ -1317,15 +1230,7 @@ pub(super) fn select_spill(
         Some((rank, None)) => Some(rank.register),
         _ => best.map(|(_, register)| register),
     }?;
-    let selected = {
-        let chosen = preferred.map_or(selected, |index| priorities[index]);
-        #[cfg(feature = "allocation-research")]
-        super::trace::event(format_args!(
-            "choice default={} chosen={}",
-            selected.0, chosen.0
-        ));
-        chosen
-    };
+    let selected = preferred.map_or(selected, |index| priorities[index]);
     let pressure_block = site
         .filter(|_| rank_by_density)
         .map(|site| site.block.block);
@@ -1492,8 +1397,6 @@ pub(super) fn admissible_split(
         ) {
             Ok(split) => return Ok(Some(((function, register), split))),
             Err(error) if error.is_inadmissible() => {
-                #[cfg(feature = "allocation-research")]
-                super::trace::event(format_args!("split rejected={} {error:?}", register.0));
                 roster.mark_split_inadmissible(register);
             }
             Err(error) => return Err(RuntimeSpillAllocationError::Split(error)),

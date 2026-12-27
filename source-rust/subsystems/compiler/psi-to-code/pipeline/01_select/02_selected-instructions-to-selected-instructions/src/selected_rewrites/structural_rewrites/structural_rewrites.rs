@@ -90,7 +90,7 @@ impl StructuralRewrite {
         (
             Vec<selected_instructions::InlinedCalleeRecord>,
             Vec<selected_instructions::SpecializedCalleeRecord>,
-            Option<Vec<semantic_vocabulary::MachineId>>,
+            Vec<semantic_vocabulary::MachineId>,
         ),
         StructuralRewriteError,
     > {
@@ -104,7 +104,7 @@ impl StructuralRewrite {
                 // Addressing and scalar cleanup runs in `normalize_baseline_addressing`
                 // before structural rewrites so `RetainedSelection::after_addressing`
                 // records its output.
-                Ok((Vec::new(), Vec::new(), Some(Vec::new())))
+                Ok((Vec::new(), Vec::new(), Vec::new()))
             }
             Self::GraphSearch(policy) => {
                 let keys = environment.selected_keys();
@@ -177,17 +177,9 @@ impl StructuralRewrite {
                     .into_iter()
                     .flatten()
                     .collect();
-                Ok((Vec::new(), Vec::new(), Some(changed)))
+                Ok((Vec::new(), Vec::new(), changed))
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
-                #[cfg(feature = "schedule-research")]
-                if self == Self::PressureAwareScheduling
-                    && environment.target().architecture == target::Architecture::X86_64
-                    && let Some(trial) = crate::pressure_order::latency::trial()
-                {
-                    crate::pressure_order::latency::apply(functions, budget, trial);
-                    return Ok((Vec::new(), Vec::new(), None));
-                }
                 let changed = crate::pressure_order::apply_with_capacity(
                     functions,
                     crate::pressure_order::Mode {
@@ -202,11 +194,11 @@ impl StructuralRewrite {
                         crate::pressure_order::Capacity::new(function, contracts, environment)
                     },
                 );
-                Ok((Vec::new(), Vec::new(), Some(changed)))
+                Ok((Vec::new(), Vec::new(), changed))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
+                    return Ok((Vec::new(), Vec::new(), Vec::new()));
                 }
                 let changed =
                     crate::selected_rewrites::vector_promotion::promote_and_simplify_functions(
@@ -217,11 +209,11 @@ impl StructuralRewrite {
                             ..Default::default()
                         },
                     )?;
-                Ok((Vec::new(), Vec::new(), Some(changed)))
+                Ok((Vec::new(), Vec::new(), changed))
             }
             Self::LoopOptimization => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
+                    return Ok((Vec::new(), Vec::new(), Vec::new()));
                 }
                 let (_, changed) =
                     crate::selected_rewrites::loop_optimization::optimize_program_loops(
@@ -229,7 +221,7 @@ impl StructuralRewrite {
                         environment,
                         Some(contracts),
                     );
-                Ok((Vec::new(), Vec::new(), Some(changed)))
+                Ok((Vec::new(), Vec::new(), changed))
             }
         }
     }
@@ -324,26 +316,7 @@ pub(crate) fn run_structural_rewrites_in_place(
         if merged_search_policy.is_some() && matches!(rewrite, StructuralRewrite::GraphSearch(_)) {
             continue;
         }
-        // Every production rewrite tracks its own mutated machines directly,
-        // avoiding full-program `SelectedFunction::clone()` snapshots before
-        // running. Only the optional `schedule-research` trial falls back to
-        // snapshotting.
-        let tracks_changed_machines = !cfg!(feature = "schedule-research")
-            || !matches!(rewrite, StructuralRewrite::PressureAwareScheduling);
-        let range_snapshots: Vec<(usize, semantic_vocabulary::MachineId, SelectedFunction)> =
-            if tracks_changed_machines || contracts.all_selected_value_ranges().is_empty() {
-                Vec::new()
-            } else {
-                functions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, function)| {
-                        contracts.selected_value_ranges(function.machine).is_some()
-                    })
-                    .map(|(position, function)| (position, function.machine, function.clone()))
-                    .collect()
-            };
-        let (inlined_callees, specialized_clones, tracked_changed) = if rewrite
+        let (inlined_callees, specialized_clones, mut changed_machines) = if rewrite
             == StructuralRewrite::PackedVectorPromotion
             && merged_search_policy.is_some()
         {
@@ -356,7 +329,7 @@ pub(crate) fn run_structural_rewrites_in_place(
                         search_policy: merged_search_policy,
                     },
                 )?;
-            (Vec::new(), Vec::new(), Some(changed))
+            (Vec::new(), Vec::new(), changed)
         } else {
             rewrite.apply(
                 &mut functions,
@@ -369,36 +342,10 @@ pub(crate) fn run_structural_rewrites_in_place(
         if !functions.is_sorted_by_key(|function| function.machine) {
             functions.sort_by_key(|function| function.machine);
         }
-        if let Some(mut changed) = tracked_changed {
-            if !changed.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
-                changed.sort_unstable();
-                changed.dedup();
-                contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
-            }
-        } else if !range_snapshots.is_empty() {
-            let check_snapshot = |(position, machine, before): &(
-                usize,
-                semantic_vocabulary::MachineId,
-                SelectedFunction,
-            )| {
-                let after = functions
-                    .get(*position)
-                    .filter(|after| after.machine == *machine)
-                    .or_else(|| {
-                        functions
-                            .binary_search_by_key(machine, |body| body.machine)
-                            .ok()
-                            .map(|index| &functions[index])
-                    });
-                (after != Some(before)).then_some(*machine)
-            };
-            let mut changed: Vec<semantic_vocabulary::MachineId> =
-                range_snapshots.iter().filter_map(check_snapshot).collect();
-            if !changed.is_empty() {
-                changed.sort_unstable();
-                contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
-            }
-            drop(range_snapshots);
+        if !changed_machines.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
+            changed_machines.sort_unstable();
+            changed_machines.dedup();
+            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed_machines));
         }
         if !inlined_callees.is_empty() {
             contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));

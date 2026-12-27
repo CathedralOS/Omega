@@ -435,7 +435,7 @@ pub(crate) struct DpSolveCallbacks<CanEmit, Price, PreservesExact> {
 
 impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
-    #[cfg(any(test, feature = "dag-profile"))]
+    #[cfg(test)]
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
         Self::solve_ordered(
             eg,

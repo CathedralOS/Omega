@@ -2122,11 +2122,7 @@ pub(super) fn promote_function(
             )
         });
     let (should_run_aegraph, has_pure_aeg) = {
-        #[cfg(all(
-            not(feature = "dag-bytes"),
-            not(feature = "dag-profile"),
-            not(feature = "dag-trial")
-        ))]
+        #[cfg(not(feature = "dag-bytes"))]
         {
             if !matches!(
                 target_arch,
@@ -2166,7 +2162,7 @@ pub(super) fn promote_function(
                 }
             }
         }
-        #[cfg(any(feature = "dag-bytes", feature = "dag-profile", feature = "dag-trial"))]
+        #[cfg(feature = "dag-bytes")]
         {
             (true, false)
         }

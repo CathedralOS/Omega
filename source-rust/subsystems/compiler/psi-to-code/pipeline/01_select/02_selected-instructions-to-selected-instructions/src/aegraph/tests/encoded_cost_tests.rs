@@ -64,8 +64,6 @@ fn optimize_with_range<const REGISTERS: usize>(
         },
         (&mut next_instruction, &mut next_register),
         &mut scratch,
-        #[cfg(feature = "dag-profile")]
-        None,
         #[cfg(feature = "dag-bytes")]
         None,
     );
@@ -173,8 +171,6 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
             },
             (&mut 2, &mut 4),
             &mut Vec::new(),
-            #[cfg(feature = "dag-profile")]
-            None,
             #[cfg(feature = "dag-bytes")]
             None,
         )
