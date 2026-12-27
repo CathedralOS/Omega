@@ -859,6 +859,19 @@ machine direct_field(
             && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(@typed.pool, instance) == 0
     }
 
+    // A selected file owns its top-level declarations through its module.
+    // Nested declarations are not available as application storage.
+    machine declaration_scope(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> bool8 {
+        let id: u64 = owner as u64;
+        owner == |symbols|::ROOT_SYMBOL || (id > 0 && id <= resolved.symbol_count && id <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(
+            resolved,
+            id - 1
+        ) == |symbols|::KIND_MODULE)
+    }
+
     machine named(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -888,7 +901,7 @@ machine direct_field(
                             _ -> {
                                 let target: u64 = |symbols|::named_declaration(resolved, symbol as u32) as u64;
                                 target > 0 && target <= resolved.symbol_kind.length && target <= resolved.symbol_parent.length && (context in FieldUse::Default
-                                    || |symbols|::symbol_parent_get(resolved, target -1) == |symbols|::ROOT_SYMBOL) && |symbols|::symbol_kind_get(
+                                    || declaration_scope(resolved, |symbols|::symbol_parent_get(resolved, target -1))) && |symbols|::symbol_kind_get(
                                     resolved,
                                     target -1
                                 ) == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(
