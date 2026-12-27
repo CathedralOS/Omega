@@ -103,7 +103,9 @@ pub fn prepare_appended_build_entry(
 ) -> Option<PreparedSideTable> {
     // A new default call can synthesize templates on an installed trait.
     // Only the complete index builder may introduce those templates.
-    if typed.trait_default_calls.len() != prefix.default_calls
+    if typed.coercions.len() < prefix.coercions_len
+        || resolved.call_routes.len() < prefix.call_routes_len
+        || typed.trait_default_calls.len() != prefix.default_calls
         || typed.inherited_conformance_defaults.len() != prefix.inherited_defaults
     {
         return None;
@@ -136,14 +138,9 @@ pub fn prepare_appended_build_entry(
         prefix.roots,
         counts.type_reference_count,
     )?;
-    let call_route_start = if prefix.call_routes_len <= resolved.call_routes.len() {
-        prefix.call_routes_len
-    } else {
-        0
-    };
     if index.fixed_array_extent_calls.iter().any(|&expression| {
         !matches!(dense_index.expression_slot(expression), Some(slot) if (slot as usize) < first_expression)
-    }) || resolved.call_routes[call_route_start..].iter().any(|entry| {
+    }) || resolved.call_routes[prefix.call_routes_len..].iter().any(|entry| {
         entry.expression_slot as usize >= first_expression && matches!(entry.route.kind, CallRouteKind::DataLayout(_))
     }) {
         return None;

@@ -199,7 +199,11 @@ fn prepare_indexed(
             .len()
             .saturating_add(requests.len())
             .saturating_add(callable_adapters.len()),
-        index.machines.len().saturating_mul(2),
+        requests
+            .iter()
+            .map(|request| request.type_args.len())
+            .sum::<usize>()
+            + callable_adapters.len(),
         dense_index.table_counts().expression_count,
     );
 
@@ -272,7 +276,10 @@ fn prepare_indexed(
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
     let mut worklist = SpecializationWorklist::with_capacity(index.machines.len() + requests.len());
-    for item in syntax.root_items() {
+    let mut finite_work = Vec::new();
+    let mut finite_values = Vec::new();
+    for (_, &handle) in index.aliases.iter() {
+        let item = syntax.root_item(handle);
         let Item::TypeAlias(alias) = item else {
             continue;
         };
@@ -289,6 +296,8 @@ fn prepare_indexed(
             syntax,
             syntax.items.type_parameters(signature.type_parameters),
             syntax.items.capability_contracts(signature.contracts),
+            &mut finite_work,
+            &mut finite_values,
         ) else {
             continue;
         };
@@ -298,7 +307,7 @@ fn prepare_indexed(
         else {
             continue;
         };
-        for value in values {
+        for &value in values {
             let argument =
                 encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(value)));
             prepared
@@ -335,9 +344,11 @@ fn prepare_indexed(
                 syntax,
                 syntax.items.type_parameters(machine.type_parameters),
                 syntax.items.capability_contracts(machine.contracts),
+                &mut finite_work,
+                &mut finite_values,
             )
         {
-            for value in values {
+            for &value in values {
                 let Some(&(_, _, argument)) = prepared
                     .finite_callable_rows
                     .iter()
@@ -391,6 +402,7 @@ fn prepare_indexed(
     // `LayoutStorage<Value, Policy>` applications so compile-time layout
     // evaluation has prepared specializations (including transitive helpers).
     if !resolved.layout_storage_symbols.is_empty() {
+        let mut encoded_args = Vec::new();
         for row_index in 0..typed.type_pool.rows.len() {
             let row = typed.type_pool.rows[row_index];
             if row.kind != TypeKind::GenericInstance
@@ -420,7 +432,7 @@ fn prepare_indexed(
             let raw_policy_args = typed
                 .type_pool
                 .arguments_slice(policy_row.data_second, policy_row.data_third);
-            let mut encoded_args = Vec::with_capacity(raw_policy_args.len());
+            encoded_args.clear();
             let mut has_unresolved_param = false;
             for &raw_arg in raw_policy_args {
                 if let Some(arg_ty) = TypeId::new(raw_arg) {
@@ -478,6 +490,7 @@ fn prepare_indexed(
 
     // A constant has no caller specialization. Every call in its initializer
     // retains its own application, including calls nested in aggregate elements.
+    let mut const_call_type_args = Vec::new();
     let mut close_initializer_call = |expression, constant_symbol| {
         let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
             return;
@@ -546,7 +559,7 @@ fn prepare_indexed(
             }
             return;
         }
-        let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
+        const_call_type_args.clear();
         collect_static_call_args(
             IndexedPreparationInputs {
                 syntax,

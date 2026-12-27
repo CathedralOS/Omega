@@ -144,63 +144,74 @@ pub(super) fn validate_applied_conformance_const_arguments(
         else {
             continue;
         };
-        let (required_trait_name, required_trait_arg_refs): (&str, Vec<TypeReferenceHandle>) =
-            match syntax.type_references.type_reference(type_reference) {
-                TypeReferenceNode::Generic {
-                    base_name,
-                    arguments,
-                    ..
-                } => (
-                    base_name.as_str(syntax),
-                    syntax
-                        .type_references
-                        .type_reference_handles(*arguments)
-                        .to_vec(),
-                ),
-                TypeReferenceNode::StaticSelection(selection) => {
-                    let Some(trait_name) = selection.path.last().map(|ident| ident.as_str(syntax))
-                    else {
-                        continue;
-                    };
-                    let refs = selection
-                        .application
-                        .as_ref()
-                        .map(|app| app.arguments.iter().map(|arg| arg.type_reference).collect())
-                        .unwrap_or_default();
-                    (trait_name, refs)
-                }
-                TypeReferenceNode::Reference { .. }
-                | TypeReferenceNode::Constrained { .. }
-                | TypeReferenceNode::FixedArray { .. }
-                | TypeReferenceNode::Slice { .. }
-                | TypeReferenceNode::ConstructorCarrier(_)
-                | TypeReferenceNode::Callable { .. }
-                | TypeReferenceNode::ConstExpression(_)
-                | TypeReferenceNode::Named(_)
-                | TypeReferenceNode::SomeOpening(_)
-                | TypeReferenceNode::Unit => continue,
-            };
-        if required_trait_arg_refs.is_empty() {
+        let (required_trait_name, references, selections): (
+            &str,
+            &[TypeReferenceHandle],
+            &[StaticMachineArgument],
+        ) = match syntax.type_references.type_reference(type_reference) {
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => (
+                base_name.as_str(syntax),
+                syntax.type_references.type_reference_handles(*arguments),
+                &[],
+            ),
+            TypeReferenceNode::StaticSelection(selection) => {
+                let Some(trait_name) = selection.path.last().map(|ident| ident.as_str(syntax))
+                else {
+                    continue;
+                };
+                let arguments = selection
+                    .application
+                    .as_ref()
+                    .map_or(&[][..], |application| &application.arguments[..]);
+                (trait_name, &[], arguments)
+            }
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => continue,
+        };
+        if references.is_empty() && selections.is_empty() {
             continue;
         }
-        let Some(conformance) = syntax.roots.items.iter().find_map(|&item_handle| {
-            let Item::Conformance(conf) = syntax.items.item(item_handle) else {
-                return None;
-            };
-            let alias_matches = conf
-                .alias
-                .as_ref()
-                .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
-            (alias_matches && conf.trait_name.as_str(syntax) == required_trait_name).then_some(conf)
-        }) else {
+        let Some(conformance) =
+            inputs
+                .index
+                .catalog()
+                .conformances
+                .iter()
+                .find_map(|(_, &item_handle)| {
+                    let Item::Conformance(conf) = syntax.items.item(item_handle) else {
+                        return None;
+                    };
+                    let alias_matches = conf
+                        .alias
+                        .as_ref()
+                        .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
+                    (alias_matches && conf.trait_name.as_str(syntax) == required_trait_name)
+                        .then_some(conf)
+                })
+        else {
             continue;
         };
         let conf_params = syntax.items.type_parameters(conformance.type_parameters);
         let conf_trait_args = syntax
             .type_references
             .type_reference_handles(conformance.trait_arguments);
-        for (&req_arg_ref, &conf_trait_arg_ref) in
-            required_trait_arg_refs.iter().zip(conf_trait_args.iter())
+        for (req_arg_ref, &conf_trait_arg_ref) in references
+            .iter()
+            .copied()
+            .chain(selections.iter().map(|argument| argument.type_reference))
+            .zip(conf_trait_args)
         {
             // Resolve callee's required const arg (e.g. `Required` -> `call_type_args[0]`).
             let required_const_id = match syntax.type_references.type_reference(req_arg_ref) {
@@ -1272,6 +1283,7 @@ pub(super) fn infer_generic_argument_from_call(
     arg_handles: &[ExpressionHandle],
     active_spec_args: &[u32],
     inferred_call_args: &[u32],
+    worklist: &mut Vec<ExpressionHandle>,
 ) -> Option<u32> {
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     let target_param_name = callee_type_params.get(param_index)?.name.as_str(syntax);
@@ -1322,6 +1334,7 @@ pub(super) fn infer_generic_argument_from_call(
         callee_machine,
         target_param_name,
         inferred_call_args,
+        worklist,
     )
 }
 
@@ -1346,6 +1359,7 @@ pub(super) fn infer_generic_argument_from_requires_equations(
     callee_machine: &Machine,
     target_param_name: &str,
     inferred_call_args: &[u32],
+    worklist: &mut Vec<ExpressionHandle>,
 ) -> Option<u32> {
     use syntax_trees::item::{CapabilityContractKind, ProofFact};
 
@@ -1353,7 +1367,7 @@ pub(super) fn infer_generic_argument_from_requires_equations(
         return None;
     }
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
-    let mut worklist = Vec::new();
+    worklist.clear();
     for contract in syntax.items.capability_contracts(callee_machine.contracts) {
         if !matches!(contract.kind, CapabilityContractKind::Requires) {
             continue;

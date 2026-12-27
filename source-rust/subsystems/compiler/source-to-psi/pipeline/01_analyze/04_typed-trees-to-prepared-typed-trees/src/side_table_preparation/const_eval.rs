@@ -1141,6 +1141,8 @@ fn body_child_const_id(
 }
 
 pub(super) struct BodyConstEvalScope<'a> {
+    pub(super) expression_type: Option<TypeId>,
+    pub(super) expression_symbol: Option<u32>,
     pub(super) spec_base: u32,
     pub(super) spec_count: u32,
     pub(super) consts_offset: usize,
@@ -1162,6 +1164,8 @@ pub(super) fn fold_body_expression_const(
     scope: BodyConstEvalScope<'_>,
 ) -> Option<ConstValueId> {
     let BodyConstEvalScope {
+        expression_type,
+        expression_symbol,
         spec_base,
         spec_count,
         consts_offset,
@@ -1192,12 +1196,12 @@ pub(super) fn fold_body_expression_const(
         ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
 
         ExpressionNode::Integer(literal) => {
-            let expr_type = typed.expression_type(expression_slot);
-            let is_signed = expr_type.is_some_and(|type_id| {
+            let is_signed = expression_type.is_some_and(|type_id| {
                 unwrap_carrier_type_row(type_id, typed)
                     .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
             });
-            let bit_width = expr_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+            let bit_width =
+                expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
             if is_signed || literal.is_negative() {
                 if let Some(signed_value) = literal.value_i64() {
                     Some(PreparedConstValue::Int(signed_value))
@@ -1224,7 +1228,7 @@ pub(super) fn fold_body_expression_const(
         ExpressionNode::Float(spelling) => {
             let literal = spelling.literal(syntax)?;
             let format = literal.landing().or_else(|| {
-                let ty = typed.expression_type(expression_slot)?;
+                let ty = expression_type?;
                 let row = typed.type_pool.row(ty)?;
                 match (row.kind, row.data_first) {
                     (TypeKind::Float, 32) => Some(numeric_literals::FloatFormat::F32),
@@ -1249,7 +1253,7 @@ pub(super) fn fold_body_expression_const(
             let target_type = dense_index
                 .type_reference_slot(*type_ref)
                 .and_then(|slot| typed.type_reference_type(slot))
-                .or_else(|| typed.expression_type(expression_slot));
+                .or(expression_type);
             target_type.and_then(|type_id| zero_value_const(type_id, typed))
         }
 
@@ -1268,7 +1272,7 @@ pub(super) fn fold_body_expression_const(
         }
 
         ExpressionNode::Name { .. } => {
-            let target_symbol = resolved_expression_symbol_by_slot(resolved, expression_slot)?;
+            let target_symbol = expression_symbol?;
             let symbol = SymbolId::new(target_symbol)?;
             if !spec_const_env.is_empty()
                 && let Some(&(_, value)) = spec_const_env
@@ -1290,10 +1294,7 @@ pub(super) fn fold_body_expression_const(
             }
             // Only real nullary sum variants fold to `NullaryCase` inside bodies;
             // skip the binary search for primitive/reference/callable local variables.
-            let could_be_variant = match typed
-                .expression_type(expression_slot)
-                .and_then(|ty| typed.type_pool.kind(ty))
-            {
+            let could_be_variant = match expression_type.and_then(|ty| typed.type_pool.kind(ty)) {
                 None | Some(TypeKind::Data | TypeKind::GenericInstance) => true,
                 Some(
                     TypeKind::Unit
@@ -1390,8 +1391,7 @@ pub(super) fn fold_body_expression_const(
                         | BinaryOperator::Divide
                 );
             if is_exact_arithmetic
-                && let Some(format @ (TypeId::F32 | TypeId::F64)) =
-                    typed.expression_type(expression_slot)
+                && let Some(format @ (TypeId::F32 | TypeId::F64)) = expression_type
                 && let Some(value) = anonymous_float_value(syntax, expression)
             {
                 let rounded = match format {
@@ -1486,9 +1486,8 @@ pub(super) fn fold_body_expression_const(
                         prepared.metrics.const_folded_count.saturating_add(1);
                     return Some(value_id);
                 }
-                let result_bit_width = typed
-                    .expression_type(expression_slot)
-                    .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+                let result_bit_width =
+                    expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
                 let untyped_division = binary.operator == BinaryOperator::Divide
                     && is_untyped_numeric_const_expr(syntax, binary.left)
                     && is_untyped_numeric_const_expr(syntax, binary.right);

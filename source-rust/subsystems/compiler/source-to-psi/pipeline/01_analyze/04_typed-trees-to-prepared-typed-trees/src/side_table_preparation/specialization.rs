@@ -595,6 +595,9 @@ fn collect_expression_tree<'a>(
     }
 }
 
+pub(super) const TILE_ROWS: usize =
+    (128 * 1024) / std::mem::size_of::<(ExpressionHandle, u32, &ExpressionNode)>();
+
 pub(super) type CloseScratch<'a> = (
     Vec<(SymbolId, ConstValueId)>,
     Vec<u32>,
@@ -604,6 +607,8 @@ pub(super) type CloseScratch<'a> = (
     Vec<u64>,
     CompoundTypeIndex,
     Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    Vec<SpecId>,           // Reflection visitors for the current call.
+    Vec<ExpressionHandle>, // Pending requires equations.
 );
 
 pub(super) fn caller_conformance_owner_for(
@@ -629,9 +634,9 @@ pub(super) fn enclosing_conf_params_for<'a>(
     index: &'a DeclarationIndex,
     template_record: MachineTemplateRecord,
 ) -> &'a [TypeParameter] {
-    if template_record.enclosing_type_params_len > 0 {
+    if template_record.enclosing_generic_param_count > 0 {
         let start = template_record.enclosing_type_params_start as usize;
-        let end = start + template_record.enclosing_type_params_len as usize;
+        let end = start + template_record.enclosing_generic_param_count;
         &index.catalog().enclosing_type_params[start..end]
     } else {
         match template_record.body_source {
@@ -683,32 +688,21 @@ pub(super) fn close_specializations(
     coercion_start: usize,
 ) {
     let PreparationInputs {
-        syntax,
-        dense_index,
-        typed,
-        ..
+        dense_index, typed, ..
     } = inputs;
-    let mut scratch: CloseScratch<'_> = (
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        CompoundTypeIndex::default(),
-        Vec::new(),
-    );
+    let mut scratch: CloseScratch<'_> = Default::default();
     // Each visit needs only the kind. Scatter the sparse entries once in
     // insertion order, preserving the last coercion at a repeated slot.
     let total_expressions = dense_index.table_counts().expression_count;
     let coercion_len = total_expressions.saturating_sub(coercion_base);
-    let mut coercions = vec![None; coercion_len];
-    let start_entry = if coercion_start <= typed.coercions.len() {
-        coercion_start
+
+    let entries = &typed.coercions[coercion_start..];
+    let mut coercions = if entries.is_empty() {
+        Vec::new()
     } else {
-        0
+        vec![None; coercion_len]
     };
-    for entry in &typed.coercions[start_entry..] {
+    for entry in entries {
         if let Some(offset) = (entry.expression_slot as usize).checked_sub(coercion_base)
             && let Some(slot) = coercions.get_mut(offset)
         {
@@ -717,7 +711,6 @@ pub(super) fn close_specializations(
     }
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
-    let _ = syntax;
     while let Some(next) = worklist.pop() {
         let caller_spec = match next {
             Ok(id) => id,
@@ -877,17 +870,28 @@ pub(super) fn close_single_specialization_serial<'a>(
     let coercions_offset = spec_header.specialized_coercions.offset as usize;
     let consts_offset = spec_header.specialized_consts.offset as usize;
 
-    // Pass A (reverse pre-order: children before parents): fold constant expressions
-    // directly into this specialization's L1-hot `spec_expr_consts` slice.
-    {
-        let indexed_inputs = inputs.with_index(index);
-        for &(expression, global_slot, expr_node) in scratch.7.iter().rev() {
+    // Reverse preorder folds children before parents. Fill all four columns
+    // while the node is hot. Compact pending calls into the consumed suffix
+    // of the same scratch, retaining their original discovery order.
+    let indexed_inputs = inputs.with_index(index);
+    let mut calls_start = scratch.7.len();
+    // Limit each reverse sweep to 128 KiB of traversal records. Leave the
+    // rest of L2 for syntax, typed inputs and the four destination columns.
+    // A child in a later tile has already published its constant.
+    let mut end = calls_start;
+    while end != 0 {
+        let start = end.saturating_sub(TILE_ROWS);
+        for position in (start..end).rev() {
+            let (expression, global_slot, expr_node) = scratch.7[position];
             let Some(local_index) = global_slot
                 .checked_sub(spec_base)
                 .filter(|&local| local < spec_count)
             else {
                 continue;
             };
+            let local_usize = local_index as usize;
+            let expression_type = typed.expression_type(global_slot);
+            let expression_symbol = resolved_expression_symbol_by_slot(resolved, global_slot);
             if let Some(const_id) = fold_body_expression_const(
                 indexed_inputs,
                 prepared,
@@ -895,6 +899,8 @@ pub(super) fn close_single_specialization_serial<'a>(
                 global_slot,
                 expr_node,
                 BodyConstEvalScope {
+                    expression_type,
+                    expression_symbol,
                     spec_base,
                     spec_count,
                     consts_offset,
@@ -904,27 +910,9 @@ pub(super) fn close_single_specialization_serial<'a>(
             ) {
                 prepared.spec_expr_consts[consts_offset + local_index as usize] = const_id.raw();
             }
-        }
-    }
 
-    // Pass B (forward pre-order): populate specialized type/symbol/coercion slices
-    // and close call targets in deterministic discovery order.
-    let mut expr_index = 0usize;
-    while expr_index < scratch.7.len() {
-        let (expression, global_slot, expr_node) = scratch.7[expr_index];
-        expr_index += 1;
-        let Some(local_index) = global_slot
-            .checked_sub(spec_base)
-            .filter(|&local| local < spec_count)
-        else {
-            continue;
-        };
-        let local_usize = local_index as usize;
-
-        // 1. Specialized type (substitute GenericParam when present).
-        let specialized_type = typed
-            .expression_type(global_slot)
-            .map_or(NONE_SENTINEL, |raw| {
+            // 1. Specialized type (substitute GenericParam when present).
+            let specialized_type = expression_type.map_or(NONE_SENTINEL, |raw| {
                 if scratch.1.is_empty() {
                     raw.raw()
                 } else {
@@ -938,33 +926,47 @@ pub(super) fn close_single_specialization_serial<'a>(
                     )
                 }
             });
-        if specialized_type != NONE_SENTINEL {
-            prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
-        }
+            if specialized_type != NONE_SENTINEL {
+                prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
+            }
 
-        // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
-        let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
-            typed
-                .call_target_for_expression(global_slot)
-                .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
-                .unwrap_or(NONE_SENTINEL)
-        } else {
-            resolved_expression_symbol_by_slot(resolved, global_slot).unwrap_or(NONE_SENTINEL)
-        };
-        if specialized_symbol != NONE_SENTINEL {
-            prepared.spec_expr_symbols[symbols_offset + local_usize] = specialized_symbol;
-        }
+            // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
+            let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
+                typed
+                    .call_target_for_expression(global_slot)
+                    .or(expression_symbol)
+                    .unwrap_or(NONE_SENTINEL)
+            } else {
+                expression_symbol.unwrap_or(NONE_SENTINEL)
+            };
+            if specialized_symbol != NONE_SENTINEL {
+                prepared.spec_expr_symbols[symbols_offset + local_usize] = specialized_symbol;
+            }
 
-        // 3. Specialized coercion.
-        let specialized_coercion = (global_slot as usize)
-            .checked_sub(coercion_base)
-            .and_then(|offset| coercions.get(offset).copied().flatten())
-            .map_or(NONE_SENTINEL, |kind| kind as u32);
-        if specialized_coercion != NONE_SENTINEL {
-            prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
-        }
+            // 3. Specialized coercion.
+            let specialized_coercion = (global_slot as usize)
+                .checked_sub(coercion_base)
+                .and_then(|offset| coercions.get(offset).copied().flatten())
+                .map_or(NONE_SENTINEL, |kind| kind as u32);
+            if specialized_coercion != NONE_SENTINEL {
+                prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
+            }
 
-        // 4. Call site target closure and generic specialization discovery.
+            if matches!(expr_node, ExpressionNode::Call(_))
+                || matches!(expr_node, ExpressionNode::Name { application: Some(application), .. }
+                if !application.arguments.is_empty())
+            {
+                calls_start -= 1;
+                scratch.7[calls_start] = (expression, global_slot, expr_node);
+            }
+        }
+        end = start;
+    }
+
+    for position in calls_start..scratch.7.len() {
+        let (expression, global_slot, expr_node) = scratch.7[position];
+        let local_index = global_slot - spec_base;
+        let specialized_symbol = prepared.spec_expr_symbols[symbols_offset + local_index as usize];
         if let ExpressionNode::Call(call) = expr_node {
             close_call_site(
                 CallSiteTables {
@@ -1822,7 +1824,7 @@ fn close_call_site(
         }
     }
 
-    let mut receiver_type_arg_refs: Vec<TypeReferenceHandle> = Vec::new();
+    let mut receiver_type_arg_refs: &[TypeReferenceHandle] = &[];
     let receiver_static_args: &[StaticMachineArgument] = if call.receiver.is_valid()
         && call.target_is_static
         && direct_or_conformance_template.is_some_and(|template| {
@@ -1839,9 +1841,8 @@ fn close_call_site(
             ExpressionNode::TypeExpression(type_ref) => {
                 match syntax.type_references.type_reference(*type_ref) {
                     TypeReferenceNode::Generic { arguments, .. } => {
-                        receiver_type_arg_refs.extend_from_slice(
-                            syntax.type_references.type_reference_handles(*arguments),
-                        );
+                        receiver_type_arg_refs =
+                            syntax.type_references.type_reference_handles(*arguments);
                         &[]
                     }
                     TypeReferenceNode::StaticSelection(selection) => selection
@@ -1901,7 +1902,7 @@ fn close_call_site(
                 effective_args,
             );
         } else {
-            for &arg_ref in &receiver_type_arg_refs {
+            for &arg_ref in receiver_type_arg_refs {
                 let encoded = if let TypeReferenceNode::Named(ident) =
                     syntax.type_references.type_reference(arg_ref)
                 {
@@ -1995,8 +1996,10 @@ fn close_call_site(
             }
             return;
         }
-        let visitors = if callee_machine.is_some() {
-            seed_reflection_visitor_specializations(
+        let visitors = &mut scratch.8;
+        visitors.clear();
+        if callee_machine.is_some()
+            && !seed_reflection_visitor_specializations(
                 inputs.with_index(index),
                 callee_symbol_id,
                 global_slot,
@@ -2004,10 +2007,11 @@ fn close_call_site(
                 explicit_static_args,
                 prepared,
                 worklist,
+                visitors,
             )
-        } else {
-            Vec::new()
-        };
+        {
+            visitors.clear();
+        }
         if matches!(
             callee_template.body_source,
             MachineBodySource::ConformanceMember { .. }
@@ -2055,13 +2059,13 @@ fn close_call_site(
             let can_infer_trailing = call_type_args.len() < callee_template.generic_param_count
                 && call_type_args.len() == explicit_static_args.len()
                 && !arg_handles.is_empty();
-            let requires_inferred_trailing: Option<Vec<u32>> = if !can_infer_all
+            let requires_inferred_trailing = if !can_infer_all
                 && !can_infer_trailing
                 && call_type_args.len() < callee_template.generic_param_count
                 && call_type_args.len() == explicit_static_args.len()
                 && let Some(callee) = callee_machine
             {
-                let mut probe = call_type_args.clone();
+                let explicit_count = call_type_args.len();
                 let callee_params = syntax.items.type_parameters(callee.type_parameters);
                 let mut all_ok = true;
                 for param_index in call_type_args.len()..callee_template.generic_param_count {
@@ -2073,23 +2077,31 @@ fn close_call_site(
                         break;
                     };
                     if let Some(inferred) = infer_generic_argument_from_requires_equations(
-                        syntax, typed, prepared, callee, param_name, &probe,
+                        syntax,
+                        typed,
+                        prepared,
+                        callee,
+                        param_name,
+                        call_type_args,
+                        &mut scratch.9,
                     ) {
                         let inferred = named_const_index(typed, prepared, inferred)
                             .map(encode_spec_const_value)
                             .unwrap_or(inferred);
-                        probe.push(inferred);
+                        call_type_args.push(inferred);
                     } else {
                         all_ok = false;
                         break;
                     }
                 }
-                all_ok.then_some(probe)
+                if !all_ok {
+                    call_type_args.truncate(explicit_count);
+                }
+                all_ok
             } else {
-                None
+                false
             };
-            if let Some(inferred_args) = requires_inferred_trailing {
-                *call_type_args = inferred_args;
+            if requires_inferred_trailing {
                 effective_args.clear();
                 if callee_template.enclosing_generic_param_count > 0
                     && active_spec_args.len() >= callee_template.enclosing_generic_param_count
@@ -2127,8 +2139,11 @@ fn close_call_site(
                 // `inspect_record_fields::<Subject, describe>(once(@mutable counts))` or
                 // `visit_runtime_fields::<T, Visitor>(@value, @mutable ctx)`).
                 let start_param = call_type_args.len();
-                let mut inferred_arg_refs: Vec<u64> =
-                    vec![0; callee_template.enclosing_generic_param_count + start_param];
+                call_arg_refs.clear();
+                call_arg_refs.resize(
+                    callee_template.enclosing_generic_param_count + start_param,
+                    0,
+                );
                 let mut has_inferred_ref = false;
                 for param_index in start_param..callee_template.generic_param_count {
                     let inferred = callee_machine
@@ -2158,6 +2173,7 @@ fn close_call_site(
                                     arg_handles,
                                     active_spec_args,
                                     call_type_args,
+                                    &mut scratch.9,
                                 )
                             })
                         })
@@ -2223,7 +2239,7 @@ fn close_call_site(
                     if packed_ref != 0 {
                         has_inferred_ref = true;
                     }
-                    inferred_arg_refs.push(packed_ref);
+                    call_arg_refs.push(packed_ref);
                 }
                 effective_args.clear();
                 if callee_template.enclosing_generic_param_count > 0
@@ -2235,8 +2251,8 @@ fn close_call_site(
                 }
                 effective_args.extend_from_slice(call_type_args);
                 let arg_refs_slice =
-                    if has_inferred_ref && inferred_arg_refs.len() == effective_args.len() {
-                        inferred_arg_refs.as_slice()
+                    if has_inferred_ref && call_arg_refs.len() == effective_args.len() {
+                        call_arg_refs.as_slice()
                     } else {
                         &[]
                     };
@@ -2344,7 +2360,7 @@ fn close_call_site(
                 let caller_arg_refs = prepared.specialization_type_arg_refs(caller_spec);
                 call_arg_refs.resize(callee_template.enclosing_generic_param_count, 0);
                 let mut has_any_ref = false;
-                for &arg_ref in &receiver_type_arg_refs {
+                for &arg_ref in receiver_type_arg_refs {
                     let packed = if arg_ref.is_valid()
                         && prep_type_reference_has_constrained_descendant_indexed(
                             syntax,
@@ -2449,7 +2465,7 @@ fn close_call_site(
         {
             prepared
                 .record_visitors
-                .extend(visitors.into_iter().map(|visitor| (spec_id, visitor)));
+                .extend(visitors.iter().copied().map(|visitor| (spec_id, visitor)));
         }
     } else if let Some(binding) = prepared
         .provider_binding(callee_symbol_id, Some(caller_spec))

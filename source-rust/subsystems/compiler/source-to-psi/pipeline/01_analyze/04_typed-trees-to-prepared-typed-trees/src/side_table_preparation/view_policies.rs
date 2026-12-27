@@ -33,7 +33,7 @@ pub(super) fn settle(
     prepared: &mut PreparedSideTable,
 ) {
     let syntax = input.syntax;
-    for &handle in &syntax.roots.items {
+    for (_, &handle) in index.conformances.iter() {
         let Item::Conformance(item) = syntax.items.item(handle) else {
             continue;
         };
@@ -88,7 +88,7 @@ pub(super) fn settle(
     if prepared.view_layouts.is_empty() || prepared.access_policies.is_empty() {
         return;
     }
-    for &handle in &syntax.roots.items {
+    for (_, &handle) in index.domains.iter() {
         if let Item::Domain(domain) = syntax.items.item(handle)
             && let Some(argument) = domain.access_policy.as_deref()
             && argument.application.is_none()

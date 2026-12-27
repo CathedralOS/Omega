@@ -1288,7 +1288,7 @@ pub(super) fn prepare_domain_predicates(
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
 ) {
-    for &item_handle in &syntax.roots.items {
+    for (_, &item_handle) in index.domains.iter() {
         let Item::Domain(domain) = syntax.items.item(item_handle) else {
             continue;
         };
