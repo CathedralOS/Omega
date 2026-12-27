@@ -1849,6 +1849,9 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     require_ok(valid(bufs, @counts));
     counts.provider_candidate_count = 0;
     counts.machine_count = 0;
+    counts.provider_export_count = 1;
+    require_ok(!valid(bufs, @counts));
+    counts.provider_export_count = 0;
     require_ok(valid(bufs, @counts));
 
     machine valid(
