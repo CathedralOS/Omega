@@ -69,10 +69,10 @@ machine resolve_file(
 ) {
     let count: u64 = roots.count;
     let used: u64 = roots.used as u64;
-    mutable span: SymbolSpan;
+    mutable span: |rside|::SymbolSpan;
     match {
         count > roots.items.length || used > roots.members.length -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        !reserve_symbols(resolved, @mutable span, count) || span.length != count ->
+        !|rside|::reserve_symbols(resolved, @mutable span, count) || span.length != count ->
             |rside|::record_capacity(resolved, |rside|::CapacityTable::OccurrenceSymbols, resolved.occurrence_symbols.length, count, 0, 0, 0, 0),
         _ -> {
             index_roots(source, roots, @|parser|::root_members_slice(roots)[..used], 0, count, span, PageOrigin::User, false, resolved);
@@ -237,7 +237,7 @@ machine index_roots(
     members: @[|syntax_ids|::Identifier],
     root_index: u64,
     limit: u64,
-    root_syms: SymbolSpan,
+    root_syms: |rside|::SymbolSpan,
     origin: PageOrigin,
     deferred: bool8,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
@@ -529,7 +529,7 @@ machine resolve_roots(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    root_syms: SymbolSpan,
+    root_syms: |rside|::SymbolSpan,
     root_index: u64,
     limit: u64,
     toolchain: bool8,
@@ -568,7 +568,7 @@ machine resolve_roots_with_stack(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    root_syms: SymbolSpan,
+    root_syms: |rside|::SymbolSpan,
     root_index: u64,
     limit: u64,
     toolchain: bool8,
@@ -765,36 +765,9 @@ machine resolve_roots_with_stack(
     }
 }
 
-// Symbol slots for every file share the resolution table's growable
-// occurrence_symbols buffer. Offsets survive relocation. The owner and
-// call-route columns are indexed only by expression occurrences.
-public data SymbolSpan [copy] {
-    start: u64;
-    length: u64;
-}
-
-public machine reserve_symbols(
-    table: @mutable |rside|::ResolvedSyntaxSideTable,
-    span: @mutable SymbolSpan,
-    count: u64
-) -> bool8 {
-    let start: u64 = table.occurrence_symbols.length;
-    let outcome: bool8 = match {
-        count > 18446744073709551615u64 - start || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.occurrence_symbols, start + count) -> {
-            |rside|::record_capacity(table, |rside|::CapacityTable::OccurrenceSymbols, start, start +| count, 0, 0, 0, 0);
-            false
-        },
-        _ -> {
-            $span = SymbolSpan { start: start, length: count };
-            true
-        }
-    };
-    outcome
-}
-
 public machine symbols<'owner>(
     table: @'owner |rside|::ResolvedSyntaxSideTable,
-    span: SymbolSpan
+    span: |rside|::SymbolSpan
 ) -> @'owner [u32] {
     let slots: @'owner [u32] = |dyn|::as_slice::<u32>(@table.occurrence_symbols);
     transition span.start <= slots.length && span.length <= slots.length - span.start {
@@ -805,7 +778,7 @@ public machine symbols<'owner>(
 
 public machine symbol_at(
     table: @|rside|::ResolvedSyntaxSideTable,
-    span: SymbolSpan,
+    span: |rside|::SymbolSpan,
     index: u64
 ) -> u32 {
     let slots: @[u32] = symbols(table, span);
@@ -817,7 +790,7 @@ public machine symbol_at(
 
 public machine set_symbol(
     table: @mutable |rside|::ResolvedSyntaxSideTable,
-    span: SymbolSpan,
+    span: |rside|::SymbolSpan,
     index: u64,
     symbol: u32
 ) {
@@ -842,15 +815,15 @@ public data ResolvedPage [copy] {
     source_id: u64;
     generation: u32;
     module_scope: u32;
-    root_syms: SymbolSpan;
-    static_syms: SymbolSpan;
-    type_syms: SymbolSpan;
-    local_syms: SymbolSpan;
-    expression_symbols: SymbolSpan;
+    root_syms: |rside|::SymbolSpan;
+    static_syms: |rside|::SymbolSpan;
+    type_syms: |rside|::SymbolSpan;
+    local_syms: |rside|::SymbolSpan;
+    expression_symbols: |rside|::SymbolSpan;
     occurrence_start: u64;
     occurrence_count: u64;
-    scalar_guarantee_owner: SymbolSpan;
-    fact_syms: SymbolSpan;
+    scalar_guarantee_owner: |rside|::SymbolSpan;
+    fact_syms: |rside|::SymbolSpan;
     // A snapshot with unknown extent preserves each full live column.
     syntax_extent: |rside|::SyntaxExtent;
 }
@@ -1537,15 +1510,15 @@ machine save_syntax_rows(
             binding.static_syms.length == rows.static_arguments && binding.type_syms.length == rows.type_references && binding.local_syms.length == rows.statements
                 && binding.scalar_guarantee_owner.length == rows.facts && binding.fact_syms.length == rows.facts,
         false ->
-            reserve_symbols(resolved, @mutable binding.static_syms, rows.static_arguments) && reserve_symbols(
+            |rside|::reserve_symbols(resolved, @mutable binding.static_syms, rows.static_arguments) && |rside|::reserve_symbols(
                 resolved,
                 @mutable binding.type_syms,
                 rows.type_references
-            ) && reserve_symbols(resolved, @mutable binding.local_syms, rows.statements) && reserve_symbols(
+            ) && |rside|::reserve_symbols(resolved, @mutable binding.local_syms, rows.statements) && |rside|::reserve_symbols(
                 resolved,
                 @mutable binding.scalar_guarantee_owner,
                 rows.facts
-            ) && reserve_symbols(resolved, @mutable binding.fact_syms, rows.facts)
+            ) && |rside|::reserve_symbols(resolved, @mutable binding.fact_syms, rows.facts)
     };
     let saved: bool8 = ready && |slice|::copy_range::<u32>(
         |dyn|::as_slice::<u32>(@resolved.static_syms),
@@ -1601,7 +1574,7 @@ public machine save_binding(
     |rside|::cover_expressions(resolved, expressions);
     let start: u64 = resolved.occurrence_count;
     match expressions <= 18446744073709551615u64 - start && expressions <= resolved.expr_syms.length && save_syntax_rows(resolved, binding, false)
-            && reserve_symbols(resolved, @mutable binding.expression_symbols, expressions) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            && |rside|::reserve_symbols(resolved, @mutable binding.expression_symbols, expressions) && |dyn|::ensure_len_zeroed_in_place::<u32>(
             @mutable resolved.occurrence_owners,
             start + expressions
         ) && |dyn|::ensure_len_zeroed_in_place::<|rside|::CallRoute>(@mutable resolved.occurrence_routes, start + expressions) {
@@ -1702,12 +1675,12 @@ machine visit_page(
         roots.tables.text.count != 1 || generation == 0u32 || (roots.tables.text.sources[0].text_len as u64) != source.length -> false,
         resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
             // A different namespace group owns this page. Keep its position.
-            binding.root_syms = SymbolSpan { .. };
+            binding.root_syms = |rside|::SymbolSpan { .. };
             binding.source_id = id;
             binding.generation = generation;
             true
         },
-        indexing && !reserve_symbols(resolved, @mutable binding.root_syms, count) -> false,
+        indexing && !|rside|::reserve_symbols(resolved, @mutable binding.root_syms, count) -> false,
         count != binding.root_syms.length || count != symbols(resolved, binding.root_syms).length -> false,
         indexing -> {
             binding.module_scope = match resolved.has_file_selection {
@@ -3518,7 +3491,7 @@ public machine complete_deferred_bodies(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         items: @[|parser|::Root],
-        symbols: SymbolSpan,
+        symbols: |rside|::SymbolSpan,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64
     )

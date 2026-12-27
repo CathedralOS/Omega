@@ -37,7 +37,7 @@ public data Plan [copy] {
     vocabulary_id: u64;
     helper: u32;
     realization_index: u64;
-    root_syms: |bindings|::SymbolSpan;
+    root_syms: |symbols|::SymbolSpan;
     provider_machine: u32;
     call: |rel|::PageHandle;
     machine_type: u32;
@@ -243,10 +243,10 @@ machine bind_in(
                         |parser|::Root::Machine { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     };
-                    mutable root_syms: |bindings|::SymbolSpan;
+                    mutable root_syms: |symbols|::SymbolSpan;
                     match {
                         !ready || !|symbols|::is_ok(table) -> missing,
-                        !|bindings|::reserve_symbols(table, @mutable root_syms, roots.count) || row.root_index >= root_syms.length -> missing,
+                        !|symbols|::reserve_symbols(table, @mutable root_syms, roots.count) || row.root_index >= root_syms.length -> missing,
                         !index_helpers(source, roots, row.root_index, root_syms, table, 0) -> missing,
                         _ -> {
                             |bindings|::set_symbol(table, root_syms, row.root_index, row.machine);
@@ -356,7 +356,7 @@ machine type_fields_in(
                     |pages|::load_binding(@scratch.imported_binding, table);
                     |pages|::clear_typed_page(typed);
                     begin_entry_page(roots, table, typed);
-                    let ready: bool8 = |bindings|::reserve_symbols(table, @mutable records_page.binding.root_syms, roots.count) && type_field_decls(
+                    let ready: bool8 = |symbols|::reserve_symbols(table, @mutable records_page.binding.root_syms, roots.count) && type_field_decls(
                         source,
                         roots,
                         scope,
@@ -462,7 +462,7 @@ machine index_helpers(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     realization: u64,
-    root_syms: |bindings|::SymbolSpan,
+    root_syms: |symbols|::SymbolSpan,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     index: u64
 ) -> bool8
@@ -525,7 +525,7 @@ machine forwarding_body(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     row: |realized|::Realization,
-    root_syms: |bindings|::SymbolSpan,
+    root_syms: |symbols|::SymbolSpan,
     first: u64,
     scope: u32,
     vocabulary_id: u64,
@@ -1135,7 +1135,7 @@ machine index_helpers_into_page(
     binding: @mutable |bindings|::ResolvedPage,
     table: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
-    |bindings|::reserve_symbols(table, @mutable binding.root_syms, roots.count) && index_helpers(source, roots, count, binding.root_syms, table, 0)
+    |symbols|::reserve_symbols(table, @mutable binding.root_syms, roots.count) && index_helpers(source, roots, count, binding.root_syms, table, 0)
 }
 
 machine bind_imports(
@@ -1485,7 +1485,7 @@ machine predicates(
     roots: @|parser|::ParsedRootItems,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable,
-    symbols: |bindings|::SymbolSpan,
+    symbols: |symbols|::SymbolSpan,
     source_id: u64,
     index: u64
 ) -> bool8

@@ -945,6 +945,33 @@ public machine resolved_syntax_side_table_reserve_occurrences(
     ) && |dyn|::ensure_len_zeroed_in_place::<CallRoute>(@mutable resolved.occurrence_routes, needed)
 }
 
+// Symbol slots for every file share the resolution table's growable
+// occurrence_symbols buffer. Offsets survive relocation. The owner and
+// call-route columns are indexed only by expression occurrences.
+public data SymbolSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public machine reserve_symbols(
+    table: @mutable ResolvedSyntaxSideTable,
+    span: @mutable SymbolSpan,
+    count: u64
+) -> bool8 {
+    let start: u64 = table.occurrence_symbols.length;
+    let outcome: bool8 = match {
+        count > 18446744073709551615u64 - start || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.occurrence_symbols, start + count) -> {
+            record_capacity(table, CapacityTable::OccurrenceSymbols, start, start +| count, 0, 0, 0, 0);
+            false
+        },
+        _ -> {
+            $span = SymbolSpan { start: start, length: count };
+            true
+        }
+    };
+    outcome
+}
+
 public machine resolved_syntax_side_table_occurrence_symbols(
     resolved: @ResolvedSyntaxSideTable
 ) -> @[u32]

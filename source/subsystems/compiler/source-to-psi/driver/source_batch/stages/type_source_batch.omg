@@ -2927,7 +2927,7 @@ machine retain_policy_operators(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    symbols: |resolve_batch|::SymbolSpan,
+    symbols: |rside|::SymbolSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     index: u64
 )
