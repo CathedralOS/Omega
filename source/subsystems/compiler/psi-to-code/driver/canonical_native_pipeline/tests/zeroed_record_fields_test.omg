@@ -503,6 +503,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -525,6 +526,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     values[0] = 0;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -636,8 +638,10 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
     ) == true);
     mutable pointer: [u32; 1];
     mutable at: u64 = 0;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -665,7 +669,6 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
         result: |scalar_body|::ScalarValue { id: 5, scalar_type: |scalar_body|::signed_type(33) },
         ..
     };
-    let no_values: [u64; 0] = [];
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
@@ -744,6 +747,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
     mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
     mutable cursor: u64 = 0;
     mutable bindings: |abstract_ir|::ScalarBindings;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::edge_bindings(
         @mutable locals,
         @mutable bufs.lf_zext[..],
@@ -752,6 +756,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         first,
         join[0].parameters,
         @mutable operations[..],
@@ -767,6 +772,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         second,
         join[0].parameters,
         @mutable operations[..],
@@ -787,6 +793,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         second,
         join[0].parameters,
         @mutable operations[..],
@@ -835,6 +842,7 @@ public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
     mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
     mutable cursor: u64 = 0;
     mutable bindings: |abstract_ir|::ScalarBindings;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::edge_bindings(
         @mutable locals,
         @mutable bufs.lf_zext[..],
@@ -843,6 +851,7 @@ public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         argument,
         join[0].parameters,
         @mutable operations[..],
@@ -861,6 +870,7 @@ public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         argument,
         join[0].parameters,
         @mutable operations[..],
@@ -1432,7 +1442,22 @@ public machine test_conditional_store_cannot_forward_across_a_bypass(
         exit: |scalar_body|::ScalarExit::Return { edge: 4, value: 3 },
         ..
     };
-    require_ok(!admit_published(bufs, true));
+    // The false edge bypasses the store. The read at the join must reload from
+    // the frame-backed local rather than forwarding the conditional store unconditionally.
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.ad_blks[0].operations_len == 5 && bufs.ad_blks[1].operations_len == 1 && bufs.ad_blks[2].operations_len == 1);
+    let frame: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[0];
+    let zero: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1];
+    let initial: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[2];
+    let value: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[3];
+    let store: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
+    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 8);
+    require_ok(zero.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && zero.immediate_magnitude == 0);
+    require_ok(initial.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && initial.left_value_id == frame.result_value_id && initial.right_value_id == zero.result_value_id);
+    require_ok(value.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && value.immediate_magnitude == 21);
+    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.left_value_id == frame.result_value_id && store.right_value_id == value.result_value_id);
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == frame.result_value_id);
 }
 
 machine prepare_record_array(
@@ -1816,6 +1841,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -1862,6 +1888,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     require_ok(!|inputs|::matches(@bufs.test_scalar_blocks.records, @bufs.test_record_rows[..], actual, locals.layout.parameters.span));
     require_ok(!|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -1973,6 +2000,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     mutable at: u64 = bound.next_dest;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3242,8 +3270,10 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         operation
     ));
     mutable at: u64;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3286,6 +3316,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     ));
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3379,6 +3410,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3403,6 +3435,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     bufs.test_record_rows[0].projection = |inputs|::Projection { position: 2, owner_width: 2, .. };
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3426,6 +3459,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     bufs.test_record_rows[0].projection.position = 1;
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3444,6 +3478,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     bufs.test_record_rows[0].projection.position = 3;
     require_ok(!|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3582,6 +3617,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     require_ok(|inputs|::append(@mutable bufs.test_scalar_blocks.records, @mutable bufs.test_record_rows[..], @mutable actual, loan) == true);
     require_ok(|places|::call_arguments(
         7,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3620,6 +3656,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     require_ok(released.ok && released.next_dest == at);
     require_ok(!|places|::call_arguments(
         8,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3701,6 +3738,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
     require_ok(|inputs|::append(@mutable bufs.test_scalar_blocks.records, @mutable bufs.test_record_rows[..], @mutable actual, loan) == true);
     require_ok(|places|::call_arguments(
         7,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3719,6 +3757,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
     bufs.test_record_rows[1].count = 1;
     require_ok(!|places|::call_arguments(
         8,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3830,6 +3869,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     locals.layout.fields[1] = word;
     locals.layout.fields[2] = word;
     locals.layout.fields[3] = word;
+    locals.layout.field_count = 4;
     locals.layout.element_sources[0] = 2;
     locals.layout.element_sources[1] = 1;
     locals.next_register = 4;
@@ -4025,8 +4065,10 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
     ) == true);
     mutable values: [u32; 1];
     mutable at: u64 = init.next_dest;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::call_arguments(
         3,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4210,8 +4252,10 @@ public machine test_array_element_loan_uses_the_materialized_home(
     };
     mutable values: [u32; 1];
     mutable at: u64 = step.next_dest;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4232,6 +4276,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
     bufs.test_record_rows[0].projection.owner_width = 3;
     require_ok(!|places|::call_arguments(
         9,
+        @no_values[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4290,6 +4335,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
     mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
     mutable cursor: u64 = 0;
     mutable bindings: |abstract_ir|::ScalarBindings;
+    let no_values: [u64; 0] = [];
     require_ok(|places|::edge_bindings(
         @mutable locals,
         @mutable bufs.lf_zext[..],
@@ -4298,6 +4344,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         blocks[0].parameters,
         blocks[2].parameters,
         @mutable operations[..],
@@ -4316,6 +4363,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         blocks[1].parameters,
         blocks[2].parameters,
         @mutable operations[..],
@@ -4333,6 +4381,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
         @mutable bufs.lf_arrays[..],
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
+        @no_values[..],
         blocks[1].parameters,
         blocks[2].parameters,
         @mutable operations[..],
