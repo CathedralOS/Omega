@@ -4,6 +4,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use identities.omg as id;
 use service_surface.omg as ss;
 use commitment.omg as cmt;
+use closed_service.omg as closed;
 
 public data ServiceSurfaceTestBufs {
     starts: [u64; 128];
@@ -22,7 +23,8 @@ public trait ServiceSurfaceTests {
 public data ServiceSurfaceTestFn = machine(bufs: @mutable ServiceSurfaceTestBufs) crashes? Trap;
 
 public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ServiceSurfaceTestBufs;
     Test(@mutable bufs);
 }
@@ -30,7 +32,8 @@ public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -40,7 +43,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -57,7 +61,8 @@ machine digest_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
+        terminates by 32u64 - byte_index
+    {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -73,7 +78,8 @@ public machine test_provider_identity_table(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cursors: |id|::ProviderIdentityCursors = |id|::provider_cursors_init();
     let read_name: [u8; 8] = "Fs::Read";
     let write_name: [u8; 9] = "Fs::Write";
@@ -118,7 +124,8 @@ public machine test_service_wire_order_and_membership_validation(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wire order: Field("z") < Case("a") < FixedIndex(2) < FixedIndex(10).
     let names: [u8; 7] = "zarootz";
     let segments: [|ss|::ServiceMembershipSegment; 4] = [
@@ -208,7 +215,8 @@ public machine test_declared_type_signature_framing(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Parameter framing separates ("a","bc") from ("ab","c") and ("a","b") from ("b","a").
     let pool: [u8; 3] = "abc";
     let result_d: [u8; 1] = "d";
@@ -236,7 +244,8 @@ public machine test_validate_receiver_applications(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cursors: |id|::ProviderIdentityCursors = |id|::provider_cursors_init();
     let trait_root_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
         @mutable bufs.starts[..],
@@ -445,7 +454,8 @@ public machine test_wired_service_surface_entrypoints(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inv: |id|::ProviderIdentityId = |id|::provider_id_invalid();
     require_true(!|id|::provider_id_is_valid(inv));
     let pool: [u8; 6] = [97u8, 98u8, 99u8, 97u8, 98u8, 100u8];
@@ -465,7 +475,8 @@ machine intern_distinct_loop(
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= count && count <= 200u64
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
     terminates by count - index
-    crashes? Trap {
+    crashes? Trap
+{
     transition index < count {
         false -> {},
         true -> {
@@ -484,7 +495,8 @@ public machine test_provider_identity_slices_unbounded(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Intern 140 distinct 5-byte provider names (exceeding legacy MAX_PROVIDER_IDENTITIES = 128).
     mutable starts: [u64; 140];
     mutable lens: [u64; 140];
@@ -539,4 +551,111 @@ public machine test_provider_identity_slices_unbounded(
     require_true(!|id|::provider_id_is_valid(pool_ovf) && tiny_cursors.count == 0u64 && tiny_cursors.pool_len == 0u64);
 
     bufs.starts[0] = 0u64;
+}
+
+// Rust's native declaration for LinuxX86ConsoleIo. The installed package
+// key and source spellings are fixed inputs, independent of the local SDK.
+// The receiver and the type trailer must agree even in a different order.
+public machine test_closed_service_matches_the_native_console_declaration(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "package:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::write_slicepackage:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::readpackage:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::read_slicei32@mutable i32u64@mutable [u8]@[u8]|process|::StandardInput|process|::StandardOutputi64";
+    let owner: |cmt|::TextSpan = |cmt|::TextSpan { start: 0, len: 115 };
+    let receiver: |closed|::Receiver = |closed|::Receiver { owner: owner, application: owner, .. };
+    let parameters: [|cmt|::TextSpan; 7] = [
+        |cmt|::TextSpan { start: 376, len: 3 },
+        |cmt|::TextSpan { start: 379, len: 12 },
+        |cmt|::TextSpan { start: 391, len: 3 },
+        |cmt|::TextSpan { start: 376, len: 3 },
+        |cmt|::TextSpan { start: 394, len: 13 },
+        |cmt|::TextSpan { start: 376, len: 3 },
+        |cmt|::TextSpan { start: 407, len: 5 }
+    ];
+    let paths: [|cmt|::TextSpan; 2] = [
+        |cmt|::TextSpan { start: 412, len: 24 },
+        |cmt|::TextSpan { start: 436, len: 25 }
+    ];
+    mutable methods: [|closed|::Method; 4] = [
+        |closed|::Method {
+            name: |cmt|::TextSpan { start: 117, len: 11 },
+            requirement: |cmt|::TextSpan { start: 0, len: 128 },
+            first_parameter: 5,
+            parameter_count: 2,
+            result: |cmt|::TextSpan { start: 461, len: 3 },
+            first_reach: 1,
+            reach_count: 1,
+            may_block: false,
+            terminates_guarantee: true,
+            signature: |cmt|::declared_type_signature(@mutable bufs.dde, @parameters[5..7], pool, "i64"),
+            ..
+        },
+        |closed|::Method {
+            name: |cmt|::TextSpan { start: 245, len: 4 },
+            requirement: |cmt|::TextSpan { start: 128, len: 121 },
+            first_parameter: 0,
+            parameter_count: 3,
+            result: |cmt|::TextSpan { start: 461, len: 3 },
+            first_reach: 0,
+            reach_count: 1,
+            may_block: true,
+            terminates_guarantee: true,
+            signature: |cmt|::declared_type_signature(@mutable bufs.dde, @parameters[0..3], pool, "i64"),
+            ..
+        },
+        |closed|::Method {
+            name: |cmt|::TextSpan { start: 117, len: 5 },
+            requirement: |cmt|::TextSpan { start: 0, len: 122 },
+            first_parameter: 0,
+            parameter_count: 3,
+            result: |cmt|::TextSpan { start: 461, len: 3 },
+            first_reach: 1,
+            reach_count: 1,
+            may_block: false,
+            terminates_guarantee: true,
+            signature: |cmt|::declared_type_signature(@mutable bufs.dde, @parameters[0..3], pool, "i64"),
+            ..
+        },
+        |closed|::Method {
+            name: |cmt|::TextSpan { start: 366, len: 10 },
+            requirement: |cmt|::TextSpan { start: 249, len: 127 },
+            first_parameter: 3,
+            parameter_count: 2,
+            result: |cmt|::TextSpan { start: 461, len: 3 },
+            first_reach: 0,
+            reach_count: 1,
+            may_block: true,
+            terminates_guarantee: true,
+            signature: |cmt|::declared_type_signature(@mutable bufs.dde, @parameters[3..5], pool, "i64"),
+            ..
+        }
+    ];
+    let expected: [u8; 32] = [
+        135u8, 0u8, 234u8, 50u8, 17u8, 13u8, 87u8, 141u8, 10u8, 14u8, 94u8, 127u8, 27u8, 16u8, 226u8, 195u8, 68u8, 0u8, 125u8, 103u8, 243u8, 254u8, 187u8,
+        139u8, 253u8, 27u8, 121u8, 44u8, 43u8, 37u8, 161u8, 3u8
+    ];
+    let actual: |cmt|::DeclaredTypeSignatureResult = |closed|::declaration_commitment(
+        receiver,
+        @mutable methods[..],
+        @parameters[..],
+        @paths[..],
+        pool,
+        @mutable bufs.dde
+    );
+    require_true(actual.ok && digest_eq(actual.digest, expected));
+    methods[1].may_block = false;
+    let changed: |cmt|::DeclaredTypeSignatureResult = |closed|::declaration_commitment(
+        receiver,
+        @mutable methods[..],
+        @parameters[..],
+        @paths[..],
+        pool,
+        @mutable bufs.dde
+    );
+    require_true(changed.ok && !digest_eq(changed.digest, expected));
+    require_true(!|closed|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..1], pool, @mutable bufs.dde).ok);
+    methods[1] = methods[0];
+    require_true(!|closed|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..], pool, @mutable bufs.dde).ok);
 }
