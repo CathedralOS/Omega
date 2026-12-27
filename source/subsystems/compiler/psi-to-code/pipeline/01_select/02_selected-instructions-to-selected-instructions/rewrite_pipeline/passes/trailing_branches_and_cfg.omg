@@ -10,8 +10,6 @@ use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine discard_instruction(
     inst: @|selected_ir|::SelectedInstructionEntry,
@@ -2078,7 +2076,8 @@ machine valid_function_ranges(
     si_trapping: @[|selected_ir|::TrappingInteger],
     si_arg_vregs: @[u64],
     si_arg_param_bits: @[u16],
-    blocks: u64
+    blocks: u64,
+    owned: @mutable [bool8]
 ) -> bool8
     requires
     blocks <= |selected_ir|::MAX_SELECTED_BLOCKS
@@ -2089,53 +2088,44 @@ machine valid_function_ranges(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches none {
     let count: u64 = program.function_count;
-    transition count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= blocks {
+    transition count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= blocks && blocks <= owned.length {
         false -> false,
-        true ->
-            match blocks <= 64u64 {
-                true -> {
-                    mutable fast_owned: [bool8; 64];
-                    check_functions(
-                        program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
-                        si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
-                        0,
-                        count,
-                        @mutable fast_owned[..blocks],
-                        blocks
-                    )
-                },
-                false ->
-                    match |dyn|::allocate_zeroed::<bool8>(blocks) {
-                        |dyn|::CreateOutcome::Failed -> false,
-                        |dyn|::CreateOutcome::Ok { buffer as raw_owned } -> {
-                            mutable owned: |dyn|::DynamicBuffer<bool8> = move raw_owned;
-                            let ok: bool8 = check_functions(
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
-                                0,
-                                count,
-                                |dyn|::as_mut_slice::<bool8>(@mutable owned),
-                                blocks
-                            );
-                            |dyn|::release::<bool8>(move owned);
-                            ok
-                        }
-                    }
+        true -> {
+            // Reachability runs later and initializes its own live prefix.
+            clear_ownership(owned, 0u64, blocks);
+            check_functions(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                0,
+                count,
+                @mutable owned[..blocks],
+                blocks
+            )
+        }
+    }
+
+    machine clear_ownership(
+        flags: @mutable [bool8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= flags.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                flags[index] = false;
+                clear_ownership(flags, index + 1u64, limit)
             }
+        }
     }
 
     machine claim_range(
