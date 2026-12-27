@@ -1,7 +1,12 @@
 // A final guard must hold whenever all earlier guards missed. For two
-// immutable integer inputs there are only three possible orderings. Keep
-// the dispatch until this instance's entry comparisons have been lowered.
+// immutable inputs there are three possible orderings. Against constants,
+// a miss narrows the values still able to reach the next arm. Wait for
+// this instance's entry comparisons and ranges before proving either.
 use read/coverage/match_rows.omg as rows;
+use read/proofs/parameter_bounds.omg as contracts;
+use {compiler_foundation}/numerics/integer_carrier.omg as integers;
+use read/proofs/parameter_bounds/float_and_intervals.omg as intervals;
+use {prepared_source}/prepared_syntax_side_table.omg as preparation;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -25,6 +30,7 @@ public data Obligation [copy] {
     right: u32;
     carrier: u32;
     covered: u8;
+    arms: |rel|::PageHandleSpan;
 }
 
 // Keep all existing finite proofs and their diagnostics. Only terminal
@@ -38,7 +44,8 @@ public machine check_final_row(
     span: |rel|::SyntaxSpan,
     pending: @mutable |dyn|::DynamicBuffer<Obligation>
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let status: u8 = match finite {
         true -> |rows|::check_coverage(tables, resolved, typed, dispatch),
         false -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
@@ -56,13 +63,17 @@ public machine check_final_row(
             transition final_test.outcomes == 0 {
                 true -> status,
                 false -> {
-                    let covered: u8 = collect(tables, resolved, typed, generation, start - 1, last, final_test, final_test.outcomes);
+                    let covered: u8 = match final_test.right == 0 {
+                        true -> 0,
+                        false -> collect(tables, resolved, typed, generation, start - 1, last, final_test, final_test.outcomes)
+                    };
                     let obligation: Obligation = Obligation {
                         span: span,
                         left: final_test.left,
                         right: final_test.right,
                         carrier: final_test.carrier,
-                        covered: covered
+                        covered: covered,
+                        arms: dispatch.arms
                     };
                     match |dyn|::push_in_place::<Obligation>(pending, obligation) {
                         true -> |ir|::LOWER_REFUSAL_NONE,
@@ -79,9 +90,11 @@ data OrderTest [copy] {
     right: u32;
     carrier: u32;
     outcomes: u8;
+    // When right is zero, constant is the slot of the other operand.
+    constant: u64;
 }
 
-machine parameter(
+machine variable(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     slot: u64
@@ -91,8 +104,12 @@ machine parameter(
             0,
         _ -> {
             let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
+            let kind: u8 = match symbol > 0 && symbol <= resolved.symbol_count && (symbol as u64) <= resolved.symbol_kind.length {
+                true -> |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64),
+                false -> 0
+            };
             transition |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                |exprs|::ExpressionNode::Name { members, extra } if members.count == 1 && |names|::plain_name_extra(@tables.expressions, extra) && symbol > 0 && symbol <= resolved.symbol_count && (symbol as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_PARAMETER ->
+                |exprs|::ExpressionNode::Name { members, extra } if members.count == 1 && |names|::plain_name_extra(@tables.expressions, extra) && (kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL) ->
                     symbol,
                 _ -> 0
             }
@@ -119,26 +136,45 @@ machine read_test(
                     invalid,
                 pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length -> invalid,
                 _ -> {
-                    let carrier: u32 = |types|::expr_types_get(typed, pair.left);
-                    let left: u32 = parameter(tables, resolved, pair.left);
-                    let right: u32 = parameter(tables, resolved, pair.right);
+                    let left: u32 = variable(tables, resolved, pair.left);
+                    let right: u32 = variable(tables, resolved, pair.right);
+                    let carrier: u32 = |types|::expr_types_get(
+                        typed,
+                        match left == 0 {
+                            true -> pair.right,
+                            false -> pair.left
+                        }
+                    );
+                    let constant: u64 = match left == 0 {
+                        true -> pair.left,
+                        false -> pair.right
+                    };
+                    let other: u32 = |types|::expr_types_get(typed, constant);
+                    let outcomes: u8 = match pair.operator {
+                        |exprs|::BinaryOperator::Less -> LESS,
+                        |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
+                        |exprs|::BinaryOperator::Equal -> EQUAL,
+                        |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
+                        |exprs|::BinaryOperator::Greater -> GREATER,
+                        |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
+                        _ -> 0
+                    };
                     transition {
-                        left == 0 || right == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || carrier != |types|::expr_types_get(typed, pair.right) ->
-                            invalid,
-                        _ ->
-                            OrderTest {
+                        left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT -> invalid,
+                        other != carrier && (other != |types|::TYPE_UNTYPED_INT || (left != 0 && right != 0)) -> invalid,
+                        left == 0 -> OrderTest {
+                                left: right,
+                                carrier: carrier,
+                                outcomes: reverse(outcomes),
+                                constant: constant,
+                                ..
+                            },
+                        _ -> OrderTest {
                                 left: left,
                                 right: right,
                                 carrier: carrier,
-                                outcomes: match pair.operator {
-                                    |exprs|::BinaryOperator::Less -> LESS,
-                                    |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
-                                    |exprs|::BinaryOperator::Equal -> EQUAL,
-                                    |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
-                                    |exprs|::BinaryOperator::Greater -> GREATER,
-                                    |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
-                                    _ -> 0
-                                }
+                                outcomes: outcomes,
+                                constant: constant
                             }
                     }
                 }
@@ -165,7 +201,8 @@ machine collect(
     subject: OrderTest,
     covered: u8
 ) -> u8
-    terminates by end {
+    terminates by end
+{
     transition end <= start || covered == ALL {
         true -> covered,
         false -> {
@@ -182,6 +219,10 @@ machine collect(
 }
 
 public machine discharge(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
     pending: @[Obligation],
     index: u64,
     owner: u64,
@@ -189,7 +230,8 @@ public machine discharge(
     program: @mutable |ir|::LoweredProgram
 )
     requires index <= pending.length
-    terminates by pending.length - index {
+    terminates by pending.length - index
+{
     transition {
         index == pending.length || !|ir|::is_ok(program) -> {},
         owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length ->
@@ -197,11 +239,20 @@ public machine discharge(
         _ -> {
             let obligation: Obligation = pending[index];
             let target: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
-            let left: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
-            let right: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
-            let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
-            transition immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted {
-                true -> discharge(pending, index + 1, owner, first_comparison, program),
+            let proved: bool8 = match obligation.right == 0 {
+                true -> {
+                    let local: u32 = |ir|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
+                    interval_covered(tables, resolved, typed, prepared, program, local, obligation)
+                },
+                false -> {
+                    let left: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
+                    let right: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
+                    let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
+                    immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
+                }
+            };
+            transition proved {
+                true -> discharge(tables, resolved, typed, prepared, pending, index + 1, owner, first_comparison, program),
                 false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_TRANSITION, obligation.span.start as u64, obligation.span.end as u64, 0)
             }
         }
@@ -229,7 +280,8 @@ public machine discharge(
         carrier: u32,
         admitted: u8
     ) -> u8
-        terminates by end {
+        terminates by end
+    {
         transition end <= first {
             true -> admitted,
             false -> {
@@ -248,5 +300,178 @@ public machine discharge(
                 entry_orders(program, owner, first, end - 1, left, right, carrier, admitted & allowed)
             }
         }
+    }
+}
+
+// The remaining interval over-approximates all missed values. A point
+// strictly inside it cannot narrow either end yet. Revisit those equalities
+// only after an endpoint moved. Each productive pass consumes at least one
+// guard, independent of the number of integers in the carrier.
+data Gap [copy] {
+    low: i128;
+    high: i128;
+    empty: bool8;
+}
+
+machine interval_covered(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    local: u32,
+    obligation: Obligation
+) -> bool8 {
+    let id: u64 = local as u64;
+    let carrier: u32 = obligation.carrier;
+    transition {
+        id == 0 || id > program.locals.length || local > program.local_count -> false,
+        |ir|::locals_at(program, id - 1).is_mutable || |ir|::locals_at(program, id - 1).type_id != carrier -> false,
+        _ -> {
+            let prior: |ir|::EntryRange = match |ir|::locals_at(program, id - 1).is_param {
+                true -> |ir|::local_entry_range_at(program, id - 1),
+                false -> |ir|::EntryRange::Unrestricted
+            };
+            let width: u64 = |intervals|::integer_bit_width(typed, carrier);
+            let signed: bool8 = |types|::type_data_a(@typed.pool, carrier) == 1;
+            let biased: bool8 = width == 128 && !signed;
+            let domain: |ir|::EntryRange = match {
+                // Unsigned 128-bit values use signed order keys with the top
+                // bit flipped. An i128 range alone would lose the upper half.
+                biased ->
+                    |ir|::EntryRange::Bounded {
+                        minimum: -170141183460469231731687303715884105727i128 -% 1i128,
+                        maximum: 170141183460469231731687303715884105727i128
+                    },
+                width <= 64 || width == 128 -> |intervals|::intersect(typed, carrier, prior, false, false, false, 0),
+                // For other wide carriers admits_constant accepts only i64
+                // and u64 endpoints. All values beyond those extremes have
+                // the same comparison outcomes, so retain one representative
+                // of each nonempty tail. i65 ends exactly at the u64 maximum.
+                _ ->
+                    |ir|::EntryRange::Bounded {
+                        minimum: match signed {
+                            true -> -9223372036854775809i128,
+                            false -> 0
+                        },
+                        maximum: match signed && width == 65 {
+                            true -> 18446744073709551615i128,
+                            false -> 18446744073709551616i128
+                        }
+                    }
+            };
+            transition domain {
+                |ir|::EntryRange::Unrestricted -> false,
+                |ir|::EntryRange::Bounded { minimum, maximum } ->
+                    sweep(tables, resolved, typed, prepared, obligation, biased, Gap { low: minimum, high: maximum,.. }, obligation.arms.count)
+            }
+        }
+    }
+}
+
+machine sweep(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    obligation: Obligation,
+    biased: bool8,
+    gap: Gap,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 || gap.low > gap.high {
+        true -> false,
+        false -> {
+            let next: Gap = narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, obligation.arms.count);
+            transition {
+                next.empty -> true,
+                next.low == gap.low && next.high == gap.high -> false,
+                _ -> sweep(tables, resolved, typed, prepared, obligation, biased, next, remaining - 1)
+            }
+        }
+    }
+}
+
+machine narrow_misses(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    obligation: Obligation,
+    biased: bool8,
+    gap: Gap,
+    remaining: u32
+) -> Gap
+    terminates by remaining
+{
+    let first: u64 = obligation.arms.start.arena_index as u64;
+    transition remaining == 0 || first == 0 || gap.empty {
+        true -> gap,
+        false -> {
+            let index: u64 = first - 1 + ((remaining - 1) as u64);
+            let test: OrderTest = read_test(tables, resolved, typed, index, obligation.arms.start.generation);
+            let value: |preparation|::ConstValue = match test.right == 0 && test.left == obligation.left && test.carrier == obligation.carrier
+                    && test.constant < prepared.expr_const.length {
+                true -> |preparation|::expr_const_get(prepared, test.constant),
+                false -> |preparation|::ConstValue { .. }
+            };
+            let known: bool8 = admits_constant(typed, obligation.carrier, value);
+            let endpoint: i128 = |contracts|::decode_const_i128(value);
+            let key: i128 = match biased {
+                true -> endpoint +% 170141183460469231731687303715884105727i128 +% 1i128,
+                false -> endpoint
+            };
+            transition {
+                !known && remaining == obligation.arms.count -> gap,
+                !known -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, remaining - 1),
+                _ -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, miss(gap, test.outcomes, key), remaining - 1)
+            }
+        }
+    }
+}
+
+// Lowering elides the proved final test. Its constant must still land
+// in the compared carrier, including when the literal was unsuffixed.
+machine admits_constant(
+    typed: @|types|::TypedSyntaxSideTable,
+    carrier: u32,
+    value: |preparation|::ConstValue
+) -> bool8 {
+    let width: u64 = |intervals|::integer_bit_width(typed, carrier);
+    let sign: u8 = match |types|::type_data_a(@typed.pool, carrier) == 1 {
+        true -> |integers|::SIGN_SIGNED,
+        false -> |integers|::SIGN_UNSIGNED
+    };
+    let integer: |integers|::FixedInteger = |integers|::FixedInteger { sign: sign, width: width };
+    match value.kind {
+        |preparation|::CONST_UINT -> |integers|::fixed_int_admits_u64(integer, value.u64_val),
+        |preparation|::CONST_INT -> |integers|::fixed_int_admits_i64(integer, value.i64_val),
+        |preparation|::CONST_INTEGER128 -> width == 128,
+        _ -> false
+    }
+}
+
+machine miss(
+    gap: Gap,
+    outcomes: u8,
+    endpoint: i128
+) -> Gap {
+    let low: i128 = gap.low;
+    let high: i128 = gap.high;
+    let below: bool8 = (outcomes & LESS) != 0;
+    let above: bool8 = (outcomes & GREATER) != 0;
+    let equal: bool8 = (outcomes & EQUAL) != 0;
+    transition {
+        (endpoint < low && above) || (endpoint > high && below) -> Gap { empty: true, .. },
+        endpoint < low || endpoint > high -> gap,
+        equal && (below || low == endpoint) && (above || high == endpoint) -> Gap { empty: true, .. },
+        equal && (below || low == endpoint) -> Gap { low: endpoint +% 1, high: high, .. },
+        equal && (above || high == endpoint) -> Gap { low: low, high: endpoint -% 1, .. },
+        below && above -> Gap { low: endpoint, high: endpoint, .. },
+        below -> Gap { low: endpoint, high: high, .. },
+        above -> Gap { low: low, high: endpoint, .. },
+        _ -> gap
     }
 }

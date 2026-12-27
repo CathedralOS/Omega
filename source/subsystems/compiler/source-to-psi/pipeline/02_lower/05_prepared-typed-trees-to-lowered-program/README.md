@@ -77,6 +77,10 @@ the callee.
 
 [Match rows](read/coverage/match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](read/coverage/coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](read/coverage/finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.
 
+[Integer guard coverage](read/coverage/parameter_order.omg) waits for the machine's entry contracts. A failed comparison against a constant narrows the remaining interval of the same immutable input. An equality can remove an endpoint once earlier misses expose it. For example, `end > 0` and `end == 0` cover every `u64`. A signed input also needs coverage for negative values or an entry bound that excludes them.
+
+[Record field conditions](read/coverage/field_conditions.omg) contribute one matrix axis per captured component and resolved field. A row constrains all of its tested fields together. Binding a field leaves that axis free. The original condition still runs on the saved subject, and an additional unproved guard prevents that row from establishing coverage.
+
 ## Fixed array values
 
 The [signature reader (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.

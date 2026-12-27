@@ -5199,6 +5199,7 @@ machine schedule_tests(
             let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
             match selector {
                 |rows|::Selector::Predicate { condition } -> push_work_ext(stack, WORK_CONDITION, condition, empty, selected, missed, program),
+                |rows|::Selector::Fields { condition,.. } -> push_work_ext(stack, WORK_CONDITION, condition, empty, selected, missed, program),
                 |rows|::Selector::Boolean { subject, tag,.. } -> {
                     let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, selected, missed);
                     let action: u8 = match {
@@ -7522,7 +7523,17 @@ machine lower_instance(
                         },
                         false -> {}
                     };
-                    |order|::discharge(|dyn|::as_slice::<|order|::Obligation>(@work_stack.final_guards), 0, mslot, first_comparison, program);
+                    |order|::discharge(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        |dyn|::as_slice::<|order|::Obligation>(@work_stack.final_guards),
+                        0,
+                        mslot,
+                        first_comparison,
+                        program
+                    );
                     match !|lpir|::is_ok(program) && program.refusal.span_start == 0u64 && program.refusal.span_end == 0u64 {
                         true -> {
                             program.refusal.span_start = declaration.span.span.start as u64;

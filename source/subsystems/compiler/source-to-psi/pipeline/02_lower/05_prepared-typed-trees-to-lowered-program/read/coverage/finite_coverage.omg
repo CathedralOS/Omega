@@ -1,6 +1,7 @@
 // A row is a conjunction of tests on captured subjects. Search only
 // undecided axes. A satisfied row covers every extension of the prefix.
 use read/coverage/coverage_subjects.omg as guards;
+use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -18,6 +19,9 @@ public data Constraint [copy] {
     subject: u32;
     expected: u32;
     last: bool8;
+    // A nonzero field identifies a projection of this dispatch component.
+    component: u32;
+    field: u32;
 }
 
 public const SMALL_SUBJECTS: u64 = 64u64;
@@ -42,7 +46,8 @@ public data SmallMatrix {
 
 public data Matrix [linear] {
     // An axis belongs to one saved subject. Owner zero denotes Bool,
-    // where 1 and 2 denote false and true. Other values are case symbols.
+    // where 1 and 2 denote false and true. Sum owners are symbols.
+    // An integer field uses the symbol count plus its bit width.
     used: |dyn|::DynamicBuffer<bool8>;
     owners: |dyn|::DynamicBuffer<u32>;
     order: |dyn|::DynamicBuffer<u32>;
@@ -64,7 +69,8 @@ public machine matrix_create(
     subject_cap: u64,
     term_cap: u64
 ) -> MatrixCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let scap: u64 = match subject_cap < SMALL_SUBJECTS {
         true -> SMALL_SUBJECTS,
         false -> subject_cap
@@ -91,7 +97,8 @@ public machine matrix_create(
         scap: u64,
         tcap: u64
     ) -> MatrixCreateOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<u32>(scap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<bool8>(move used);
@@ -119,7 +126,8 @@ public machine matrix_create(
         scap: u64,
         tcap: u64
     ) -> MatrixCreateOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         transition |dyn|::allocate_zeroed::<|guards|::Test>(scap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<bool8>(move used);
@@ -160,7 +168,8 @@ public machine matrix_create(
 public machine matrix_release(
     matrix: Matrix
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         used,
         owners,
@@ -184,7 +193,8 @@ public machine matrix_ensure_subjects(
     matrix: @mutable Matrix,
     min_subjects: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable matrix.used, min_subjects) && |dyn|::ensure_len_zeroed_in_place::<u32>(
         @mutable matrix.owners,
         min_subjects
@@ -194,6 +204,31 @@ public machine matrix_ensure_subjects(
     ) && |dyn|::ensure_len_zeroed_in_place::<|guards|::Test>(@mutable matrix.guards, min_subjects)
 }
 
+// Component axes occupy the original subject positions. Allocate a new
+// field axis after them only on the first occurrence of a projection.
+public machine field_axis(
+    terms: @[Constraint],
+    count: u64,
+    component: u32,
+    field: u32,
+    next: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 -> next,
+        count > terms.length -> 4294967295u64,
+        _ -> {
+            let term: Constraint = terms[count - 1];
+            transition {
+                term.field == field && term.component == component -> term.subject as u64,
+                term.field != 0 && term.subject as u64 >= next -> field_axis(terms, count - 1, component, field, (term.subject as u64) + 1),
+                _ -> field_axis(terms, count - 1, component, field, next)
+            }
+        }
+    }
+}
+
 public machine constrain_in(
     used: @mutable [bool8],
     owners: @mutable [u32],
@@ -201,29 +236,28 @@ public machine constrain_in(
     terms: @mutable [Constraint],
     axes: @mutable u64,
     count: @mutable u64,
-    subject: u32,
-    owner: u32,
-    expected: u32
+    term: Constraint,
+    owner: u32
 ) -> u8 {
-    let at: u64 = subject as u64;
+    let at: u64 = term.subject as u64;
     let next: u64 = $count;
     let axis: u64 = $axes;
     transition {
-        expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        term.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         at >= used.length || at >= owners.length || next >= terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
         used[at] && owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         !used[at] && axis >= order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
         _ -> {
             match !used[at] && axis < order.length {
                 true -> {
-                    order[axis] = subject;
+                    order[axis] = term.subject;
                     $axes = axis + 1;
                     owners[at] = owner;
                     used[at] = true;
                 },
                 false -> {}
             };
-            terms[next] = Constraint { subject: subject, expected: expected, last: false };
+            terms[next] = term;
             $count = next + 1;
             |ir|::LOWER_REFUSAL_NONE
         }
@@ -236,8 +270,19 @@ public machine constrain(
     owner: u32,
     expected: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    let at: u64 = subject as u64;
+    reaches |vm|::OsPageMemory
+{
+    bind(matrix, Constraint { subject: subject, expected: expected,.. }, owner)
+}
+
+public machine bind(
+    matrix: @mutable Matrix,
+    term: Constraint,
+    owner: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+{
+    let at: u64 = term.subject as u64;
     let need_subjects: u64 = match at >= matrix.axes {
         true -> at +| 1u64,
         false -> matrix.axes +| 1u64
@@ -253,9 +298,8 @@ public machine constrain(
                 |dyn|::as_mut_slice::<Constraint>(@mutable matrix.terms),
                 @mutable matrix.axes,
                 @mutable matrix.count,
-                subject,
-                owner,
-                expected
+                term,
+                owner
             )
     }
 }
@@ -266,6 +310,14 @@ public machine constrain_small(
     owner: u32,
     expected: u32
 ) -> u8 {
+    bind_small(matrix, Constraint { subject: subject, expected: expected,.. }, owner)
+}
+
+public machine bind_small(
+    matrix: @mutable SmallMatrix,
+    term: Constraint,
+    owner: u32
+) -> u8 {
     let status: u8 = constrain_in(
         @mutable matrix.used[..],
         @mutable matrix.owners[..],
@@ -273,9 +325,8 @@ public machine constrain_small(
         @mutable matrix.terms[..],
         @mutable matrix.meta.axes,
         @mutable matrix.meta.count,
-        subject,
-        owner,
-        expected
+        term,
+        owner
     );
     match status == |ir|::LOWER_REFUSAL_CAPACITY {
         true -> RESULT_MATRIX_FULL,
@@ -313,13 +364,21 @@ machine next_value(
     current: u64
 ) -> u32
     requires current <= 4294967295
-    terminates by 4294967295 - current {
+    terminates by 4294967295 - current
+{
     transition {
         owner == 0 ->
             match current < 2 {
                 true -> (current + 1) as u32,
                 false -> 0
             },
+        owner as u64 > owners.length -> {
+            let width: u64 = (owner as u64) - owners.length;
+            match width < 32 && current <= |bits|::bit_width_mask_u64(width) && current < 4294967295 {
+                true -> (current + 1) as u32,
+                false -> 0
+            }
+        },
         current >= owners.length || current >= 4294967295 -> 0,
         owners[current] == owner -> (current + 1) as u32,
         _ -> next_value(owners, owner, current + 1)
@@ -336,7 +395,8 @@ machine classify_in(
     work: @mutable u64
 ) -> Prefix
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index >= count ->
             match pending {
@@ -377,10 +437,33 @@ public machine complete_in(
     symbols: u64,
     budget: u64
 ) -> u8 {
-    mutable work: u64 = budget;
+    // Every axis ranges over at most the declared variants, two Boolean
+    // values or the integer values named by the dispatch's equality rows.
+    let branches: u64 = match count > symbols {
+        true -> count +| 2,
+        false -> symbols +| 2
+    };
+    let limit: u64 = search_steps(branches, axes, count +| 2);
+    mutable work: u64 = match limit < budget {
+        true -> limit,
+        false -> budget
+    };
     transition symbols <= typed.variant_owner.length && count <= terms.length {
         true -> search_in(owners_map, order, assignment, terms, axes, count, @|types|::variant_owner_slice(typed)[..symbols], 0, false, @mutable work, budget),
         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+    }
+
+    machine search_steps(
+        branches: u64,
+        remaining: u64,
+        steps: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 || steps == 18446744073709551615u64 {
+            true -> steps,
+            false -> search_steps(branches, remaining - 1u64, steps *| (branches +| 1u64))
+        }
     }
 }
 
@@ -435,7 +518,8 @@ machine search_in(
     work: @mutable u64,
     fuel: u64
 ) -> u8
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         fuel == 0 || $work == 0 -> |ir|::LOWER_REFUSAL_CAPACITY,
         count > terms.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
