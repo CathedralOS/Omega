@@ -133,6 +133,8 @@ machine seed_constant_add_input(
             policy_declaring_app_0: 0u64
         }
     };
+    input.scalar_types.count = 0u64;
+    input.arguments.count = 0u64;
     input.external_imports.count = 0u64;
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -1027,4 +1029,458 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     );
     require_ok(!rv_bad_fp_imm.admitted && rv_bad_fp_imm.failed_stage == |driver|::STAGE_SELECT && rv_bad_fp_imm.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
     require_ok(rv_bad_fp_imm.image_byte_length == 0u64);
+}
+
+machine count_auipc_jalr_pairs(
+    bytes: @[u8],
+    offset: u64,
+    end: u64,
+    count: u64
+) -> u64
+    requires end <= bytes.length
+    requires offset <= end
+    terminates by end - offset
+{
+    transition offset == end {
+        true -> count,
+        false -> guard_pair(bytes, offset, end, count)
+    }
+
+    machine guard_pair(
+        bytes: @[u8],
+        offset: u64,
+        end: u64,
+        count: u64
+    ) -> u64
+        requires end <= bytes.length
+        requires offset < end
+        terminates by end - offset
+    {
+        transition bytes.length < 8u64 || end - offset < 8u64 || offset > bytes.length - 8u64 {
+            true -> count,
+            false -> check_pair(bytes, offset, end, count)
+        }
+    }
+
+    machine check_pair(
+        bytes: @[u8],
+        offset: u64,
+        end: u64,
+        count: u64
+    ) -> u64
+        requires end <= bytes.length
+        requires offset < end
+        requires bytes.length >= 8u64
+        requires offset <= bytes.length - 8u64
+        requires end - offset >= 8u64
+        terminates by end - offset
+    {
+        let w0: u32 = read_u32_le(bytes, offset);
+        let w1: u32 = read_u32_le(bytes, offset + 4u64);
+        let is_auipc_ra: bool8 = (w0 & 127u32) == 23u32 && ((w0 >> 7u32) & 31u32) == 1u32;
+        let is_jalr_ra_ra: bool8 = (w1 & 127u32) == 103u32 && ((w1 >> 7u32) & 31u32) == 1u32 && ((w1 >> 15u32) & 31u32) == 1u32 && ((w1 >> 12u32) & 7u32) == 0u32;
+        let next_count: u64 = match is_auipc_ra && is_jalr_ra_ra {
+            true -> count +| 1u64,
+            false -> count
+        };
+        count_auipc_jalr_pairs(bytes, offset + 4u64, end, next_count)
+    }
+}
+
+machine decode_jal_ra_positive_offset(
+    word: u32
+) -> u64 {
+    let opcode_ok: bool8 = (word & 127u32) == 111u32 && ((word >> 7u32) & 31u32) == 1u32 && (word >> 31u32) == 0u32;
+    let imm_19_12: u32 = (word >> 12u32) & 255u32;
+    let imm_11: u32 = (word >> 20u32) & 1u32;
+    let imm_10_1: u32 = (word >> 21u32) & 1023u32;
+    let offset: u32 = (imm_19_12 << 12u32) | (imm_11 << 11u32) | (imm_10_1 << 1u32);
+    transition opcode_ok {
+        false -> 0u64,
+        true -> offset as u64
+    }
+}
+
+machine run_rv64(
+    bufs: @mutable Riscv64TestBufs
+) -> |driver|::CanonicalNativeResult {
+    |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_RISCV64,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    )
+}
+
+machine seed_nested_three_fn_program(
+    bufs: @mutable Riscv64TestBufs
+) {
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    bufs.input_program.entry_machine_id = 1u64;
+    bufs.input_program.function_count = 3u64;
+    bufs.input_program.block_count = 3u64;
+    bufs.input_program.operation_count = 9u64;
+    bufs.input_program.scalar_types.count = 5u64;
+    bufs.input_program.arguments.count = 5u64;
+
+    // Param types: fn0 `inner(u64, i32, u8)` at [0..3], fn1 `outer(u64, i32)` at [3..5].
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_U8;
+    bufs.ad_types[3u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_types[4u64] = |abstract_ir|::SCALAR_TYPE_I32;
+
+    // fn0: `inner(p1: u64, p2: i32, p3: u8) -> u64` = (p1 + p2) + p3
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 10u64,
+        entry_block_id: 10u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 3u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 10u64,
+        operations_start: 0u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 4u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+
+    // fn1: `outer(p1: u64, p2: i32) -> u64` = inner(p1, p2, 12u8)
+    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 20u64,
+        entry_block_id: 20u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(3u32, 2u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 20u64,
+        operations_start: 2u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 12u64,
+        ..
+    };
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 2u32;
+    bufs.ad_args[2u64] = 3u32;
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 10u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 3u32 },
+        ..
+    };
+
+    // fn2 (entry_machine_id = 1, non-zero function index 2): `entry() -> u64` = outer(10u64, 20i32)
+    bufs.ad_fns[2u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 30u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 2u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[2u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 30u64,
+        operations_start: 4u32,
+        operations_len: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 10u64,
+        ..
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 20u64,
+        ..
+    };
+    bufs.ad_args[3u64] = 1u32;
+    bufs.ad_args[4u64] = 2u32;
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 20u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 2u32 },
+        ..
+    };
+}
+
+public machine test_riscv64_multifunc_params_calls_and_refusals(
+    bufs: @mutable Riscv64TestBufs
+)
+    satisfies Riscv64PipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 1: 3-function nested call with entry_machine_id at index 2 (not index 0).
+    seed_nested_three_fn_program(bufs);
+    let nested: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(nested.admitted && nested.failed_stage == |driver|::STAGE_NONE && nested.status_code == |driver|::EMIT_OK);
+    require_ok(nested.machine_count == 3u64 && nested.entry_machine_id == 1u64);
+    require_ok(nested.text_byte_length >= 16u64 && (nested.text_byte_length % 4u64) == 0u64);
+    require_ok(nested.text_file_offset <= bufs.image_output.length && nested.text_byte_length <= bufs.image_output.length - nested.text_file_offset);
+    require_ok(nested.image_byte_length >= nested.text_file_offset + nested.text_byte_length && nested.image_byte_length <= bufs.image_output.length);
+    let nested_end: u64 = nested.text_file_offset + nested.text_byte_length;
+    require_ok(all_rv32_words_valid(@bufs.image_output[..], nested.text_file_offset, nested_end));
+    require_ok(|driver|::verify_native_executable(nested, @bufs.image_output[nested.text_file_offset..nested_end], @bufs.image_output[..]));
+    // `_start` word 0 must jump past helper functions (> +16 bytes) and stay word-aligned inside `.text`.
+    require_ok(bufs.image_output.length >= 4u64 && nested.text_file_offset <= bufs.image_output.length - 4u64);
+    let start_target: u64 = decode_jal_ra_positive_offset(read_u32_le(@bufs.image_output[..], nested.text_file_offset));
+    require_ok(start_target > 16u64 && (start_target % 4u64) == 0u64 && start_target < nested.text_byte_length);
+    // Must contain at least 2 patched `auipc ra, hi20; jalr ra, lo12(ra)` cross-function call pairs.
+    require_ok(count_auipc_jalr_pairs(@bufs.image_output[..], nested.text_file_offset, nested_end, 0u64) >= 2u64);
+
+    // Positive 2: 2-function LP64D float parameters/return (`double_sum(f64, f64) -> f64` called by entry).
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    bufs.input_program.entry_machine_id = 1u64;
+    bufs.input_program.function_count = 2u64;
+    bufs.input_program.block_count = 2u64;
+    bufs.input_program.operation_count = 5u64;
+    bufs.input_program.scalar_types.count = 2u64;
+    bufs.input_program.arguments.count = 2u64;
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 0x4035_0000_0000_0000u64,
+        ..
+    };
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 0x4035_0000_0000_0000u64,
+        ..
+    };
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 2u32;
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
+        ..
+    };
+    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 2u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 4u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F64 as u64,
+        ..
+    };
+    let fp_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(fp_call.admitted && fp_call.failed_stage == |driver|::STAGE_NONE && fp_call.machine_count == 2u64);
+    require_ok(fp_call.text_file_offset <= bufs.image_output.length && fp_call.text_byte_length <= bufs.image_output.length - fp_call.text_file_offset);
+    let fp_call_end: u64 = fp_call.text_file_offset + fp_call.text_byte_length;
+    require_ok(all_rv32_words_valid(@bufs.image_output[..], fp_call.text_file_offset, fp_call_end));
+    require_ok(|driver|::verify_native_executable(fp_call, @bufs.image_output[fp_call.text_file_offset..fp_call_end], @bufs.image_output[..]));
+    require_ok(count_auipc_jalr_pairs(@bufs.image_output[..], fp_call.text_file_offset, fp_call_end, 0u64) == 1u64);
+
+    // Positive 3: unit-returning callee (`result_kind == 0u8`, `result_value_id == 0u64`).
+    bufs.ad_fns[1u64].result_kind = 0u8;
+    bufs.ad_fns[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    bufs.ad_blks[1u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+    bufs.ad_blks[1u64].operations_len = 0u32;
+    bufs.ad_ops[2u64].result_value_id = 0u64;
+    bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    bufs.ad_blks[0u64].operations_len = 3u32;
+    bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+    let unit_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(unit_call.admitted && unit_call.failed_stage == |driver|::STAGE_NONE);
+
+    // Negative 1: unknown callee `machine_id` fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_ops[6u64].call_target_id = 999u64;
+    let bad_callee: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_callee.admitted && bad_callee.failed_stage == |driver|::STAGE_ADMIT && bad_callee.status_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+
+    // Negative 2: arity mismatch (calling 2-param `outer` with 1 arg) fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_ops[6u64].arguments = |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 };
+    let bad_arity: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_arity.admitted && bad_arity.failed_stage == |driver|::STAGE_ADMIT && bad_arity.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+
+    // Negative 3: unsupported param count (9 params > 8) fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.input_program.scalar_types.count = 14u64;
+    bufs.ad_fns[0u64].parameter_types = |abstract_ir|::scalar_type_span(0u32, 9u32);
+    let bad_param_count: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_param_count.admitted && bad_param_count.failed_stage == |driver|::STAGE_SELECT && bad_param_count.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative 4: unsupported param type (`SCALAR_TYPE_UNIT`) fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_UNIT;
+    let bad_param_type: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_param_type.admitted && bad_param_type.failed_stage == |driver|::STAGE_SELECT && bad_param_type.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative 5: entry function with parameters fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_fns[2u64].parameter_types = |abstract_ir|::scalar_type_span(3u32, 1u32);
+    let bad_entry_params: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_entry_params.admitted && bad_entry_params.failed_stage == |driver|::STAGE_ADMIT && bad_entry_params.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+
+    // Negative 6: `ADMIT_OP_CALL_EXTERNAL` fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_ops[6u64].operation_kind = |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
+    let bad_ext_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_ext_call.admitted && bad_ext_call.failed_stage == |driver|::STAGE_ADMIT && bad_ext_call.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+
+    // Negative 7: return scalar type mismatch on call fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_ops[6u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    let bad_ret_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_ret_ty.admitted && bad_ret_ty.failed_stage == |driver|::STAGE_ADMIT && bad_ret_ty.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+
+    // Negative 8: duplicate callee `machine_id` fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_fns[1u64].machine_id = 10u64;
+    let bad_dup_fn: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_dup_fn.admitted && bad_dup_fn.failed_stage == |driver|::STAGE_ADMIT && bad_dup_fn.status_code == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+
+    // Negative 9: structural multi-field call return (`result_field_count != 0`) fails closed.
+    seed_nested_three_fn_program(bufs);
+    bufs.ad_ops[6u64].result_field_count = 2u32;
+    let bad_struct_ret: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    require_ok(!bad_struct_ret.admitted && bad_struct_ret.failed_stage == |driver|::STAGE_ADMIT && bad_struct_ret.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
