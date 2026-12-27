@@ -1203,6 +1203,149 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
                                                         @mutable program
                                                     );
                                                     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+                                                    // Reuse sel(f, a, b) for transition { f -> a, a < b -> a, a == b -> b }.
+                                                    // The final equality is forced only under the entry bound.
+                                                    |flow|::stmt_statements_set(
+                                                        @mutable tables.statements,
+                                                        0,
+                                                        |flow|::StatementNode::Dispatch { handle: make_handle(0) }
+                                                    );
+                                                    |flow|::disp_items_set(
+                                                        @mutable tables.statements.dispatches,
+                                                        0,
+                                                        |flow|::TableDispatch { arms: make_span(0, 3), .. }
+                                                    );
+                                                    |flow|::stmt_targets_set(
+                                                        @mutable tables.statements,
+                                                        0,
+                                                        |flow|::TransitionTargetNode::Value { expression: make_handle(1) }
+                                                    );
+                                                    |flow|::stmt_targets_set(
+                                                        @mutable tables.statements,
+                                                        1,
+                                                        |flow|::TransitionTargetNode::Value { expression: make_handle(2) }
+                                                    );
+                                                    tables.statements.target_count = 2;
+                                                    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, arms: 3, .. };
+                                                    |flow|::disp_arms_set(
+                                                        @mutable tables.statements.dispatches,
+                                                        0,
+                                                        |flow|::DispatchArm {
+                                                            guard: |flow|::TransitionGuardNode::When { condition: make_handle(0) },
+                                                            target: make_handle(0),
+                                                            ..
+                                                        }
+                                                    );
+                                                    |flow|::disp_arms_set(
+                                                        @mutable tables.statements.dispatches,
+                                                        1,
+                                                        |flow|::DispatchArm {
+                                                            guard: |flow|::TransitionGuardNode::When { condition: make_handle(9) },
+                                                            target: make_handle(0),
+                                                            ..
+                                                        }
+                                                    );
+                                                    |flow|::disp_arms_set(
+                                                        @mutable tables.statements.dispatches,
+                                                        2,
+                                                        |flow|::DispatchArm {
+                                                            guard: |flow|::TransitionGuardNode::When { condition: make_handle(10) },
+                                                            target: make_handle(1),
+                                                            ..
+                                                        }
+                                                    );
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        9,
+                                                        |exprs|::ExpressionNode::Binary {
+                                                            expression: |exprs|::TableBinaryExpression {
+                                                                left: make_handle(1),
+                                                                right: make_handle(2),
+                                                                operator: |exprs|::BinaryOperator::Less,
+                                                                ..
+                                                            }
+                                                        }
+                                                    );
+                                                    |tside|::expr_types_set(@mutable typed, 9, |tside|::TYPE_BOOL);
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        10,
+                                                        |exprs|::ExpressionNode::Binary {
+                                                            expression: |exprs|::TableBinaryExpression {
+                                                                left: make_handle(1),
+                                                                right: make_handle(2),
+                                                                operator: |exprs|::BinaryOperator::Equal,
+                                                                ..
+                                                            }
+                                                        }
+                                                    );
+                                                    |tside|::expr_types_set(@mutable typed, 10, |tside|::TYPE_BOOL);
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        11,
+                                                        |exprs|::ExpressionNode::Binary {
+                                                            expression: |exprs|::TableBinaryExpression {
+                                                                left: make_handle(1),
+                                                                right: make_handle(2),
+                                                                operator: |exprs|::BinaryOperator::LessOrEqual,
+                                                                ..
+                                                            }
+                                                        }
+                                                    );
+                                                    |tside|::expr_types_set(@mutable typed, 11, |tside|::TYPE_BOOL);
+                                                    tables.expressions.count = 12;
+                                                    |machines|::clause_items_set(
+                                                        @mutable clauses,
+                                                        0,
+                                                        |machines|::OperationalClause {
+                                                            kind: |machines|::ClauseKind::Requires,
+                                                            facts: make_span(0, 1),
+                                                            ..
+                                                        }
+                                                    );
+                                                    clauses.used = 1;
+                                                    |machines|::clause_facts_set(
+                                                        @mutable clauses,
+                                                        0,
+                                                        |machines|::ProofFact::Expression { value: make_handle(11) }
+                                                    );
+                                                    clauses.fact_count = 1;
+                                                    |tside|::fact_values_set(@mutable typed, 0, make_handle(11));
+                                                    mutable bounded: |machines|::Machine = sel_decl;
+                                                    bounded.clauses = make_span(0, 1);
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, source);
+                                                    |lowerer|::lower_machine(
+                                                        "",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        bounded,
+                                                        sel_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|lowerer|::is_ok(@program) && program.block_count == 5);
+                                                    require_ok(|lpir|::blocks_at(@program, 2).terminator_kind == |lpir|::TERM_BRANCH);
+                                                    require_ok(|lpir|::blocks_at(@program, 4).terminator_kind == |lpir|::TERM_RETURN);
+
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, source);
+                                                    |lowerer|::lower_machine(
+                                                        "",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        sel_decl,
+                                                        sel_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
                                                     |trees|::syntax_tree_tables_release(move tables);
                                                     |machines|::clause_page_release(move clauses);
                                                     |lpir|::lowered_program_release(move program);

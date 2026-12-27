@@ -1,5 +1,6 @@
 // Keep the value comparison
 // separate from the guard so a failed comparison skips the guard entirely.
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -1006,6 +1007,170 @@ machine bind_large(
             transition refusal == 0 {
                 true -> bind_large(typed, selectors, remaining - 1, matrix),
                 false -> refusal
+            }
+        }
+    }
+}
+
+// The last row has no miss edge. Under a required lower <= upper,
+// failing lower < upper establishes lower == upper. Only immutable
+// integer parameters retain their entry values across earlier guards.
+public machine bounded_tail(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    page: @|machines|::ClausePage,
+    clauses: |rel|::PageHandleSpan,
+    dispatch: Dispatch
+) -> bool8 {
+    let count: u32 = dispatch.arms.count;
+    let generation: u32 = dispatch.arms.start.generation;
+    transition {
+        !dispatch.terminal || dispatch.subjects.count != 0 || count < 2 || clauses.count == 0 || clauses.start.generation != generation -> false,
+        _ -> {
+            let strict: Arm = arm_at(tables, dispatch, count - 2);
+            let equal: Arm = arm_at(tables, dispatch, count - 1);
+            let pair: |guards|::Test = |guards|::classify(@tables.expressions, resolved, typed, equal.guard);
+            strict.valid && equal.valid && strict.patterns.count == 0 && equal.patterns.count == 0 && pair.expected == 2 && immutable_integer(
+                @tables.expressions,
+                resolved,
+                typed,
+                parameters,
+                pair.left,
+                generation
+            ) && immutable_integer(@tables.expressions, resolved, typed, parameters, pair.right, generation) && comparison(
+                @tables.expressions,
+                resolved,
+                typed,
+                pair,
+                equal.guard,
+                |exprs|::BinaryOperator::Equal,
+                generation
+            ) && comparison(@tables.expressions, resolved, typed, pair, strict.guard, |exprs|::BinaryOperator::Less, generation) && required(
+                @tables.expressions,
+                resolved,
+                typed,
+                page,
+                clauses,
+                pair,
+                clauses.count
+            )
+        }
+    }
+
+    machine immutable_integer(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        handle: |rel|::PageHandle,
+        generation: u32
+    ) -> bool8 {
+        let slot: u64 = |exprs|::expression_slot(table, handle, generation);
+        transition {
+            slot >= table.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length -> false,
+            !(|exprs|::expr_nodes_get(table, slot) in |exprs|::ExpressionNode::Name) || !|types|::is_int_type(@typed.pool, |types|::expr_types_get(typed, slot)) ->
+                false,
+            _ -> {
+                let symbol: u64 = |symbols|::expr_syms_get(resolved, slot) as u64;
+                transition symbol > 0 && symbol <= resolved.symbol_count as u64 && symbol <= resolved.symbol_decl_index.length {
+                    false -> false,
+                    true -> {
+                        let index: u64 = |symbols|::symbol_decl_index_get(resolved, symbol - 1) as u64;
+                        index < parameters.used as u64 && index < parameters.items.length && !|machines|::param_items_get(parameters, index).is_mutable
+                    }
+                }
+            }
+        }
+    }
+
+    machine comparison(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        pair: |guards|::Test,
+        handle: |rel|::PageHandle,
+        operator: |exprs|::BinaryOperator,
+        generation: u32
+    ) -> bool8 {
+        let slot: u64 = |exprs|::expression_slot(table, handle, generation);
+        transition slot < table.nodes.length && slot < typed.call_targets.length && |types|::call_targets_get(typed, slot) == 0 {
+            false -> false,
+            true ->
+                match |exprs|::expr_nodes_get(table, slot) {
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        (
+                            match operator {
+                                |exprs|::BinaryOperator::Equal -> expression.operator in |exprs|::BinaryOperator::Equal,
+                                |exprs|::BinaryOperator::Less -> expression.operator in |exprs|::BinaryOperator::Less,
+                                |exprs|::BinaryOperator::LessOrEqual -> expression.operator in |exprs|::BinaryOperator::LessOrEqual,
+                                _ -> false
+                            }
+                        ) && |guards|::same(table, resolved, typed, pair, |guards|::Test { left: expression.left, right: expression.right,.. }),
+                    _ -> false
+                }
+        }
+    }
+
+    machine required(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        clauses: |rel|::PageHandleSpan,
+        pair: |guards|::Test,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining {
+        let index: u64 = slot(clauses.start, remaining -| 1);
+        transition {
+            remaining == 0 || clauses.start.arena_index == 0 || index >= page.used as u64 || index >= page.items.length -> false,
+            _ -> {
+                let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, index);
+                (clause.kind in |machines|::ClauseKind::Requires && clause.facts.start.generation == clauses.start.generation && bound_fact(
+                    table,
+                    resolved,
+                    typed,
+                    page,
+                    clause.facts,
+                    pair,
+                    clause.facts.count
+                )) || required(table, resolved, typed, page, clauses, pair, remaining - 1)
+            }
+        }
+    }
+
+    machine bound_fact(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        facts: |rel|::PageHandleSpan,
+        pair: |guards|::Test,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining {
+        let index: u64 = slot(facts.start, remaining -| 1);
+        transition {
+            remaining == 0 || facts.start.arena_index == 0 || index >= page.fact_count as u64 || index >= page.facts.length || index >= typed.fact_values.length ->
+                false,
+            _ -> {
+                let term: |rel|::PageHandle = |types|::fact_values_get(typed, index);
+                let found: bool8 = match |machines|::clause_facts_get(page, index) {
+                    |machines|::ProofFact::Expression { value } ->
+                        value.arena_index == term.arena_index && value.generation == term.generation && comparison(
+                            table,
+                            resolved,
+                            typed,
+                            pair,
+                            term,
+                            |exprs|::BinaryOperator::LessOrEqual,
+                            facts.start.generation
+                        ),
+                    _ -> false
+                };
+                found || bound_fact(table, resolved, typed, page, facts, pair, remaining - 1)
             }
         }
     }

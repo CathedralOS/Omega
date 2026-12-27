@@ -4767,6 +4767,7 @@ machine pending_completion(
 // Schedule one authored row at a time over the same completed captures.
 // Terminal dispatches exit directly. Match expressions share one join.
 machine expand_row(
+    bounded: bool8,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -4805,7 +4806,7 @@ machine expand_row(
                 row.state.refusal != 0 -> row.state.refusal,
                 terminal && row.state.value.arena_index == 0 && result != |tside|::TYPE_UNIT -> |lpir|::LOWER_REFUSAL_INVALID_TRANSITION,
                 last && row.state.count != 0 && (followed || !row.state.finite) -> |lpir|::LOWER_REFUSAL_INVALID_TRANSITION,
-                last && row.state.count != 0 -> |rows|::check_coverage(tables, resolved, typed, expression),
+                last && row.state.count != 0 && !bounded -> |rows|::check_coverage(tables, resolved, typed, expression),
                 _ -> |lpir|::LOWER_REFUSAL_NONE
             };
             finish_expand_row(
@@ -5687,6 +5688,9 @@ machine expand_local(
 }
 
 machine drain_lower_worklist(
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    requirements: |rel|::PageHandleSpan,
     source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -5805,6 +5809,7 @@ machine drain_lower_worklist(
                                             match folded.kind == |pside|::CONST_NONE {
                                                 true ->
                                                     expand_row(
+                                                        false,
                                                         tables,
                                                         resolved,
                                                         typed,
@@ -6109,7 +6114,16 @@ machine drain_lower_worklist(
                                                         terminal: true
                                                     };
                                                     let result: u32 = stack.machine_result;
-                                                    expand_row(tables, resolved, typed, work, row, result, dispatch.source_span.span, stack, program);
+                                                    let bounded: bool8 = (work.aux_u32 as u64) + 1 == row.arms.count as u64 && |rows|::bounded_tail(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        parameters,
+                                                        clauses,
+                                                        requirements,
+                                                        row
+                                                    );
+                                                    expand_row(bounded, tables, resolved, typed, work, row, result, dispatch.source_span.span, stack, program);
                                                 }
                                             };
                                         },
@@ -6457,7 +6471,23 @@ machine drain_lower_worklist(
                     block_id
                 }
             };
-            drain_lower_worklist(source, decoded, tables, resolved, typed, prepared, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
+            drain_lower_worklist(
+                parameters,
+                clauses,
+                requirements,
+                source,
+                decoded,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                next_block_id,
+                local_start,
+                stack,
+                val_map,
+                program,
+                fuel - 1u64
+            )
         }
     }
 }
@@ -7300,6 +7330,9 @@ machine lower_instance(
 
                     push_span(work_stack, SPAN_STATEMENTS, stmts, tables.statements.handles.length, program);
                     let final_block: u32 = drain_lower_worklist(
+                        parameters,
+                        clauses,
+                        declaration.clauses,
                         source,
                         decoded,
                         tables,
