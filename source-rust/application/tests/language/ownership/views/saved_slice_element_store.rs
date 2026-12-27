@@ -91,8 +91,12 @@ fn a_record_store_through_a_provider_slice_reopens_without_its_source() {
     let scratch = TemporaryDirectory::create("saved-provider-slice-store", false).unwrap();
     let artifact = save_fixture(scratch.path(), "provider_slice_store", "build.omg");
     let bytes = std::fs::read(artifact).unwrap();
-    CanonicalTerminalArtifact::from_bytes(&bytes)
+    let reopened = CanonicalTerminalArtifact::from_bytes(&bytes)
         .expect("a provider-backed slice element is not an inline local");
+    assert!(
+        reopened.to_bytes() == bytes,
+        "the Psi bytes changed on reload"
+    );
 }
 
 #[test]
