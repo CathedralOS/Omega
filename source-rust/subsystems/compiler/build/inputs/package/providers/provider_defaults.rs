@@ -74,7 +74,7 @@ impl<'a> CompletedProviderDefaults<'a> {
             let mut admit = |source: &SourceFile,
                              is_subject: bool|
              -> Result<(), Vec<Diagnostic>> {
-                let entry_index = inputs.admit_retained_product_source_entry_index_in(
+                let entry_index = inputs.admit_retained_product_source_entry_index(
                     self.supplier,
                     source,
                     toolchain_filesystem,
@@ -134,15 +134,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         Ok(())
     }
 
-    pub(in crate::package) fn admit_with_cache(
-        &self,
-        inputs: &PackageCompilationInputs,
-        verified_sources: &mut VerifiedSourceTable,
-    ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        self.admit_with_cache_for_targets(inputs, verified_sources, &[])
-    }
-
-    pub(in crate::package) fn admit_with_cache_for_targets(
+    pub(in crate::package) fn admit(
         &self,
         inputs: &PackageCompilationInputs,
         verified_sources: &mut VerifiedSourceTable,
@@ -167,13 +159,13 @@ impl<'a> CompletedProviderDefaults<'a> {
                         application,
                         ..
                     } => {
-                        let _ = inputs.verify_retained_product_declaration_indexed(
+                        let _ = inputs.verify_retained_product_declaration(
                             self.supplier,
                             declaration,
                             verified_sources,
                         )?;
                         if let Some(application) = application {
-                            inputs.verify_retained_product_application_indexed(
+                            let _ = inputs.verify_retained_product_application(
                                 self.supplier,
                                 application,
                                 verified_sources,
@@ -183,7 +175,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                     }
                     RetainedProviderSubject::OperatorFamily(family) => {
                         for member in family.coordinates() {
-                            let _ = inputs.verify_retained_product_declaration_indexed(
+                            let _ = inputs.verify_retained_product_declaration(
                                 self.supplier,
                                 &member.declaration,
                                 verified_sources,
@@ -196,14 +188,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                     .iter()
                     .chain(std::iter::once(&selection.provider))
                 {
-                    let _ = inputs.verify_retained_product_declaration_indexed(
+                    let _ = inputs.verify_retained_product_declaration(
                         self.supplier,
                         declaration,
                         verified_sources,
                     )?;
                 }
                 if let Some(application) = &selection.provider_application {
-                    inputs.verify_retained_product_application_indexed(
+                    let _ = inputs.verify_retained_product_application(
                         self.supplier,
                         application,
                         verified_sources,
@@ -215,14 +207,14 @@ impl<'a> CompletedProviderDefaults<'a> {
             if needs_peer_check {
                 subject_indices.clear();
                 for declaration in selection.subject.declarations() {
-                    let subject_index = inputs.verify_retained_product_declaration_indexed(
+                    let subject_index = inputs.verify_retained_product_declaration(
                         self.supplier,
                         declaration,
                         verified_sources,
                     )?;
                     subject_indices.push(subject_index);
                 }
-                let provider_index = inputs.verify_retained_product_declaration_indexed(
+                let provider_index = inputs.verify_retained_product_declaration(
                     self.supplier,
                     &selection.provider,
                     verified_sources,
@@ -233,7 +225,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                 });
                 if !same_source_as_subject {
                     if let Some(application) = selection.subject.application() {
-                        inputs.verify_retained_product_application_indexed(
+                        let _ = inputs.verify_retained_product_application(
                             self.supplier,
                             application,
                             verified_sources,
@@ -241,14 +233,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                         )?;
                     }
                     for declaration in &selection.record_constants {
-                        let _ = inputs.verify_retained_product_declaration_indexed(
+                        let _ = inputs.verify_retained_product_declaration(
                             self.supplier,
                             declaration,
                             verified_sources,
                         )?;
                     }
                     if let Some(application) = &selection.provider_application {
-                        inputs.verify_retained_product_application_indexed(
+                        let _ = inputs.verify_retained_product_application(
                             self.supplier,
                             application,
                             verified_sources,
@@ -265,7 +257,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                     application,
                     ..
                 } => {
-                    let declaration_index = inputs.verify_retained_product_declaration_indexed(
+                    let declaration_index = inputs.verify_retained_product_declaration(
                         self.supplier,
                         declaration,
                         verified_sources,
@@ -276,14 +268,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                             self.admit_declaration(inputs, declaration, verified_sources)?;
                     }
                     if let Some(application) = application {
-                        let all_identity = inputs.verify_retained_product_application_identity(
+                        let all_identity = inputs.verify_retained_product_application(
                             self.supplier,
                             application,
                             verified_sources,
                             &mut needed_sources,
                         )?;
                         if !all_identity {
-                            *application = inputs.admit_retained_product_application_indexed(
+                            *application = inputs.admit_retained_product_application(
                                 self.supplier,
                                 application,
                                 verified_sources,
@@ -294,7 +286,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                 RetainedProviderSubject::OperatorFamily(family) => {
                     let mut changed = false;
                     for member in family.coordinates() {
-                        let member_index = inputs.verify_retained_product_declaration_indexed(
+                        let member_index = inputs.verify_retained_product_declaration(
                             self.supplier,
                             &member.declaration,
                             verified_sources,
@@ -329,7 +321,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                 .iter_mut()
                 .chain(std::iter::once(&mut selected.provider))
             {
-                let declaration_index = inputs.verify_retained_product_declaration_indexed(
+                let declaration_index = inputs.verify_retained_product_declaration(
                     self.supplier,
                     declaration,
                     verified_sources,
@@ -339,14 +331,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                 }
             }
             if let Some(application) = &mut selected.provider_application {
-                let all_identity = inputs.verify_retained_product_application_identity(
+                let all_identity = inputs.verify_retained_product_application(
                     self.supplier,
                     application,
                     verified_sources,
                     &mut needed_sources,
                 )?;
                 if !all_identity {
-                    *application = inputs.admit_retained_product_application_indexed(
+                    *application = inputs.admit_retained_product_application(
                         self.supplier,
                         application,
                         verified_sources,
@@ -364,6 +356,6 @@ impl<'a> CompletedProviderDefaults<'a> {
         anchor: &RetainedDeclaration,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
-        inputs.admit_retained_product_declaration_indexed(self.supplier, anchor, verified_sources)
+        inputs.admit_retained_product_declaration(self.supplier, anchor, verified_sources)
     }
 }

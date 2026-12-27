@@ -373,7 +373,7 @@ impl PackageCompilationInputs {
             });
             let custody_verified = verified_sources.has_verified_handoff_custody(bundle.package());
             for declaration in bundle.native_declarations() {
-                let entry_index = self.admit_retained_product_source_entry_index_in(
+                let entry_index = self.admit_retained_product_source_entry_index(
                     bundle,
                     declaration.requirement.source(),
                     toolchain_filesystem,
@@ -406,7 +406,7 @@ impl PackageCompilationInputs {
                                         ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
                                 let application_entry_index = self
-                                    .admit_retained_product_source_entry_index_in(
+                                    .admit_retained_product_source_entry_index(
                                         bundle,
                                         file,
                                         toolchain_filesystem,
@@ -453,10 +453,10 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         let mut verified_sources = VerifiedSourceTable::default();
-        self.admitted_package_provider_selections_with_table(purpose, &mut verified_sources)
+        self.admit_package_provider_selections(purpose, &mut verified_sources)
     }
 
-    pub(in crate::package) fn admitted_package_provider_selections_with_table(
+    pub(in crate::package) fn admit_package_provider_selections(
         &self,
         purpose: DependencyPurpose,
         verified_sources: &mut VerifiedSourceTable,
@@ -480,11 +480,7 @@ impl PackageCompilationInputs {
                     .filter(|other| other.package() == bundle.package())
                     .map(|other| other.target().target_name())
                     .collect();
-                selections.extend(defaults.admit_with_cache_for_targets(
-                    self,
-                    verified_sources,
-                    &peer_targets,
-                )?);
+                selections.extend(defaults.admit(self, verified_sources, &peer_targets)?);
             }
         }
         Ok(selections)
@@ -504,7 +500,7 @@ impl PackageCompilationInputs {
             return Ok(Vec::new());
         };
         let mut verified_sources = VerifiedSourceTable::default();
-        defaults.admit_with_cache(self, &mut verified_sources)
+        defaults.admit(self, &mut verified_sources, &[])
     }
 
     pub(in crate::package) fn admit_provider_activation(
@@ -557,7 +553,7 @@ impl PackageCompilationInputs {
         Ok(())
     }
 
-    pub(in crate::package) fn admit_retained_product_declaration_indexed(
+    pub(in crate::package) fn admit_retained_product_declaration(
         &self,
         bundle: &PackageBuildHandoff,
         anchor: &RetainedDeclaration,
@@ -569,7 +565,7 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let entry_index = self.admit_retained_product_source_entry_index_in(
+        let entry_index = self.admit_retained_product_source_entry_index(
             bundle,
             anchor.source(),
             self.source_filesystem(),
@@ -583,7 +579,7 @@ impl PackageCompilationInputs {
             .map_err(|reason| refuse(reason.into()))
     }
 
-    pub(in crate::package) fn verify_retained_product_application_identity(
+    pub(in crate::package) fn verify_retained_product_application(
         &self,
         bundle: &PackageBuildHandoff,
         application: &RetainedProductApplication,
@@ -610,7 +606,7 @@ impl PackageCompilationInputs {
                 )
                 .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                 })?;
-            let entry_index = self.admit_retained_product_source_entry_index_in(
+            let entry_index = self.admit_retained_product_source_entry_index(
                 bundle,
                 file,
                 self.source_filesystem(),
@@ -621,14 +617,14 @@ impl PackageCompilationInputs {
         Ok(all_identity)
     }
 
-    pub(in crate::package) fn admit_retained_product_application_indexed(
+    pub(in crate::package) fn admit_retained_product_application(
         &self,
         bundle: &PackageBuildHandoff,
         application: &RetainedProductApplication,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedProductApplication, Vec<Diagnostic>> {
         let mut needed_sources = Vec::new();
-        if self.verify_retained_product_application_identity(
+        if self.verify_retained_product_application(
             bundle,
             application,
             verified_sources,
@@ -645,7 +641,7 @@ impl PackageCompilationInputs {
                 })
                 .is_some()
                 {
-                    self.admit_retained_product_source_indexed(bundle, file, verified_sources)
+                    self.admit_retained_product_source(bundle, file, verified_sources)
                 } else {
                     Ok(file.clone())
                 }
@@ -656,13 +652,13 @@ impl PackageCompilationInputs {
         Ok(admitted)
     }
 
-    pub(in crate::package) fn verify_retained_product_declaration_indexed(
+    pub(in crate::package) fn verify_retained_product_declaration(
         &self,
         bundle: &PackageBuildHandoff,
         anchor: &RetainedDeclaration,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<usize, Vec<Diagnostic>> {
-        self.admit_retained_product_source_entry_index_in(
+        self.admit_retained_product_source_entry_index(
             bundle,
             anchor.source(),
             self.source_filesystem(),
@@ -670,23 +666,7 @@ impl PackageCompilationInputs {
         )
     }
 
-    pub(in crate::package) fn verify_retained_product_application_indexed(
-        &self,
-        bundle: &PackageBuildHandoff,
-        application: &RetainedProductApplication,
-        verified_sources: &mut VerifiedSourceTable,
-        needed_sources: &mut Vec<source_text::SourceId>,
-    ) -> Result<(), Vec<Diagnostic>> {
-        let _ = self.verify_retained_product_application_identity(
-            bundle,
-            application,
-            verified_sources,
-            needed_sources,
-        )?;
-        Ok(())
-    }
-
-    pub(in crate::package) fn admit_retained_product_source_entry_index_in(
+    pub(in crate::package) fn admit_retained_product_source_entry_index(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
@@ -702,13 +682,13 @@ impl PackageCompilationInputs {
         Ok(verified_sources.insert(key, path, package_root, stratum))
     }
 
-    pub(in crate::package) fn admit_retained_product_source_indexed(
+    pub(in crate::package) fn admit_retained_product_source(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
-        let entry_index = self.admit_retained_product_source_entry_index_in(
+        let entry_index = self.admit_retained_product_source_entry_index(
             bundle,
             original,
             self.source_filesystem(),
