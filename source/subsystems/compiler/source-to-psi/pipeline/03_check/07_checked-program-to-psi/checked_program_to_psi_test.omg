@@ -6,6 +6,8 @@ use applied_storage.omg as applications;
 use production/storage_types.omg;
 use production/boundary_calls.omg;
 use production/providers/provider_candidates.omg as providers;
+use production/providers/native_services.omg;
+use {compiler_build_model}/native_bindings.omg as native;
 use production/providers/selected_providers.omg as selected;
 use production/machines/machine_order.omg as order;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
@@ -472,6 +474,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
             require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
             require_ok(input.candidate_count == 0 && !input.exhausted);
+            check_native_console(@mutable resolved, @mutable typed, @mutable scratch, @mutable input);
             |declarations|::publication_release(move resolved);
             |facts|::lowered_types_release(move typed);
             |lowered|::lowered_program_release(move program);
@@ -531,15 +534,43 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         }
     }
 
-    machine publish_console(
-        program: @|lowered|::LoweredProgram,
-        resolved: @|declarations|::Publication,
-        typed: @|facts|::LoweredTypes,
+    // A native provider has a service declaration even when this program
+    // calls only one requirement. A missing sibling must block publication.
+    machine check_native_console(
+        resolved: @mutable |declarations|::Publication,
+        typed: @mutable |facts|::LoweredTypes,
         scratch: @mutable |selected|::Workspace,
         input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool8 {
+    ) crashes? Trap {
+        s07_set_pub_kind(resolved, 0, |declarations|::KIND_MODULE);
+        s07_set_pub_parent(resolved, 1, 1);
+        let filename: u32 = |declarations|::intern_name(@mutable resolved.names, "console.omg");
+        let files: @mutable [u32] = |declarations|::module_filename_mut_slice(resolved);
+        match files.length > 0 {
+            true -> { files[0] = filename; },
+            false -> { crash Trap; }
+        };
+        let calls: [u32; 1] = [1u32];
+        let bindings: [|native|::Published; 1] = [|native|::Published {
+            boundary_id: 1, parameter_count: 1,
+            provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } }, ..
+        }];
+        console_input(input);
+        input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
+        require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
+        require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
+        require_ok(input.services[0].name_len > 0 && input.boundary_machines[0].name_len == input.services[0].name_len +| 12);
+        s07_set_pub_kind(resolved, 4, |declarations|::KIND_STATE);
+        s07_set_pub_parent(resolved, 4, 2);
+        require_ok(|facts|::set_boundary_owner(typed, 4, 2));
+        require_ok(|declarations|::set_next_member(resolved, 2, 5));
+        console_input(input);
+        input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
+        require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
+    }
+
+    machine console_input(input: @mutable |codec|::CanonicalPublishInput) {
         |codec|::reset_publish_input(input);
-        input.machine_count = program.machine_count as u64;
         input.boundary_machine_count = 1;
         input.boundary_param_order_count = 1;
         input.service_count = 1;
@@ -551,6 +582,17 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             param_order_count: 1,
             ..
         };
+    }
+
+    machine publish_console(
+        program: @|lowered|::LoweredProgram,
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        scratch: @mutable |selected|::Workspace,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8 {
+        console_input(input);
+        input.machine_count = program.machine_count as u64;
         let calls: [u32; 1] = [1u32];
         |providers|::publish(program, resolved, typed, |order|::Numbering { .. }, @calls[..], 2, |publication_checks|::default_package_key(), scratch, input)
     }
