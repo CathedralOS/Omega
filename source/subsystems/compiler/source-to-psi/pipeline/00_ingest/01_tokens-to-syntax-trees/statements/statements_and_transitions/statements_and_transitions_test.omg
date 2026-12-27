@@ -284,9 +284,14 @@ public machine test_standalone_proof_outputs_rewind_before_retry()
                     assert_true(tables.expressions.count == expression_count && tables.expressions.path_count == paths);
                     assert_true(tables.statements.selector_count == 1 && tables.statements.generated_names.owned_len == 5);
 
-                    tables.statements.selector_count = tables.statements.selectors.length as u32;
+                    let selector_limit: u32 = tables.statements.selectors.length as u32;
+                    tables.statements.selector_count = selector_limit;
+                    assert_true(|entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) in |proofs|::Result::Parsed);
+                    assert_true(tables.statements.selector_count == selector_limit + 1u32 && (tables.statements.selectors.length as u32) >= selector_limit + 1u32);
+                    let owned_after_growth: u64 = tables.statements.generated_names.owned_len;
+                    tables.statements.selector_count = 4294967294u32;
                     assert_true(|entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) in |proofs|::Result::Incomplete);
-                    assert_true(tables.statements.generated_names.owned_len == 5);
+                    assert_true(tables.statements.generated_names.owned_len == owned_after_growth);
                     tables.statements.selector_count = 1;
                     match |entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) {
                         |proofs|::Result::Parsed { value, rest } -> {
@@ -883,14 +888,14 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
                             crash Trap;
                         },
                         true -> {
-                            tables.statements.target_count = limit as u32;
+                            tables.statements.target_count = 4294967294u32;
                             assert_true(|sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) in |sequence|::Result::Incomplete);
                             assert_true(tables.statements.dispatches.used.arms == 0 && tables.statements.count == 0);
                             tables.statements.target_count = (limit - 1) as u32;
-                            tables.statements.dispatches.used.count = dispatch_limit as u32;
+                            tables.statements.dispatches.used.count = 4294967294u32;
                             assert_true(|sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) in |sequence|::Result::Incomplete);
                             assert_true((tables.statements.target_count as u64) == limit - 1 && tables.statements.dispatches.used.arms == 0);
-                            assert_true((tables.statements.dispatches.used.count as u64) == dispatch_limit && tables.statements.count == 0);
+                            assert_true(tables.statements.dispatches.used.count == 4294967294u32 && tables.statements.count == 0);
                             tables.statements.dispatches.used.count = (dispatch_limit - 1) as u32;
                             match |sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) {
                                 |sequence|::Result::Parsed { handles, rest } -> {

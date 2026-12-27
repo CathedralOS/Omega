@@ -2,6 +2,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use production/values/field_projection.omg as projection;
 use production/values/structural_joins.omg as joins;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use cleanup.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -539,4 +540,146 @@ public machine shared_and_cyclic_linear_fields()
     input.structural_fields[0] = child(1, 2);
     check(!retire(@mutable input));
     check(input.cleanup_action_count == 1);
+}
+
+// Unit match arms end in bare jumps without supplying a value. An affine
+// root live before the match inherits across both arms into the shared
+// continuation, arm-local affine values settle on the jump edge, and
+// consuming an inherited root or reopening a settled block fails closed.
+public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_twins()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable input: |codec|::CanonicalPublishInput;
+    record_type(@mutable input);
+    input.structural_place_count = 2;
+    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1,
+        structural_type: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 2,
+        structural_type: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_result_count = 2;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input.struct_op_count = 1;
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0, .. };
+    input.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1, .. };
+    input.op_count = 1;
+
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |ir|::LoweredProgram = move prog_init;
+            check(|dyn|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
+            let blocks: @mutable [|ir|::LoweredBlock] = |dyn|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+            match blocks.length >= 4u64 {
+                true -> {
+                    blocks[0] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_BRANCH,
+                        term_target_true: 2u32,
+                        term_target_false: 3u32,
+                        ..
+                    };
+                    blocks[1] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_JUMP,
+                        term_target_true: 4u32,
+                        term_val_a: |ir|::VALUE_NONE,
+                        ..
+                    };
+                    blocks[2] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_JUMP,
+                        term_target_true: 4u32,
+                        term_val_a: |ir|::VALUE_NONE,
+                        ..
+                    };
+                    blocks[3] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_RETURN,
+                        term_val_a: |ir|::VALUE_NONE,
+                        ..
+                    };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.block_count = 4u32;
+
+            mutable flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
+            let entry_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@input, @mutable flow));
+            // Positive twin 1: branch to two bare-jump unit match arms carries place 1.
+            check(|cleanup|::branch_discards(@mutable input, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry_roots, @mutable flow));
+            check(input.cleanup_action_count == 0u64);
+
+            // Arm 1 (block index 1) creates arm-local place 2 and exits via bare jump.
+            let arm1_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(arm1_roots.inherited.count == 1u64);
+            input.struct_op_count = 2;
+            input.op_count = 2;
+            check(|cleanup|::index_transfers(@input, @mutable flow));
+            check(|cleanup|::carry(@input, @arm1_roots, @mutable flow, 4u64));
+            check(|cleanup|::jump_discards(@mutable input, @mutable flow, 1u64, 1u64));
+            check(input.cleanup_action_count == 1u64 && discard(input.cleanup_actions[0], 2u64));
+            check(input.block_ext_count == 1u64 && input.block_exts[0].block_slot == 1u32 && input.block_exts[0].cleanup_count == 1u32);
+
+            // Arm 2 (block index 2) jumps bare with the same inherited place 1.
+            let arm2_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(arm2_roots.inherited.count == 1u64);
+            check(|cleanup|::carry(@input, @arm2_roots, @mutable flow, 4u64));
+
+            // Continuation (block index 3) settles inherited place 1 once on return.
+            let join_roots: |cleanup|::BlockRoots = match flow.blocks.length >= 4u64 {
+                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(join_roots.inherited.count == 1u64);
+            check(|cleanup|::return_discards(@mutable input, @join_roots, @mutable flow, 2u64, 2u64, 3u64, false));
+            check(input.cleanup_action_count == 2u64 && discard(input.cleanup_actions[1], 1u64));
+
+            // Negative twin 1: bare jump backedge to an already-emitted block fails closed.
+            check(!|cleanup|::carry(@input, @join_roots, @mutable flow, 4u64));
+
+            // Negative twin 2: bare jump after consuming inherited place 1 fails closed.
+            input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input.struct_arg_count = 1u64;
+            check(|cleanup|::index_transfers(@input, @mutable flow));
+            check(!|cleanup|::carry(@input, @arm2_roots, @mutable flow, 4u64));
+
+            // Negative twin 3: out-of-range branch target fails closed.
+            check(!|cleanup|::branch_discards(@mutable input, @program, 0u64, 0u64, 0u64, 0u64, 9u64, 3u64, @entry_roots, @mutable flow));
+
+            |cleanup|::release(move flow);
+            |ir|::lowered_program_release(move program);
+        }
+    };
 }

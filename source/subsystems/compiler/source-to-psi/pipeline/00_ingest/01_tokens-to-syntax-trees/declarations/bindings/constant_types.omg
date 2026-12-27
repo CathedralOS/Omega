@@ -144,7 +144,7 @@ machine named(
 ) -> Result {
     let slot: u64 = table.count;
     let first: u64 = table.used;
-    let outcome: Result = match slot < table.nodes.length && first < table.names.length {
+    let outcome: Result = match |types|::ensure_node_slot(table, slot) && |types|::ensure_name_slot(table, first) {
         false -> Result::Incomplete,
         true -> {
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {

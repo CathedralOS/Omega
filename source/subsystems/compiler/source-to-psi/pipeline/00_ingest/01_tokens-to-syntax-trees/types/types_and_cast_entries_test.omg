@@ -177,18 +177,16 @@ public machine test_argument_publication_reserves_the_whole_list()
                         }
                     };
                     table.argument_count = capacity - 1;
+                    let grown: |spans|::PageHandleSpan = |arguments|::finish_arguments(@mutable pending, 0, @mutable table, 7u32);
+                    assert_true(grown.count == 2 && grown.start.generation == 7 && (grown.start.arena_index as u64) == capacity);
+                    assert_true(pending.argument_count == 0 && table.argument_count == capacity + 1 && table.arguments.length >= capacity + 1);
+                    assert_true(|references|::tref_arguments_get(@table, capacity - 1).arena_index == 1 && |references|::tref_arguments_get(@table, capacity).arena_index == 2);
+                    assert_true(|arguments|::push_argument(@mutable pending, first));
+                    assert_true(|arguments|::push_argument(@mutable pending, last));
+                    table.argument_count = 4294967293u64;
                     let refused: |spans|::PageHandleSpan = |arguments|::finish_arguments(@mutable pending, 0, @mutable table, 7u32);
                     assert_true(refused.start.arena_index == 0 && refused.count == 0);
-                    assert_true(pending.argument_count == 2 && table.argument_count == capacity - 1);
-                    assert_true(|references|::tref_arguments_get(@table, capacity - 1).arena_index == 0);
-                    let single: |spans|::PageHandleSpan = |arguments|::publish_arguments(
-                        @|arguments|::arguments_slice(@pending)[..0u64],
-                        last,
-                        @mutable table,
-                        7u32
-                    );
-                    assert_true(single.count == 1 && single.start.generation == 7 && (single.start.arena_index as u64) == capacity);
-                    assert_true(table.argument_count == capacity && |references|::tref_arguments_get(@table, capacity - 1).arena_index == 2);
+                    assert_true(pending.argument_count == 2 && table.argument_count == 4294967293u64);
                     |arguments|::handle_list_release(move pending);
                     |references|::type_reference_table_release(move table);
                 }

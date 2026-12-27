@@ -3,6 +3,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use statements/assembly.omg;
 use expressions/values.omg;
 use names/identifiers.omg as ids;
+use storage/page_growth.omg;
 use storage/relocation.omg as rel;
 
 public data DispatchPattern [copy] {
@@ -205,12 +206,89 @@ public data StatementTable [linear]
     generated_names: |ids|::IdentifierTextArena;
 }
 
+public machine ensure_statement_slot(
+    table: @mutable StatementTable,
+    slot: u32
+) -> bool8
+    ensures table.count == old(table.count), table.target_count == old(table.target_count), table.targets.length == old(table.targets.length), table.dispatches.items.length == old(table.dispatches.items.length), table.assembly.graphs.length == old(table.assembly.graphs.length)
+    ensures !result || ((slot as u64) < table.statements.length && slot < 4294967294u32)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u32 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<StatementNode>(@mutable table.statements, slot) && (slot as u64) < table.statements.length
+    };
+    outcome
+}
+
+public machine ensure_handle_slot(
+    table: @mutable StatementTable,
+    slot: u32
+) -> bool8
+    ensures table.count == old(table.count), table.handle_count == old(table.handle_count), table.statements.length == old(table.statements.length)
+    ensures !result || ((slot as u64) < table.handles.length && slot < 4294967294u32)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u32 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<|rel|::PageHandle>(@mutable table.handles, slot) && (slot as u64) < table.handles.length
+    };
+    outcome
+}
+
+public machine ensure_block_statement_slot(
+    table: @mutable StatementTable,
+    slot: u64
+) -> bool8
+    ensures table.handle_count == old(table.handle_count), table.block_count == old(table.block_count), table.handles.length == old(table.handles.length)
+    ensures !result || (slot < table.block_statements.length && slot < 4294967294u64)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u64 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<|rel|::PageHandle>(@mutable table.block_statements, slot as u32) && slot < table.block_statements.length
+    };
+    outcome
+}
+
+public machine ensure_target_slot(
+    table: @mutable StatementTable,
+    slot: u32
+) -> bool8
+    ensures table.count == old(table.count), table.target_count == old(table.target_count), table.statements.length == old(table.statements.length)
+    ensures !result || ((slot as u64) < table.targets.length && slot < 4294967294u32)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u32 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<TransitionTargetNode>(@mutable table.targets, slot) && (slot as u64) < table.targets.length
+    };
+    outcome
+}
+
+public machine ensure_dispatch_slot(
+    page: @mutable DispatchPage,
+    slot: u32
+) -> bool8
+    ensures page.used.count == old(page.used.count)
+    ensures !result || ((slot as u64) < page.items.length && slot < 4294967294u32)
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot < 4294967294u32 {
+        false -> false,
+        true -> |page_growth|::ensure_slot::<TableDispatch>(@mutable page.items, slot) && (slot as u64) < page.items.length
+    };
+    outcome
+}
+
 public machine store_local_data(
     table: @mutable StatementTable,
     value: TableLocalData
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.local_data_count;
-    let outcome: u32 = match (slot as u64) < table.local_data.length && slot < 4294967295u32 {
+    let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableLocalData>(@mutable table.local_data, slot) {
         false -> 0u32,
         true -> {
             stmt_local_data_set(table, slot as u64, value);
@@ -224,9 +302,11 @@ public machine store_local_data(
 public machine store_transition(
     table: @mutable StatementTable,
     value: TableTransition
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.transition_count;
-    let outcome: u32 = match (slot as u64) < table.transitions.length && slot < 4294967295u32 {
+    let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableTransition>(@mutable table.transitions, slot) {
         false -> 0u32,
         true -> {
             stmt_transitions_set(table, slot as u64, value);
@@ -240,9 +320,11 @@ public machine store_transition(
 public machine store_proof_output_binding(
     table: @mutable StatementTable,
     value: TableProofOutputBindingStatement
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.proof_output_binding_count;
-    let outcome: u32 = match (slot as u64) < table.proof_output_bindings.length && slot < 4294967295u32 {
+    let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings, slot) {
         false -> 0u32,
         true -> {
             stmt_proof_output_bindings_set(table, slot as u64, value);
@@ -256,9 +338,11 @@ public machine store_proof_output_binding(
 public machine store_assignment(
     table: @mutable StatementTable,
     value: TableAssignment
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.assignment_count;
-    let outcome: u32 = match (slot as u64) < table.assignments.length && slot < 4294967295u32 {
+    let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableAssignment>(@mutable table.assignments, slot) {
         false -> 0u32,
         true -> {
             stmt_assignments_set(table, slot as u64, value);
@@ -341,9 +425,11 @@ machine unconditional_crash(
 public machine insert_proof_output_selector(
     table: @mutable StatementTable,
     selector: TableProofOutputSelector
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = table.selector_count;
-    let outcome: bool8 = match (slot as u64) < table.selectors.length && slot < 4294967295u32 {
+    let outcome: bool8 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableProofOutputSelector>(@mutable table.selectors, slot) {
         false -> false,
         true -> {
             stmt_selectors_set(table, slot as u64, selector);

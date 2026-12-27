@@ -322,13 +322,13 @@ machine begin_generic(
     let slot: u64 = table.lifetime_count;
     let generation: u32 = name.path.start.generation;
     let outcome: Step = match {
-        first > slot || slot > table.lifetimes.length -> Step::Stop { result: TypeResult::Incomplete },
+        first > slot || slot > 4294967294u64 -> Step::Stop { result: TypeResult::Incomplete },
         |input|::cursor_code(stream, cursor) == APOSTROPHE -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             match |input|::take_identifier(stream, after, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER),
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    match slot < table.lifetimes.length && remaining > 0 {
+                    match remaining > 0 && |types|::ensure_lifetime_slot(table, slot) {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             |types|::tref_lifetimes_set(table, slot, member);
@@ -402,7 +402,7 @@ machine finish_generic(
     stack: @mutable Stack,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step
-    requires preceding_start <= preceding_end && preceding_end <= |types|::TYPE_NODE_CAPACITY
+    requires preceding_start <= preceding_end && preceding_end <= 4294967294u64
 {
     let index: u64 = name.path.start.arena_index as u64;
     let argument_count: u64 = match last.arena_index == 0 {
@@ -603,7 +603,7 @@ machine applied_argument_name(
     rest: |input|::ParserCursor
 ) -> Step {
     let slot: u64 = tables.type_references.used;
-    let outcome: Step = match slot < tables.type_references.names.length {
+    let outcome: Step = match |types|::ensure_name_slot(@mutable tables.type_references, slot) {
         false -> Step::Stop { result: TypeResult::Incomplete },
         true -> {
             let identifier: |ids|::Identifier = |display|::display_identifier(
@@ -727,7 +727,7 @@ machine finish_argument(
             }
         },
         code != GREATER -> expected(cursor, GREATER),
-        call.start > end || end > |args|::arguments_slice(@stack.pending_arguments).length || end > |types|::TYPE_NODE_CAPACITY ->
+        call.start > end || end > |args|::arguments_slice(@stack.pending_arguments).length || end > 4294967294u64 ->
             Step::Stop { result: TypeResult::Incomplete },
         _ -> {
             stack.pending_arguments.argument_count = call.start;

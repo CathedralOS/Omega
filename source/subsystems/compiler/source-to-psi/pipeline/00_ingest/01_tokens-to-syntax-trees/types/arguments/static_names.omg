@@ -27,7 +27,7 @@ public machine parse_static_name(
             match !allow_members || |input|::cursor_code(stream, after_first) != |input|::PUNCT_COLON_COLON {
                 true -> {
                     let slot: u64 = table.used;
-                    match slot < table.names.length && slot < 4294967295u64 {
+                    match |types|::ensure_name_slot(table, slot) {
                         false -> NameResult::Full,
                         true -> {
                             let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
@@ -71,7 +71,7 @@ machine parse_static_name_qualified(
         |input|::FileQualifierResult::Expected { site, code } -> NameResult::Expected { site: site, code: code },
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
             let start: u64 = table.used;
-            match start <= table.names.length {
+            match start < 4294967294u64 && rest.pos <= rest.end {
                 true -> {
                     match members(stream, rest, generation, allow_members, start, table) {
                         PathResult::Expected { site } -> NameResult::Expected { site: site, code: |tokens|::KIND_IDENTIFIER },
@@ -112,38 +112,29 @@ machine members(
     slot: u64,
     table: @mutable |types|::TypeReferenceTable
 ) -> PathResult
-    requires table.used <= slot && slot <= table.names.length
-    terminates by table.names.length - slot
+    requires table.used <= slot, cursor.pos <= cursor.end
+    terminates by cursor.end - cursor.pos
 {
     let outcome: PathResult = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let start: u64 = table.used;
-            match start <= slot && slot < table.names.length && table.names.length <= 4294967294u64 {
+            match start <= slot && |types|::ensure_name_slot(table, slot) {
                 false -> PathResult::Full,
                 true -> {
-                    let names: @mutable [|ids|::Identifier] = |types|::tref_names_mut_slice(table);
-                    names[slot] = member;
+                    |types|::tref_names_set(table, slot, member);
                     match allow_members && |input|::at_path_member(stream, rest) {
                         true -> {
-                            mutable next_used: u64 = start;
-                            let step_result: PathResult = members_step(
-                                stream,
-                                |input|::cursor_advance(stream, rest),
-                                generation,
-                                allow_members,
-                                start,
-                                slot + 1,
-                                names,
-                                @mutable next_used
-                            );
-                            table.used = next_used;
-                            step_result
+                            let next_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                            match next_cursor.end == cursor.end && next_cursor.pos > cursor.pos && next_cursor.pos <= next_cursor.end && table.used <= slot + 1u64 {
+                                true -> members(stream, next_cursor, generation, allow_members, slot + 1u64, table),
+                                false -> PathResult::Full
+                            }
                         },
                         false -> {
-                            let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
-                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
-                            table.used = slot + 1;
+                            let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1u64) as u32, generation: generation };
+                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1u64 - start) as u32 };
+                            table.used = slot + 1u64;
                             PathResult::Parsed { path: path, rest: rest }
                         }
                     }
@@ -152,40 +143,4 @@ machine members(
         }
     };
     outcome
-
-    machine members_step(
-        stream: @|tokens|::CompactTokenStream,
-        cursor: |input|::ParserCursor,
-        generation: u32,
-        allow_members: bool8,
-        start: u64,
-        slot: u64,
-        names: @mutable [|ids|::Identifier],
-        used_out: @mutable u64
-    ) -> PathResult
-        requires start <= slot && slot <= names.length && names.length <= 4294967294u64
-        terminates by names.length - slot
-    {
-        let outcome: PathResult = match |input|::take_identifier(stream, cursor, generation) {
-            |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
-            |input|::IdentifierResult::Taken { member, rest } -> {
-                match slot < names.length {
-                    false -> PathResult::Full,
-                    true -> {
-                        names[slot] = member;
-                        match allow_members && |input|::at_path_member(stream, rest) {
-                            true -> members_step(stream, |input|::cursor_advance(stream, rest), generation, allow_members, start, slot + 1, names, used_out),
-                            false -> {
-                                let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
-                                let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
-                                $used_out = slot + 1;
-                                PathResult::Parsed { path: path, rest: rest }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }

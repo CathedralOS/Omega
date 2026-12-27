@@ -123,7 +123,7 @@ machine primary(
         span: |rel|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
     };
     let outcome: |st|::ExpressionResult = match {
-        table.count >= table.nodes.length -> |st|::ExpressionResult::Incomplete,
+        !|values|::ensure_expression_slot(table, table.count) -> |st|::ExpressionResult::Incomplete,
         head == |lookahead|::PRIMARY_DISPATCH_INTEGER -> {
             match |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Invalid -> |st|::ExpressionResult::Refused { error: |st|::ExpressionError::InvalidInteger, site: cursor },

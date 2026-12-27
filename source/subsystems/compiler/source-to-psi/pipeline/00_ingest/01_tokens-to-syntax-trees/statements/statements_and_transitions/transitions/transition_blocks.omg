@@ -244,8 +244,7 @@ machine publish(
 ) -> Result {
     let slot: u32 = table.dispatches.used.count;
     let index: u32 = table.count;
-    let outcome: Result = match (slot as u64) < table.dispatches.items.length && slot < 4294967295u32 && (index as u64) < table.statements.length
-            && index < 4294967295u32 {
+    let outcome: Result = match |flow|::ensure_dispatch_slot(@mutable table.dispatches, slot) && |flow|::ensure_statement_slot(table, index) {
         false -> Result::Incomplete,
         true -> {
             |flow|::disp_items_set(@mutable table.dispatches, slot as u64, dispatch);
@@ -463,7 +462,7 @@ public machine resume_target(
     let capacity: u64 = tables.statements.dispatches.arms.length;
     let slot: u32 = tables.statements.target_count;
     let outcome: Result = match count >(frame.first as u64) && count <= capacity && (tables.statements.dispatches.used.arms as u64) <= capacity - count
-            && (slot as u64) < tables.statements.targets.length && slot < 4294967295u32 {
+            && |flow|::ensure_target_slot(@mutable tables.statements, slot) {
         false -> Result::Incomplete,
         true -> {
             let targets_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);

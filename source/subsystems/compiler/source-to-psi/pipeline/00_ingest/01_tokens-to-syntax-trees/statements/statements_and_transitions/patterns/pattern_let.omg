@@ -45,7 +45,7 @@ machine local(
     binding: |flow|::TableLocalData
 ) -> bool8 {
     let index: u32 = table.count;
-    let outcome: bool8 = match binding.name.kind != |ids|::IDENT_KIND_MISSING && index < 4294967295u32 && (index as u64) < table.statements.length {
+    let outcome: bool8 = match binding.name.kind != |ids|::IDENT_KIND_MISSING && |flow|::ensure_statement_slot(table, index) {
         false -> false,
         true -> {
             let local_slot: u32 = |flow|::store_local_data(table, binding);
