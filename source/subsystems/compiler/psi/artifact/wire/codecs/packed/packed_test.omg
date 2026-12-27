@@ -1,0 +1,504 @@
+use columns.omg;
+use interval.omg as coder;
+use operations.omg;
+use packed.omg;
+use page.omg;
+use varint.omg;
+
+public data PackedTestBufs {
+    raw: [u8; 4096];
+    out: [u8; 4096];
+    wire: [u8; 4096];
+    stream: [u8; 4096];
+    dictionary: [u32; 32768];
+    model: [u32; 77568];
+}
+
+public data PackedTestFn = machine(bufs: @mutable PackedTestBufs) crashes? Trap;
+
+public machine with_packed_bufs<const Test: PackedTestFn>()
+    crashes? Trap
+{
+    mutable bufs: PackedTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait PackedCodecTests {
+    machine run(
+        bufs: @mutable PackedTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_pattern(
+    bytes: @mutable [u8],
+    period: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match remaining == 0 || remaining > bytes.length {
+        true -> {},
+        false -> {
+            let index: u64 = remaining - 1;
+            bytes[index] = match period == 0 {
+                true -> 42u8,
+                false -> ((index % period) & 255u64) as u8
+            };
+            fill_pattern(bytes, period, index)
+        }
+    };
+}
+
+machine fill_u32(
+    words: @mutable [u32],
+    value: u32,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match remaining == 0 || remaining > words.length {
+        true -> {},
+        false -> {
+            words[remaining - 1] = value;
+            fill_u32(words, value, remaining - 1)
+        }
+    };
+}
+
+machine bytes_same(
+    left: @[u8],
+    right: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    transition {
+        count > left.length || count > right.length -> false,
+        count == 0 -> true,
+        left[count - 1] != right[count - 1] -> false,
+        _ -> bytes_same(left, right, count - 1)
+    }
+}
+
+machine check_pattern(
+    bytes: @[u8],
+    period: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining > bytes.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let index: u64 = remaining - 1;
+            let expected: u8 = match period == 0 {
+                true -> 42u8,
+                false -> ((index % period) & 255u64) as u8
+            };
+            match bytes[index] == expected {
+                true -> check_pattern(bytes, period, index),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_vector(
+    bufs: @mutable PackedTestBufs,
+    count: u64,
+    period: u64,
+    expected: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match count > bufs.raw.length || count > bufs.out.length {
+        true -> false,
+        false -> {
+            fill_pattern(@mutable bufs.raw[..count], period, count);
+            let written: u64 = |packed|::write(
+                @bufs.raw[..count],
+                @mutable bufs.wire[..],
+                @mutable bufs.dictionary[..],
+                @mutable bufs.model[..],
+                @mutable bufs.stream[..]
+            );
+            let matches: bool8 = written == expected.length && bytes_same(expected, @bufs.wire[..], written);
+            fill_pattern(@mutable bufs.out[..count], 1, count);
+            let decoded: |packed|::Read = |packed|::read(
+                expected,
+                @mutable bufs.out[..],
+                @mutable bufs.dictionary[..],
+                @mutable bufs.model[..],
+                @mutable bufs.stream[..]
+            );
+            matches && decoded.ok && decoded.next == written && decoded.length == count && check_pattern(@bufs.out[..count], period, count)
+        }
+    };
+    outcome
+}
+
+machine rejects_read(
+    bufs: @mutable PackedTestBufs,
+    input: @[u8]
+) -> bool8 {
+    !|packed|::read(input, @mutable bufs.out[..], @mutable bufs.dictionary[..], @mutable bufs.model[..], @mutable bufs.stream[..]).ok
+}
+
+machine check_truncations(
+    bufs: @mutable PackedTestBufs,
+    bytes: @[u8],
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let outcome: bool8 = match {
+        count == 0 -> true,
+        count > bytes.length || !rejects_read(bufs, @bytes[..count - 1]) -> false,
+        _ -> check_truncations(bufs, bytes, count - 1)
+    };
+    outcome
+}
+
+machine encode_literals_only_page(
+    bufs: @mutable PackedTestBufs,
+    byte_value: u8,
+    count: u64
+) -> u64 {
+    let outcome: u64 = match !|coder|::reset(@mutable bufs.model[..]) || count < 15 || count > bufs.stream.length {
+        true -> 0u64,
+        false -> {
+            mutable state: |coder|::Interval = |coder|::encoder();
+            // Token = (15 << 4) | 0 = 0xF0: literal-only non-canonical encoding of a compressible run.
+            _ = |coder|::symbol(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], 256u64, 240u8);
+            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::LITERALS, count - 15);
+            write_repeated_literals(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], byte_value, 0u64, count);
+            |coder|::finish(@mutable state, @mutable bufs.stream[..]);
+            match state.failed {
+                true -> 0u64,
+                false -> state.cursor
+            }
+        }
+    };
+    outcome
+
+    machine write_repeated_literals(
+        state: @mutable |coder|::Interval,
+        model: @mutable [u32],
+        stream: @mutable [u8],
+        byte_value: u8,
+        prev_byte: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining == 0 || state.failed {
+            true -> {},
+            false -> {
+                _ = |coder|::symbol(state, model, stream, prev_byte, byte_value);
+                write_repeated_literals(state, model, stream, byte_value, byte_value as u64, remaining - 1)
+            }
+        };
+    }
+}
+
+machine encode_single_sequence_page(
+    bufs: @mutable PackedTestBufs,
+    literal_byte: u8,
+    lit_count: u64,
+    match_len: u64,
+    distance_code: u64
+) -> u64 {
+    let outcome: u64 = match !|coder|::reset(@mutable bufs.model[..]) || lit_count > 14 || match_len < 4 || match_len > 18 {
+        true -> 0u64,
+        false -> {
+            mutable state: |coder|::Interval = |coder|::encoder();
+            let tag: u64 = match_len - 4;
+            let token: u8 = (((lit_count <<% 4u64) | tag) & 255u64) as u8;
+            _ = |coder|::symbol(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], 256u64, token);
+            emit_lits(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], literal_byte, 0u64, lit_count);
+            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::DISTANCE +% 3u64 *% tag, distance_code);
+            |coder|::finish(@mutable state, @mutable bufs.stream[..]);
+            match state.failed {
+                true -> 0u64,
+                false -> state.cursor
+            }
+        }
+    };
+    outcome
+
+    machine emit_lits(
+        state: @mutable |coder|::Interval,
+        model: @mutable [u32],
+        stream: @mutable [u8],
+        byte_value: u8,
+        prev_byte: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining == 0 || state.failed {
+            true -> {},
+            false -> {
+                _ = |coder|::symbol(state, model, stream, prev_byte, byte_value);
+                emit_lits(state, model, stream, byte_value, byte_value as u64, remaining - 1)
+            }
+        };
+    }
+}
+
+public machine test_inline_and_canonical_vectors(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    // Inline tables (0, 1, 128 bytes) roundtrip and leave trailing bytes untouched.
+    let zero_len: u64 = |packed|::write(@bufs.raw[..0], @mutable bufs.wire[..], @mutable bufs.dictionary[..], @mutable bufs.model[..], @mutable bufs.stream[..]);
+    require_ok(zero_len == 1 && bufs.wire[0] == 0);
+    let zero_rd: |packed|::Read = |packed|::read(
+        @bufs.wire[..1],
+        @mutable bufs.out[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(zero_rd.ok && zero_rd.length == 0 && zero_rd.next == 1);
+
+    fill_pattern(@mutable bufs.raw[..128], 17, 128);
+    let inline_len: u64 = |packed|::write(
+        @bufs.raw[..128],
+        @mutable bufs.wire[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(inline_len == 130 && inline_len < bufs.wire.length);
+    bufs.wire[inline_len] = 99u8;
+    let inline_rd: |packed|::Read = |packed|::read(
+        @bufs.wire[..inline_len + 1],
+        @mutable bufs.out[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(inline_rd.ok && inline_rd.length == 128 && inline_rd.next == inline_len && bytes_same(@bufs.raw[..128], @bufs.out[..128], 128));
+
+    // Canonical compressed vectors.
+    require_ok(verify_vector(bufs, 129, 0, "\x81\x01\x08\x1f\x2a\x6d\0\0\0\0\0"));
+    require_ok(verify_vector(bufs, 257, 0, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\0"));
+    require_ok(verify_vector(
+        bufs,
+        517,
+        19,
+        "\x85\x04\x1f\xff\x04\x00\x01\x49\xdf\x53\x9c\x79\x4a\x1a\xeb\xbc\x8d\x5e\x2e\xff\xd0\xa1\xae\x84\x5e\x0c\x6e\x22\xce\x98\x8b\x3a\x24\x00"
+    ));
+    require_ok(verify_vector(
+        bufs,
+        4096,
+        0,
+        "\x80\x20\x34\x1f\x2a\xed\x01\x00\x0f\xeb\x65\xc2\xca\xd4\x81\x28\xd6\x81\x45\xa9\xf9\x58\x1e\xd8\x3b\x1f\xf2\x76\x8a\x7d\x48\x10\x94\xd2\xbc\xcf\x05\x52\x81\xfd\x15\x9f\xe1\x20\x6f\x66\x57\xa7\x98\x0a\xba\x29\x68\xed\x9e"
+    ));
+}
+
+public machine test_monotonic_dictionary_epoch(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    let count: u64 = 517;
+    let slots: u64 = |packed|::dictionary_slots(count);
+    require_ok(slots <= bufs.dictionary.length);
+    fill_pattern(@mutable bufs.raw[..count], 19, count);
+
+    // Fresh zeroed dictionary baseline at base=0.
+    fill_u32(@mutable bufs.dictionary[..slots], 0u32, slots);
+    require_ok(|coder|::reset(@mutable bufs.model[..]));
+    let fresh_len: u64 = |page|::encode_epoch(@bufs.raw[..count], @mutable bufs.dictionary[..slots], @mutable bufs.model[..], @mutable bufs.stream[..], 0u32);
+    require_ok(fresh_len > 0 && fresh_len <= bufs.wire.length);
+    // Copy encoded stream to wire for comparison.
+    fill_pattern(@mutable bufs.wire[..fresh_len], 0, fresh_len);
+    copy_exact(@mutable bufs.wire[..], @bufs.stream[..], fresh_len);
+
+    // Poison every dictionary slot with stale entries <= base=500u32 and encode at base=500u32.
+    fill_u32(@mutable bufs.dictionary[..slots], 500u32, slots);
+    require_ok(|coder|::reset(@mutable bufs.model[..]));
+    let epoch_len: u64 = |page|::encode_epoch(@bufs.raw[..count], @mutable bufs.dictionary[..slots], @mutable bufs.model[..], @mutable bufs.stream[..], 500u32);
+    require_ok(epoch_len == fresh_len && epoch_len <= bufs.stream.length && bytes_same(@bufs.wire[..fresh_len], @bufs.stream[..epoch_len], fresh_len));
+
+    // Direct decode_and_verify_page with poisoned stale slots <= base=1024u32 must succeed identically.
+    fill_u32(@mutable bufs.dictionary[..slots], 1024u32, slots);
+    fill_pattern(@mutable bufs.out[..count], 1, count);
+    require_ok(|page|::decode_and_verify_page(
+        @bufs.wire[..fresh_len],
+        @mutable bufs.out[..count],
+        @mutable bufs.dictionary[..slots],
+        @mutable bufs.model[..],
+        1024u32
+    ));
+    require_ok(check_pattern(@bufs.out[..count], 19, count));
+
+    // Epoch overflow guard rejects base values too close to u32::MAX.
+    require_ok(!|page|::decode_and_verify_page(
+        @bufs.wire[..fresh_len],
+        @mutable bufs.out[..count],
+        @mutable bufs.dictionary[..slots],
+        @mutable bufs.model[..],
+        4294967200u32
+    ));
+
+    machine copy_exact(
+        dst: @mutable [u8],
+        src: @[u8],
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining == 0 || remaining > dst.length || remaining > src.length {
+            true -> {},
+            false -> {
+                dst[remaining - 1] = src[remaining - 1];
+                copy_exact(dst, src, remaining - 1)
+            }
+        };
+    }
+}
+
+public machine test_adversarial_non_canonical_and_tamper(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    // All truncations, low-bit junk, short pages, and non-minimal varints fail closed.
+    require_ok(check_truncations(bufs, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\0", 12));
+    require_ok(rejects_read(bufs, "\x81\x02\x09\x1f\x2a\xed\x01\0\0\0\0\x01"));
+    require_ok(rejects_read(bufs, "\x81\x01\x01\0"));
+    require_ok(rejects_read(bufs, "\x81\x01\x04\0\0\0\0"));
+    require_ok(rejects_read(bufs, "\x80\0"));
+    require_ok(rejects_read(bufs, "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x02"));
+
+    // Trailing extra byte appended to a valid compressed page fails direct verify_exact_finish.
+    let valid_page: @[u8] = "\x1f\x2a\x6d\0\0\0\0\0";
+    require_ok(|packed|::decode_and_verify_page(valid_page, @mutable bufs.out[..129], @mutable bufs.dictionary[..], @mutable bufs.model[..]));
+    require_ok(!|packed|::decode_and_verify_page("\x1f\x2a\x6d\0\0\0\0\0\0", @mutable bufs.out[..129], @mutable bufs.dictionary[..], @mutable bufs.model[..]));
+
+    // Non-canonical literal-only encoding of 129 identical 0x2A bytes is rejected by canonical LZ verification.
+    let lit_len: u64 = encode_literals_only_page(bufs, 42u8, 129u64);
+    require_ok(lit_len >= 4 && lit_len <= bufs.stream.length);
+    require_ok(!|packed|::decode_and_verify_page(@bufs.stream[..lit_len], @mutable bufs.out[..129], @mutable bufs.dictionary[..], @mutable bufs.model[..]));
+
+    // Non-canonical distance code (distance=1 is already in recent[0..4], encoded as offset=4) fails BOTH page::decode and decode_and_verify_page.
+    let noncanon_dist_len: u64 = encode_single_sequence_page(bufs, 42u8, 1u64, 4u64, 4u64);
+    require_ok(noncanon_dist_len >= 4 && noncanon_dist_len <= bufs.stream.length);
+    require_ok(!|packed|::decode_and_verify_page(
+        @bufs.stream[..noncanon_dist_len],
+        @mutable bufs.out[..5],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..]
+    ));
+    require_ok(|coder|::reset(@mutable bufs.model[..]));
+    require_ok(!|page|::decode(@mutable bufs.stream[..noncanon_dist_len], @mutable bufs.model[..], @mutable bufs.out[..5]));
+
+    // Distance > position (distance=2 coded as offset=1 at position=1) and zero-distance/overlong match fail closed.
+    let bad_dist_len: u64 = encode_single_sequence_page(bufs, 42u8, 1u64, 4u64, 1u64);
+    require_ok(bad_dist_len >= 4 && bad_dist_len <= bufs.stream.length);
+    require_ok(|coder|::reset(@mutable bufs.model[..]));
+    require_ok(!|page|::decode(@mutable bufs.stream[..bad_dist_len], @mutable bufs.model[..], @mutable bufs.out[..5]));
+}
+
+public machine test_varint_operations_and_columns(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    // Varint boundary roundtrips + invalid non-minimal/overflow encodings.
+    let values: [u64; 5] = [0u64, 127u64, 128u64, 16383u64, 18446744073709551615u64];
+    check_varints(@mutable bufs.wire[..], @values[..], 0u64);
+    require_ok(!|varint|::get("\x80\x00", 0).ok);
+    require_ok(!|varint|::get("\xff\xff\xff\xff\xff\xff\xff\xff\xff\x02", 0).ok);
+    require_ok(!|varint|::get("", 0).ok);
+
+    // Operations header roundtrip + invalid flags/zero fields.
+    let op_bytes: @[u8] = "\xac\x02\x1e\0\x01\x7f";
+    let decoded_op: |operations|::Decoded = |operations|::read(op_bytes);
+    require_ok(decoded_op.ok && decoded_op.next == op_bytes.length && decoded_op.row.identity == 300 && decoded_op.row.has_binding && decoded_op.row.binding == 0
+        && decoded_op.row.result_tag == 2 && decoded_op.row.contract == 1 && decoded_op.row.crossing == 127);
+    let op_written: u64 = |operations|::write(decoded_op.row, @mutable bufs.wire[..]);
+    require_ok(op_written == op_bytes.length && bytes_same(op_bytes, @bufs.wire[..], op_written));
+    require_ok(!|operations|::read("\0\0").ok);
+    require_ok(!|operations|::read("\x01\x03").ok);
+    require_ok(!|operations|::read("\x01\x20").ok);
+    require_ok(!|operations|::read("\x01\x08\0").ok);
+    require_ok(!|operations|::read("\x01\x10\0").ok);
+
+    // Columns framing roundtrip + trailing-byte rejection.
+    let col_len: u64 = |columns|::write(
+        "ABCDEFGH",
+        "X",
+        "1234",
+        "WXYZ",
+        "",
+        "",
+        @mutable bufs.wire[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(col_len > |columns|::HEADER && col_len < bufs.wire.length);
+    let cols: |columns|::Columns = |columns|::read(
+        @bufs.wire[..col_len],
+        @mutable bufs.out[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(cols.ok && cols.declarations == 8 && cols.proofs == 9 && cols.machines == 13 && cols.blocks == 17 && cols.operations == 17 && cols.end == 17);
+    require_ok(bytes_same("ABCDEFGHX1234WXYZ", @bufs.out[..17], 17));
+    bufs.wire[col_len] = 0u8;
+    require_ok(!|columns|::read(
+        @bufs.wire[..col_len + 1],
+        @mutable bufs.out[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    ).ok);
+
+    machine check_varints(
+        scratch: @mutable [u8],
+        expected_vals: @[u64],
+        index: u64
+    )
+        requires index <= expected_vals.length
+        terminates by expected_vals.length - index
+        crashes? Trap
+    {
+        match index >= expected_vals.length {
+            true -> {},
+            false -> {
+                let value: u64 = expected_vals[index];
+                let len: u64 = |varint|::put(scratch, 0, value);
+                require_ok(len > 0 && len <= 10 && len <= scratch.length);
+                let got: |varint|::Number = |varint|::get(@scratch[..len], 0);
+                require_ok(got.ok && got.value == value && got.next == len);
+                check_varints(scratch, expected_vals, index + 1)
+            }
+        };
+    }
+}

@@ -1,5 +1,8 @@
+use packed_test.omg as packed_tests;
+
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_packed_tables" };
+    _ = builder.tests.group::<|packed_tests|::PackedCodecTests::run, |packed_tests|::with_packed_bufs>();
 }

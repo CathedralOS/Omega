@@ -92,12 +92,22 @@ public machine encode(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
+    encode_epoch(input, table, model, stream, 0u32)
+}
+
+public machine encode_epoch(
+    input: @[u8],
+    table: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    base: u32
+) -> u64 {
     mutable state: |coder|::Interval = |coder|::encoder();
     let buckets: u64 = |dict|::bucket_count(input.length);
-    let outcome: u64 = match input.length > PAGE || table.length < buckets *% 8u64 {
+    let outcome: u64 = match input.length > PAGE || table.length < buckets *% 8u64 || (base as u64) >= 4294967295u64 - input.length {
         true -> 0u64,
         false -> {
-            runs(@mutable state, model, stream, input, table, buckets, |dict|::initial(), 0, 0, 0, input.length);
+            runs(@mutable state, model, stream, input, table, buckets, |dict|::initial(), 0, 0, 0, input.length, base);
             |coder|::finish(@mutable state, stream);
             match state.failed {
                 true -> 0u64,
@@ -119,7 +129,8 @@ machine runs(
     last: u64,
     start: u64,
     position: u64,
-    remaining: u64
+    remaining: u64,
+    base: u32
 )
     terminates by remaining
 {
@@ -137,22 +148,22 @@ machine runs(
             }
         },
         _ -> {
-            let run: |dict|::CopyRun = |dict|::select_copy(input, position, recent, table, buckets);
+            let run: |dict|::CopyRun = |dict|::select_copy_epoch(input, position, recent, table, buckets, base);
             let length: u64 = run.length;
             match {
                 run.distance == 0 || length > remaining -> {
                     state.failed = true;
                 },
-                length == 0 -> runs(state, model, stream, input, table, buckets, recent, last, start, position +% 1u64, remaining - 1),
+                length == 0 -> runs(state, model, stream, input, table, buckets, recent, last, start, position +% 1u64, remaining - 1, base),
                 _ -> {
                     let code: u64 = |dict|::encode(recent, run.distance);
                     let tag: u64 = sequence(state, model, stream, input, start, position - start, length, code, last);
                     let next: u64 = position +% length;
-                    match remaining - length >= 7 && !|dict|::remember(input, next -% 1u64, table, buckets) {
+                    match remaining - length >= 7 && !|dict|::remember_epoch(input, next -% 1u64, table, buckets, base) {
                         true -> {
                             state.failed = true;
                         },
-                        false -> runs(state, model, stream, input, table, buckets, |dict|::promote(recent, code), tag, next, next, remaining - length)
+                        false -> runs(state, model, stream, input, table, buckets, |dict|::promote(recent, code), tag, next, next, remaining - length, base)
                     }
                 }
             }
@@ -183,6 +194,57 @@ machine read_literals(
     outcome
 }
 
+machine read_literals_readonly(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @mutable [u8],
+    position: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        state.failed -> false,
+        remaining == 0 -> true,
+        position >= output.length -> false,
+        _ -> {
+            let context: u64 = previous(output, position);
+            output[position] = |coder|::symbol_read(state, model, stream, context);
+            read_literals_readonly(state, model, stream, output, position + 1, remaining - 1)
+        }
+    };
+    outcome
+}
+
+machine verify_literals_readonly(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @[u8],
+    position: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    match {
+        state.failed || remaining == 0 -> {},
+        position >= output.length -> {
+            state.failed = true;
+        },
+        _ -> {
+            let context: u64 = previous(output, position);
+            let actual: u8 = |coder|::symbol_read(state, model, stream, context);
+            match actual != output[position] {
+                true -> {
+                    state.failed = true;
+                },
+                false -> verify_literals_readonly(state, model, stream, output, position + 1, remaining - 1)
+            }
+        }
+    };
+}
+
 machine copy_run(
     output: @mutable [u8],
     position: u64,
@@ -208,8 +270,163 @@ public machine decode(
     output: @mutable [u8]
 ) -> bool8 {
     mutable state: |coder|::Interval = |coder|::decoder(stream);
-    output.length <= PAGE && expand(@mutable state, model, stream, output, |dict|::initial(), 0, output.length) && state.cursor == stream.length
-        && state.code == state.low
+    output.length <= PAGE && expand(@mutable state, model, stream, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
+        state,
+        stream.length
+    )
+}
+
+// Decodes `input` into `output` with exact-finish and canonical recent-offset
+// checks, then verifies canonical LZ match selection directly in lockstep with
+// a read-only interval decoder (no re-encoding or token buffer).
+public machine decode_and_verify_page(
+    input: @[u8],
+    output: @mutable [u8],
+    table: @mutable [u32],
+    model: @mutable [u32],
+    base: u32
+) -> bool8 {
+    let buckets: u64 = |dict|::bucket_count(output.length);
+    let outcome: bool8 = match {
+        output.length > PAGE || table.length < buckets *% 8u64 || (base as u64) >= 4294967295u64 - output.length -> false,
+        !|coder|::reset(model) -> false,
+        _ -> {
+            mutable decode_state: |coder|::Interval = |coder|::decoder(input);
+            let decoded_ok: bool8 = expand_readonly(@mutable decode_state, model, input, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
+                decode_state,
+                input.length
+            );
+            match !decoded_ok || !|coder|::reset(model) {
+                true -> false,
+                false -> {
+                    mutable verify_state: |coder|::Interval = |coder|::decoder(input);
+                    verify_runs(@mutable verify_state, model, input, @output[..], table, buckets, |dict|::initial(), 0, 0, 0, output.length, base);
+                    |coder|::verify_exact_finish(verify_state, input.length)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_sequence(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @[u8],
+    start: u64,
+    count: u64,
+    length: u64,
+    distance: u64,
+    last: u64
+) -> u64 {
+    let extra: u64 = match length >= 4 {
+        true -> length - 4,
+        false -> 0u64
+    };
+    let tag: u64 = minimum(extra, 15);
+    let expected_token: u8 = (((minimum(count, 15) <<% 4u64) | tag) & 255u64) as u8;
+    let context: u64 = |coder|::token_context($state, last, start);
+    let actual_token: u8 = |coder|::symbol_read(state, model, stream, context);
+    match actual_token != expected_token {
+        true -> {
+            state.failed = true;
+        },
+        false -> {
+            match count >= 15 {
+                true -> {
+                    let extra_lit: u64 = |coder|::number_read(state, model, stream, |coder|::LITERALS);
+                    match extra_lit != count - 15 {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            verify_literals_readonly(state, model, stream, output, start, count);
+            match extra >= 15 {
+                true -> {
+                    let extra_copy: u64 = |coder|::number_read(state, model, stream, |coder|::COPIES);
+                    match extra_copy != extra - 15 {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match length > 0 {
+                true -> {
+                    let actual_dist: u64 = |coder|::number_read(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7));
+                    match actual_dist != distance {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+    tag
+}
+
+machine verify_runs(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @[u8],
+    table: @mutable [u32],
+    buckets: u64,
+    recent: |dict|::Recent,
+    last: u64,
+    start: u64,
+    position: u64,
+    remaining: u64,
+    base: u32
+)
+    terminates by remaining
+{
+    match {
+        state.failed -> {},
+        start > position || position > output.length -> {
+            state.failed = true;
+        },
+        remaining < 8 -> {
+            match start < output.length {
+                true -> {
+                    _ = verify_sequence(state, model, stream, output, start, output.length - start, 0, 0, last);
+                },
+                false -> {}
+            }
+        },
+        _ -> {
+            let run: |dict|::CopyRun = |dict|::select_copy_epoch(output, position, recent, table, buckets, base);
+            let length: u64 = run.length;
+            match {
+                run.distance == 0 || length > remaining -> {
+                    state.failed = true;
+                },
+                length == 0 -> verify_runs(state, model, stream, output, table, buckets, recent, last, start, position +% 1u64, remaining - 1, base),
+                _ -> {
+                    let code: u64 = |dict|::encode(recent, run.distance);
+                    let tag: u64 = verify_sequence(state, model, stream, output, start, position - start, length, code, last);
+                    let next: u64 = position +% length;
+                    match remaining - length >= 7 && !|dict|::remember_epoch(output, next -% 1u64, table, buckets, base) {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false ->
+                            verify_runs(state, model, stream, output, table, buckets, |dict|::promote(recent, code), tag, next, next, remaining - length, base)
+                    }
+                }
+            }
+        }
+    };
 }
 
 machine expand(
@@ -248,8 +465,56 @@ machine expand(
                     let available: u64 = remaining - count;
                     match {
                         state.failed || length < 4 || length > 256 || length > available -> false,
+                        offset >= 4 && |dict|::contains (recent, distance) -> false,
                         !copy_run(output, position +% count, distance, length) -> false,
                         _ -> expand(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine expand_readonly(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @mutable [u8],
+    recent: |dict|::Recent,
+    last: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        state.failed || remaining > output.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let position: u64 = output.length - remaining;
+            let context: u64 = |coder|::token_context($state, last, position);
+            let token: u8 = |coder|::symbol_read(state, model, stream, context);
+            let tag: u64 = (token & 15u8) as u64;
+            let count: u64 = match token >= 240u8 {
+                true -> 15u64 +% |coder|::number_read(state, model, stream, |coder|::LITERALS),
+                false -> (token >> 4u8) as u64
+            };
+            match {
+                count > remaining || !read_literals_readonly(state, model, stream, output, position, count) -> false,
+                count == remaining -> tag == 0,
+                _ -> {
+                    let length: u64 = match tag == 15 {
+                        true -> 19u64 +% |coder|::number_read(state, model, stream, |coder|::COPIES),
+                        false -> 4u64 +% tag
+                    };
+                    let offset: u64 = |coder|::number_read(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7));
+                    let distance: u64 = |dict|::decode(recent, offset);
+                    let available: u64 = remaining - count;
+                    match {
+                        state.failed || length < 4 || length > 256 || length > available -> false,
+                        offset >= 4 && |dict|::contains (recent, distance) -> false,
+                        !copy_run(output, position +% count, distance, length) -> false,
+                        _ -> expand_readonly(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
                     }
                 }
             }

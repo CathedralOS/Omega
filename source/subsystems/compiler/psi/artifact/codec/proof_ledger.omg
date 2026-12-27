@@ -173,9 +173,10 @@ machine check_offsets(
         offsets.length < 4 -> BAD_COUNT,
         _ -> {
             let end: u64 = |bytes|::load_u32_le(offsets, 0) as u64;
-            let size: u64 = (end -% first) *% 4;
+            let length: u64 = end -% first;
+            let size: u64 = length *% 4;
             match {
-                end < first || size > callers.length -> BAD_COUNT,
+                end < first || length > count || size > callers.length -> BAD_COUNT,
                 !check_callers(@callers[..size], count, 0) -> BAD_COUNT,
                 _ -> check_offsets(@offsets[4..], @callers[size..], count, end)
             }
