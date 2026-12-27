@@ -78,8 +78,8 @@ pub enum EntryTableSupplier {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RetainedNativeBindings {
     pub identities: Arc<TerminalIdentityTable>, // Shared identity table for all `rows` after `retain`.
-    pub rows: Vec<RetainedNativeBinding>,       // Unique per `BoundaryMachineId`.
-    pub entry_table_suppliers: Vec<EntryTableSupplier>, // Sorted and deduplicated by `with_entry_table_suppliers`.
+    pub rows: Arc<[RetainedNativeBinding]>,     // Unique per `BoundaryMachineId`.
+    pub entry_table_suppliers: Arc<[EntryTableSupplier]>, // Sorted and deduplicated by `with_entry_table_suppliers`.
 }
 
 impl RetainedNativeBindings {
@@ -90,7 +90,7 @@ impl RetainedNativeBindings {
             }
             suppliers.dedup();
         }
-        self.entry_table_suppliers = suppliers;
+        self.entry_table_suppliers = suppliers.into();
         self
     }
 
@@ -110,13 +110,13 @@ impl RetainedNativeBindings {
         let mut digest =
             wire::digest_encoder::DomainDigestEncoder::new(b"omega.native-build-bindings.v1\0");
         digest.u64(self.rows.len() as u64);
-        for row in &self.rows {
+        for row in self.rows.iter() {
             digest.u64(row.boundary.get());
             digest.raw(&row.binding.receipt().identity_digest());
             digest.raw(row.schema.identity_digest().as_bytes());
         }
         digest.u64(self.entry_table_suppliers.len() as u64);
-        for supplier in &self.entry_table_suppliers {
+        for supplier in self.entry_table_suppliers.iter() {
             match *supplier {
                 EntryTableSupplier::PhysicalEntry { machine, boundary } => {
                     digest.byte(1);
@@ -155,8 +155,8 @@ impl RetainedNativeBindings {
         }
         Ok(Self {
             identities: Arc::new(identities.build()),
-            rows,
-            entry_table_suppliers: Vec::new(),
+            rows: rows.into(),
+            entry_table_suppliers: Arc::from([]),
         })
     }
 }

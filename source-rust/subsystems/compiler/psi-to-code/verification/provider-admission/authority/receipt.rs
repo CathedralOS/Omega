@@ -374,8 +374,8 @@ pub struct TerminalAuthorityClosureReviewReceipt {
     selected_provider_closure: build_providers::selections::SelectedProviderClosureDigest,
     physical_policy: TerminalAuthorityPolicyIdentity,
     permission_policy: Option<TerminalAuthorityPermissionPolicyIdentity>,
-    leaves: Vec<TerminalAuthorityClosureLeaf>, // Canonically sorted and deduplicated by `same_closure_leaf_key`.
-    identities: terminal_psi::TerminalIdentityTable, // Interning table backing all `TerminalIdentityIndex` fields in `leaves`.
+    leaves: std::sync::Arc<[TerminalAuthorityClosureLeaf]>, // Canonically sorted and deduplicated by `same_closure_leaf_key`.
+    identities: std::sync::Arc<terminal_psi::TerminalIdentityTable>, // Interning table backing all `TerminalIdentityIndex` fields in `leaves`.
     identity: [u8; 32], // Domain-separated `omega.terminal-authority.closure-review.v6\0` BLAKE3 digest.
 }
 
@@ -427,13 +427,13 @@ impl TerminalAuthorityClosureReviewReceipt {
             selected_provider_closure,
             physical_policy,
             permission_policy,
-            leaves,
-            identities: identities.clone(),
+            leaves: leaves.into(),
+            identities: std::sync::Arc::new(identities.clone()),
             identity,
         })
     }
 
-    pub const fn identities(&self) -> &terminal_psi::TerminalIdentityTable {
+    pub fn identities(&self) -> &terminal_psi::TerminalIdentityTable {
         &self.identities
     }
 

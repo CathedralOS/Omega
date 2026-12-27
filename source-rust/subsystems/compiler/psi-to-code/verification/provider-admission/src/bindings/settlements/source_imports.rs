@@ -466,7 +466,7 @@ fn join_import_coverage_rows<'input>(
     }
 
     if !demanded.is_empty() {
-        for row in &native_bindings.rows {
+        for row in native_bindings.rows.iter() {
             if let Ok(position) = demanded.binary_search_by_key(&row.boundary, |rows| rows.boundary)
             {
                 let rows = &mut demanded[position];
