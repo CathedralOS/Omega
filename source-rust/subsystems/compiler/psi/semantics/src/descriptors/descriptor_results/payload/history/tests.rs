@@ -1215,3 +1215,258 @@ fn a_store_through_one_unknown_element_credits_no_element_with_the_stored_value(
         );
     }
 }
+
+#[test]
+fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call() {
+    use semantic_vocabulary::{AtomicCellType, OperationId, StructuralDomainId};
+    use terminal_psi::TerminalIdentityIndex;
+
+    let scalar_ty = |id: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        id: StructuralTypeId::new(u64::from(id)).unwrap(),
+        identity: TerminalIdentityIndex(id),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
+    let opaque = scalar_ty(3, StructuralTypeShape::Opaque);
+    let mut_ref = scalar_ty(
+        4,
+        StructuralTypeShape::Reference {
+            referent: plain.id,
+            access: StructuralAccess::MutableBorrow,
+        },
+    );
+    let types = [
+        plain.clone(),
+        atomic.clone(),
+        opaque.clone(),
+        mut_ref.clone(),
+    ];
+    let grant = StructuralDomainId::new(1).unwrap();
+
+    let caller_id = MachineId::new(1).unwrap();
+    let callee_id = MachineId::new(2).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let call_pos = (block, 0);
+    let after_pos = (block, 1);
+    let shared_local = PlaceId::new(1).unwrap();
+    let mut_local = PlaceId::new(2).unwrap();
+    let ref_param = PlaceId::new(3).unwrap();
+    let callee_p0 = PlaceId::new(1).unwrap();
+    let callee_p1 = PlaceId::new(2).unwrap();
+    let callee_p2 = PlaceId::new(3).unwrap();
+    let op = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+
+    let run = |shared_ty: StructuralTypeId,
+               callee_typed: bool,
+               callee_safe: bool,
+               has_native_addr: bool| {
+        let (mut caller, _) = forked_history(&[]);
+        caller.id = caller_id;
+        caller.entry = call_pos;
+        caller.normal_exits = vec![after_pos];
+        caller.payload_entry_predicates = None;
+        caller.payload_scalar_postconditions.clear();
+        caller.private_storage.typed_memory = true;
+        caller.private_storage.no_native_write_reach = true;
+        caller.places = vec![
+            DescriptorPlace {
+                producer: None,
+                place: shared_local,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::Owned,
+                    structural_type: shared_ty,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: mut_local,
+                definition: DescriptorDefinition::Parameter {
+                    position: 1,
+                    access: StructuralAccess::Owned,
+                    structural_type: plain.id,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: ref_param,
+                definition: DescriptorDefinition::Parameter {
+                    position: 2,
+                    access: StructuralAccess::Owned,
+                    structural_type: mut_ref.id,
+                },
+            },
+        ];
+        caller.place_types = FlatIdMap::from([
+            (shared_local, shared_ty),
+            (mut_local, plain.id),
+            (ref_param, mut_ref.id),
+        ]);
+        let call = DescriptorInvocation {
+            native_address_arguments: if has_native_addr {
+                vec![NativeAddressActual {
+                    opaque: true,
+                    parameter: ValueId::new(1).unwrap(),
+                    exact: false,
+                    sources: Vec::new(),
+                    parameters: Vec::new(),
+                }]
+            } else {
+                Vec::new()
+            },
+            scalar_arguments: Vec::new(),
+            owner: op,
+            target: DescriptorInvocationTarget::Machine(callee_id),
+            arguments: vec![
+                Some(DescriptorLocation::whole(shared_local)),
+                Some(DescriptorLocation::whole(mut_local)),
+                Some(DescriptorLocation::whole(ref_param)),
+            ],
+            argument_contents: vec![None, None, None],
+            result: None,
+        };
+        caller.calls.insert(call_pos, Some(vec![call]));
+        caller.flow = FlatIdMap::from([
+            (
+                call_pos,
+                DescriptorFlowStep {
+                    successors: vec![DescriptorFlowEdge {
+                        borrowed_header_ends: Arc::from([]),
+                        edge: None,
+                        effects: Vec::new(),
+                        definitions: Vec::new(),
+                        target: after_pos,
+                        parameters: Vec::new(),
+                        bindings: Vec::new(),
+                    }],
+                    ..Default::default()
+                },
+            ),
+            (after_pos, DescriptorFlowStep::default()),
+        ]);
+
+        // Callee takes a mutable-reference parameter and invokes an opaque provider,
+        // so `storage_writes` returns `None` and payload history uses `direct_call_exposed_roots`.
+        let (mut callee, _) = forked_history(&[]);
+        callee.id = callee_id;
+        callee.entry = call_pos;
+        callee.normal_exits = vec![call_pos];
+        callee.payload_entry_predicates = None;
+        callee.payload_scalar_postconditions.clear();
+        callee.private_storage.typed_memory = callee_typed;
+        callee.private_storage.no_native_write_reach = callee_safe;
+        callee.places = vec![
+            DescriptorPlace {
+                producer: None,
+                place: callee_p0,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::SharedBorrow,
+                    structural_type: shared_ty,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: callee_p1,
+                definition: DescriptorDefinition::Parameter {
+                    position: 1,
+                    access: StructuralAccess::MutableBorrow,
+                    structural_type: plain.id,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: callee_p2,
+                definition: DescriptorDefinition::Parameter {
+                    position: 2,
+                    access: StructuralAccess::MutableBorrow,
+                    structural_type: mut_ref.id,
+                },
+            },
+        ];
+        callee.place_types = FlatIdMap::from([
+            (callee_p0, shared_ty),
+            (callee_p1, plain.id),
+            (callee_p2, mut_ref.id),
+        ]);
+        callee.calls.insert(
+            call_pos,
+            Some(vec![DescriptorInvocation {
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                owner: op,
+                target: DescriptorInvocationTarget::Provider {
+                    results: Vec::new(),
+                    effects: Vec::new(),
+                    invalidates_contents: true,
+                    write_effect: ProviderWriteEffect::Opaque,
+                },
+                arguments: Vec::new(),
+                argument_contents: Vec::new(),
+                result: None,
+            }]),
+        );
+        callee.flow = FlatIdMap::from([(call_pos, DescriptorFlowStep::default())]);
+
+        let graph = [caller, callee];
+        let source = |place: PlaceId| {
+            let carrier = if place == shared_local {
+                shared_ty
+            } else {
+                plain.id
+            };
+            Some(PayloadMembershipContract {
+                carrier,
+                scalar_requirements: Vec::new(),
+                scalar_observations: Vec::new(),
+                qualifications: vec![grant],
+                projected_qualifications: Vec::new(),
+            })
+        };
+        let shared_after = current_payload_contract(
+            &types,
+            &[],
+            &graph,
+            caller_id,
+            after_pos,
+            shared_local,
+            &source,
+        )
+        .unwrap();
+        let mut_after = current_payload_contract(
+            &types,
+            &[],
+            &graph,
+            caller_id,
+            after_pos,
+            mut_local,
+            &source,
+        )
+        .unwrap();
+        (
+            shared_after.qualifications == vec![grant],
+            mut_after.qualifications == vec![grant],
+        )
+    };
+
+    // Positive: immutable SharedBorrow preserves grant; MutableBorrow still retires.
+    assert_eq!(run(plain.id, true, true, false), (true, false));
+    // Negative twins: interior mutability (AtomicCell), Opaque, untyped callee,
+    // native write reach, or native-address scalar arguments all fail closed.
+    assert_eq!(run(atomic.id, true, true, false), (false, false));
+    assert_eq!(run(opaque.id, true, true, false), (false, false));
+    assert_eq!(run(plain.id, false, true, false), (false, false));
+    assert_eq!(run(plain.id, true, false, false), (false, false));
+    assert_eq!(run(plain.id, true, true, true), (false, false));
+}
