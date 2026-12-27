@@ -1,17 +1,14 @@
 // Narrow Rayon-compatible indexed parallel iterator traits and combinators driven over `worker_budget::execute_indexed`.
 
+use crate::{dispatch, execute_indexed};
 use std::cell::UnsafeCell;
 use std::marker::PhantomData;
 use std::ops::Range;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-use crate::execute_indexed;
 
 /// Disjoint per-index slot storage allowing lock-free parallel writes or moves
-/// where each index is claimed by at most one worker via `AtomicUsize::fetch_add`.
+/// where each range belongs to exactly one worker.
 struct SlotVec<T> {
-    slots: Vec<UnsafeCell<Option<T>>>, // Disjoint per-index slots; each index is claimed by at most one worker via `fetch_add`.
+    slots: Vec<UnsafeCell<Option<T>>>,
 }
 
 // SAFETY: Every index `0..slots.len()` is accessed by strictly one worker at a time
@@ -19,12 +16,6 @@ struct SlotVec<T> {
 unsafe impl<T: Send> Sync for SlotVec<T> {}
 
 impl<T: Send> SlotVec<T> {
-    fn empty(slot_count: usize) -> Self {
-        let mut slots = Vec::with_capacity(slot_count);
-        slots.resize_with(slot_count, || UnsafeCell::new(None));
-        Self { slots }
-    }
-
     fn from_vec(items: Vec<T>) -> Self {
         let slots = items
             .into_iter()
@@ -34,63 +25,75 @@ impl<T: Send> SlotVec<T> {
     }
 
     #[inline]
-    unsafe fn write(&self, index: usize, value: T) {
-        // SAFETY: Caller guarantees unique ownership of `index`.
-        unsafe { *self.slots[index].get() = Some(value) };
-    }
-
-    #[inline]
     unsafe fn take(&self, index: usize) -> T {
         // SAFETY: Caller guarantees unique ownership of `index` and initialized entry.
         unsafe { (*self.slots[index].get()).take().expect("slot initialized") }
     }
-
-    fn into_vec(self) -> Vec<T> {
-        self.slots
-            .into_iter()
-            .map(|cell| cell.into_inner().expect("every parallel slot populated"))
-            .collect()
-    }
 }
 
-impl<T: Send> SlotVec<Option<T>> {
-    fn into_flattened_options(self) -> Vec<T> {
-        let populated_slot_count = self
-            .slots
-            .iter()
-            .filter(|cell| {
-                // SAFETY: Exclusive ownership of `self` after parallel completion.
-                unsafe { (*cell.get()).as_ref().is_some_and(Option::is_some) }
-            })
-            .count();
-        let mut items = Vec::with_capacity(populated_slot_count);
-        for cell in self.slots {
-            if let Some(Some(item)) = cell.into_inner() {
-                items.push(item);
+// The public driver can be implemented outside this crate. Never use its
+// indexes to justify shared mutable writes. Each initializer owns a buffer
+// and publishes one contiguous run when its state drops.
+fn collect_ranges<I, Part>(iter: I, transform: impl Fn(I::Item) -> Part + Sync) -> Vec<Part::Item>
+where
+    I: IndexedParallelIterator,
+    Part: IntoIterator<Item: Send>,
+{
+    let len = iter.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    type Run<T> = (Range<usize>, Vec<T>);
+    struct Buffer<'a, T> {
+        sender: &'a std::sync::mpsc::Sender<Run<T>>,
+        run: Run<T>,
+    }
+    impl<T> Drop for Buffer<'_, T> {
+        fn drop(&mut self) {
+            if !self.run.0.is_empty() {
+                self.sender
+                    .send(std::mem::take(&mut self.run))
+                    .expect("collector alive");
             }
         }
-        items
     }
-}
-
-impl<T: Send> SlotVec<Vec<T>> {
-    fn into_flattened_vecs(self) -> Vec<T> {
-        let total_item_count: usize = self
-            .slots
-            .iter()
-            .map(|cell| {
-                // SAFETY: Exclusive ownership of `self` after parallel completion.
-                unsafe { (*cell.get()).as_ref().map_or(0, Vec::len) }
-            })
-            .sum();
-        let mut combined_items = Vec::with_capacity(total_item_count);
-        for cell in self.slots {
-            if let Some(items) = cell.into_inner() {
-                combined_items.extend(items);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let capacity = len.div_ceil(crate::current_workers());
+    iter.drive_with_init(
+        || Buffer {
+            sender: &sender,
+            run: (0..0, Vec::with_capacity(capacity)),
+        },
+        |buffer, index, item| {
+            if index != buffer.run.0.end {
+                if !buffer.run.0.is_empty() {
+                    // External drivers can deliver several runs per state.
+                    sender
+                        .send(std::mem::take(&mut buffer.run))
+                        .expect("collector alive");
+                }
+                buffer.run.0 = index..index;
             }
+            buffer.run.0.end += 1;
+            buffer.run.1.extend(transform(item));
+        },
+    );
+    drop(sender);
+    let mut runs: Vec<_> = receiver.into_iter().collect();
+    runs.sort_unstable_by_key(|(range, _)| range.start);
+    let mut next = 0;
+    let mut output = Vec::new();
+    for (range, part) in runs {
+        assert_eq!(range.start, next, "invalid indexed iterator coverage");
+        next = range.end;
+        if output.is_empty() {
+            output = part;
+        } else {
+            output.extend(part);
         }
-        combined_items
     }
+    assert_eq!(next, len, "incomplete indexed iterator");
+    output
 }
 
 /// Disjoint mutable slice wrapper for `par_iter_mut` and `par_chunks_mut`.
@@ -207,57 +210,8 @@ pub trait ParallelIterator: Sized {
         E: Send,
         F: Fn(Self::Item) -> Result<(), E> + Sync,
     {
-        let items = self.collect_vec();
-        let collected_item_count = items.len();
-        if collected_item_count == 0 {
-            return Ok(());
-        }
-        let item_slots = SlotVec::from_vec(items);
-        let cancelled = AtomicBool::new(false);
-        let earliest_error: Mutex<Option<(usize, E)>> = Mutex::new(None);
-        execute_indexed(
-            collected_item_count,
-            1,
-            |next_item_index, item_count, chunk_size| {
-                loop {
-                    if cancelled.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    let first_item_index = next_item_index.fetch_add(chunk_size, Ordering::Relaxed);
-                    if first_item_index >= item_count {
-                        return;
-                    }
-                    let end_item_index = (first_item_index + chunk_size).min(item_count);
-                    for item_index in first_item_index..end_item_index {
-                        if cancelled.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        // SAFETY: `item_index` is uniquely claimed by this worker.
-                        let item = unsafe { item_slots.take(item_index) };
-                        if let Err(item_error) = operation(item) {
-                            cancelled.store(true, Ordering::Relaxed);
-                            let mut slot = earliest_error
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            if slot
-                                .as_ref()
-                                .is_none_or(|(earliest_index, _)| item_index < *earliest_index)
-                            {
-                                *slot = Some((item_index, item_error));
-                            }
-                            return;
-                        }
-                    }
-                }
-            },
-        );
-        if let Some((_, item_error)) = earliest_error
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-        {
-            return Err(item_error);
-        }
-        Ok(())
+        self.find_map_first(|item| operation(item).err())
+            .map_or(Ok(()), Err)
     }
 
     fn collect<C>(self) -> C
@@ -313,55 +267,29 @@ pub trait ParallelIterator: Sized {
         F: Fn(Self::Item) -> Option<R> + Sync,
     {
         let items = self.collect_vec();
-        let collected_item_count = items.len();
-        if collected_item_count == 0 {
-            return None;
+        if items.len() <= 1 || crate::current_workers() == 1 {
+            return items.into_iter().find_map(find_match);
         }
-        let item_slots = SlotVec::from_vec(items);
-        let earliest_match_index = AtomicUsize::new(usize::MAX);
-        let earliest_match: Mutex<Option<(usize, R)>> = Mutex::new(None);
-        execute_indexed(
-            collected_item_count,
+        let len = items.len();
+        let slots = SlotVec::from_vec(items);
+        let mut first = None;
+        dispatch(
+            len,
             1,
-            |next_item_index, item_count, chunk_size| {
-                loop {
-                    let first_item_index = next_item_index.fetch_add(chunk_size, Ordering::Relaxed);
-                    if first_item_index >= item_count
-                        || first_item_index >= earliest_match_index.load(Ordering::Relaxed)
-                    {
-                        return;
-                    }
-                    let end_item_index = (first_item_index + chunk_size).min(item_count);
-                    for item_index in first_item_index..end_item_index {
-                        if item_index >= earliest_match_index.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        // SAFETY: `item_index` is uniquely claimed.
-                        let item = unsafe { item_slots.take(item_index) };
-                        if let Some(found) = find_match(item) {
-                            let previous_index =
-                                earliest_match_index.fetch_min(item_index, Ordering::Relaxed);
-                            if item_index < previous_index {
-                                let mut slot = earliest_match
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                if slot
-                                    .as_ref()
-                                    .is_none_or(|(best_index, _)| item_index < *best_index)
-                                {
-                                    *slot = Some((item_index, found));
-                                }
-                            }
-                            return;
-                        }
-                    }
+            usize::MAX,
+            |mut range| {
+                range.find_map(|index| {
+                    // SAFETY: Only the owner of this range consumes these slots.
+                    find_match(unsafe { slots.take(index) })
+                })
+            },
+            |found| {
+                if first.is_none() {
+                    first = found;
                 }
             },
         );
-        earliest_match
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .map(|(_, matched_value)| matched_value)
+        first
     }
 
     fn find_first<P>(self, predicate: P) -> Option<Self::Item>
@@ -459,7 +387,6 @@ pub trait IndexedParallelIterator: ParallelIterator {
     }
 
     fn with_max_len(self, _max_len: usize) -> WithChunk<Self> {
-        // Dynamic item-level claiming (`step = 1`) already respects `with_max_len(1)`.
         WithChunk {
             base: self,
             step: 1,
@@ -608,19 +535,12 @@ impl<T: Send> IndexedParallelIterator for ParVec<T> {
             return;
         }
         let slots = SlotVec::from_vec(self.items);
-        execute_indexed(item_count, step, |next_item_index, item_count, step| {
+        execute_indexed(item_count, step, |range| {
             let mut state = init();
-            loop {
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end_item_index {
-                    // SAFETY: `item_index` is uniquely claimed.
-                    let item = unsafe { slots.take(item_index) };
-                    consumer(&mut state, item_index, item);
-                }
+            for item_index in range {
+                // SAFETY: `item_index` is uniquely claimed.
+                let item = unsafe { slots.take(item_index) };
+                consumer(&mut state, item_index, item);
             }
         });
     }
@@ -705,17 +625,10 @@ impl<'a, T: Sync> IndexedParallelIterator for ParSlice<'a, T> {
         F: Fn(&mut S, usize, &'a T) + Sync,
     {
         let slice = self.slice;
-        execute_indexed(slice.len(), step, |next_item_index, item_count, step| {
+        execute_indexed(slice.len(), step, |range| {
             let mut state = init();
-            loop {
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for (offset, item) in slice[first_item_index..end_item_index].iter().enumerate() {
-                    consumer(&mut state, first_item_index + offset, item);
-                }
+            for (offset, item) in slice[range.clone()].iter().enumerate() {
+                consumer(&mut state, range.start + offset, item);
             }
         });
     }
@@ -792,19 +705,12 @@ impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
     {
         let len = self.slice.len();
         let shared = MutSliceRef::new(self.slice);
-        execute_indexed(len, step, |next_item_index, item_count, step| {
+        execute_indexed(len, step, |range| {
             let mut state = init();
-            loop {
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end_item_index {
-                    // SAFETY: `item_index` is uniquely claimed.
-                    let item = unsafe { shared.get_mut(item_index) };
-                    consumer(&mut state, item_index, item);
-                }
+            for item_index in range {
+                // SAFETY: `item_index` is uniquely claimed.
+                let item = unsafe { shared.get_mut(item_index) };
+                consumer(&mut state, item_index, item);
             }
         });
     }
@@ -850,17 +756,10 @@ impl IndexedParallelIterator for ParRange {
     {
         let start_val = self.range.start;
         let len = self.len();
-        execute_indexed(len, step, |next_item_index, item_count, step| {
+        execute_indexed(len, step, |range| {
             let mut state = init();
-            loop {
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end_item_index {
-                    consumer(&mut state, item_index, start_val + item_index);
-                }
+            for item_index in range {
+                consumer(&mut state, item_index, start_val + item_index);
             }
         });
     }
@@ -899,23 +798,16 @@ impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
         let slice = self.slice;
         let chunk_size = self.chunk_size;
         let len = self.len();
-        execute_indexed(len, step, |next_chunk_index, chunk_count, step| {
+        execute_indexed(len, step, |range| {
             let mut state = init();
-            loop {
-                let first_chunk_index = next_chunk_index.fetch_add(step, Ordering::Relaxed);
-                if first_chunk_index >= chunk_count {
-                    return;
-                }
-                let end_chunk_index = (first_chunk_index + step).min(chunk_count);
-                for chunk_index in first_chunk_index..end_chunk_index {
-                    let first_element_index = chunk_index * chunk_size;
-                    let end_element_index = (first_element_index + chunk_size).min(slice.len());
-                    consumer(
-                        &mut state,
-                        chunk_index,
-                        &slice[first_element_index..end_element_index],
-                    );
-                }
+            for chunk_index in range {
+                let first_element_index = chunk_index * chunk_size;
+                let end_element_index = (first_element_index + chunk_size).min(slice.len());
+                consumer(
+                    &mut state,
+                    chunk_index,
+                    &slice[first_element_index..end_element_index],
+                );
             }
         });
     }
@@ -955,21 +847,14 @@ impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
         let chunk_size = self.chunk_size;
         let len = self.len();
         let shared = MutSliceRef::new(self.slice);
-        execute_indexed(len, step, |next_chunk_index, chunk_count, step| {
+        execute_indexed(len, step, |range| {
             let mut state = init();
-            loop {
-                let first_chunk_index = next_chunk_index.fetch_add(step, Ordering::Relaxed);
-                if first_chunk_index >= chunk_count {
-                    return;
-                }
-                let end_chunk_index = (first_chunk_index + step).min(chunk_count);
-                for chunk_index in first_chunk_index..end_chunk_index {
-                    let first_element_index = chunk_index * chunk_size;
-                    let end_element_index = (first_element_index + chunk_size).min(element_count);
-                    // SAFETY: Distinct chunk indexes give disjoint element ranges.
-                    let chunk = unsafe { shared.range_mut(first_element_index, end_element_index) };
-                    consumer(&mut state, chunk_index, chunk);
-                }
+            for chunk_index in range {
+                let first_element_index = chunk_index * chunk_size;
+                let end_element_index = (first_element_index + chunk_size).min(element_count);
+                // SAFETY: Distinct chunk indexes give disjoint element ranges.
+                let chunk = unsafe { shared.range_mut(first_element_index, end_element_index) };
+                consumer(&mut state, chunk_index, chunk);
             }
         });
     }
@@ -979,7 +864,7 @@ impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
 
 pub struct WithChunk<I> {
     base: I,     // Underlying indexed parallel iterator.
-    step: usize, // Items claimed per atomic `fetch_add` (`>= 1`).
+    step: usize, // Minimum range width hint.
 }
 
 impl<I: IndexedParallelIterator> ParallelIterator for WithChunk<I> {
@@ -1117,20 +1002,7 @@ where
     type Item = R;
 
     fn collect_vec(self) -> Vec<R> {
-        let len = self.base.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        let out = SlotVec::empty(len);
-        let transform = &self.transform;
-        self.base.drive_with_init(
-            || (),
-            |(), item_index, item| {
-                // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, transform(item)) };
-            },
-        );
-        out.into_vec()
+        collect_ranges(self, Some)
     }
 
     fn for_each<C>(self, consumer: C)
@@ -1186,18 +1058,7 @@ where
     type Item = R;
 
     fn collect_vec(self) -> Vec<R> {
-        let len = self.base.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        let out = SlotVec::empty(len);
-        let transform = &self.transform;
-        self.base
-            .drive_with_init(self.init, |state, item_index, item| {
-                // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, transform(state, item)) };
-            });
-        out.into_vec()
+        collect_ranges(self, Some)
     }
 
     fn for_each<C>(self, consumer: C)
@@ -1253,21 +1114,7 @@ where
     type Item = I::Item;
 
     fn collect_vec(self) -> Vec<I::Item> {
-        let len = self.base.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        let out = SlotVec::empty(len);
-        let predicate = &self.predicate;
-        self.base.drive_with_init(
-            || (),
-            |(), item_index, item| {
-                let keep = predicate(&item).then_some(item);
-                // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, keep) };
-            },
-        );
-        out.into_flattened_options()
+        collect_ranges(self.base, |item| (self.predicate)(&item).then_some(item))
     }
 
     fn for_each<C>(self, consumer: C)
@@ -1300,20 +1147,7 @@ where
     type Item = R;
 
     fn collect_vec(self) -> Vec<R> {
-        let len = self.base.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        let out = SlotVec::empty(len);
-        let transform = &self.transform;
-        self.base.drive_with_init(
-            || (),
-            |(), item_index, item| {
-                // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, transform(item)) };
-            },
-        );
-        out.into_flattened_options()
+        collect_ranges(self.base, self.transform)
     }
 
     fn for_each<C>(self, consumer: C)
@@ -1346,21 +1180,9 @@ where
     type Item = Sub::Item;
 
     fn collect_vec(self) -> Vec<Sub::Item> {
-        let len = self.base.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        let out = SlotVec::empty(len);
-        let transform = &self.transform;
-        self.base.drive_with_init(
-            || (),
-            |(), item_index, item| {
-                let nested = transform(item).into_par_iter().collect_vec();
-                // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, nested) };
-            },
-        );
-        out.into_flattened_vecs()
+        collect_ranges(self.base, |item| {
+            (self.transform)(item).into_par_iter().collect_vec()
+        })
     }
 
     fn for_each<C>(self, consumer: C)
