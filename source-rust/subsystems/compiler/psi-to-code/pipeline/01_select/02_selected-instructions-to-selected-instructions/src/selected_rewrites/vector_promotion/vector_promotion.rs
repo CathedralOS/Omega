@@ -798,6 +798,21 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
     kind.pointer_access()
 }
 
+/// Non-temporal streaming stores (`movntdq` / `stnp`) are explicitly authored
+/// to bypass caches and commit to memory (including cryptographic secret
+/// zeroization). They must remain externally observable and never be deleted
+/// by dead-store elimination or promoted away as private local storage.
+pub(super) fn is_streaming_store(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::PackedStore128Streaming { .. }
+            | SelectedInstructionKind::PackedStore128Pair {
+                streaming: true,
+                ..
+            }
+    )
+}
+
 pub(super) fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
     match role {
         SelectedMemoryAccessRole::ReadByteSpan { .. }
