@@ -33,14 +33,14 @@ fn final_plan(terminal: TerminalPsiIdentity) -> EmissionProgramFacts {
     EmissionProgramFacts {
         psi: terminal,
         entry: machine,
-        functions: vec![EmissionFunctionFacts {
+        functions: std::sync::Arc::from([EmissionFunctionFacts {
             machine,
             attachment: None,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: std::sync::Arc::from([]),
+            structural_parameters: std::sync::Arc::from([]),
             result: AbstractFunctionResult::Unit,
-            entry_claims: Vec::new(),
-            source_occurrences: vec![
+            entry_claims: std::sync::Arc::from([]),
+            source_occurrences: std::sync::Arc::from([
                 EmissionOperationProvenance {
                     operation: Some(operation(10)),
                     admitted_boundary: None,
@@ -57,13 +57,31 @@ fn final_plan(terminal: TerminalPsiIdentity) -> EmissionProgramFacts {
                     operation: None,
                     admitted_boundary: None,
                 },
-            ],
-            descriptors: Vec::new(),
-            primitive_locals: Vec::new(),
-            scalar_call_results: Vec::new(),
-            ram_obligations: Vec::new(),
-        }],
+            ]),
+            descriptors: std::sync::Arc::from([]),
+            primitive_locals: std::sync::Arc::from([]),
+            scalar_call_results: std::sync::Arc::from([]),
+            ram_obligations: std::sync::Arc::from([]),
+        }]),
     }
+}
+
+fn with_functions(
+    plan: &mut EmissionProgramFacts,
+    edit: impl FnOnce(&mut Vec<EmissionFunctionFacts>),
+) {
+    let mut functions = plan.functions.to_vec();
+    edit(&mut functions);
+    plan.functions = functions.into();
+}
+
+fn with_source_occurrences(
+    function: &mut EmissionFunctionFacts,
+    edit: impl FnOnce(&mut Vec<EmissionOperationProvenance>),
+) {
+    let mut occurrences = function.source_occurrences.to_vec();
+    edit(&mut occurrences);
+    function.source_occurrences = occurrences.into();
 }
 
 #[test]
@@ -130,7 +148,7 @@ fn optimized_projection_scopes_ordinary_operation_numbers_to_their_machine() {
     let mut plan = final_plan(psi);
     let mut second = plan.functions[0].clone();
     second.machine = MachineId::new(2).unwrap();
-    plan.functions.push(second);
+    with_functions(&mut plan, |functions| functions.push(second));
     let scope = derive_optimized_scope(authority(psi), &plan, &[], [7; 32])
         .expect("distinct machines may reuse ordinary operation numbers");
     let boundaries = scope.projection().boundary_occurrences();
@@ -145,7 +163,11 @@ fn optimized_projection_rejects_duplicate_operations_in_one_machine() {
     let psi = terminal(1);
     let mut plan = final_plan(psi);
     let duplicate = plan.functions[0].source_occurrences[0];
-    plan.functions[0].source_occurrences.push(duplicate);
+    with_functions(&mut plan, |functions| {
+        with_source_occurrences(&mut functions[0], |occurrences| {
+            occurrences.push(duplicate);
+        });
+    });
     assert_eq!(
         derive_optimized_scope(authority(psi), &plan, &[], [7; 32]).unwrap_err(),
         "optimized physical scope contains duplicate final operation identities",
@@ -158,8 +180,10 @@ fn optimized_projection_retains_unique_d29_source_among_machine_local_operations
     let mut plan = final_plan(psi);
     let mut second = plan.functions[0].clone();
     second.machine = MachineId::new(2).unwrap();
-    second.source_occurrences[0].operation = Some(operation(12));
-    plan.functions.push(second);
+    with_source_occurrences(&mut second, |occurrences| {
+        occurrences[0].operation = Some(operation(12));
+    });
+    with_functions(&mut plan, |functions| functions.push(second));
     let references = [D29ReferenceCoordinate {
         terminal: psi,
         operation: operation(12),
@@ -179,7 +203,7 @@ fn optimized_projection_rejects_ambiguous_d29_sources_across_machines() {
     let mut plan = final_plan(psi);
     let mut second = plan.functions[0].clone();
     second.machine = MachineId::new(2).unwrap();
-    plan.functions.push(second);
+    with_functions(&mut plan, |functions| functions.push(second));
     let references = [D29ReferenceCoordinate {
         terminal: psi,
         operation: operation(10),
@@ -240,7 +264,11 @@ fn inlined_run_keeps_local_identity_and_rejoins_original_invocation() {
     let callee = MachineId::new(7).unwrap();
     let original = InvocationSite::Operation(operation(3));
     let boundary = BoundaryMachineId::new(30).unwrap();
-    plan.functions[0].source_occurrences[1].admitted_boundary = Some((boundary, callee, original));
+    with_functions(&mut plan, |functions| {
+        with_source_occurrences(&mut functions[0], |occurrences| {
+            occurrences[1].admitted_boundary = Some((boundary, callee, original));
+        });
+    });
 
     let scope = derive_optimized_scope(authority(psi), &plan, &[], [7; 32]).unwrap();
     let occurrence = &scope.projection().boundary_occurrences()[0];
@@ -251,12 +279,24 @@ fn inlined_run_keeps_local_identity_and_rejoins_original_invocation() {
         (callee, original)
     );
 
-    plan.functions[0].source_occurrences[1].operation = Some(operation(12));
+    with_functions(&mut plan, |functions| {
+        with_source_occurrences(&mut functions[0], |occurrences| {
+            occurrences[1].operation = Some(operation(12));
+        });
+    });
     assert!(inline_run_origin(&plan, occurrence).is_err());
-    plan.functions[0].source_occurrences[1].operation = Some(operation(11));
-    plan.functions[0].source_occurrences[1].admitted_boundary =
-        Some((BoundaryMachineId::new(31).unwrap(), callee, original));
+    with_functions(&mut plan, |functions| {
+        with_source_occurrences(&mut functions[0], |occurrences| {
+            occurrences[1].operation = Some(operation(11));
+            occurrences[1].admitted_boundary =
+                Some((BoundaryMachineId::new(31).unwrap(), callee, original));
+        });
+    });
     assert!(inline_run_origin(&plan, occurrence).is_err());
-    plan.functions[0].source_occurrences[1].admitted_boundary = None;
+    with_functions(&mut plan, |functions| {
+        with_source_occurrences(&mut functions[0], |occurrences| {
+            occurrences[1].admitted_boundary = None;
+        });
+    });
     assert!(inline_run_origin(&plan, occurrence).is_err());
 }

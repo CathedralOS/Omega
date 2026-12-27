@@ -12,31 +12,33 @@ use super::{EmissionProgramFacts, NativeEntryFacts, OptimizedProgramProjection};
 pub struct EmissionAdmission {
     calls: Option<Arc<crate::foreign_calls::BoundaryCalls>>,
     program_entry: Option<Arc<crate::program_entry::ProgramEntryFacts>>,
-    entry: NativeEntryFacts,
+    entry: Arc<NativeEntryFacts>,
     native_callbacks: AdmittedNativeCallbackCohort,
     installed_interrupts: AdmittedInstalledInterruptCohort,
     x86_features: target::X86FeatureSet,
-    crypto_rounds: Vec<(
-        semantic_vocabulary::MachineId,
-        terminal_psi::CheckedCryptoRound,
-    )>,
+    crypto_rounds: Arc<
+        [(
+            semantic_vocabulary::MachineId,
+            terminal_psi::CheckedCryptoRound,
+        )],
+    >,
 }
 
 impl EmissionAdmission {
-    pub const fn from_parts(
+    pub fn from_parts(
         entry: NativeEntryFacts,
         native_callbacks: AdmittedNativeCallbackCohort,
         installed_interrupts: AdmittedInstalledInterruptCohort,
         x86_features: target::X86FeatureSet,
     ) -> Self {
         Self {
-            entry,
+            entry: Arc::new(entry),
             native_callbacks,
             installed_interrupts,
             x86_features,
             calls: None,
             program_entry: None,
-            crypto_rounds: Vec::new(),
+            crypto_rounds: Arc::from([]),
         }
     }
 
@@ -67,12 +69,16 @@ impl EmissionAdmission {
 
     pub fn with_crypto_rounds(
         mut self,
-        rounds: Vec<(
-            semantic_vocabulary::MachineId,
-            terminal_psi::CheckedCryptoRound,
-        )>,
+        rounds: impl Into<
+            Arc<
+                [(
+                    semantic_vocabulary::MachineId,
+                    terminal_psi::CheckedCryptoRound,
+                )],
+            >,
+        >,
     ) -> Self {
-        self.crypto_rounds = rounds;
+        self.crypto_rounds = rounds.into();
         self
     }
 
@@ -85,7 +91,7 @@ impl EmissionAdmission {
         &self.crypto_rounds
     }
 
-    pub const fn entry_facts(&self) -> &NativeEntryFacts {
+    pub fn entry_facts(&self) -> &NativeEntryFacts {
         &self.entry
     }
 

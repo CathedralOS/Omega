@@ -1,4 +1,6 @@
 // Provenance rows, descriptor/local/call facts, and RAM obligations carried out of native planning for publication.
+use std::sync::Arc;
+
 use optimization_core::{OptimizationSelectionIdentity, OptimizationUnitIdentity};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
 
@@ -6,22 +8,22 @@ use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
 pub struct EmissionProgramFacts {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub entry: MachineId,
-    pub functions: Vec<EmissionFunctionFacts>,
+    pub functions: Arc<[EmissionFunctionFacts]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmissionFunctionFacts {
     pub machine: MachineId,
     pub attachment: Option<StructuralTypeId>,
-    pub parameters: Vec<operation_operands::values::AbstractParameter>,
-    pub structural_parameters: Vec<terminal_psi::StructuralParameterDeclaration>,
+    pub parameters: Arc<[operation_operands::values::AbstractParameter]>,
+    pub structural_parameters: Arc<[terminal_psi::StructuralParameterDeclaration]>,
     pub result: operation_operands::values::AbstractFunctionResult,
-    pub entry_claims: Vec<terminal_psi::EntryClaim>,
-    pub source_occurrences: Vec<EmissionOperationProvenance>,
-    pub descriptors: Vec<DescriptorProducerFact>,
-    pub primitive_locals: Vec<PrimitiveLocalFact>,
-    pub scalar_call_results: Vec<ScalarCallResultFact>,
-    pub ram_obligations: Vec<RamObligation>,
+    pub entry_claims: Arc<[terminal_psi::EntryClaim]>,
+    pub source_occurrences: Arc<[EmissionOperationProvenance]>,
+    pub descriptors: Arc<[DescriptorProducerFact]>,
+    pub primitive_locals: Arc<[PrimitiveLocalFact]>,
+    pub scalar_call_results: Arc<[ScalarCallResultFact]>,
+    pub ram_obligations: Arc<[RamObligation]>,
 }
 
 /// One original ordinal, including operations without a source operation ID.

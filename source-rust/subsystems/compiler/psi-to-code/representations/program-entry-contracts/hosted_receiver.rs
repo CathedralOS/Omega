@@ -218,7 +218,7 @@ pub fn validate_entry_arguments(
         return Err(invalid());
     }
     if source.target_slot().schema == target::ProgramEntrySchema::LinuxCliApplication {
-        let [formal] = function.structural_parameters.as_slice() else {
+        let [formal] = function.structural_parameters.as_ref() else {
             return Err(invalid());
         };
         let [actual] = abi.structural_parameters.as_slice() else {
