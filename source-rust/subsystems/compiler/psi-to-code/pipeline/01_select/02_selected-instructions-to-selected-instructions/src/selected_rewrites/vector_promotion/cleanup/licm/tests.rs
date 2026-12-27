@@ -1,7 +1,6 @@
 // Unit tests for LICM hoisting, pointer origin analysis, and dominator/liveness helpers.
 
 use super::*;
-use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::{
     SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
@@ -13,11 +12,308 @@ use semantic_vocabulary::{
 };
 use std::sync::Arc;
 use target::NativeTarget;
-use target_vocabulary::{
-    LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
-    TerminalPsiProvenance,
-};
-use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+use target_vocabulary::{LegalizedStructuralContract, TerminalPsiProvenance};
+use terminal_psi::StructuralAccess;
+
+fn entry_origin(parameter_index: usize, source_value: u64) -> VirtualRegisterOrigin {
+    VirtualRegisterOrigin::EntryParameter {
+        parameter_index,
+        source_value: ValueId::new(source_value).unwrap(),
+    }
+}
+
+fn blk(
+    id: u32,
+    origin: u64,
+    instructions: Vec<SelectedInstruction>,
+    terminator: SelectedTerminator,
+) -> SelectedBlock {
+    SelectedBlock {
+        id: SelectedBlockId(id),
+        origin: SelectedBlockOrigin::Source(BlockId::new(origin).unwrap()),
+        instructions,
+        terminator,
+    }
+}
+
+fn succ(block: u32, source_target: u64, psi_edge: u64) -> selected_instructions::SelectedSuccessor {
+    sem_succ(
+        SelectedBlockId(block),
+        BlockId::new(source_target).unwrap(),
+        Some(EdgeId::new(psi_edge).unwrap()),
+    )
+}
+
+fn ret_unit(id: u32, key: register_model::RegisterConstraintKey, edge: u64) -> SelectedTerminator {
+    SelectedTerminator::Return {
+        instruction: inst0(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::ReturnUnit,
+            key,
+        ),
+        psi_return_edge: EdgeId::new(edge).unwrap(),
+    }
+}
+
+fn ret_term(instruction: SelectedInstruction, edge: u64) -> SelectedTerminator {
+    SelectedTerminator::Return {
+        instruction,
+        psi_return_edge: EdgeId::new(edge).unwrap(),
+    }
+}
+
+fn jump_to(
+    id: u32,
+    key: register_model::RegisterConstraintKey,
+    block: u32,
+    source_target: u64,
+    psi_edge: u64,
+) -> SelectedTerminator {
+    SelectedTerminator::Jump {
+        instruction: inst0(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::Jump,
+            key,
+        ),
+        successor: succ(block, source_target, psi_edge),
+    }
+}
+
+fn legal_param(
+    place: semantic_vocabulary::PlaceId,
+    position: u32,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+) -> target_vocabulary::LegalizedCallUnitParameter {
+    let shape = calling_conventions::ValueShape {
+        class: calling_conventions::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8,
+    };
+    target_vocabulary::LegalizedCallUnitParameter {
+        semantic: terminal_psi::StructuralParameterDeclaration {
+            place,
+            position,
+            structural_type,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            access,
+            qualifications: vec![],
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: vec![],
+        },
+        target: target_vocabulary::TargetStructuralParameter {
+            place,
+            structural_type,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            access,
+            projected_qualifications: std::sync::Arc::from([]),
+            shape,
+            placement: calling_conventions::ValuePlacement {
+                shape,
+                locations: vec![],
+            },
+        },
+    }
+}
+
+fn plain_op(
+    operand: u16,
+    virtual_register: VirtualRegisterId,
+    access: RegisterOperandAccess,
+    class: register_model::RegisterClassId,
+) -> SelectedOperand {
+    SelectedOperand {
+        operand,
+        virtual_register,
+        access,
+        class,
+        fixed_view: None,
+        tied_to: None,
+        early_clobber: false,
+    }
+}
+
+fn plain_vreg(
+    id: VirtualRegisterId,
+    class: register_model::RegisterClassId,
+    scalar_type: ScalarType,
+    origin: VirtualRegisterOrigin,
+) -> VirtualRegister {
+    VirtualRegister {
+        id,
+        class,
+        scalar_type,
+        origin,
+        definition_site: None,
+        entry_fixed_view: None,
+    }
+}
+
+fn scratch_vreg(
+    id: VirtualRegisterId,
+    class: register_model::RegisterClassId,
+    scalar_type: ScalarType,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> VirtualRegister {
+    plain_vreg(
+        id,
+        class,
+        scalar_type,
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand,
+        },
+    )
+}
+
+fn entry_vreg(
+    id: VirtualRegisterId,
+    class: register_model::RegisterClassId,
+    scalar_type: ScalarType,
+    source_value: semantic_vocabulary::ValueId,
+    parameter_index: usize,
+) -> VirtualRegister {
+    plain_vreg(
+        id,
+        class,
+        scalar_type,
+        VirtualRegisterOrigin::EntryParameter {
+            source_value,
+            parameter_index,
+        },
+    )
+}
+
+fn param_vreg(
+    id: VirtualRegisterId,
+    class: register_model::RegisterClassId,
+    scalar_type: ScalarType,
+    place: semantic_vocabulary::PlaceId,
+    parameter_index: usize,
+) -> VirtualRegister {
+    plain_vreg(
+        id,
+        class,
+        scalar_type,
+        VirtualRegisterOrigin::StructuralParameter {
+            place,
+            parameter_index,
+        },
+    )
+}
+
+fn inst0(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+) -> SelectedInstruction {
+    plain_inst(id, kind, constraint, Default::default())
+}
+
+fn plain_inst(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    operands: selected_instructions::SelectedOperands,
+) -> SelectedInstruction {
+    SelectedInstruction {
+        id,
+        kind,
+        constraint,
+        operands,
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
+        provenance: SelectedInstructionProvenance::default(),
+    }
+}
+
+fn row_inst(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    operands: selected_instructions::SelectedOperands,
+    row: &register_model::RegisterInstructionConstraint,
+) -> SelectedInstruction {
+    imp_inst(
+        id,
+        kind,
+        constraint,
+        operands,
+        row.implicit_uses.as_slice().into(),
+        row.implicit_defs.as_slice().into(),
+        row.clobbers.as_slice().into(),
+    )
+}
+
+fn imp_inst(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    operands: selected_instructions::SelectedOperands,
+    implicit_uses: selected_instructions::RegisterUnitList,
+    implicit_defs: selected_instructions::RegisterUnitList,
+    clobbers: selected_instructions::RegisterUnitList,
+) -> SelectedInstruction {
+    SelectedInstruction {
+        implicit_uses,
+        implicit_defs,
+        clobbers,
+        ..plain_inst(id, kind, constraint, operands)
+    }
+}
+
+fn sem_succ(
+    block: SelectedBlockId,
+    source_target: semantic_vocabulary::BlockId,
+    psi_edge: Option<semantic_vocabulary::EdgeId>,
+) -> selected_instructions::SelectedSuccessor {
+    selected_instructions::SelectedSuccessor {
+        block,
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        source_target,
+        psi_edge,
+        structural_case: None,
+        bindings: vec![],
+        structural_bindings: vec![],
+        work: vec![],
+    }
+}
+
+fn empty_contracts(
+    machine: semantic_vocabulary::MachineId,
+    virtual_registers: Vec<VirtualRegister>,
+) -> SelectedFunctionContracts {
+    SelectedFunctionContracts {
+        machine,
+        attachment: None,
+        provenance: target_vocabulary::TerminalPsiProvenance::default(),
+        structural: None,
+        local_storage_slots: vec![],
+        outgoing_arguments: vec![],
+        calls: vec![],
+        normalized_foreign_calls: vec![],
+        memory_accesses: vec![],
+        boundary_settlements: vec![],
+        structural_block_parameters: vec![],
+        virtual_registers,
+    }
+}
+
+fn mk_block(
+    id: SelectedBlockId,
+    origin: SelectedBlockOrigin,
+    instructions: Vec<SelectedInstruction>,
+    terminator: SelectedTerminator,
+) -> SelectedBlock {
+    SelectedBlock {
+        id,
+        origin,
+        instructions,
+        terminator,
+    }
+}
 
 #[test]
 fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
@@ -49,15 +345,12 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
     let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
     let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        SelectedOperand {
-            operand: row.operands[idx].operand,
-            virtual_register: vreg,
-            access: row.operands[idx].access,
-            class: row.operands[idx].class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }
+        plain_op(
+            row.operands[idx].operand,
+            vreg,
+            row.operands[idx].access,
+            row.operands[idx].class,
+        )
     };
 
     let place_ro = PlaceId::new(1).unwrap();
@@ -74,194 +367,111 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
     let v_rw = VirtualRegisterId(8);
 
     let mk_param = |place: PlaceId, position: u32, access: StructuralAccess| {
-        let shape = ValueShape {
-            class: ValueClass::Integer,
-            byte_size: 8,
-            alignment: 8,
-        };
-        LegalizedCallUnitParameter {
-            semantic: StructuralParameterDeclaration {
-                place,
-                position,
-                structural_type: ty_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access,
-                qualifications: vec![],
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: vec![],
-            },
-            target: TargetStructuralParameter {
-                place,
-                structural_type: ty_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access,
-                projected_qualifications: std::sync::Arc::from([]),
-                shape,
-                placement: ValuePlacement {
-                    shape,
-                    locations: vec![],
-                },
-            },
-        }
+        legal_param(place, position, ty_id, access)
     };
 
     let body = vec![
         // Load64 at offset 0 and Load32 at offset 0: distinct widths must NOT CSE together.
-        SelectedInstruction {
-            id: SelectedInstructionId(10),
-            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-            constraint: load64_key,
-            operands: (vec![
+        row_inst(
+            SelectedInstructionId(10),
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64_key,
+            (vec![
                 op_from(load64_row, 0, ro_ptr),
                 op_from(load64_row, 1, v_l64),
             ])
             .into(),
-            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
-            clobbers: (load64_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(11),
-            kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
-            constraint: load32_key,
-            operands: (vec![
+            load64_row,
+        ),
+        row_inst(
+            SelectedInstructionId(11),
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            load32_key,
+            (vec![
                 op_from(load32_row, 0, ro_ptr),
                 op_from(load32_row, 1, v_l32_off0),
             ])
             .into(),
-            implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
-            clobbers: (load32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            load32_row,
+        ),
         // Duplicate Load32 at offset 8: second must CSE to first.
-        SelectedInstruction {
-            id: SelectedInstructionId(12),
-            kind: SelectedInstructionKind::Load32 { byte_offset: 8 },
-            constraint: load32_key,
-            operands: (vec![
+        row_inst(
+            SelectedInstructionId(12),
+            SelectedInstructionKind::Load32 { byte_offset: 8 },
+            load32_key,
+            (vec![
                 op_from(load32_row, 0, ro_ptr),
                 op_from(load32_row, 1, v_l32_off8_a),
             ])
             .into(),
-            implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
-            clobbers: (load32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(13),
-            kind: SelectedInstructionKind::Load32 { byte_offset: 8 },
-            constraint: load32_key,
-            operands: (vec![
+            load32_row,
+        ),
+        row_inst(
+            SelectedInstructionId(13),
+            SelectedInstructionKind::Load32 { byte_offset: 8 },
+            load32_key,
+            (vec![
                 op_from(load32_row, 0, ro_ptr),
                 op_from(load32_row, 1, v_l32_off8_b),
             ])
             .into(),
-            implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
-            clobbers: (load32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(14),
-            kind: SelectedInstructionKind::Load16 { byte_offset: 12 },
-            constraint: load16_key,
-            operands: (vec![
+            load32_row,
+        ),
+        row_inst(
+            SelectedInstructionId(14),
+            SelectedInstructionKind::Load16 { byte_offset: 12 },
+            load16_key,
+            (vec![
                 op_from(load16_row, 0, ro_ptr),
                 op_from(load16_row, 1, v_l16),
             ])
             .into(),
-            implicit_uses: (load16_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load16_row.implicit_defs.as_slice()).into(),
-            clobbers: (load16_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(15),
-            kind: SelectedInstructionKind::Load8 { byte_offset: 14 },
-            constraint: load8_key,
-            operands: (vec![op_from(load8_row, 0, ro_ptr), op_from(load8_row, 1, v_l8)]).into(),
-            implicit_uses: (load8_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load8_row.implicit_defs.as_slice()).into(),
-            clobbers: (load8_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            load16_row,
+        ),
+        row_inst(
+            SelectedInstructionId(15),
+            SelectedInstructionKind::Load8 { byte_offset: 14 },
+            load8_key,
+            (vec![op_from(load8_row, 0, ro_ptr), op_from(load8_row, 1, v_l8)]).into(),
+            load8_row,
+        ),
         // Negative twin: Load32 from MutableBorrow parameter must NOT hoist.
-        SelectedInstruction {
-            id: SelectedInstructionId(16),
-            kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
-            constraint: load32_key,
-            operands: (vec![op_from(load32_row, 0, rw_ptr), op_from(load32_row, 1, v_rw)]).into(),
-            implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
-            clobbers: (load32_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(17),
-            kind: SelectedInstructionKind::Store {
+        row_inst(
+            SelectedInstructionId(16),
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            load32_key,
+            (vec![op_from(load32_row, 0, rw_ptr), op_from(load32_row, 1, v_rw)]).into(),
+            load32_row,
+        ),
+        row_inst(
+            SelectedInstructionId(17),
+            SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 8,
             },
-            constraint: store_key,
-            operands: (vec![
+            store_key,
+            (vec![
                 op_from(store_row, 0, rw_ptr),
                 op_from(store_row, 1, v_l32_off8_b),
             ])
             .into(),
-            implicit_uses: (store_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (store_row.implicit_defs.as_slice()).into(),
-            clobbers: (store_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(18),
-            kind: SelectedInstructionKind::CompareI64Zero,
-            constraint: cmp_zero_key,
-            operands: (vec![op_from(cmp_zero_row, 0, v_l32_off8_b)]).into(),
-            implicit_uses: (cmp_zero_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (cmp_zero_row.implicit_defs.as_slice()).into(),
-            clobbers: (cmp_zero_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            store_row,
+        ),
+        row_inst(
+            SelectedInstructionId(18),
+            SelectedInstructionKind::CompareI64Zero,
+            cmp_zero_key,
+            (vec![op_from(cmp_zero_row, 0, v_l32_off8_b)]).into(),
+            cmp_zero_row,
+        ),
     ];
 
-    let mk_scratch = |id: VirtualRegisterId, inst_id: u32| VirtualRegister {
-        id,
-        class: gpr_class,
-        scalar_type: i64_ty(),
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(inst_id),
-            operand: 1,
-        },
-        definition_site: None,
-        entry_fixed_view: None,
+    let mk_scratch = |id: VirtualRegisterId, inst_id: u32| {
+        scratch_vreg(id, gpr_class, i64_ty(), SelectedInstructionId(inst_id), 1)
     };
     let vregs = vec![
-        VirtualRegister {
-            id: ro_ptr,
-            class: gpr_class,
-            scalar_type: i64_ty(),
-            origin: VirtualRegisterOrigin::StructuralParameter {
-                place: place_ro,
-                parameter_index: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: rw_ptr,
-            class: gpr_class,
-            scalar_type: i64_ty(),
-            origin: VirtualRegisterOrigin::StructuralParameter {
-                place: place_rw,
-                parameter_index: 1,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        param_vreg(ro_ptr, gpr_class, i64_ty(), place_ro, 0),
+        param_vreg(rw_ptr, gpr_class, i64_ty(), place_rw, 1),
         mk_scratch(v_l64, 10),
         mk_scratch(v_l32_off0, 11),
         mk_scratch(v_l32_off8_a, 12),
@@ -273,13 +483,6 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
 
     let mut func = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
-            },
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: vec![].into(),
@@ -292,98 +495,32 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
                 block_entry_claims: Vec::new(),
                 published_service_ceiling: vec![],
             }),
-            local_storage_slots: vec![],
-            outgoing_arguments: vec![],
-            calls: vec![],
-            normalized_foreign_calls: vec![],
-            memory_accesses: vec![],
-            boundary_settlements: vec![],
-            virtual_registers: vregs,
+            provenance: TerminalPsiProvenance {
+                operations: vec![],
+                edges: vec![],
+            },
+            ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
         entry_block: SelectedBlockId(0),
         blocks: SelectedBlocks::from(vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(1),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: jump_key,
-                        operands: Default::default(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    successor: SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(2).unwrap(),
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
+            blk(0, 1, vec![], jump_to(1, jump_key, 1, 2, 1)),
+            blk(
+                1,
+                2,
+                body,
+                SelectedTerminator::ConditionalBranch {
+                    instruction: row_inst(
+                        SelectedInstructionId(20),
+                        SelectedInstructionKind::ConditionalBranchNonZero,
+                        br_key,
+                        Default::default(),
+                        br_row,
+                    ),
+                    when_nonzero: succ(1, 2, 2),
+                    when_zero: succ(2, 3, 3),
                 },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: body,
-                terminator: SelectedTerminator::ConditionalBranch {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(20),
-                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                        constraint: br_key,
-                        operands: Default::default(),
-                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                        clobbers: (br_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(2).unwrap(),
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
-                    when_zero: SelectedSuccessor {
-                        block: SelectedBlockId(2),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(3).unwrap(),
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(30),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: ret_key,
-                        operands: Default::default(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: EdgeId::new(4).unwrap(),
-                },
-            },
+            ),
+            blk(2, 3, vec![], ret_unit(30, ret_key, 4)),
         ]),
     };
 
@@ -465,15 +602,12 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
     let u128_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
     let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        SelectedOperand {
-            operand: row.operands[idx].operand,
-            virtual_register: vreg,
-            access: row.operands[idx].access,
-            class: row.operands[idx].class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }
+        plain_op(
+            row.operands[idx].operand,
+            vreg,
+            row.operands[idx].access,
+            row.operands[idx].class,
+        )
     };
 
     let place_ro = PlaceId::new(1).unwrap();
@@ -486,152 +620,82 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
     let gpr_neg1 = VirtualRegisterId(5);
     let vec_alpha = VirtualRegisterId(6);
     let vec_sum = VirtualRegisterId(7);
-
-    let shape = ValueShape {
-        class: ValueClass::Integer,
-        byte_size: 8,
-        alignment: 8,
-    };
-    let param_ro = LegalizedCallUnitParameter {
-        semantic: StructuralParameterDeclaration {
-            place: place_ro,
-            position: 0,
-            structural_type: ty_id,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: vec![],
-        },
-        target: TargetStructuralParameter {
-            place: place_ro,
-            structural_type: ty_id,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::SharedBorrow,
-            projected_qualifications: std::sync::Arc::from([]),
-            shape,
-            placement: ValuePlacement {
-                shape,
-                locations: vec![],
-            },
-        },
-    };
+    let param_ro = legal_param(place_ro, 0, ty_id, StructuralAccess::SharedBorrow);
 
     let body = vec![
-        SelectedInstruction {
-            id: SelectedInstructionId(10),
-            kind: SelectedInstructionKind::AddressOffset { byte_offset: 16 },
-            constraint: ao_key,
-            operands: (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_a)]).into(),
-            implicit_uses: (ao_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ao_row.implicit_defs.as_slice()).into(),
-            clobbers: (ao_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(11),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            constraint: pload_key,
-            operands: (vec![op_from(pload_row, 0, addr_a), op_from(pload_row, 1, vec_a)]).into(),
-            implicit_uses: (pload_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (pload_row.implicit_defs.as_slice()).into(),
-            clobbers: (pload_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(12),
-            kind: SelectedInstructionKind::AddressOffset { byte_offset: 16 },
-            constraint: ao_key,
-            operands: (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_dup)]).into(),
-            implicit_uses: (ao_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (ao_row.implicit_defs.as_slice()).into(),
-            clobbers: (ao_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(13),
-            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            constraint: pload_key,
-            operands: (vec![
+        row_inst(
+            SelectedInstructionId(10),
+            SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+            ao_key,
+            (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_a)]).into(),
+            ao_row,
+        ),
+        row_inst(
+            SelectedInstructionId(11),
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            pload_key,
+            (vec![op_from(pload_row, 0, addr_a), op_from(pload_row, 1, vec_a)]).into(),
+            pload_row,
+        ),
+        row_inst(
+            SelectedInstructionId(12),
+            SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+            ao_key,
+            (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_dup)]).into(),
+            ao_row,
+        ),
+        row_inst(
+            SelectedInstructionId(13),
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            pload_key,
+            (vec![
                 op_from(pload_row, 0, addr_dup),
                 op_from(pload_row, 1, vec_dup),
             ])
             .into(),
-            implicit_uses: (pload_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (pload_row.implicit_defs.as_slice()).into(),
-            clobbers: (pload_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(14),
-            kind: SelectedInstructionKind::MaterializeI64 {
+            pload_row,
+        ),
+        row_inst(
+            SelectedInstructionId(14),
+            SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Signed(-1),
             },
-            constraint: mat_key,
-            operands: (vec![op_from(mat_row, 0, gpr_neg1)]).into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(15),
-            kind: SelectedInstructionKind::PackedFromGpr64Pair,
-            constraint: from_pair_key,
-            operands: (vec![
+            mat_key,
+            (vec![op_from(mat_row, 0, gpr_neg1)]).into(),
+            mat_row,
+        ),
+        row_inst(
+            SelectedInstructionId(15),
+            SelectedInstructionKind::PackedFromGpr64Pair,
+            from_pair_key,
+            (vec![
                 op_from(from_pair_row, 0, gpr_neg1),
                 op_from(from_pair_row, 1, gpr_neg1),
                 op_from(from_pair_row, 2, vec_alpha),
             ])
             .into(),
-            implicit_uses: (from_pair_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (from_pair_row.implicit_defs.as_slice()).into(),
-            clobbers: (from_pair_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        SelectedInstruction {
-            id: SelectedInstructionId(16),
-            kind: SelectedInstructionKind::PackedAddI16x8Reg,
-            constraint: add_vec_key,
-            operands: (vec![
+            from_pair_row,
+        ),
+        row_inst(
+            SelectedInstructionId(16),
+            SelectedInstructionKind::PackedAddI16x8Reg,
+            add_vec_key,
+            (vec![
                 op_from(add_vec_row, 0, vec_dup),
                 op_from(add_vec_row, 1, vec_alpha),
                 op_from(add_vec_row, 2, vec_sum),
             ])
             .into(),
-            implicit_uses: (add_vec_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_vec_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_vec_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            add_vec_row,
+        ),
     ];
 
-    let mk_vreg = |id: VirtualRegisterId,
-                   class: RegisterClassId,
-                   scalar_type: ScalarType,
-                   inst_id: u32| VirtualRegister {
-        id,
-        class,
-        scalar_type,
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(inst_id),
-            operand: 1,
-        },
-        definition_site: None,
-        entry_fixed_view: None,
-    };
+    let mk_vreg =
+        |id: VirtualRegisterId, class: RegisterClassId, scalar_type: ScalarType, inst_id: u32| {
+            scratch_vreg(id, class, scalar_type, SelectedInstructionId(inst_id), 1)
+        };
     let vregs = vec![
-        VirtualRegister {
-            id: ro_ptr,
-            class: gpr_class,
-            scalar_type: i64_ty(),
-            origin: VirtualRegisterOrigin::StructuralParameter {
-                place: place_ro,
-                parameter_index: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        param_vreg(ro_ptr, gpr_class, i64_ty(), place_ro, 0),
         mk_vreg(addr_a, gpr_class, i64_ty(), 10),
         mk_vreg(vec_a, vec_class, u128_ty(), 11),
         mk_vreg(addr_dup, gpr_class, i64_ty(), 12),
@@ -643,13 +707,6 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
 
     let mut func = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
-            },
             structural: Some(LegalizedStructuralContract {
                 result: None,
                 structural_types: vec![].into(),
@@ -659,98 +716,32 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
                 block_entry_claims: Vec::new(),
                 published_service_ceiling: vec![],
             }),
-            local_storage_slots: vec![],
-            outgoing_arguments: vec![],
-            calls: vec![],
-            normalized_foreign_calls: vec![],
-            memory_accesses: vec![],
-            boundary_settlements: vec![],
-            virtual_registers: vregs,
+            provenance: TerminalPsiProvenance {
+                operations: vec![],
+                edges: vec![],
+            },
+            ..empty_contracts(MachineId::new(1).unwrap(), vregs)
         }),
         entry_block: SelectedBlockId(0),
         blocks: SelectedBlocks::from(vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(1),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: jump_key,
-                        operands: Default::default(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    successor: SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(2).unwrap(),
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
+            blk(0, 1, vec![], jump_to(1, jump_key, 1, 2, 1)),
+            blk(
+                1,
+                2,
+                body,
+                SelectedTerminator::ConditionalBranch {
+                    instruction: row_inst(
+                        SelectedInstructionId(20),
+                        SelectedInstructionKind::ConditionalBranchNonZero,
+                        br_key,
+                        Default::default(),
+                        br_row,
+                    ),
+                    when_nonzero: succ(1, 2, 2),
+                    when_zero: succ(2, 3, 3),
                 },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: body,
-                terminator: SelectedTerminator::ConditionalBranch {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(20),
-                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                        constraint: br_key,
-                        operands: Default::default(),
-                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                        clobbers: (br_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(2).unwrap(),
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
-                    when_zero: SelectedSuccessor {
-                        block: SelectedBlockId(2),
-                        role: SelectedSuccessorRole::Semantic,
-                        source_target: BlockId::new(3).unwrap(),
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        structural_case: None,
-                        bindings: vec![],
-                        structural_bindings: vec![],
-                        work: vec![],
-                    },
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(30),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: ret_key,
-                        operands: Default::default(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: EdgeId::new(4).unwrap(),
-                },
-            },
+            ),
+            blk(2, 3, vec![], ret_unit(30, ret_key, 4)),
         ]),
     };
 
@@ -914,9 +905,8 @@ fn loop_pressure_liveness_keeps_disjoint_exit_blocks_separate() {
 #[test]
 fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_terminators() {
     use selected_instructions::{
-        SelectedBlock, SelectedBlockOrigin, SelectedCallTarget, SelectedFunctionContracts,
+        SelectedBlockOrigin, SelectedCallTarget, SelectedFunctionContracts,
         SelectedLocalStorageSlot, SelectedStructuralBinding, SelectedStructuralTransport,
-        SelectedSuccessor, SelectedSuccessorRole,
     };
     use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
 
@@ -932,26 +922,11 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
         .map(|c| c.id)
         .unwrap();
     let key = env.selected_keys().jump;
-    let mk_op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-        operand: idx,
-        virtual_register: VirtualRegisterId(reg),
-        access,
-        class: gpr_class,
-        fixed_view: None,
-        tied_to: None,
-        early_clobber: false,
+    let mk_op = |idx: u16, reg: u32, access: RegisterOperandAccess| {
+        plain_op(idx, VirtualRegisterId(reg), access, gpr_class)
     };
     let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-        SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind,
-            constraint: key,
-            operands: operands.into(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        }
+        plain_inst(SelectedInstructionId(id), kind, key, operands.into())
     };
 
     let slot_a = LocalStorageSlotId::Boundary {
@@ -966,10 +941,6 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
     let make_fn =
         |insts: Vec<SelectedInstruction>, terminator: SelectedTerminator| SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: target_vocabulary::TerminalPsiProvenance::default(),
-                structural: None,
                 local_storage_slots: vec![
                     SelectedLocalStorageSlot {
                         id: slot_a,
@@ -984,21 +955,15 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
                         reason: selected_instructions::StackSlotReason::for_test_slot(slot_b),
                     },
                 ],
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
-                memory_accesses: Vec::new(),
-                boundary_settlements: Vec::new(),
-                structural_block_parameters: Vec::new(),
-                virtual_registers: Vec::new(),
+                ..empty_contracts(MachineId::new(1).unwrap(), Vec::new())
             }),
             entry_block: b0,
-            blocks: SelectedBlocks::from(vec![SelectedBlock {
-                id: b0,
-                origin: SelectedBlockOrigin::Source(sb0),
-                instructions: insts,
+            blocks: SelectedBlocks::from(vec![mk_block(
+                b0,
+                SelectedBlockOrigin::Source(sb0),
+                insts,
                 terminator,
-            }]),
+            )]),
         };
 
     // 1. Positive / negative twin for `build_pointer_origins` multi-def `FrameAddress`:
@@ -1031,10 +996,10 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
                 vec![mk_op(0, 11, RegisterOperandAccess::Def)],
             ),
         ],
-        SelectedTerminator::Return {
-            instruction: mk_inst(9, SelectedInstructionKind::ReturnUnit, Vec::new()),
-            psi_return_edge: EdgeId::new(1).unwrap(),
-        },
+        ret_term(
+            mk_inst(9, SelectedInstructionKind::ReturnUnit, Vec::new()),
+            1,
+        ),
     );
     let ptr_info = build_pointer_origins(&fn_origins, |v| v == VirtualRegisterId(11));
     assert_eq!(
@@ -1049,16 +1014,7 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
     );
 
     // 2. Positive / negative twins for `analyze_loop_writes`:
-    let plain_succ = SelectedSuccessor {
-        role: SelectedSuccessorRole::Semantic,
-        psi_edge: None,
-        block: b0,
-        source_target: sb0,
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
-    };
+    let plain_succ = sem_succ(b0, sb0, None);
     let fn_clean = make_fn(
         Vec::new(),
         SelectedTerminator::Jump {
@@ -1140,16 +1096,7 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
         )],
         SelectedTerminator::Jump {
             instruction: mk_inst(41, SelectedInstructionKind::Jump, Vec::new()),
-            successor: SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: b0,
-                source_target: sb0,
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+            successor: sem_succ(b0, sb0, None),
         },
     );
     let mut second_block = fn_two_loops.blocks[0].clone();
@@ -1206,35 +1153,7 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
     let place_ro = PlaceId::new(1).unwrap();
     let ty_id = StructuralTypeId::new(1).unwrap();
     let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("i64 type"));
-    let shape = ValueShape {
-        class: ValueClass::Integer,
-        byte_size: 8,
-        alignment: 8,
-    };
-    let param_ro = LegalizedCallUnitParameter {
-        semantic: StructuralParameterDeclaration {
-            place: place_ro,
-            position: 0,
-            structural_type: ty_id,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: vec![],
-        },
-        target: TargetStructuralParameter {
-            place: place_ro,
-            structural_type: ty_id,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::SharedBorrow,
-            projected_qualifications: std::sync::Arc::from([]),
-            shape,
-            placement: ValuePlacement {
-                shape,
-                locations: vec![],
-            },
-        },
-    };
+    let param_ro = legal_param(place_ro, 0, ty_id, StructuralAccess::SharedBorrow);
     let ro_ptr = VirtualRegisterId(1);
     let ld_a = VirtualRegisterId(2);
     let ld_dup = VirtualRegisterId(3);
@@ -1258,47 +1177,30 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
 
     let make_func = |settled_block: Option<SelectedBlockId>, spill_dup: bool| {
         let body = vec![
-            SelectedInstruction {
-                id: SelectedInstructionId(10),
-                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-                constraint: load_key,
-                operands: make_operands(load_row, &[ro_ptr, ld_a]).into(),
-                implicit_uses: (load_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (load_row.implicit_defs.as_slice()).into(),
-                clobbers: (load_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            SelectedInstruction {
-                id: SelectedInstructionId(11),
-                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-                constraint: load_key,
-                operands: make_operands(load_row, &[ro_ptr, ld_dup]).into(),
-                implicit_uses: (load_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (load_row.implicit_defs.as_slice()).into(),
-                clobbers: (load_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            SelectedInstruction {
-                id: SelectedInstructionId(12),
-                kind: SelectedInstructionKind::WrappingAddI64,
-                constraint: add_key,
-                operands: make_operands(add_row, &[ld_a, ld_dup, sum]).into(),
-                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-                clobbers: (add_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+            row_inst(
+                SelectedInstructionId(10),
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load_key,
+                make_operands(load_row, &[ro_ptr, ld_a]).into(),
+                load_row,
+            ),
+            row_inst(
+                SelectedInstructionId(11),
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load_key,
+                make_operands(load_row, &[ro_ptr, ld_dup]).into(),
+                load_row,
+            ),
+            row_inst(
+                SelectedInstructionId(12),
+                SelectedInstructionKind::WrappingAddI64,
+                add_key,
+                make_operands(add_row, &[ld_a, ld_dup, sum]).into(),
+                add_row,
+            ),
         ];
-        let mk_vreg = |id: VirtualRegisterId, inst_id: u32| VirtualRegister {
-            id,
-            class: gpr_class,
-            scalar_type: i64_ty,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(inst_id),
-                operand: 1,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
+        let mk_vreg = |id: VirtualRegisterId, inst_id: u32| {
+            scratch_vreg(id, gpr_class, i64_ty, SelectedInstructionId(inst_id), 1)
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
@@ -1360,17 +1262,7 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
                     .map(|b| make_settlement(b, 0))
                     .collect(),
                 virtual_registers: vec![
-                    VirtualRegister {
-                        id: ro_ptr,
-                        class: gpr_class,
-                        scalar_type: i64_ty,
-                        origin: VirtualRegisterOrigin::StructuralParameter {
-                            place: place_ro,
-                            parameter_index: 0,
-                        },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    },
+                    param_vreg(ro_ptr, gpr_class, i64_ty, place_ro, 0),
                     mk_vreg(ld_a, 10),
                     mk_vreg(ld_dup, 11),
                     mk_vreg(sum, 12),
@@ -1378,88 +1270,24 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Jump {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(1),
-                            kind: SelectedInstructionKind::Jump,
-                            constraint: jump_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        successor: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(1).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
+                blk(0, 1, vec![], jump_to(1, jump_key, 1, 2, 1)),
+                blk(
+                    1,
+                    2,
+                    body,
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: row_inst(
+                            SelectedInstructionId(20),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            br_key,
+                            Default::default(),
+                            br_row,
+                        ),
+                        when_nonzero: succ(1, 2, 2),
+                        when_zero: succ(2, 3, 3),
                     },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(1),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                    instructions: body,
-                    terminator: SelectedTerminator::ConditionalBranch {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(20),
-                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                            constraint: br_key,
-                            operands: Default::default(),
-                            implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                            clobbers: (br_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        when_nonzero: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(2).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
-                        when_zero: SelectedSuccessor {
-                            block: SelectedBlockId(2),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(3).unwrap(),
-                            psi_edge: Some(EdgeId::new(3).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
-                    },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(2),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Return {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(30),
-                            kind: SelectedInstructionKind::ReturnUnit,
-                            constraint: ret_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        psi_return_edge: EdgeId::new(4).unwrap(),
-                    },
-                },
+                ),
+                blk(2, 3, vec![], ret_unit(30, ret_key, 4)),
             ]),
         }
     };
@@ -1548,15 +1376,12 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
     let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
     let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        SelectedOperand {
-            operand: row.operands[idx].operand,
-            virtual_register: vreg,
-            access: row.operands[idx].access,
-            class: row.operands[idx].class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }
+        plain_op(
+            row.operands[idx].operand,
+            vreg,
+            row.operands[idx].access,
+            row.operands[idx].class,
+        )
     };
 
     let make_func = |with_later_obligation_barrier: bool, unclaimed_work: bool| {
@@ -1603,117 +1428,38 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
                 provenance: cmp_prov,
             },
         ];
-        let vregs = vec![VirtualRegister {
-            id: v_const,
-            class: gpr_class,
-            scalar_type: i64_ty(),
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(10),
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        }];
+        let vregs = vec![scratch_vreg(
+            v_const,
+            gpr_class,
+            i64_ty(),
+            SelectedInstructionId(10),
+            0,
+        )];
 
         SelectedFunction {
-            contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: TerminalPsiProvenance::default(),
-                structural: None,
-                local_storage_slots: vec![],
-                outgoing_arguments: vec![],
-                calls: vec![],
-                normalized_foreign_calls: vec![],
-                memory_accesses: vec![],
-                boundary_settlements: vec![],
-                virtual_registers: vregs,
-            }),
+            contracts: Arc::new(empty_contracts(MachineId::new(1).unwrap(), vregs)),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Jump {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(1),
-                            kind: SelectedInstructionKind::Jump,
-                            constraint: jump_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        successor: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(1).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
+                blk(0, 1, vec![], jump_to(1, jump_key, 1, 2, 1)),
+                blk(
+                    1,
+                    2,
+                    body,
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: imp_inst(
+                            SelectedInstructionId(2),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            br_key,
+                            Default::default(),
+                            (br_row.implicit_uses.as_slice()).into(),
+                            Default::default(),
+                            Default::default(),
+                        ),
+                        when_nonzero: succ(1, 2, 2),
+                        when_zero: succ(2, 3, 3),
                     },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(1),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                    instructions: body,
-                    terminator: SelectedTerminator::ConditionalBranch {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(2),
-                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                            constraint: br_key,
-                            operands: Default::default(),
-                            implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        when_nonzero: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(2).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
-                        when_zero: SelectedSuccessor {
-                            block: SelectedBlockId(2),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(3).unwrap(),
-                            psi_edge: Some(EdgeId::new(3).unwrap()),
-                            structural_case: None,
-                            bindings: vec![],
-                            structural_bindings: vec![],
-                            work: vec![],
-                        },
-                    },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(2),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Return {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(3),
-                            kind: SelectedInstructionKind::ReturnUnit,
-                            constraint: ret_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        psi_return_edge: EdgeId::new(4).unwrap(),
-                    },
-                },
+                ),
+                blk(2, 3, vec![], ret_unit(3, ret_key, 4)),
             ]),
         }
     };
@@ -1778,26 +1524,23 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
     let add_row = env.constraint(keys.add_i64).unwrap();
     trap_barred.blocks[1].instructions.insert(
         1,
-        SelectedInstruction {
-            id: SelectedInstructionId(12),
-            kind: SelectedInstructionKind::ExactRemainderI64 {
+        row_inst(
+            SelectedInstructionId(12),
+            SelectedInstructionKind::ExactRemainderI64 {
                 obligation: semantic_vocabulary::ObligationId::new(3).unwrap(),
                 accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                     [1; 32],
                 ),
             },
-            constraint: keys.add_i64,
-            operands: (vec![
+            keys.add_i64,
+            (vec![
                 op_from(add_row, 0, VirtualRegisterId(0)),
                 op_from(add_row, 1, VirtualRegisterId(0)),
                 op_from(add_row, 2, VirtualRegisterId(0)),
             ])
             .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            add_row,
+        ),
     );
     assert!(!hoist_loop_invariants(
         &mut trap_barred,
@@ -1836,15 +1579,12 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
     let u64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        SelectedOperand {
-            operand: row.operands[idx].operand,
-            virtual_register: vreg,
-            access: row.operands[idx].access,
-            class: row.operands[idx].class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }
+        plain_op(
+            row.operands[idx].operand,
+            vreg,
+            row.operands[idx].access,
+            row.operands[idx].class,
+        )
     };
 
     let place_mut = PlaceId::new(1).unwrap();
@@ -1854,35 +1594,7 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         place: place_exit_param,
         operation: OperationId::new(1).unwrap(),
     };
-    let shape = ValueShape {
-        class: ValueClass::Integer,
-        byte_size: 8,
-        alignment: 8,
-    };
-    let param_mut = LegalizedCallUnitParameter {
-        semantic: StructuralParameterDeclaration {
-            place: place_mut,
-            position: 0,
-            structural_type: ty_struct,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::MutableBorrow,
-            qualifications: vec![],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: vec![],
-        },
-        target: TargetStructuralParameter {
-            place: place_mut,
-            structural_type: ty_struct,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::MutableBorrow,
-            projected_qualifications: std::sync::Arc::from([]),
-            shape,
-            placement: ValuePlacement {
-                shape,
-                locations: vec![],
-            },
-        },
-    };
+    let param_mut = legal_param(place_mut, 0, ty_struct, StructuralAccess::MutableBorrow);
 
     let build_func = |with_exit_structural_binding: bool,
                       with_store_obligation: bool,
@@ -1956,61 +1668,37 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         };
 
         let mut vregs = vec![
-            VirtualRegister {
-                id: root_ptr,
-                class: gpr_class,
-                scalar_type: u64_ty(),
-                origin: VirtualRegisterOrigin::StructuralParameter {
-                    place: place_mut,
-                    parameter_index: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: loaded,
-                class: gpr_class,
-                scalar_type: u64_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(10),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: incremented,
-                class: gpr_class,
-                scalar_type: u64_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(11),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            param_vreg(root_ptr, gpr_class, u64_ty(), place_mut, 0),
+            scratch_vreg(loaded, gpr_class, u64_ty(), SelectedInstructionId(10), 1),
+            scratch_vreg(
+                incremented,
+                gpr_class,
+                u64_ty(),
+                SelectedInstructionId(11),
+                1,
+            ),
         ];
         if via_header_param {
-            vregs.push(VirtualRegister {
-                id: header_ptr,
-                class: gpr_class,
-                scalar_type: u64_ty(),
-                origin: VirtualRegisterOrigin::BlockParameter {
+            vregs.push(plain_vreg(
+                header_ptr,
+                gpr_class,
+                u64_ty(),
+                VirtualRegisterOrigin::BlockParameter {
                     block: SelectedBlockId(1),
                     parameter_index: 0,
                     source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            });
+            ));
         }
 
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: TerminalPsiProvenance::default(),
+                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: dst_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(dst_slot),
+                }],
                 structural: Some(LegalizedStructuralContract {
                     result: None,
                     structural_types: vec![].into(),
@@ -2020,36 +1708,20 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                     block_entry_claims: Vec::new(),
                     published_service_ceiling: vec![],
                 }),
-                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
-                    id: dst_slot,
-                    byte_size: 8,
-                    alignment: 8,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(dst_slot),
-                }],
-                outgoing_arguments: vec![],
-                calls: vec![],
-                normalized_foreign_calls: vec![],
-                memory_accesses: vec![],
-                boundary_settlements: vec![],
-                virtual_registers: vregs,
+                ..empty_contracts(MachineId::new(1).unwrap(), vregs)
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Jump {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(1),
-                            kind: SelectedInstructionKind::Jump,
-                            constraint: jump_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
+                blk(
+                    0,
+                    1,
+                    vec![],
+                    SelectedTerminator::Jump {
+                        instruction: inst0(
+                            SelectedInstructionId(1),
+                            SelectedInstructionKind::Jump,
+                            jump_key,
+                        ),
                         successor: SelectedSuccessor {
                             block: SelectedBlockId(1),
                             role: SelectedSuccessorRole::Semantic,
@@ -2061,39 +1733,33 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             work: vec![],
                         },
                     },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(1),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                    instructions: vec![
-                        SelectedInstruction {
-                            id: SelectedInstructionId(10),
-                            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-                            constraint: load64_key,
-                            operands: (vec![
+                ),
+                blk(
+                    1,
+                    2,
+                    vec![
+                        row_inst(
+                            SelectedInstructionId(10),
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load64_key,
+                            (vec![
                                 op_from(load64_row, 0, active_ptr),
                                 op_from(load64_row, 1, loaded),
                             ])
                             .into(),
-                            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
-                            clobbers: (load64_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        SelectedInstruction {
-                            id: SelectedInstructionId(11),
-                            kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
-                            constraint: add_imm_key,
-                            operands: (vec![
+                            load64_row,
+                        ),
+                        row_inst(
+                            SelectedInstructionId(11),
+                            SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                            add_imm_key,
+                            (vec![
                                 op_from(add_imm_row, 0, loaded),
                                 op_from(add_imm_row, 1, incremented),
                             ])
                             .into(),
-                            implicit_uses: (add_imm_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (add_imm_row.implicit_defs.as_slice()).into(),
-                            clobbers: (add_imm_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
+                            add_imm_row,
+                        ),
                         SelectedInstruction {
                             id: SelectedInstructionId(12),
                             kind: SelectedInstructionKind::Store {
@@ -2111,28 +1777,24 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             clobbers: (store_row.clobbers.as_slice()).into(),
                             provenance: store_prov,
                         },
-                        SelectedInstruction {
-                            id: SelectedInstructionId(13),
-                            kind: SelectedInstructionKind::CompareI64Zero,
-                            constraint: cmp_zero_key,
-                            operands: (vec![op_from(cmp_zero_row, 0, incremented)]).into(),
-                            implicit_uses: (cmp_zero_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: (cmp_zero_row.implicit_defs.as_slice()).into(),
-                            clobbers: (cmp_zero_row.clobbers.as_slice()).into(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
+                        row_inst(
+                            SelectedInstructionId(13),
+                            SelectedInstructionKind::CompareI64Zero,
+                            cmp_zero_key,
+                            (vec![op_from(cmp_zero_row, 0, incremented)]).into(),
+                            cmp_zero_row,
+                        ),
                     ],
-                    terminator: SelectedTerminator::ConditionalBranch {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(2),
-                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                            constraint: br_key,
-                            operands: Default::default(),
-                            implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: imp_inst(
+                            SelectedInstructionId(2),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            br_key,
+                            Default::default(),
+                            (br_row.implicit_uses.as_slice()).into(),
+                            Default::default(),
+                            Default::default(),
+                        ),
                         when_nonzero: SelectedSuccessor {
                             block: SelectedBlockId(1),
                             role: SelectedSuccessorRole::Semantic,
@@ -2154,25 +1816,8 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                             work: vec![],
                         },
                     },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(2),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                    instructions: vec![],
-                    terminator: SelectedTerminator::Return {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(3),
-                            kind: SelectedInstructionKind::ReturnUnit,
-                            constraint: ret_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        psi_return_edge: EdgeId::new(4).unwrap(),
-                    },
-                },
+                ),
+                blk(2, 3, vec![], ret_unit(3, ret_key, 4)),
             ]),
         }
     };
@@ -2309,74 +1954,46 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
             reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
         });
     contracts_mut.virtual_registers.extend([
-        VirtualRegister {
-            id: v_local_ptr,
-            class: gpr_class,
-            scalar_type: u64_ty(),
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(80),
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: v_untracked_ptr,
-            class: gpr_class,
-            scalar_type: u64_ty(),
-            origin: VirtualRegisterOrigin::EntryParameter {
-                source_value: ValueId::new(99).unwrap(),
-                parameter_index: 5,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: v_len,
-            class: gpr_class,
-            scalar_type: u64_ty(),
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(81),
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        scratch_vreg(
+            v_local_ptr,
+            gpr_class,
+            u64_ty(),
+            SelectedInstructionId(80),
+            0,
+        ),
+        entry_vreg(
+            v_untracked_ptr,
+            gpr_class,
+            u64_ty(),
+            ValueId::new(99).unwrap(),
+            5,
+        ),
+        scratch_vreg(v_len, gpr_class, u64_ty(), SelectedInstructionId(81), 0),
     ]);
     let fa_key = keys.frame_address.unwrap();
     let fa_row = env.constraint(fa_key).unwrap();
-    with_copy_bytes.blocks[0]
-        .instructions
-        .push(SelectedInstruction {
-            id: SelectedInstructionId(80),
-            kind: SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
-                byte_offset: 0,
-            },
-            constraint: fa_key,
-            operands: (vec![op_from(fa_row, 0, v_local_ptr)]).into(),
-            implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
-            clobbers: (fa_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        });
-    with_copy_bytes.blocks[1]
-        .instructions
-        .push(SelectedInstruction {
-            id: SelectedInstructionId(82),
-            kind: SelectedInstructionKind::CopyBytes,
-            constraint: copy_bytes_key,
-            operands: (vec![
-                op_from(copy_bytes_row, 0, v_untracked_ptr),
-                op_from(copy_bytes_row, 1, v_local_ptr),
-                op_from(copy_bytes_row, 2, v_len),
-            ])
-            .into(),
-            implicit_uses: (copy_bytes_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (copy_bytes_row.implicit_defs.as_slice()).into(),
-            clobbers: (copy_bytes_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        });
+    with_copy_bytes.blocks[0].instructions.push(row_inst(
+        SelectedInstructionId(80),
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(local_slot),
+            byte_offset: 0,
+        },
+        fa_key,
+        (vec![op_from(fa_row, 0, v_local_ptr)]).into(),
+        fa_row,
+    ));
+    with_copy_bytes.blocks[1].instructions.push(row_inst(
+        SelectedInstructionId(82),
+        SelectedInstructionKind::CopyBytes,
+        copy_bytes_key,
+        (vec![
+            op_from(copy_bytes_row, 0, v_untracked_ptr),
+            op_from(copy_bytes_row, 1, v_local_ptr),
+            op_from(copy_bytes_row, 2, v_len),
+        ])
+        .into(),
+        copy_bytes_row,
+    ));
     assert!(
         !hoist_loop_invariants(&mut with_copy_bytes, &env, vec_class, |_| 8, |_| false),
         "CopyBytes with an untracked endpoint must disqualify structural parameter promotion"
@@ -2411,28 +2028,20 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
     let aliased_load = VirtualRegisterId(62);
     let contracts_mut = Arc::make_mut(&mut with_escaped_mut.contracts);
     contracts_mut.virtual_registers.extend([
-        VirtualRegister {
-            id: derived_ptr,
-            class: gpr_class,
-            scalar_type: u64_ty(),
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(60),
-                operand: 2,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: aliased_load,
-            class: gpr_class,
-            scalar_type: u64_ty(),
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(61),
-                operand: 1,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        scratch_vreg(
+            derived_ptr,
+            gpr_class,
+            u64_ty(),
+            SelectedInstructionId(60),
+            2,
+        ),
+        scratch_vreg(
+            aliased_load,
+            gpr_class,
+            u64_ty(),
+            SelectedInstructionId(61),
+            1,
+        ),
     ]);
     contracts_mut
         .memory_accesses
@@ -2448,38 +2057,32 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         });
     with_escaped_mut.blocks[1].instructions.insert(
         3,
-        SelectedInstruction {
-            id: SelectedInstructionId(60),
-            kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: add_reg_key,
-            operands: (vec![
+        row_inst(
+            SelectedInstructionId(60),
+            SelectedInstructionKind::WrappingAddI64,
+            add_reg_key,
+            (vec![
                 op_from(add_reg_row, 0, VirtualRegisterId(0)),
                 op_from(add_reg_row, 1, VirtualRegisterId(3)),
                 op_from(add_reg_row, 2, derived_ptr),
             ])
             .into(),
-            implicit_uses: (add_reg_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_reg_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_reg_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            add_reg_row,
+        ),
     );
     with_escaped_mut.blocks[1].instructions.insert(
         4,
-        SelectedInstruction {
-            id: SelectedInstructionId(61),
-            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
-            constraint: load64_key,
-            operands: (vec![
+        row_inst(
+            SelectedInstructionId(61),
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64_key,
+            (vec![
                 op_from(load64_row, 0, derived_ptr),
                 op_from(load64_row, 1, aliased_load),
             ])
             .into(),
-            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
-            clobbers: (load64_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
+            load64_row,
+        ),
     );
     assert!(
         !hoist_loop_invariants(&mut with_escaped_mut, &env, vec_class, |_| 8, |_| false),
@@ -2633,72 +2236,36 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
         barrier_prov.obligations.push(ObligationId::new(1).unwrap());
 
         let virtual_registers = vec![
-            VirtualRegister {
-                id: counter_reg,
-                class: gpr_class,
-                scalar_type: i64_ty(),
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    parameter_index: 0,
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: addr_first,
-                class: gpr_class,
-                scalar_type: i64_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(10),
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: vec_first,
-                class: vec_class,
-                scalar_type: u128_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(11),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: addr_second,
-                class: gpr_class,
-                scalar_type: i64_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(12),
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: vec_second,
-                class: vec_class,
-                scalar_type: u128_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(13),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: sum_reg,
-                class: vec_class,
-                scalar_type: u128_ty(),
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(14),
-                    operand: 2,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            plain_vreg(counter_reg, gpr_class, i64_ty(), entry_origin(0, 1)),
+            scratch_vreg(
+                addr_first,
+                gpr_class,
+                i64_ty(),
+                SelectedInstructionId(10),
+                0,
+            ),
+            scratch_vreg(
+                vec_first,
+                vec_class,
+                u128_ty(),
+                SelectedInstructionId(11),
+                1,
+            ),
+            scratch_vreg(
+                addr_second,
+                gpr_class,
+                i64_ty(),
+                SelectedInstructionId(12),
+                0,
+            ),
+            scratch_vreg(
+                vec_second,
+                vec_class,
+                u128_ty(),
+                SelectedInstructionId(13),
+                1,
+            ),
+            scratch_vreg(sum_reg, vec_class, u128_ty(), SelectedInstructionId(14), 2),
         ];
 
         let loop_instructions = vec![
@@ -2717,20 +2284,17 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
                 clobbers: (image_address_row.clobbers.as_slice()).into(),
                 provenance: first_addr_prov,
             },
-            SelectedInstruction {
-                id: SelectedInstructionId(11),
-                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                constraint: load128_key,
-                operands: vec![
+            row_inst(
+                SelectedInstructionId(11),
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                vec![
                     op_from(load128_row, 0, addr_first),
                     op_from(load128_row, 1, vec_first),
                 ]
                 .into(),
-                implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
-                clobbers: (load128_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+                load128_row,
+            ),
             SelectedInstruction {
                 id: SelectedInstructionId(12),
                 kind: SelectedInstructionKind::ImageAddress {
@@ -2746,20 +2310,17 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
                 clobbers: (image_address_row.clobbers.as_slice()).into(),
                 provenance: second_addr_prov,
             },
-            SelectedInstruction {
-                id: SelectedInstructionId(13),
-                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                constraint: load128_key,
-                operands: vec![
+            row_inst(
+                SelectedInstructionId(13),
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                vec![
                     op_from(load128_row, 0, addr_second),
                     op_from(load128_row, 1, vec_second),
                 ]
                 .into(),
-                implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
-                clobbers: (load128_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+                load128_row,
+            ),
             SelectedInstruction {
                 id: SelectedInstructionId(14),
                 kind: SelectedInstructionKind::PackedAddI16x8Reg,
@@ -2788,104 +2349,29 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
         ];
 
         SelectedFunction {
-            contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: machine_id,
-                attachment: None,
-                provenance: TerminalPsiProvenance::default(),
-                structural: None,
-                local_storage_slots: Vec::new(),
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
-                memory_accesses: Vec::new(),
-                boundary_settlements: Vec::new(),
-                virtual_registers,
-            }),
+            contracts: Arc::new(empty_contracts(machine_id, virtual_registers)),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                    instructions: Vec::new(),
-                    terminator: SelectedTerminator::Jump {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(1),
-                            kind: SelectedInstructionKind::Jump,
-                            constraint: jump_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        successor: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(1).unwrap()),
-                            structural_case: None,
-                            bindings: Vec::new(),
-                            structural_bindings: Vec::new(),
-                            work: Vec::new(),
-                        },
+                blk(0, 1, Vec::new(), jump_to(1, jump_key, 1, 2, 1)),
+                blk(
+                    1,
+                    2,
+                    loop_instructions,
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: imp_inst(
+                            SelectedInstructionId(2),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            branch_key,
+                            Default::default(),
+                            (branch_row.implicit_uses.as_slice()).into(),
+                            Default::default(),
+                            Default::default(),
+                        ),
+                        when_nonzero: succ(1, 2, 2),
+                        when_zero: succ(2, 3, 3),
                     },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(1),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                    instructions: loop_instructions,
-                    terminator: SelectedTerminator::ConditionalBranch {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(2),
-                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                            constraint: branch_key,
-                            operands: Default::default(),
-                            implicit_uses: (branch_row.implicit_uses.as_slice()).into(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        when_nonzero: SelectedSuccessor {
-                            block: SelectedBlockId(1),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(2).unwrap(),
-                            psi_edge: Some(EdgeId::new(2).unwrap()),
-                            structural_case: None,
-                            bindings: Vec::new(),
-                            structural_bindings: Vec::new(),
-                            work: Vec::new(),
-                        },
-                        when_zero: SelectedSuccessor {
-                            block: SelectedBlockId(2),
-                            role: SelectedSuccessorRole::Semantic,
-                            source_target: BlockId::new(3).unwrap(),
-                            psi_edge: Some(EdgeId::new(3).unwrap()),
-                            structural_case: None,
-                            bindings: Vec::new(),
-                            structural_bindings: Vec::new(),
-                            work: Vec::new(),
-                        },
-                    },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(2),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                    instructions: Vec::new(),
-                    terminator: SelectedTerminator::Return {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(3),
-                            kind: SelectedInstructionKind::ReturnUnit,
-                            constraint: return_key,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        psi_return_edge: EdgeId::new(4).unwrap(),
-                    },
-                },
+                ),
+                blk(2, 3, Vec::new(), ret_unit(3, return_key, 4)),
             ]),
         }
     };
