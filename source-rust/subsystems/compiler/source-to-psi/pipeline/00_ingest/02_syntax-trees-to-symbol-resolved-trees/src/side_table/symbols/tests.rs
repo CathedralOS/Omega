@@ -925,6 +925,18 @@ fn repeated_runtime_lookup_respects_shadowing_namespace_and_body_reset() {
         None,
     );
     assert_eq!(lookup(&mut index, NS_VALUE), Some(outer));
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "binding"),
+        Some(outer)
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "different"),
+        None
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_TYPE, "binding"),
+        None
+    );
     assert_eq!(lookup(&mut index, NS_TYPE), None);
     assert_eq!(lookup(&mut index, NS_VALUE), Some(outer));
     let inner = index.insert_symbol(
@@ -934,6 +946,10 @@ fn repeated_runtime_lookup_respects_shadowing_namespace_and_body_reset() {
         source,
         false,
         None,
+    );
+    assert_eq!(
+        index.repeated_runtime_binding(scope, NS_VALUE, "binding"),
+        None
     );
     assert_eq!(lookup(&mut index, NS_VALUE), Some(inner));
     index.reset_body_scope(&mut Vec::new());

@@ -378,9 +378,14 @@ impl NamePool {
     }
 
     pub(super) fn spelling(&self, name_id: u32) -> Option<&str> {
+        std::str::from_utf8(self.spelling_bytes(name_id)?).ok()
+    }
+
+    #[inline]
+    fn spelling_bytes(&self, name_id: u32) -> Option<&[u8]> {
         let name_id = if let Some(installed) = &self.installed {
             if name_id as usize <= installed.spans.len() {
-                return installed.spelling(name_id);
+                return installed.spelling_bytes(name_id);
             }
             name_id - installed.spans.len() as u32
         } else {
@@ -388,7 +393,7 @@ impl NamePool {
         };
         let &(offset, length) = self.spans.get(name_id.checked_sub(1)? as usize)?;
         let start = offset as usize;
-        std::str::from_utf8(self.bytes.get(start..start + length as usize)?).ok()
+        self.bytes.get(start..start + length as usize)
     }
 
     #[inline]
@@ -1315,6 +1320,27 @@ impl SideTableSymbolIndex {
             name_id,
             bloom_mask,
         )
+    }
+
+    /// A plain runtime reference needs neither overload selection nor
+    /// static arguments. Check the full interned spelling before bypassing
+    /// the general expression and qualified-path walkers.
+    #[inline]
+    pub(super) fn repeated_runtime_binding(
+        &self,
+        scope: SymbolId,
+        namespace: u32,
+        text: &str,
+    ) -> Option<SymbolId> {
+        let binding = self.last_runtime?;
+        if binding.scope == scope
+            && binding.namespace == namespace
+            && self.names.spelling_bytes(binding.name_id)? == text.as_bytes()
+        {
+            Some(binding.symbol)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn insert_symbol(

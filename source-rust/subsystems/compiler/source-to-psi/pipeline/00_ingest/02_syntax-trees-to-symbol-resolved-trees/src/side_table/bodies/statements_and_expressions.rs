@@ -488,6 +488,9 @@ fn resolve_match_value_pattern(
     resolve_expression(ast, sink, symbols, arm_scope, source_id, value_expr, false);
 }
 
+const EXPRESSION_NAMESPACES: u32 =
+    NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE;
+
 pub(super) fn resolve_expression(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -519,6 +522,21 @@ pub(super) fn resolve_expression(
                     continue;
                 } else if sink.recursion_depth >= ResolveSink::MAX_RESOLUTION_DEPTH {
                     sink.record_depth_limit(ast.expressions.source_span(current));
+                } else if let ExpressionNode::Name {
+                    members,
+                    application: None,
+                } = node
+                    && let [identifier] = ast.expressions.identifier_path_members(*members)
+                    && let Some(symbol) = symbols.repeated_runtime_binding(
+                        scope,
+                        EXPRESSION_NAMESPACES,
+                        identifier.as_str(ast),
+                    )
+                {
+                    sink.bind_expression_symbol(current, symbol);
+                    if depth == 0 {
+                        return Some(symbol);
+                    }
                 } else {
                     sink.recursion_depth += 1;
                     let resolved = resolve_expression_inner(
@@ -585,15 +603,13 @@ fn resolve_expression_inner(
                 if !bytes.is_empty() {
                     let (hash_low, has_sep) = hash_and_check_sep(bytes);
                     if !has_sep {
-                        let lookup_mask =
-                            NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE;
                         return match symbols.resolve_single_segment_hashed(
                             sink.read_side_table(),
                             scope,
                             source_id,
                             text,
                             hash_low,
-                            lookup_mask,
+                            EXPRESSION_NAMESPACES,
                         ) {
                             QualifiedNameLookup::Resolved { symbol, .. } => {
                                 let symbol = resolve_applied_member(
