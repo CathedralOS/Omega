@@ -916,3 +916,101 @@ public machine test_optimize_x86_64_region_core_and_fail_closed()
     assert_true(!|xp|::optimize_x86_64_region_core(@mutable untouched[..], @short_evs[..], @ok_live2[..], true));
     assert_true(untouched[0u64].len == 5u8 && untouched[1u64].len == 3u8);
 }
+
+public machine test_x86_peephole_carry_liveness_rax_logic_and_back_copy()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. effective_carry_row_liveness accurately reclassifies empty, mov, adc imm0, and adc r64,r64,
+    //    while preserving barrier rows.
+    let stale: |carry|::CarryRowLiveness = make_liveness(false, 0u16, 0u16, false, false);
+    let empty_row: |codec|::PeepholeSpanRow = make_row(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, false);
+    let eff_empty: |carry|::CarryRowLiveness = |carry|::effective_carry_row_liveness(empty_row, stale);
+    assert_true(!eff_empty.is_barrier && eff_empty.reads_gpr == 0u16 && eff_empty.writes_gpr == 0u16 && !eff_empty.reads_flags && !eff_empty.writes_flags);
+
+    let barrier_row: |codec|::PeepholeSpanRow = make_row(3u8, 0x48u8, 0x89u8, 0xd0u8, 0u8, 0u8, 0u8, false);
+    let barrier_in: |carry|::CarryRowLiveness = make_liveness(true, 0xffffu16, 0xffffu16, true, true);
+    assert_true(|carry|::effective_carry_row_liveness(barrier_row, barrier_in).is_barrier);
+
+    let mov_rdx_rax: |codec|::PeepholeSpanRow = make_row(3u8, 0x48u8, 0x89u8, 0xd0u8, 0u8, 0u8, 0u8, false);
+    let eff_mov: |carry|::CarryRowLiveness = |carry|::effective_carry_row_liveness(mov_rdx_rax, stale);
+    assert_true(!eff_mov.is_barrier && eff_mov.reads_gpr == (1u16 << 2u16) && eff_mov.writes_gpr == 1u16 && !eff_mov.reads_flags && !eff_mov.writes_flags);
+
+    let sbb_r8_0: |codec|::PeepholeSpanRow = make_row(4u8, 0x49u8, 0x83u8, 0xd8u8, 0u8, 0u8, 0u8, false);
+    let eff_sbb0: |carry|::CarryRowLiveness = |carry|::effective_carry_row_liveness(sbb_r8_0, stale);
+    assert_true(!eff_sbb0.is_barrier && eff_sbb0.reads_gpr == (1u16 << 8u16) && eff_sbb0.writes_gpr == (1u16 << 8u16) && eff_sbb0.reads_flags
+        && eff_sbb0.writes_flags);
+
+    let adc_rdx_r9: |codec|::PeepholeSpanRow = make_row(3u8, 0x4cu8, 0x11u8, 0xcau8, 0u8, 0u8, 0u8, false);
+    let eff_adc: |carry|::CarryRowLiveness = |carry|::effective_carry_row_liveness(adc_rdx_r9, stale);
+    assert_true(!eff_adc.is_barrier && eff_adc.reads_gpr == ((1u16 << 2u16) | (1u16 << 9u16)) && eff_adc.writes_gpr == (1u16 << 2u16) && eff_adc.reads_flags
+        && eff_adc.writes_flags);
+
+    // 2. Multi-carry soundness: first fusion rewrites `lea rdx,[rdx+r9]; lea rax,[rdx+rax]` -> `adc rdx,r9; mov rax,rdx`,
+    //    and a second `setb cl; movzbl ecx,cl` preceding it must NOT see stale `reads_flags=false` on the rewritten `adc`.
+    mutable multi_rows: [|codec|::PeepholeSpanRow; 7] = [
+        make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false), // 0: setb al
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false), // 1: movzbl eax, al
+        make_row(4u8, 0x4au8, 0x8du8, 0x14u8, 0x0au8, 0u8, 0u8, false), // 2: lea rdx, [rdx+r9]
+        make_row(4u8, 0x48u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8, false), // 3: lea rax, [rdx+rax]
+        make_row(3u8, 0x0fu8, 0x92u8, 0xc1u8, 0u8, 0u8, 0u8, false), // 4: setb cl (reads flags!)
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc9u8, 0u8, 0u8, 0u8, false), // 5: movzbl ecx, cl
+        make_row(3u8, 0x48u8, 0x01u8, 0xc8u8, 0u8, 0u8, 0u8, false) // 6: add rax, rcx (not lea/sub)
+    ];
+    let multi_liv: [|carry|::CarryRowLiveness; 7] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(true, 0u16, 0u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 9u16), 1u16 << 2u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | 1u16, 1u16, false, false),
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(true, 0u16, 0u16, false, false),
+        make_liveness(false, 1u16 | 2u16, 1u16, false, true)
+    ];
+    assert_true(!|carry|::fuse_carry_window(@mutable multi_rows[..], @multi_liv[..], true, 1u16));
+
+    // Also test direct rewritten-row scan: `setb bl; movzbl ebx,bl; adc rdx,r9; lea rsi,[rsi+rbx]`
+    // with stale `reads_flags=false` on row 2 must NOT fuse across the `adc`!
+    mutable cross_adc: [|codec|::PeepholeSpanRow; 4] = [
+        make_row(3u8, 0x0fu8, 0x92u8, 0xc3u8, 0u8, 0u8, 0u8, false), // setb bl
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xdbu8, 0u8, 0u8, 0u8, false), // movzbl ebx, bl
+        make_row(3u8, 0x4cu8, 0x11u8, 0xcau8, 0u8, 0u8, 0u8, false), // adc rdx, r9 (stale liveness below!)
+        make_row(4u8, 0x48u8, 0x8du8, 0x34u8, 0x1eu8, 0u8, 0u8, false) // lea rsi, [rsi+rbx]
+    ];
+    let stale_mid: [|carry|::CarryRowLiveness; 4] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(true, 0u16, 0u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 9u16), 1u16 << 2u16, false, false),
+        make_liveness(false, (1u16 << 6u16) | (1u16 << 3u16), 1u16 << 6u16, false, false)
+    ];
+    assert_true(!|carry|::fuse_carry_window(@mutable cross_adc[..], @stale_mid[..], true, 1u16 << 6u16));
+
+    // 3. 6-byte RAX imm32 logical forms (`48 0d/25/35 imm32`): positive and negative twins.
+    let and_rax_imm32: [u8; 6] = [0x48u8, 0x25u8, 0x00u8, 0x10u8, 0x00u8, 0x00u8];
+    let or_rax_imm32: [u8; 6] = [0x48u8, 0x0du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let xor_rax_imm32: [u8; 6] = [0x48u8, 0x35u8, 0xffu8, 0x00u8, 0x00u8, 0x00u8];
+    let add_rax_imm32: [u8; 6] = [0x48u8, 0x05u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let m_and: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@and_rax_imm32[..]);
+    let m_or: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@or_rax_imm32[..]);
+    let m_xor: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@xor_rax_imm32[..]);
+    assert_true(m_and.matched && m_and.reg == 0u8);
+    assert_true(m_or.matched && m_or.reg == 0u8);
+    assert_true(m_xor.matched && m_xor.reg == 0u8);
+    assert_true(!|xp|::match_logic64_reg_dst(@add_rax_imm32[..]).matched);
+
+    // 4. Reverse back-copy elimination: `mov rbx, rax; mov rax, rbx` clears second mov; non-reverse stays.
+    mutable back_copy: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xd8u8, 0u8, 0u8, 0u8, false), // mov rax, rbx
+        make_row(3u8, 0x48u8, 0x89u8, 0xc3u8, 0u8, 0u8, 0u8, false) // mov rbx, rax
+    ];
+    let bc_evs: [u8; 2] = [0u8, 0u8];
+    let bc_live: [u16; 2] = [0xffffu16, 0xffffu16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable back_copy[..], @bc_evs[..], @bc_live[..], false));
+    assert_true(back_copy[0u64].len == 3u8 && back_copy[1u64].len == 0u8);
+
+    mutable non_rev: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xd8u8, 0u8, 0u8, 0u8, false), // mov rax, rbx
+        make_row(3u8, 0x48u8, 0x89u8, 0xc1u8, 0u8, 0u8, 0u8, false) // mov rcx, rax
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable non_rev[..], @bc_evs[..], @bc_live[..], false));
+    assert_true(non_rev[0u64].len == 3u8 && non_rev[1u64].len == 3u8);
+}

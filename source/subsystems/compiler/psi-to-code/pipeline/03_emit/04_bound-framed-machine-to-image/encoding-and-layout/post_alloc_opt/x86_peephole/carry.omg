@@ -190,6 +190,79 @@ machine carry_gpr_bit(
     }
 }
 
+// Recompute accurate GPR/flag liveness for rows rewritten by carry fusion
+// (empty, `mov r64, r64`, `adc/sbb r64, 0`, `adc/sbb r64, r64`), preserving
+// `raw_live` for barriers and all other instruction shapes.
+public machine effective_carry_row_liveness(
+    row: |codec|::PeepholeSpanRow,
+    raw_live: CarryRowLiveness
+) -> CarryRowLiveness {
+    let outcome: CarryRowLiveness = match {
+        row.len == 0u8 -> CarryRowLiveness {
+                is_barrier: false,
+                reads_gpr: 0u16,
+                writes_gpr: 0u16,
+                reads_flags: false,
+                writes_flags: false
+            },
+        raw_live.is_barrier -> raw_live,
+        row.len == 3u8 -> {
+            let mov_match: RegPairMatch = match_mov_r64_r64(@row.bytes[0u64..3u64]);
+            match mov_match.matched {
+                true ->
+                    CarryRowLiveness {
+                        is_barrier: false,
+                        reads_gpr: carry_gpr_bit(mov_match.src),
+                        writes_gpr: carry_gpr_bit(mov_match.dst),
+                        reads_flags: false,
+                        writes_flags: false
+                    },
+                false -> {
+                    let b0: u8 = row.bytes[0u64];
+                    let b1: u8 = row.bytes[1u64];
+                    let b2: u8 = row.bytes[2u64];
+                    match (b0 & 0xfau8) == 0x48u8 && (b1 == 0x11u8 || b1 == 0x19u8) && (b2 >> 6u8) == 3u8 {
+                        true -> {
+                            let src: u8 = ((b2 >> 3u8) & 7u8) | (((b0 >> 2u8) & 1u8) <<% 3u8);
+                            let dst: u8 = (b2 & 7u8) | ((b0 & 1u8) <<% 3u8);
+                            CarryRowLiveness {
+                                is_barrier: false,
+                                reads_gpr: carry_gpr_bit(src) | carry_gpr_bit(dst),
+                                writes_gpr: carry_gpr_bit(dst),
+                                reads_flags: true,
+                                writes_flags: true
+                            }
+                        },
+                        false -> raw_live
+                    }
+                }
+            }
+        },
+        row.len == 4u8 -> {
+            let b0: u8 = row.bytes[0u64];
+            let b1: u8 = row.bytes[1u64];
+            let b2: u8 = row.bytes[2u64];
+            let b3: u8 = row.bytes[3u64];
+            match (b0 & 0xfeu8) == 0x48u8 && b1 == 0x83u8 && (b2 & 0xf0u8) == 0xd0u8 && b3 == 0u8 {
+                true -> {
+                    let dst: u8 = (b2 & 7u8) | ((b0 & 1u8) <<% 3u8);
+                    let dst_bit: u16 = carry_gpr_bit(dst);
+                    CarryRowLiveness {
+                        is_barrier: false,
+                        reads_gpr: dst_bit,
+                        writes_gpr: dst_bit,
+                        reads_flags: true,
+                        writes_flags: true
+                    }
+                },
+                false -> raw_live
+            }
+        },
+        _ -> raw_live
+    };
+    outcome
+}
+
 machine carry_next_non_empty(
     rows: @[|codec|::PeepholeSpanRow],
     index: u64
@@ -225,7 +298,7 @@ machine carry_is_gpr_dead_from(
             match rows[index].len == 0u8 {
                 true -> carry_is_gpr_dead_from(rows, liveness, index + 1u64, reg_bit, live_at_end),
                 false -> {
-                    let depth: CarryRowLiveness = liveness[index];
+                    let depth: CarryRowLiveness = effective_carry_row_liveness(rows[index], liveness[index]);
                     match depth.is_barrier || (depth.reads_gpr & reg_bit) != 0u16 {
                         true -> false,
                         false ->
@@ -255,7 +328,7 @@ machine carry_is_flags_dead_from(
             match rows[index].len == 0u8 {
                 true -> carry_is_flags_dead_from(rows, liveness, index + 1u64, flags_dead_at_end),
                 false -> {
-                    let depth: CarryRowLiveness = liveness[index];
+                    let depth: CarryRowLiveness = effective_carry_row_liveness(rows[index], liveness[index]);
                     match depth.is_barrier || depth.reads_flags {
                         true -> false,
                         false ->
@@ -296,7 +369,7 @@ machine carry_find_consumer(
                     match is_candidate {
                         true -> index,
                         false -> {
-                            let depth: CarryRowLiveness = liveness[index];
+                            let depth: CarryRowLiveness = effective_carry_row_liveness(row, liveness[index]);
                             let blocked: bool8 = depth.is_barrier || depth.reads_flags || depth.writes_flags || ((depth.reads_gpr | depth.writes_gpr) & tmp_bit) != 0u16;
                             match blocked {
                                 true -> rows.length,
@@ -327,7 +400,7 @@ machine carry_range_touches_reg(
             match rows[index].len == 0u8 {
                 true -> carry_range_touches_reg(rows, liveness, index + 1u64, end_idx, reg_bit),
                 false -> {
-                    let depth: CarryRowLiveness = liveness[index];
+                    let depth: CarryRowLiveness = effective_carry_row_liveness(rows[index], liveness[index]);
                     match depth.is_barrier || ((depth.reads_gpr | depth.writes_gpr) & reg_bit) != 0u16 {
                         true -> true,
                         false -> carry_range_touches_reg(rows, liveness, index + 1u64, end_idx, reg_bit)

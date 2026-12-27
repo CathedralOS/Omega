@@ -1407,8 +1407,15 @@ public machine patch_pe_iat_calls(
 ) -> u8
     reaches none
 {
-    let base: u64 = |hdr|::IMAGE_BASE + (import_directory_rva as u64);
-    patch_calls_loop(pe_isa_to_arch(isa), text_address, base, call_sites, iat_table_offsets, text, 0)
+    let arch: u8 = pe_isa_to_arch(isa);
+    let outcome: u8 = match arch == 255u8 {
+        true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
+        false -> {
+            let base: u64 = |hdr|::IMAGE_BASE + (import_directory_rva as u64);
+            patch_calls_loop(arch, text_address, base, call_sites, iat_table_offsets, text, 0)
+        }
+    };
+    outcome
 
     machine patch_calls_loop(
         arch: u8,
