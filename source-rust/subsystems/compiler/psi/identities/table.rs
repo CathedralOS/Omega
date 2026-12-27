@@ -246,6 +246,40 @@ impl TerminalIdentityTable {
     pub fn into_builder(self) -> TerminalIdentityTableBuilder {
         TerminalIdentityTableBuilder { table: self }
     }
+
+    /// Returns a portable copy of this identity table preserving all indices
+    /// and string entries while dropping the process-local invocation scope.
+    pub fn strip_invocation_scope(&self) -> Self {
+        Self(Arc::new(TerminalIdentityTableData {
+            entries: self.0.entries.clone(),
+            invocation: None,
+            invocation_local: Vec::new(),
+            buckets: self.0.buckets.clone(),
+        }))
+    }
+
+    /// Binds a portable identity table to a fresh process-local
+    /// `InvocationCodeScope` with the exact strictly ascending
+    /// `invocation_local` indices.
+    pub fn with_fresh_invocation_scope(
+        &self,
+        invocation_local: Vec<TerminalIdentityIndex>,
+    ) -> Result<Self, &'static str> {
+        let entry_count = self.0.entries.len();
+        if !invocation_local.windows(2).all(|pair| pair[0] < pair[1])
+            || invocation_local
+                .iter()
+                .any(|index| index.0 == 0 || (index.0 as usize) >= entry_count)
+        {
+            return Err("invalid invocation-local identity indices");
+        }
+        Ok(Self(Arc::new(TerminalIdentityTableData {
+            entries: self.0.entries.clone(),
+            invocation: Some(InvocationCodeScope(Arc::new(()))),
+            invocation_local,
+            buckets: self.0.buckets.clone(),
+        })))
+    }
 }
 
 #[derive(Debug)]

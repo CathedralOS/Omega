@@ -13,6 +13,7 @@ path = "lowered_program.rs"
 [dependencies]
 source-admission = { path = "../source-files/custody" }
 source-text = { path = "../../../../../foundation/source-text" }
+record-storage = { path = "../../../../../foundation/record-storage" }
 arena = { path = "../../../../../foundation/arena" }
 bignum = { path = "../../../../../foundation/bignum" }
 numerics = { path = "../../../foundation/numerics" }

@@ -24,6 +24,7 @@ mod checkpoint;
 mod generated;
 mod imports;
 mod scoped_sources;
+mod stdlib_build;
 #[cfg(test)]
 mod tests;
 mod toolchain;
@@ -31,6 +32,10 @@ mod toolchain;
 pub use crate::source::entry::{CapturedBuildEntry, list_build_profiles};
 pub use build_entry::BuildSourceSelection;
 pub use checkpoint::ProductEntrySources;
+pub use stdlib_build::{
+    AssembledStdlibBuildForEmission, assemble_stdlib_build_for_emission,
+    try_load_verified_stdlib_build,
+};
 
 use crate::PackageCompilationInputs;
 use crate::source::source_imports::{

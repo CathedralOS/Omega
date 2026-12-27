@@ -264,7 +264,7 @@ pub struct RootWitnessCallee {
 
 /// The installed Build protocol member selected during lowering. Publication
 /// joins this fact to the actual operations of the checked invocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum BuildRequestOperation {
     /// Send the borrowed bytes to the fixed peer supplied by this invocation.
     SendDatagram,
@@ -302,7 +302,7 @@ impl BuildRequestOperation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalBuildFilesystemOperation {
     ResolveSource,
     ResolveOutput,
@@ -328,7 +328,7 @@ pub enum TerminalBuildFilesystemOperation {
     DirectoryView,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalBuildQueryOperation {
     Entry,
     Schema,

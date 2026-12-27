@@ -289,12 +289,7 @@ fn call_site_span(
     machine: semantic_vocabulary::MachineId,
     site: terminal_psi::CallSite,
 ) -> Option<source_text::SourceSpan> {
-    let sources = summary.closure().elaboration().sources.get(machine)?;
-    match site {
-        terminal_psi::CallSite::Operation(id) => sources.operations.get(id),
-        terminal_psi::CallSite::Edge(id) => sources.edges.get(id),
-    }?
-    .span()
+    summary.call_site_span(machine, site)
 }
 
 fn summary_receiver_for(
@@ -1030,12 +1025,7 @@ impl TerminalBuildActivation {
             let mut walker = cursor.direct_walker(receiver.structural_type);
             let (settings, optimization_report) = crate::build_settings::extract_with_cursor(
                 &self.instance,
-                &self
-                    .host
-                    .accepted
-                    .closure()
-                    .elaboration()
-                    .build_record_names,
+                self.host.accepted.build_record_names(),
                 plan,
                 &cursor,
                 walker.as_mut(),

@@ -1,17 +1,28 @@
-//! Match proof candidates from an explicit Psi product. A match selects a
-//! certificate for kernel verification, never an unchecked machine verdict.
+//! Match proof candidates from an explicit Psi product or a verified shipped
+//! stdlib `.psi` artifact. A match selects a certificate for kernel
+//! verification, never an unchecked machine verdict.
 use super::{Hypotheses, ObligationEvidenceSeal};
 use semantic_vocabulary::{MachineId, ObligationId, Proposition, PropositionContext};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use terminal_codec::proof_ledger::{MachineKey, ProofIndex, ProofLedger};
+use terminal_codec::proof_ledger::{MachineKey, MappedStdlibLedger, ProofIndex, ProofLedger};
 use wire::crypto::{blake3, sha256::Sha256};
+
+const MACHINE_IDENTITY_DOMAIN: &[u8] = b"omega-psi-machine-identity-v1\0";
+
+/// Flat sorted `(identity_hash, ledger_slot, machine_slot)` rows across every
+/// verified shipped stdlib ledger attached to one session.
+type StdlibIndex = Arc<[([u8; 32], u32, u32)]>;
 
 pub struct ProofSession {
     compiler_binary_identity: [u8; 32],
+    source_digest: [u8; 32], // Zero except when emitting an explicit shipped stdlib artifact.
     prior: Option<Arc<ProofLedger>>,
+    stdlib_ledgers: Arc<[Arc<MappedStdlibLedger>]>,
+    stdlib_index: StdlibIndex,
+    record_output: bool, // `false` only for read-only shipped stdlib reuse sessions.
     pass_one_clean: Mutex<Option<Arc<[bool]>>>,
     output: Mutex<Option<Arc<ProofLedger>>>,
 }
@@ -20,10 +31,62 @@ impl ProofSession {
     pub fn new(compiler_binary_identity: [u8; 32], prior: Option<Arc<ProofLedger>>) -> Self {
         Self {
             compiler_binary_identity,
+            source_digest: [0; 32],
             prior,
+            stdlib_ledgers: Arc::from([]),
+            stdlib_index: Arc::from([]),
+            record_output: true,
             pass_one_clean: Mutex::default(),
             output: Mutex::default(),
         }
+    }
+
+    /// Binds a live source digest into the emitted `ProofLedger` header (used
+    /// only when emitting explicit shipped stdlib Format 330 artifacts).
+    pub fn with_source_digest(mut self, source_digest: [u8; 32]) -> Self {
+        self.source_digest = source_digest;
+        self
+    }
+
+    /// Attaches verified shipped stdlib ledgers for cross-program candidate
+    /// lookup while still emitting this invocation's own ledger.
+    pub fn with_stdlib_ledgers(mut self, stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>) -> Self {
+        let (ledgers, index) = build_stdlib_index(self.compiler_binary_identity, stdlib_ledgers);
+        self.stdlib_ledgers = ledgers;
+        self.stdlib_index = index;
+        self
+    }
+
+    /// A read-only session backed only by verified shipped stdlib ledgers. It
+    /// records no output ledger, so ordinary builds never hash or retain seals.
+    pub fn for_stdlib_reuse(
+        compiler_binary_identity: [u8; 32],
+        stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>,
+    ) -> Self {
+        let (ledgers, index) = build_stdlib_index(compiler_binary_identity, stdlib_ledgers);
+        Self {
+            stdlib_ledgers: ledgers,
+            stdlib_index: index,
+            record_output: false,
+            ..Self::new(compiler_binary_identity, None)
+        }
+    }
+
+    pub fn has_stdlib_ledgers(&self) -> bool {
+        !self.stdlib_index.is_empty()
+    }
+
+    fn lookup_stdlib(&self, identity_hash: [u8; 32]) -> Option<(Arc<MappedStdlibLedger>, usize)> {
+        if identity_hash == [0; 32] || self.stdlib_index.is_empty() {
+            return None;
+        }
+        let found = self
+            .stdlib_index
+            .binary_search_by_key(&identity_hash, |entry| entry.0)
+            .ok()?;
+        let (_, ledger_slot, machine_slot) = self.stdlib_index[found];
+        let ledger = self.stdlib_ledgers.get(ledger_slot as usize)?;
+        Some((Arc::clone(ledger), machine_slot as usize))
     }
 
     pub fn take_output(&self) -> Option<ProofLedger> {
@@ -46,12 +109,81 @@ impl ProofSession {
     }
 }
 
+fn build_stdlib_index(
+    expected_compiler: [u8; 32],
+    raw_ledgers: Vec<Arc<MappedStdlibLedger>>,
+) -> (Arc<[Arc<MappedStdlibLedger>]>, StdlibIndex) {
+    let mut ledgers = Vec::with_capacity(raw_ledgers.len());
+    let mut entries: Vec<([u8; 32], u32, u32)> = Vec::new();
+    for ledger in raw_ledgers {
+        if ledger.compiler_binary_identity() != expected_compiler
+            || ledger.source_digest() == [0; 32]
+        {
+            continue;
+        }
+        let Ok(ledger_slot) = u32::try_from(ledgers.len()) else {
+            break;
+        };
+        for (machine_slot, span) in ledger.machines().iter().enumerate() {
+            if span.identity_hash == [0; 32] || span.seal_count == 0 {
+                continue;
+            }
+            if let Ok(machine_slot) = u32::try_from(machine_slot) {
+                entries.push((span.identity_hash, ledger_slot, machine_slot));
+            }
+        }
+        ledgers.push(ledger);
+    }
+    entries.sort_unstable();
+    // Keep the first verified stdlib entry per canonical machine identity.
+    entries.dedup_by_key(|entry| entry.0);
+    (Arc::from(ledgers), Arc::from(entries))
+}
+
 fn slot(machine: MachineId) -> Option<usize> {
     usize::try_from(machine.get().checked_sub(1)?).ok()
 }
 
+/// Canonical BLAKE3 over a machine's nominal declaration and state identity
+/// (plus specialization commitment). Zero means the machine has no stable
+/// cross-program identity and never matches a shipped stdlib entry.
+pub(crate) fn machine_identity_hash(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+) -> [u8; 32] {
+    let Some(declaration) = machine.contract.declaration.as_ref() else {
+        return [0; 32];
+    };
+    let Some(machine_text) = module.identities.text(declaration.machine.identity()) else {
+        return [0; 32];
+    };
+    let Some(state_text) = module.identities.text(declaration.state.identity()) else {
+        return [0; 32];
+    };
+    if machine_text.is_empty() || state_text.is_empty() {
+        return [0; 32];
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(MACHINE_IDENTITY_DOMAIN);
+    hasher.update(&(machine_text.len() as u64).to_le_bytes());
+    hasher.update(machine_text.as_bytes());
+    hasher.update(&(state_text.len() as u64).to_le_bytes());
+    hasher.update(state_text.as_bytes());
+    match declaration.specialization.as_ref() {
+        Some(specialization) => {
+            hasher.update(&[1]);
+            hasher.update(&specialization.commitment);
+        }
+        None => {
+            hasher.update(&[0]);
+        }
+    }
+    *hasher.finalize().as_bytes()
+}
+
 fn index(
     compiler_binary_identity: [u8; 32],
+    source_digest: [u8; 32],
     module: &terminal_psi::TerminalModule,
     checking: &terminal_check_tables::CheckTables,
     expansion_terms: usize,
@@ -82,6 +214,7 @@ fn index(
         Some(MachineKey {
             abi_hash,
             content_sha256: Sha256::digest(scratch),
+            identity_hash: machine_identity_hash(module, machine),
         })
     };
     let machines: Vec<MachineKey> = if count >= 64 && worker_budget::current_workers() > 1 {
@@ -133,6 +266,7 @@ fn index(
     Some(ProofIndex {
         compiler_binary_identity,
         declarations_digest,
+        source_digest,
         machines,
         abi_rev,
         body_rev,
@@ -156,7 +290,11 @@ fn dirty(current: &ProofIndex, prior: &ProofIndex) -> Option<Vec<bool>> {
         Some(())
     };
     for (position, (now, old)) in current.machines.iter().zip(&prior.machines).enumerate() {
-        if now != old {
+        // `identity_hash` commits to the enclosing source package digest for
+        // cross-program stdlib lookup; same-program reuse compares the
+        // package-masked ABI and content digests so editing one machine does
+        // not invalidate unchanged siblings in the same package.
+        if now.abi_hash != old.abi_hash || now.content_sha256 != old.content_sha256 {
             mark(position, &mut dirty, &mut queue)?;
         }
         if now.abi_hash != old.abi_hash {
@@ -190,6 +328,8 @@ enum BatchPhase<'a> {
         index: ProofIndex,
     },
     PassTwo,
+    /// Read-only shipped stdlib reuse: no index, no recorded output.
+    StdlibOnly,
 }
 
 pub(super) struct Batch<'a> {
@@ -238,8 +378,15 @@ impl<'a> Batch<'a> {
         if activity.mode() == crate::AutomaticDischargeMode::FloorOnly {
             return None;
         }
+        if !session.record_output {
+            if module.machines.len() != checking.machines.len() {
+                return None;
+            }
+            return Self::prepare_stdlib_only(session, module);
+        }
         let index = index(
             session.compiler_binary_identity,
+            session.source_digest,
             module,
             checking,
             activity.index_expansion_terms(),
@@ -256,12 +403,20 @@ impl<'a> Batch<'a> {
         let machines = (0..index.machines.len())
             .map(|position| {
                 let clean = dirty.as_ref().is_some_and(|mask| !mask[position]);
+                let stdlib_prior = if clean {
+                    None
+                } else {
+                    session.lookup_stdlib(index.machines[position].identity_hash)
+                };
+                let has_stdlib = stdlib_prior.is_some();
                 Arc::new(MachineProofs {
                     position,
                     prior: prior.filter(|_| clean).cloned(),
                     prior_post_opt: None,
+                    stdlib_prior,
+                    stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
-                    searched: AtomicBool::new(!clean),
+                    searched: AtomicBool::new(!clean && !has_stdlib),
                     pass_reused: AtomicBool::new(false),
                     hits: AtomicUsize::new(0),
                     record_output: true,
@@ -287,6 +442,9 @@ impl<'a> Batch<'a> {
         if activity.mode() == crate::AutomaticDischargeMode::FloorOnly {
             return None;
         }
+        if !session.record_output {
+            return Self::prepare_stdlib_only(session, module);
+        }
         let pass_one = session.pass_one_output()?;
         if pass_one.evidence.len() != module.machines.len() {
             return None;
@@ -305,6 +463,10 @@ impl<'a> Batch<'a> {
                     position,
                     prior: Some(Arc::clone(&pass_one)),
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
+                    stdlib_prior: module.machines.get(position).and_then(|machine| {
+                        session.lookup_stdlib(machine_identity_hash(module, machine))
+                    }),
+                    stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
                     searched: AtomicBool::new(false),
                     pass_reused: AtomicBool::new(false),
@@ -315,6 +477,43 @@ impl<'a> Batch<'a> {
             .collect();
         Some(Self {
             phase: BatchPhase::PassTwo,
+            machines,
+        })
+    }
+
+    /// Both passes of a read-only shipped stdlib session match machines by
+    /// canonical identity only. Every candidate still passes full goal,
+    /// live-premise, and proof-kernel verification.
+    fn prepare_stdlib_only(
+        session: &'a ProofSession,
+        module: &terminal_psi::TerminalModule,
+    ) -> Option<Self> {
+        if session.stdlib_index.is_empty() {
+            return None;
+        }
+        let machines = module
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(position, machine)| {
+                let stdlib_prior = session.lookup_stdlib(machine_identity_hash(module, machine));
+                let has_stdlib = stdlib_prior.is_some();
+                Arc::new(MachineProofs {
+                    position,
+                    prior: None,
+                    prior_post_opt: None,
+                    stdlib_prior,
+                    stdlib_seals: OnceLock::new(),
+                    output: Mutex::default(),
+                    searched: AtomicBool::new(!has_stdlib),
+                    pass_reused: AtomicBool::new(false),
+                    hits: AtomicUsize::new(0),
+                    record_output: false,
+                })
+            })
+            .collect();
+        Some(Self {
+            phase: BatchPhase::StdlibOnly,
             machines,
         })
     }
@@ -341,7 +540,7 @@ impl<'a> Batch<'a> {
                     *output = Some(Arc::new(ProofLedger::new(index, evidence)));
                 }
             }
-            BatchPhase::PassTwo => {
+            BatchPhase::PassTwo | BatchPhase::StdlibOnly => {
                 for machine in self.machines {
                     if !machine.pass_reused() && !machine.rechecked() {
                         reused += 1;
@@ -358,6 +557,8 @@ pub(super) struct MachineProofs {
     position: usize,
     prior: Option<Arc<ProofLedger>>,
     prior_post_opt: Option<Arc<ProofLedger>>,
+    stdlib_prior: Option<(Arc<MappedStdlibLedger>, usize)>, // Verified shipped stdlib ledger and its machine slot.
+    stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from the read-only `mmap` on first lookup.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
     searched: AtomicBool,
     pass_reused: AtomicBool,
@@ -437,13 +638,49 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
     ) -> Option<&ObligationEvidenceSeal> {
-        let records = self.prior.as_ref()?.evidence.get(self.position)?;
-        let seal = records.get(
-            records
-                .binary_search_by_key(&obligation, |seal| seal.obligation)
-                .ok()?,
-        )?;
-        (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)).then_some(seal)
+        let same_program = self
+            .prior
+            .as_ref()
+            .and_then(|prior| prior.evidence.get(self.position))
+            .and_then(|records| {
+                let seal = records.get(
+                    records
+                        .binary_search_by_key(&obligation, |seal| seal.obligation)
+                        .ok()?,
+                )?;
+                (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true))
+                    .then_some(seal)
+            });
+        same_program.or_else(|| self.stdlib_candidate(obligation, goal))
+    }
+
+    /// Shipped stdlib seals carry the producer's dense machine and obligation
+    /// IDs, so match on the exact goal and re-seal any accepted certificate.
+    fn stdlib_candidate(
+        &self,
+        obligation: ObligationId,
+        goal: &Proposition,
+    ) -> Option<&ObligationEvidenceSeal> {
+        let (ledger, ledger_slot) = self.stdlib_prior.as_ref()?;
+        let records = self.stdlib_seals.get_or_init(|| {
+            ledger
+                .decode_machine_seals(*ledger_slot)
+                .unwrap_or_default()
+        });
+        let matches = |seal: &&ObligationEvidenceSeal| seal.goal_matches(goal).ok() == Some(true);
+        records
+            .binary_search_by_key(&obligation, |seal| seal.obligation)
+            .ok()
+            .and_then(|position| records.get(position))
+            .filter(matches)
+            .or_else(|| records.iter().find(matches))
+    }
+
+    /// Whether `seal` is borrowed from this machine's decoded shipped stdlib seals.
+    fn is_stdlib_seal(&self, seal: &ObligationEvidenceSeal) -> bool {
+        self.stdlib_seals
+            .get()
+            .is_some_and(|records| records.as_ptr_range().contains(&std::ptr::from_ref(seal)))
     }
 
     /// Look up a post-optimization candidate seal from the prior `.psi`
@@ -480,7 +717,8 @@ impl MachineProofs {
         verified: Option<&super::VerifiedGoalTable>,
         replace_arrival: bool,
     ) -> Option<super::Discharged> {
-        if seal.machine != machine || seal.goal_matches(goal).ok() != Some(true) {
+        let from_stdlib = self.is_stdlib_seal(seal);
+        if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
             return None;
         }
         let parts = seal.decode_parts().ok()?;
@@ -526,6 +764,24 @@ impl MachineProofs {
             parts.proof_evidence.as_ref(),
         )
         .ok()?;
+        // A shipped stdlib certificate is rebound to this program's own
+        // (machine, obligation) before it is published or recorded.
+        let rebound = if from_stdlib && (seal.machine != machine || seal.obligation != obligation) {
+            Some(
+                ObligationEvidenceSeal::seal(
+                    machine,
+                    obligation,
+                    goal,
+                    &parts.assumptions,
+                    &parts.axioms,
+                    &parts.proof_evidence,
+                )
+                .ok()?,
+            )
+        } else {
+            None
+        };
+        let seal = rebound.as_ref().unwrap_or(seal);
         let discharged = match seal_mode {
             super::goals::EvidenceMode::None => super::Discharged::Verified,
             super::goals::EvidenceMode::OperationSafety => match observed_axioms {
@@ -592,7 +848,7 @@ impl MachineProofs {
         verified: Option<&super::VerifiedGoalTable>,
     ) -> Option<super::Discharged> {
         if self.record_output
-            || seal.machine != machine
+            || (seal.machine != machine && !self.is_stdlib_seal(seal))
             || seal.goal_matches(goal).ok() != Some(true)
         {
             return None;
@@ -671,10 +927,12 @@ mod tests {
         ProofIndex {
             compiler_binary_identity: [1; 32],
             declarations_digest: [2; 32],
+            source_digest: [0; 32],
             machines: vec![
                 MachineKey {
                     abi_hash: [3; 32],
-                    content_sha256: [4; 32]
+                    content_sha256: [4; 32],
+                    identity_hash: [5; 32],
                 };
                 5
             ],
@@ -744,6 +1002,73 @@ mod tests {
         retain_unique_obligation_seals(&mut records);
         let retained_ids: Vec<u64> = records.iter().map(|seal| seal.obligation.get()).collect();
         assert_eq!(retained_ids, vec![1, 3]);
+    }
+
+    #[test]
+    fn stdlib_index_rejects_mismatched_compiler_or_zero_source_digest() {
+        let identity = [0x42; 32];
+        let goal = Proposition::Truth;
+        let envelope = proof_admission::ProofEvidenceEnvelope {
+            identity: semantic_vocabulary::EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+            proof: terminal_psi::ProofNode {
+                conclusion: goal.clone(),
+                rule: terminal_psi::ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
+            },
+        };
+        let seal = ObligationEvidenceSeal::seal(
+            MachineId::new(1).unwrap(),
+            ObligationId::new(1).unwrap(),
+            &goal,
+            &[],
+            &[],
+            &envelope,
+        )
+        .unwrap();
+        let mapped = |compiler: [u8; 32], source_digest: [u8; 32]| {
+            let prefix = b"stdlib-ledger-test";
+            let module = terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+            };
+            let ledger = ProofLedger::new(
+                ProofIndex {
+                    compiler_binary_identity: compiler,
+                    declarations_digest: [2; 32],
+                    source_digest,
+                    machines: vec![MachineKey {
+                        abi_hash: [3; 32],
+                        content_sha256: [4; 32],
+                        identity_hash: [0x22; 32],
+                    }],
+                    abi_rev: vec![Vec::new()],
+                    body_rev: vec![Vec::new()],
+                },
+                vec![vec![seal.clone()]],
+            );
+            let mut full = prefix.to_vec();
+            full.extend(ledger.encode(&[prefix], module).unwrap());
+            MappedStdlibLedger::from_owned_verified(
+                Arc::from(full.as_slice()),
+                prefix.len(),
+                module,
+                compiler,
+                source_digest,
+            )
+            .map(Arc::new)
+        };
+
+        assert!(mapped(identity, [0; 32]).is_none());
+        let foreign = mapped([0x99; 32], [0x11; 32]).unwrap();
+        assert!(!ProofSession::for_stdlib_reuse(identity, vec![foreign]).has_stdlib_ledgers());
+
+        let valid =
+            ProofSession::for_stdlib_reuse(identity, vec![mapped(identity, [0x11; 32]).unwrap()]);
+        assert!(valid.has_stdlib_ledgers());
+        assert!(valid.lookup_stdlib([0x22; 32]).is_some());
+        assert!(valid.lookup_stdlib([0x23; 32]).is_none());
+        assert!(valid.lookup_stdlib([0; 32]).is_none());
+        assert!(valid.take_output().is_none());
     }
 
     #[test]

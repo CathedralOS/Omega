@@ -30,7 +30,7 @@ pub enum ExternalCompletionKind {
     ProcessExit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum InvocationSite {
     Operation(OperationId),
     ExternalCompletion(EdgeId),

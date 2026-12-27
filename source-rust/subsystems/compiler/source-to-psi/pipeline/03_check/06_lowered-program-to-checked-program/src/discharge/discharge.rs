@@ -2620,8 +2620,8 @@ pub(crate) fn finish_discharge_with_reuse(
     let (reused, certificates) = batch.map_or((0, 0), ledger::Batch::finish);
     if let Some(started) = discharge_start {
         let total = module.machines.len();
-        let reused = reused + pass_hits.into_inner();
-        let rechecked = total - reused;
+        let reused = (reused + pass_hits.into_inner()).min(total);
+        let rechecked = total.saturating_sub(reused);
         let decision = if reused == 0 { "FULL_RECHECK" } else { "REUSE" };
         let pass = if reuse_ref.is_some() { 2 } else { 1 };
         eprintln!(

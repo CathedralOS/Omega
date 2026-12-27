@@ -22,7 +22,7 @@ pub use checked_program_to_psi::Section6InterfaceBundle;
 pub use driver::compile_build::{
     BuildEntry, BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,
-    SideTableBuildInvocation, SideTableBuildJudgment,
+    SideTableBuildInvocation, SideTableBuildJudgment, stdlib_build,
 };
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
@@ -275,6 +275,15 @@ impl StageSource<'_> {
         usage: Option<&mut DeclarationUsageAdvisories>,
         timings: &mut CompileTimings,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
+        self.compile_deployments_with_proof_session(None, usage, timings)
+    }
+
+    pub fn compile_deployments_with_proof_session(
+        self,
+        proof_session: Option<&ProofSession>,
+        usage: Option<&mut DeclarationUsageAdvisories>,
+        timings: &mut CompileTimings,
+    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let targets = self.product.deployment_targets();
         let source = StageSource {
             parsed: self.parsed,
@@ -284,8 +293,12 @@ impl StageSource<'_> {
                 ..self.product
             },
         };
-        let mut compiled =
-            compile_product::compile_product_via_side_tables(&source, usage, timings)?;
+        let mut compiled = compile_product::compile_product_via_side_tables_with_proof_session(
+            &source,
+            proof_session,
+            usage,
+            timings,
+        )?;
         // Compilation settles demanded layouts in each target scope. A default
         // on another row need not participate in this row's constant evaluation.
         let admissions = targets

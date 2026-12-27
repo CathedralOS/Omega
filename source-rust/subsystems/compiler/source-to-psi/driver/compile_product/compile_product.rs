@@ -346,9 +346,25 @@ pub fn compile_product_via_side_tables(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    compile_product_via_side_tables_with_proof_session(source, None, declaration_usage, timings)
+}
+
+/// Compile a settled [`crate::StageSource`] through the side-table Product
+/// pipeline with an optional [`crate::ProofSession`] (e.g. verified shipped
+/// stdlib `.psi` proof ledgers or explicit stdlib emission).
+pub fn compile_product_via_side_tables_with_proof_session(
+    source: &crate::StageSource<'_>,
+    proof_session: Option<&crate::ProofSession>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    let entry = match proof_session {
+        Some(session) => ProductEntry::EmitPsi(session),
+        None => ProductEntry::BuildBindings,
+    };
     compile_product(
         source,
-        ProductEntry::BuildBindings,
+        entry,
         declaration_usage,
         timings,
         None,

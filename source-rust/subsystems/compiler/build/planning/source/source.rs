@@ -552,6 +552,7 @@ struct BuildCompilation {
     profile: TargetProfile,
     supplied_libraries: Arc<[SuppliedBuildLibrary]>,
     assembled: AssembledSyntax,
+    pre_proved_judgment: Option<source_compiler::SideTableBuildJudgment>,
     preparation: SourcePreparation,
     timings: CompileTimings,
     original: Option<PackageCompilationInputs>,
@@ -665,32 +666,55 @@ fn assemble_sources(
     }
     execution.admit_interpreter_providers(inputs, &supplied_libraries)?;
     let started = timings.is_enabled().then(std::time::Instant::now);
+    let mut pre_proved_judgment = None;
     let assembled = {
         let mut catalogue = preparation.catalogue()?;
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
-            entry,
-            inputs,
-            capture,
-            project_core,
-            &mut timings,
-            &mut catalogue,
-        )?;
-        if supplied_libraries.is_empty() {
-            checkpoint
-                .assemble(
-                    inputs,
+        let loaded_stdlib = if inputs.is_none()
+            && supplied_libraries.is_empty()
+            && execution.interpreter_providers.is_empty()
+            && requested_profile.is_none()
+            && !request.artifact_only
+            && let Some(captured) = capture
+            && matches!(entry, CapturedBuildEntry::Initial(_))
+        {
+            package_compilation::source_assembly::try_load_verified_stdlib_build(
+                request.root,
+                captured,
+                project_core,
+                &mut catalogue,
+            )
+        } else {
+            None
+        };
+        if let Some((assembled, judgment)) = loaded_stdlib {
+            pre_proved_judgment = Some(judgment);
+            assembled
+        } else {
+            let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
+                entry,
+                inputs,
+                capture,
+                project_core,
+                &mut timings,
+                &mut catalogue,
+            )?;
+            if supplied_libraries.is_empty() {
+                checkpoint
+                    .assemble(
+                        inputs,
+                        &execution.interpreter_providers,
+                        &mut timings,
+                        &mut catalogue,
+                    )?
+                    .1
+            } else {
+                checkpoint.assemble_supplied_build_libraries(
+                    Arc::clone(&supplied_libraries),
                     &execution.interpreter_providers,
                     &mut timings,
                     &mut catalogue,
                 )?
-                .1
-        } else {
-            checkpoint.assemble_supplied_build_libraries(
-                Arc::clone(&supplied_libraries),
-                &execution.interpreter_providers,
-                &mut timings,
-                &mut catalogue,
-            )?
+            }
         }
     };
     if let Some(started) = started {
@@ -711,6 +735,7 @@ fn assemble_sources(
         profile,
         supplied_libraries,
         assembled,
+        pre_proved_judgment,
         preparation,
         timings,
         original: inputs.cloned(),
@@ -737,6 +762,14 @@ struct JudgedStage {
 }
 
 fn judge_stage(mut compilation: BuildCompilation) -> Result<JudgedStage, CompileFailure> {
+    if let Some(judgment) = compilation.pre_proved_judgment.take() {
+        return Ok(JudgedStage {
+            default_source: false,
+            compilation,
+            judgment,
+            needs_provisional_check: false,
+        });
+    }
     let BuildCompilation {
         build_frontend,
         preparations,

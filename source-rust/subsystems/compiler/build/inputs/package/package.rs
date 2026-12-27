@@ -827,6 +827,14 @@ impl PackageCompilationInputs {
         &self.source.filesystem
     }
 
+    pub fn captured_source_tree(
+        &self,
+        canonical_root: &Path,
+    ) -> Option<&std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>
+    {
+        self.source.filesystem.captured_tree(canonical_root)
+    }
+
     pub(crate) fn captured_source_input(
         &self,
         identity: PackageKeyIdentity,
@@ -1361,8 +1369,8 @@ mod acquisition_tests {
         let (mut inputs, _) = product_import_graph(temporary.path());
         for prefix in [r"C:\kit", r"\\?\C:\kit"] {
             let source = Arc::make_mut(&mut inputs.source);
-            source.packages[0].1.source_root = prefix.into();
-            source.packages[1].1.source_root = Path::new(prefix).join("sub");
+            source.packages[0].1.source_root = Path::new(prefix).into();
+            source.packages[1].1.source_root = Path::new(prefix).join("sub").into();
             source.source_root_index = SourceRootIndex::build(&source.packages);
             source.retained_source_digest = Default::default();
             assert!(source.source_root_index.all_clean);

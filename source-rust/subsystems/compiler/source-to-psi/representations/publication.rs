@@ -32,6 +32,13 @@ impl AcceptedTerminalSummary {
         Self { published, sources }
     }
 
+    pub fn from_verified_stdlib_build(
+        published: checked_program_to_psi::AcceptedTerminalSummary,
+        sources: std::sync::Arc<crate::source_inputs::SourceMap>,
+    ) -> Self {
+        Self { published, sources }
+    }
+
     pub fn source_map(&self) -> Option<&std::sync::Arc<crate::source_inputs::SourceMap>> {
         Some(&self.sources)
     }

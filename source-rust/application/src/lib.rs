@@ -20,3 +20,6 @@ pub mod build;
 
 #[path = "execution/observation.rs"]
 pub mod observation;
+
+#[path = "stdlib_bundle.rs"]
+pub mod stdlib_bundle;

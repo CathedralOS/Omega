@@ -196,6 +196,12 @@ impl ClosedTerminalModule {
         Ok(Self::from_parts(module, None, types, None))
     }
 
+    /// Wraps a verified shipped stdlib Build module whose `ClosedTypeCatalog`
+    /// was already constructed during verified wire decoding.
+    pub fn from_verified_stdlib_build(module: TerminalModule, types: ClosedTypeCatalog) -> Self {
+        Self::from_parts(module, None, types, None)
+    }
+
     /// Portable publication consumes the image immediately. The encoder
     /// admits the same fields as close_execution_module and also returns the
     /// integer catalogue, so there is no separate throwaway traversal.

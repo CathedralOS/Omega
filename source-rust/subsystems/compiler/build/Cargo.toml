@@ -33,6 +33,7 @@ source-completion-accounting = { path = "../source-to-psi/representations/evalua
 source-declarations = { path = "../source-to-psi/representations/symbol-resolved-trees/declarations" }
 source-compiler = { path = "../source-to-psi", default-features = false }
 artifacts = { path = "../foundation/measurements" }
+compiler-identity = { path = "../foundation/compiler-identity" }
 package-compilation = { path = "inputs", default-features = false }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-interpreter = { path = "../../interpreter" }

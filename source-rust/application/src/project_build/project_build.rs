@@ -481,13 +481,29 @@ pub fn execute_project_build(
 ) -> ProjectExecutionSummary {
     let mut file_imports = FileImportAdvisories::default();
     let mut declaration_usage = DeclarationUsageAdvisories::default();
-    match execute_targets(
-        request,
-        options,
-        observer,
-        &mut file_imports,
-        &mut declaration_usage,
-    ) {
+    let disable_stdlib = matches!(
+        request.mode,
+        ProjectBuildMode::Check { verify: true, .. }
+            | ProjectBuildMode::Check {
+                floor_only: true,
+                ..
+            }
+    );
+    let mut run = || {
+        execute_targets(
+            request,
+            options,
+            observer,
+            &mut file_imports,
+            &mut declaration_usage,
+        )
+    };
+    let result = if disable_stdlib {
+        package_compilation::stdlib_bundle::with_stdlib_psi_disabled(run)
+    } else {
+        run()
+    };
+    match result {
         Ok(refusals) => ProjectExecutionSummary {
             outcome: batch_outcome(refusals),
             file_imports,
@@ -1008,11 +1024,17 @@ fn compile_target(
                     "portable publication requires a Psi destination",
                 ));
             };
-            let prior = std::fs::read(path).ok().and_then(|bytes| {
-                terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(&bytes)
-            });
+            let prior = terminal_codec::MappedPsiFile::open(path)
+                .ok()
+                .and_then(|mapped| {
+                    terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(
+                        mapped.as_bytes(),
+                    )
+                });
+            let stdlib_ledgers = stage.stdlib_proof_ledgers(profile.target_name());
             let session =
-                compiler::ProofSession::new(compiler_identity::compiler_identity(), prior);
+                compiler::ProofSession::new(compiler_identity::compiler_identity(), prior)
+                    .with_stdlib_ledgers(stdlib_ledgers);
             let compiled = observer.record_timeline("compile_psi", || {
                 compiler::compile_with_timings(
                     CompileRequest::Psi(stage.source_consuming()),

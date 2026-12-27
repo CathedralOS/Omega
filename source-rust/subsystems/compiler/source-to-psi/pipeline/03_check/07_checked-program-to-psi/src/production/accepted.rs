@@ -1506,11 +1506,26 @@ fn summary_unsafe_services(
     unsafe_services_from_identities(module, &services)
 }
 
+#[derive(Debug)]
+enum AcceptedSummaryProgram {
+    Checked(Arc<CheckedProgram>),
+    PreProvedBuild {
+        module: Arc<terminal_psi::TerminalModule>,
+        build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, Box<str>)>,
+        call_site_spans: Vec<(
+            semantic_vocabulary::MachineId,
+            u8,
+            u64,
+            source_text::SourceSpan,
+        )>,
+    },
+}
+
 /// Source-free accepted program summary over Stage 06's [`CheckedProgram`] and
 /// flat metadata tables, retaining zero `FrozenTypedTrees` or `PreparedTypedTrees`.
 #[derive(Debug)]
 pub struct AcceptedTerminalSummary {
-    closure: Arc<CheckedProgram>,
+    program: AcceptedSummaryProgram,
     published_module: Option<Arc<terminal_psi::TerminalModule>>, // Set when publication moved `elaboration.module` out without cloning.
     publication: terminal_codec::TerminalPublication,
     symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
@@ -1526,11 +1541,42 @@ impl AcceptedTerminalSummary {
         publication: terminal_codec::TerminalPublication,
     ) -> Self {
         Self {
-            closure,
+            program: AcceptedSummaryProgram::Checked(closure),
             published_module: None,
             publication,
             symbol_spans: Vec::new(),
             dependency_calls: Vec::new(),
+            unsafe_service_identities: Vec::new(),
+            build_backings: Vec::new(),
+            source_selections: None,
+        }
+    }
+
+    /// Constructs a Build-stage summary from a cryptographically verified
+    /// shipped stdlib Format 330 Build artifact without fabricating a
+    /// [`CheckedProgram`].
+    pub fn from_verified_stdlib_build(
+        module: Arc<terminal_psi::TerminalModule>,
+        build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, Box<str>)>,
+        mut call_site_spans: Vec<(
+            semantic_vocabulary::MachineId,
+            u8,
+            u64,
+            source_text::SourceSpan,
+        )>,
+        dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
+    ) -> Self {
+        call_site_spans.sort_unstable_by_key(|&(machine, kind, site, _)| (machine, kind, site));
+        Self {
+            program: AcceptedSummaryProgram::PreProvedBuild {
+                module,
+                build_record_names,
+                call_site_spans,
+            },
+            published_module: None,
+            publication: terminal_codec::TerminalPublication::Invocation,
+            symbol_spans: Vec::new(),
+            dependency_calls,
             unsafe_service_identities: Vec::new(),
             build_backings: Vec::new(),
             source_selections: None,
@@ -1580,13 +1626,66 @@ impl AcceptedTerminalSummary {
     }
 
     pub fn closure(&self) -> &CheckedProgram {
-        &self.closure
+        match &self.program {
+            AcceptedSummaryProgram::Checked(closure) => closure,
+            AcceptedSummaryProgram::PreProvedBuild { .. } => {
+                panic!("verified stdlib Build summary does not retain a live CheckedProgram")
+            }
+        }
+    }
+
+    pub fn build_record_names(&self) -> &[(semantic_vocabulary::StructuralTypeId, Box<str>)] {
+        match &self.program {
+            AcceptedSummaryProgram::Checked(closure) => &closure.elaboration().build_record_names,
+            AcceptedSummaryProgram::PreProvedBuild {
+                build_record_names, ..
+            } => build_record_names,
+        }
+    }
+
+    pub fn call_site_span(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        site: terminal_psi::CallSite,
+    ) -> Option<source_text::SourceSpan> {
+        match &self.program {
+            AcceptedSummaryProgram::Checked(closure) => {
+                let sources = closure.elaboration().sources.get(machine)?;
+                match site {
+                    terminal_psi::CallSite::Operation(id) => sources.operations.get(id),
+                    terminal_psi::CallSite::Edge(id) => sources.edges.get(id),
+                }?
+                .span()
+            }
+            AcceptedSummaryProgram::PreProvedBuild {
+                call_site_spans, ..
+            } => {
+                let (kind, raw_id) = match site {
+                    terminal_psi::CallSite::Operation(id) => (0u8, id.get()),
+                    terminal_psi::CallSite::Edge(id) => (1u8, id.get()),
+                };
+                let index = call_site_spans
+                    .binary_search_by_key(&(machine, kind, raw_id), |&(m, k, r, _)| (m, k, r))
+                    .ok()?;
+                Some(call_site_spans[index].3)
+            }
+        }
+    }
+
+    pub fn raw_dependency_calls(
+        &self,
+    ) -> &[lowered_source_publication::SourceDependencyCallSummary] {
+        &self.dependency_calls
     }
 
     pub fn module(&self) -> &terminal_psi::TerminalModule {
-        self.published_module
-            .as_deref()
-            .unwrap_or(&self.closure.elaboration().module)
+        if let Some(published) = self.published_module.as_deref() {
+            return published;
+        }
+        match &self.program {
+            AcceptedSummaryProgram::Checked(closure) => &closure.elaboration().module,
+            AcceptedSummaryProgram::PreProvedBuild { module, .. } => module,
+        }
     }
 
     pub const fn publication(&self) -> terminal_codec::TerminalPublication {
@@ -1608,7 +1707,7 @@ impl AcceptedTerminalSummary {
         &self,
         declaration: symbols::SymbolHandle,
     ) -> Option<semantic_vocabulary::MachineId> {
-        self.closure
+        self.closure()
             .elaboration()
             .machines
             .iter()
@@ -1619,7 +1718,7 @@ impl AcceptedTerminalSummary {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<symbols::SymbolHandle> {
-        self.closure.elaboration().machines.get(machine).copied()
+        self.closure().elaboration().machines.get(machine).copied()
     }
 
     pub fn source_span_of_symbol(
@@ -1635,11 +1734,11 @@ impl AcceptedTerminalSummary {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<&terminal_check_tables::program::MachineSources> {
-        self.closure.elaboration().sources.get(machine)
+        self.closure().elaboration().sources.get(machine)
     }
 
     pub fn supplied_requirements(&self) -> &[terminal_check_tables::program::SuppliedRequirement] {
-        &self.closure.elaboration().supplied
+        &self.closure().elaboration().supplied
     }
 
     pub fn dependency_calls(&self) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
@@ -1663,7 +1762,7 @@ impl AcceptedTerminalSummary {
         boundary_requirements_declared_with_module(
             context,
             self.module(),
-            self.closure.elaboration(),
+            self.closure().elaboration(),
         )
     }
 
@@ -1693,6 +1792,6 @@ impl AcceptedTerminalSummary {
         &self,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
-        publish_checked_program(&self.closure, self.publication, timings)
+        publish_checked_program(self.closure(), self.publication, timings)
     }
 }
