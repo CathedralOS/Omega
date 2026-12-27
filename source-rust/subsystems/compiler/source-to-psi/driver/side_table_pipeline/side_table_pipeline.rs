@@ -304,7 +304,8 @@ impl SideTableImportRoots {
         importer: &source_admission::SourceFile,
         target: &crate::SourceImportTarget,
         mut probe: impl FnMut(
-            PathBuf,
+            &Path,
+            &Path,
             &Path,
             Option<source_admission::SourceOrigin>,
         ) -> Option<ImportSource>,
@@ -316,11 +317,11 @@ impl SideTableImportRoots {
             None => {
                 let directory = importer.path.parent()?;
                 let root = importer.package_root.as_ref();
-                probe(root.join(rel), root, None).or_else(|| {
+                probe(root, rel, root, None).or_else(|| {
                     if directory == root {
                         return None;
                     }
-                    probe(directory.join(rel), root, None)
+                    probe(directory, rel, root, None)
                 })
             }
             Some("omega") => {
@@ -333,7 +334,8 @@ impl SideTableImportRoots {
                 };
                 let root = self.library_root.join(package);
                 probe(
-                    root.join(components.as_path()),
+                    &root,
+                    components.as_path(),
                     &root,
                     Some(SourceOrigin::Toolchain),
                 )
@@ -347,20 +349,18 @@ impl SideTableImportRoots {
                     if named.next().is_some() {
                         return None;
                     }
-                    if let Some(found) =
-                        probe(directory.join(rel), directory, Some(SourceOrigin::User))
+                    if let Some(found) = probe(directory, rel, directory, Some(SourceOrigin::User))
                     {
                         return Some(found);
                     }
                     if let Some(parent) = directory.parent()
-                        && let Some(found) =
-                            probe(parent.join(rel), directory, Some(SourceOrigin::User))
+                        && let Some(found) = probe(parent, rel, directory, Some(SourceOrigin::User))
                     {
                         return Some(found);
                     }
                 }
                 let root = self.library_root.join(package);
-                probe(root.join(rel), &root, Some(SourceOrigin::Toolchain))
+                probe(&root, rel, &root, Some(SourceOrigin::Toolchain))
             }
         }
     }
@@ -384,7 +384,9 @@ impl SideTablePipelineRequest {
             .to_path_buf();
 
         let mut sources = crate::source_inputs::SourceMap::default();
-        let canonical_library = std::fs::canonicalize(&roots.library_root).ok();
+        let canonical_library = std::cell::OnceCell::new();
+        let mut candidate = PathBuf::new();
+        let mut package_roots = arena::InlineProbeTable::<(Box<Path>, Box<Path>)>::new();
         let mut loaded_paths = arena::InlineProbeTable::<source_text::SourceId>::new();
         let entry_hash = arena::BuildIndexHasher.hash_one(&canonical_entry);
         let entry_text = std::fs::read_to_string(&canonical_entry).map_err(|error| {
@@ -437,14 +439,18 @@ impl SideTablePipelineRequest {
                     let resolved = roots.resolve_import_path(
                         importer,
                         &import.target,
-                        |candidate, root, origin| {
+                        |base, relative, root, origin| {
+                            candidate.clear();
+                            candidate.push(base);
+                            candidate.push(relative);
                             if let Some(id) = index.lookup(&candidate) {
                                 return Some(ImportSource::Break(id));
                             }
                             if !candidate.is_file() {
                                 return None;
                             }
-                            let path = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                            let path = std::fs::canonicalize(&candidate)
+                                .unwrap_or_else(|_| candidate.clone());
                             if let Some(id) = index.lookup(&path) {
                                 return Some(ImportSource::Break(id));
                             }
@@ -452,6 +458,9 @@ impl SideTablePipelineRequest {
                                 if !roots.library_root.as_os_str().is_empty()
                                     && (path.starts_with(&roots.library_root)
                                         || canonical_library
+                                            .get_or_init(|| {
+                                                std::fs::canonicalize(&roots.library_root).ok()
+                                            })
                                             .as_ref()
                                             .is_some_and(|library| path.starts_with(library)))
                                 {
@@ -463,7 +472,25 @@ impl SideTablePipelineRequest {
                             let package = if root == importer.package_root.as_ref() {
                                 root.to_path_buf()
                             } else {
-                                std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+                                // Resolve a named package once per import traversal. Preserve
+                                // exact path equality even when the hash collides.
+                                let (slot, _) = package_roots.insert_or_get_index(
+                                    arena::BuildIndexHasher.hash_one(root),
+                                    |(known, _)| known.as_ref() == root,
+                                    || {
+                                        (
+                                            root.into(),
+                                            std::fs::canonicalize(root)
+                                                .unwrap_or_else(|_| root.to_path_buf())
+                                                .into_boxed_path(),
+                                        )
+                                    },
+                                );
+                                package_roots
+                                    .get_by_index(slot)
+                                    .expect("registered package root")
+                                    .1
+                                    .to_path_buf()
                             };
                             Some(ImportSource::Continue((path, package, origin)))
                         },

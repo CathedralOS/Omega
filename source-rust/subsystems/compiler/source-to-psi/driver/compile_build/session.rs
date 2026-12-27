@@ -28,7 +28,7 @@ fn symbols(table: &symbol_resolved_trees::side_table::ResolvedSideTable) -> u64 
     crate::ResolvedStageCounts::from_side_table(table).symbol_count
 }
 
-fn nodes(program: &TypedSyntaxProgram) -> u64 {
+pub(super) fn nodes(program: &TypedSyntaxProgram) -> u64 {
     let typed = &program.typed;
     (typed.expr_types.len() + typed.local_types.len() + typed.type_ref_types.len()) as u64
 }

@@ -79,26 +79,24 @@ pub(in super::super) fn test_groups<'a>(
     }
 }
 
+pub(in super::super) const TEST_ONLY: u8 = 2;
+
 pub(in super::super) fn unselected_test_only_helper_symbols(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     prepared: &prepared_source::side_table::PreparedSideTable,
     entry_specialization: Option<prepared_source::side_table::SpecId>,
-    extra_root_symbols: &[u32],
-    user_product_sources: &[source_text::SourceId],
-) -> Vec<u32> {
-    use prepared_source::side_table::{PreparedCallTarget, SpecId};
-
+    extra_root_symbols: &arena::FlatFnvMap<u32, ()>,
+    user_product_sources: &[bool],
+) -> arena::FlatFnvMap<u32, u8> {
+    let mut reach = arena::FlatFnvMap::new();
     if typed.resolved.registered_test_machines.is_empty() {
-        return Vec::new();
+        return reach;
     }
-    let mut selected_root_symbols: Vec<u32> = extra_root_symbols.to_vec();
-    if let Some(entry_spec) = entry_specialization
-        && let Some(entry_row) = prepared.specs.get(entry_spec.zero_based_index())
-        && !selected_root_symbols.contains(&entry_row.declaration_symbol_id)
-    {
-        selected_root_symbols.push(entry_row.declaration_symbol_id);
-    }
-    let mut unselected_test_roots: Vec<u32> = Vec::new();
+
+    let entry = entry_specialization
+        .and_then(|spec| prepared.specs.get(spec.zero_based_index()))
+        .map(|row| row.declaration_symbol_id);
+    let selected = |symbol| Some(symbol) == entry || extra_root_symbols.contains_key(symbol);
     for &handle in typed.ast.root_item_handles() {
         let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle) else {
             continue;
@@ -106,70 +104,123 @@ pub(in super::super) fn unselected_test_only_helper_symbols(
         if machine.bodyless
             || machine.boundary
             || machine.satisfies.is_empty()
-            || !user_product_sources.contains(&machine.name.source_span().source_id)
+            || !user_product_sources
+                .get(machine.name.source_span().source_id.0)
+                .copied()
+                .unwrap_or(false)
         {
             continue;
         }
         let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
             continue;
         };
-        if selected_root_symbols.contains(&sym.raw()) {
+        if selected(sym.raw()) {
             continue;
         }
         if typed.resolved.registered_test_machines.contains(&sym) {
-            unselected_test_roots.push(sym.raw());
+            reach.insert(sym.raw(), TEST_ONLY);
         }
     }
-    if unselected_test_roots.is_empty() {
-        return Vec::new();
+    if reach.is_empty() {
+        return reach;
     }
 
-    let spec_count = prepared.specs.len();
-    let collect_reachable_symbols = |seed_symbols: &[u32]| -> Vec<u32> {
-        let mut visited_specs = vec![false; spec_count];
-        let mut worklist: Vec<SpecId> = Vec::new();
-        for (slot_index, spec) in prepared.specs.iter().enumerate() {
-            if seed_symbols.contains(&spec.declaration_symbol_id) {
-                visited_specs[slot_index] = true;
-                worklist.push(SpecId::from_zero_based(slot_index));
-            }
-        }
-        while let Some(spec_id) = worklist.pop() {
-            for entry in &prepared.closed_calls {
-                if entry.caller_spec != spec_id {
-                    continue;
-                }
-                match entry.target {
-                    PreparedCallTarget::Machine { spec_id: callee } => {
-                        let callee_idx = callee.zero_based_index();
-                        if callee_idx < spec_count && !visited_specs[callee_idx] {
-                            visited_specs[callee_idx] = true;
-                            worklist.push(callee);
-                        }
-                    }
-                    PreparedCallTarget::Missing
-                    | PreparedCallTarget::Boundary { .. }
-                    | PreparedCallTarget::Selection { .. }
-                    | PreparedCallTarget::Provider { .. } => {}
-                }
-            }
-        }
-        let mut symbols = Vec::new();
-        for (slot_index, &visited) in visited_specs.iter().enumerate() {
-            if visited {
-                let sym = prepared.specs[slot_index].declaration_symbol_id;
-                if !symbols.contains(&sym) {
-                    symbols.push(sym);
-                }
-            }
-        }
-        symbols
-    };
+    trace_helper_reach(prepared, selected, reach)
+}
 
-    let selected_reachable = collect_reachable_symbols(&selected_root_symbols);
-    let test_reachable = collect_reachable_symbols(&unselected_test_roots);
-    test_reachable
-        .into_iter()
-        .filter(|sym| !selected_reachable.contains(sym))
-        .collect()
+fn trace_helper_reach(
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    selected: impl Fn(u32) -> bool,
+    mut reach: arena::FlatFnvMap<u32, u8>,
+) -> arena::FlatFnvMap<u32, u8> {
+    use prepared_source::side_table::PreparedCallTarget;
+    const SELECTED: u8 = 1;
+    // Index the machine edges by caller once. Each specialization may be
+    // reached independently by selected roots and by unselected tests.
+    let mut heads = vec![None; prepared.specs.len()];
+    let mut edges = Vec::with_capacity(prepared.closed_calls.len());
+    for call in &prepared.closed_calls {
+        match call.target {
+            PreparedCallTarget::Machine { spec_id } => {
+                let head = &mut heads[call.caller_spec.zero_based_index()];
+                edges.push((spec_id.zero_based_index(), *head));
+                *head = Some(edges.len() - 1);
+            }
+            PreparedCallTarget::Missing
+            | PreparedCallTarget::Boundary { .. }
+            | PreparedCallTarget::Selection { .. }
+            | PreparedCallTarget::Provider { .. } => {}
+        }
+    }
+    let mut visited = vec![0u8; heads.len()];
+    let mut pending = Vec::new();
+    for (index, spec) in prepared.specs.iter().enumerate() {
+        let symbol = spec.declaration_symbol_id;
+        let flags = if selected(symbol) {
+            SELECTED
+        } else if reach.contains_key(symbol) {
+            TEST_ONLY
+        } else {
+            continue;
+        };
+        visited[index] = flags;
+        pending.push((index, flags));
+    }
+    reach.clear();
+    while let Some((index, flags)) = pending.pop() {
+        // Aggregate by declaration only after seeding. Different specializations
+        // of the same declaration can have different outgoing edges.
+        let symbol = prepared.specs[index].declaration_symbol_id;
+        if let Some(existing) = reach.get_mut(symbol) {
+            *existing |= flags;
+        } else {
+            reach.insert(symbol, flags);
+        }
+        let mut edge = heads[index];
+        while let Some(position) = edge {
+            let (callee, next) = edges[position];
+            if visited[callee] & flags == 0 {
+                visited[callee] |= flags;
+                pending.push((callee, flags));
+            }
+            edge = next;
+        }
+    }
+    reach
+}
+
+#[test]
+fn shared_specializations_do_not_hide_runtime_helpers() {
+    use prepared_source::side_table::{PreparedCallTarget, PreparedSideTable};
+    let mut prepared = PreparedSideTable::new();
+    let [runtime, test, shared_runtime, shared_test, only_test, both] =
+        [(1, 1), (2, 1), (3, 1), (3, 2), (4, 1), (5, 1)].map(|(symbol, argument)| {
+            prepared
+                .register_specialization(symbol, symbol, false, &[argument], 0, 2)
+                .unwrap()
+        });
+    for (caller, position, callee) in [
+        (runtime, 0, shared_runtime),
+        (test, 0, shared_test),
+        (shared_test, 0, only_test),
+        (only_test, 0, shared_test),
+        (shared_runtime, 0, both),
+        (shared_test, 1, both),
+    ] {
+        assert!(prepared.record_closed_call(
+            caller,
+            position,
+            PreparedCallTarget::Machine { spec_id: callee }
+        ));
+    }
+    let mut seeds = arena::FlatFnvMap::new();
+    seeds.insert(2, TEST_ONLY);
+    let reach = trace_helper_reach(&prepared, |symbol| symbol == 1, seeds);
+    assert_eq!(reach.get(4), Some(&TEST_ONLY));
+    for symbol in [1, 3, 5] {
+        assert_ne!(
+            *reach.get(symbol).expect("reached runtime helper"),
+            TEST_ONLY
+        );
+    }
 }

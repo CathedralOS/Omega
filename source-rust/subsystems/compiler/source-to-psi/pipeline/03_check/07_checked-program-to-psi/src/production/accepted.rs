@@ -124,29 +124,40 @@ impl<'a> SelectionSites<'a> {
 // Boundary identities can be sparse. Size this join by the installed Build
 // rows, never by the greatest identity in the module.
 #[derive(Default, Clone, Copy)]
-struct BuildBoundary {
+struct BuildBoundary<'a> {
     request: Option<crate::TerminalBuildRequestOperation>,
-    protocol: Option<terminal_check_tables::program::BuildProtocolOperation>,
+    protocol: Option<(
+        terminal_check_tables::program::BuildProtocolOperation,
+        &'a terminal_psi::BoundaryMachineDeclaration,
+    )>,
 }
 
-fn extract_build_companions(
+#[derive(Default)]
+struct PublicationRows {
+    requests: Vec<crate::TerminalBuildRequestCall>,
+    companions: ExtractedBuildCompanions,
+    provenance: psi_publication_records::TerminalMachineProvenance,
+}
+
+fn publication_rows(
     elaboration: &Elaboration,
     kind: terminal_codec::TerminalPublication,
-    requests: &mut Vec<crate::TerminalBuildRequestCall>,
-) -> Result<ExtractedBuildCompanions, Vec<Diagnostic>> {
+) -> Result<PublicationRows, Vec<Diagnostic>> {
     use semantic_vocabulary::InvocationSite;
     use terminal_check_tables::program::LoweredBuildSelection;
 
     use crate::build::shape::{NativeLocatorShapes, collect_shape};
     use crate::declaration_selection::{BuildOperation, BuildSelectionRequest};
     use terminal_check_tables::program::LoweredNativeLocator;
-    let mut companions = ExtractedBuildCompanions::default();
+    let mut rows = PublicationRows::default();
+    let PublicationRows {
+        requests,
+        companions,
+        provenance,
+    } = &mut rows;
     let request_rows = checked_request_boundaries(elaboration, kind)?;
     let protocols = &elaboration.build_protocol_boundaries;
-    if request_rows.is_empty() && protocols.is_empty() {
-        return Ok(companions);
-    }
-    let selections = SelectionSites::new(&elaboration.build_selection_calls);
+    let selections = std::cell::OnceCell::new();
     let mut shapes = None;
     let mut shape = |id| {
         if shapes.is_none() {
@@ -182,13 +193,39 @@ fn extract_build_companions(
     }
     for &(boundary, protocol) in protocols {
         let mut row = boundaries.get(boundary.get()).unwrap_or_default();
-        if row.protocol.replace(protocol).is_some() {
+        let declaration = elaboration
+            .module
+            .boundary_machine(boundary)
+            .ok_or_else(|| refuse("Build operation lost its checked boundary".into()))?;
+        if row.protocol.replace((protocol, declaration)).is_some() {
             return Err(refuse("duplicate Build protocol boundary".into()));
         }
         boundaries.insert(boundary.get(), row);
     }
 
+    // for_root copies existing names. Establish callers before adding names.
+    if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) =
+        elaboration.module.entry
+    {
+        *provenance = provenance.for_root(&elaboration.module, entry, None);
+    }
     for machine in &elaboration.module.machines {
+        let name = elaboration.names.get(machine.id).ok_or_else(|| {
+            vec![
+                Diagnostic::error(
+                    "no product route yet: accepted machine lost its source name correspondence",
+                )
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
+            ]
+        })?;
+        // The saved name carries no source span: a span's `SourceId` is
+        // the capture number this invocation gave the file, which means
+        // nothing to a reader of the saved artifact and would make the
+        // published bytes depend on the order the loader met the files.
+        provenance.name(machine.id, name.machine.clone(), None);
+        if boundaries.is_empty() {
+            continue;
+        }
         for invocation in machine.boundary_invocations() {
             let boundary = invocation.boundary;
             let Some(row) = boundaries.get(boundary.get()) else {
@@ -210,13 +247,9 @@ fn extract_build_companions(
             if let Some(action) = row.request {
                 requests.push(crate::TerminalBuildRequestCall { site, action });
             }
-            let Some(protocol) = row.protocol else {
+            let Some((protocol, decl)) = row.protocol else {
                 continue;
             };
-            let decl = elaboration
-                .module
-                .boundary_machine(boundary)
-                .ok_or_else(|| refuse("Build operation lost its checked boundary".into()))?;
             use language_core::build_protocol::SelectionProtocolOperation as Selection;
             use terminal_check_tables::program::BuildProtocolOperation;
             match protocol {
@@ -243,14 +276,12 @@ fn extract_build_companions(
                     });
                 }
                 BuildProtocolOperation::Selection(method) => {
-                    let lowered =
-                        selections
-                            .get(site.machine, site.operation)
-                            .ok_or_else(|| {
-                                refuse(
-                                    "a Build selection call carries no designated operands".into(),
-                                )
-                            })?;
+                    let lowered = selections
+                        .get_or_init(|| SelectionSites::new(&elaboration.build_selection_calls))
+                        .get(site.machine, site.operation)
+                        .ok_or_else(|| {
+                            refuse("a Build selection call carries no designated operands".into())
+                        })?;
                     let mut selecting_machine = None;
                     let mut operand = None;
                     let request = match &lowered.selection {
@@ -713,7 +744,7 @@ fn extract_build_companions(
             }
         }
     }
-    Ok(companions)
+    Ok(rows)
 }
 
 pub struct PreparedTerminalPublication {
@@ -850,35 +881,6 @@ fn collect_calling_locations(
         .collect()
 }
 
-fn build_machine_provenance(
-    elaboration: &Elaboration,
-    entry: Option<semantic_vocabulary::MachineId>,
-) -> Result<psi_publication_records::TerminalMachineProvenance, Vec<Diagnostic>> {
-    let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
-    // for_root copies existing names. Build the caller graph on an empty
-    // table first so each owned name is allocated only once.
-    if let Some(entry) = entry {
-        provenance = provenance.for_root(&elaboration.module, entry, None);
-    }
-    for declaration in &elaboration.module.machines {
-        let machine = declaration.id;
-        let name = elaboration.names.get(machine).ok_or_else(|| {
-            vec![
-                Diagnostic::error(
-                    "no product route yet: accepted machine lost its source name correspondence",
-                )
-                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
-            ]
-        })?;
-        // The saved name carries no source span: a span's `SourceId` is
-        // the capture number this invocation gave the file, which means
-        // nothing to a reader of the saved artifact and would make the
-        // published bytes depend on the order the loader met the files.
-        provenance.name(machine, name.machine.clone(), None);
-    }
-    Ok(provenance)
-}
-
 fn publication_failure(error: checked_program::PublicationError) -> Vec<Diagnostic> {
     use checked_program::PublicationError;
     let reason = match error {
@@ -918,14 +920,12 @@ impl PreparedTerminalPublication {
         kind: terminal_codec::TerminalPublication,
     ) -> Result<Self, Vec<Diagnostic>> {
         let elaboration = closure.elaboration();
-        let mut build_requests = Vec::new();
-        let companions = extract_build_companions(elaboration, kind, &mut build_requests)?;
+        let PublicationRows {
+            requests: build_requests,
+            companions,
+            provenance,
+        } = publication_rows(elaboration, kind)?;
         let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
-        let entry = match elaboration.module.entry {
-            Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
-            Some(semantic_vocabulary::TargetMachineCallable::Boundary(_)) | None => None,
-        };
-        let provenance = build_machine_provenance(elaboration, entry)?;
         let calling_locations = collect_calling_locations(elaboration);
         let prepared = if transfers.is_empty() {
             closure.prepare_publication()
@@ -954,14 +954,12 @@ impl PreparedTerminalPublication {
     ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
         let (build_requests, companions, transfers, provenance, calling_locations) = {
             let elaboration = closure.elaboration();
-            let mut build_requests = Vec::new();
-            let companions = extract_build_companions(elaboration, kind, &mut build_requests)?;
+            let PublicationRows {
+                requests: build_requests,
+                companions,
+                provenance,
+            } = publication_rows(elaboration, kind)?;
             let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
-            let entry = match elaboration.module.entry {
-                Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
-                Some(semantic_vocabulary::TargetMachineCallable::Boundary(_)) | None => None,
-            };
-            let provenance = build_machine_provenance(elaboration, entry)?;
             let calling_locations = collect_calling_locations(elaboration);
             (
                 build_requests,

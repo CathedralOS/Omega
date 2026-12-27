@@ -6,44 +6,81 @@ use language_core::bundled_files::BundledFile;
 use source_admission::SourceFile;
 use source_text::SourceId;
 
+// Traverse the seed's imports in binding order, then propagate outside
+// references through the same edges. Only seed-exclusive files may be removed.
+fn private_imports(
+    count: usize,
+    seed: SourceId,
+    imports: impl DoubleEndedIterator<Item = (SourceId, SourceId)>,
+) -> Option<(Vec<SourceId>, Vec<bool>)> {
+    let mut heads = vec![None; count];
+    let mut edges = Vec::with_capacity(imports.size_hint().1.unwrap_or(0));
+    for (source, target) in imports.rev() {
+        if target.0 >= count {
+            return None;
+        }
+        let head = heads.get_mut(source.0)?;
+        edges.push((target, *head));
+        *head = Some(edges.len() - 1);
+    }
+    let mut private = vec![false; count];
+    *private.get_mut(seed.0)? = true;
+    let mut order = vec![seed];
+    let mut cursor = 0;
+    while cursor < order.len() {
+        let mut edge = heads[order[cursor].0];
+        while let Some(position) = edge {
+            let (target, next) = edges[position];
+            if !private[target.0] {
+                private[target.0] = true;
+                order.push(target);
+            }
+            edge = next;
+        }
+        cursor += 1;
+    }
+    let mut shared = Vec::new();
+    for (index, head) in heads.iter().enumerate() {
+        if !private[index] && head.is_some() {
+            shared.push(index);
+        }
+    }
+    while let Some(index) = shared.pop() {
+        let mut edge = heads[index];
+        while let Some(position) = edge {
+            let (target, next) = edges[position];
+            if private[target.0] {
+                private[target.0] = false;
+                shared.push(target.0);
+            }
+            edge = next;
+        }
+    }
+    if !private[seed.0] {
+        return None;
+    }
+    order.retain(|id| private[id.0]);
+    Some((order, private))
+}
+
 impl BuildStageSource {
-    fn private_catalog(&self) -> Option<Vec<SourceId>> {
+    fn private_catalog(&self) -> Option<(Vec<SourceId>, Vec<bool>)> {
         let files = &self.parsed.files;
         let seed = files.selected_files().find(|file| {
             files.bundled_core_file(file.source_id) == Some(BundledFile::CoreFloatOperations)
         })?;
-        let mut private = vec![seed.source_id];
-        let edges = self
-            .parsed
-            .imports
-            .iter()
-            .filter_map(|binding| {
+        let (private, membership) = private_imports(
+            files.len(),
+            seed.source_id,
+            self.parsed.imports.iter().filter_map(|binding| {
                 Some((binding.reference_source(), binding.file_alias_target()?.1))
-            })
-            .collect::<Vec<_>>();
-        let mut cursor = 0;
-        while cursor < private.len() {
-            for &(source, target) in &edges {
-                if source == private[cursor] && !private.contains(&target) {
-                    private.push(target);
-                }
-            }
-            cursor += 1;
-        }
-        // Keep every shared dependency, including its own imports.
-        loop {
-            let previous = private.len();
-            for &(source, target) in &edges {
-                if !private.contains(&source) {
-                    private.retain(|id| *id != target);
-                }
-            }
-            if previous == private.len() {
-                break;
-            }
-        }
-        if !private.contains(&seed.source_id)
-            || self.parsed.roots.iter().any(|id| private.contains(id))
+            }),
+        )?;
+        if self
+            .parsed
+            .roots
+            .iter()
+            .any(|id| membership.get(id.0) != Some(&false))
         {
             return None;
         }
@@ -60,11 +97,12 @@ impl BuildStageSource {
                 return None;
             }
         }
-        Some(private)
+        Some((private, membership))
     }
 
     pub fn implicit_build_catalog(&self) -> Option<Vec<SourceFile>> {
         self.private_catalog()?
+            .0
             .into_iter()
             .map(|id| {
                 let file = self.parsed.files.get(id)?;
@@ -74,45 +112,63 @@ impl BuildStageSource {
     }
 
     pub fn reuse_build_catalog(&mut self, checked: &[SourceFile]) {
-        let Some(private) = self.private_catalog() else {
+        let Some((private, membership)) = self.private_catalog() else {
             return;
         };
         if checked.len() != private.len() || !self.pending_imports.is_empty() {
             return;
         }
-        for id in &private {
-            let Some(file) = self.parsed.files.get(*id) else {
+        if crate::driver::parse_source_batch::syntax_uses_floats(&self.parsed.syntax.trees) {
+            return;
+        }
+        let mut deferred = vec![false; membership.len()];
+        for unit in &self.parsed.syntax.deferred {
+            let Some(slot) = deferred.get_mut(unit.id.0) else {
                 return;
             };
-            if !checked
-                .iter()
-                .any(|previous| file.continues_capture_of(previous))
-                || !self
-                    .parsed
-                    .syntax
-                    .deferred
-                    .iter()
-                    .any(|unit| unit.id == *id)
+            *slot = true;
+            if !membership[unit.id.0] && unit.unit.uses_floats() {
+                return;
+            }
+        }
+        use std::hash::BuildHasher;
+        let mut captures = arena::InlineProbeTable::with_capacity(checked.len());
+        for file in checked {
+            captures.push_unchecked(arena::BuildIndexHasher.hash_one(&file.path), file);
+        }
+        for id in private {
+            let Some(file) = self.parsed.files.get(id) else {
+                return;
+            };
+            if !deferred[id.0]
+                || !captures.contains(arena::BuildIndexHasher.hash_one(&file.path), |previous| {
+                    file.continues_capture_of(previous)
+                })
             {
                 return;
             }
         }
-        if crate::driver::parse_source_batch::syntax_uses_floats(&self.parsed.syntax.trees)
-            || self
-                .parsed
-                .syntax
-                .deferred
-                .iter()
-                .any(|unit| !private.contains(&unit.id) && unit.unit.uses_floats())
-        {
-            return;
-        }
         self.parsed
             .syntax
             .deferred
-            .retain(|unit| !private.contains(&unit.id));
+            .retain(|unit| !membership[unit.id.0]);
         self.parsed
             .imports
-            .retain(|binding| !private.contains(&binding.reference_source()));
+            .retain(|binding| membership.get(binding.reference_source().0) != Some(&true));
     }
+}
+
+#[test]
+fn catalog_excludes_shared_cycles_and_preserves_binding_order() {
+    let imports = [(0, 3), (0, 2), (0, 1), (2, 4), (4, 2), (5, 4), (1, 3)];
+    let edges = || {
+        imports
+            .into_iter()
+            .map(|(source, target)| (SourceId(source), SourceId(target)))
+    };
+    let (order, private) = private_imports(6, SourceId(0), edges()).unwrap();
+    assert_eq!(order, [SourceId(0), SourceId(3), SourceId(1)]);
+    assert_eq!(private, [true, true, false, true, false, false]);
+    assert!(private_imports(6, SourceId(0), edges().chain([(SourceId(4), SourceId(0))])).is_none());
+    assert!(private_imports(6, SourceId(0), edges().chain([(SourceId(0), SourceId(6))])).is_none());
 }
