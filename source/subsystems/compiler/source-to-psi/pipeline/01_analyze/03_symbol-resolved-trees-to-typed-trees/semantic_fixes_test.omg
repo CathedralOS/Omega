@@ -4,8 +4,12 @@
 // - `9cfc7564`: `check_bool_condition` skips `Never` and preserves peeled sized boolean carrier on refusal
 // - `94a2ada0`: `complete_arguments` propagates concrete boolean-family return destinations for fresh Boolean/Binary args
 
+use declarations/record_casts.omg as rec_casts;
 use expressions/walk/finish_expression.omg as finish;
 use expressions/walk/work_stack.omg as work;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types/types.omg;
 use types/type_declarations.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -374,4 +378,495 @@ public machine test_borrowed_record_collection_members()
         let parameters: [|machines|::StateParameterNode; 0] = [];
         |finish|::finish_expression_type(@tables.spellings, tables, resolved, @parameters[..], |work|::ExprWorkItem { handle: handle,.. }, context, typed);
     }
+}
+
+machine make_test_handle(
+    slot: u64
+) -> |rel|::PageHandle
+    requires slot < 4294967295u64
+{
+    |rel|::PageHandle { generation: 1u32, arena_index: (slot + 1u64) as u32 }
+}
+
+machine make_test_span(
+    start_slot: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires start_slot < 4294967295u64 && count <= 4294967295u64
+{
+    |rel|::PageHandleSpan { start: make_test_handle(start_slot), count: count as u32 }
+}
+
+machine make_source_ident(
+    source_id: u32,
+    start: u32,
+    end: u32
+) -> |ids|::Identifier {
+    |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: source_id,
+            span: |rel|::SyntaxSpan { start: start, end: end }
+        },
+        ..
+    }
+}
+
+public machine test_cross_module_record_field_domain_cast_twins()
+    satisfies SemanticFixesTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
+    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
+    _ = |tside|::ensure_type_args(@mutable typed.pool, 16u64);
+
+    // Module A (`filesystem`) declares `DirectoryCursor`, `OtherCursor`,
+    // `DirectoryCursor::Open`, `DirectoryCursor::Closed`, `OtherCursor::Open`,
+    // and `ReadDir { cursor: DirectoryCursor in DirectoryCursor::Open; plain: DirectoryCursor; }`.
+    let mod_fs_name: u32 = |rside|::intern_name(@mutable resolved.names, "filesystem");
+    let mod_fs: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_fs_name, true, 0u32, 0u64, 0u64);
+    let mod_adapter_name: u32 = |rside|::intern_name(@mutable resolved.names, "adapter");
+    let mod_adapter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_adapter_name, true, 0u32, 0u64, 0u64);
+    resolved.active_module = mod_fs;
+
+    let cursor_name: u32 = |rside|::intern_name(@mutable resolved.names, "DirectoryCursor");
+    let cursor_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_fs, cursor_name, true, 0u32, 0u64, 0u64);
+    let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "OtherCursor");
+    let other_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_fs, other_name, true, 0u32, 0u64, 0u64);
+    let read_dir_name: u32 = |rside|::intern_name(@mutable resolved.names, "ReadDir");
+    let read_dir_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_fs, read_dir_name, true, 0u32, 0u64, 0u64);
+
+    let open_name: u32 = |rside|::intern_name(@mutable resolved.names, "Open");
+    let open_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_fs, open_name, true, 0u32, 0u64, 0u64);
+    let closed_name: u32 = |rside|::intern_name(@mutable resolved.names, "Closed");
+    let closed_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_fs, closed_name, true, 0u32, 0u64, 0u64);
+    let other_open_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_fs, open_name, true, 0u32, 0u64, 0u64);
+
+    let cursor_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "cursor");
+    let cursor_field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, read_dir_sym, cursor_field_name, true, 0u32, 0u64, 0u64);
+    let plain_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "plain");
+    let plain_field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, read_dir_sym, plain_field_name, true, 1u32, 0u64, 0u64);
+
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: open_sym, leaf_name: open_name, owner_name: cursor_name,.. });
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: closed_sym, leaf_name: closed_name, owner_name: cursor_name,.. });
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: other_open_sym, leaf_name: open_name, owner_name: other_name,.. });
+
+    let cursor_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, cursor_sym, 0u32, 0u32);
+    let other_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, other_sym, 0u32, 0u32);
+    let read_dir_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, read_dir_sym, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, cursor_sym, cursor_ty);
+    |type_declarations|::set_sym_type(@mutable typed, other_sym, other_ty);
+    |type_declarations|::set_sym_type(@mutable typed, read_dir_sym, read_dir_ty);
+    |type_declarations|::set_sym_type(@mutable typed, open_sym, cursor_ty);
+    |type_declarations|::set_sym_type(@mutable typed, closed_sym, cursor_ty);
+    |type_declarations|::set_sym_type(@mutable typed, other_open_sym, other_ty);
+
+    // TypeRef[0] = Unit placeholder; TypeRef[1] = Named(DirectoryCursor);
+    // TypeRef[2] = Constrained(base: TypeRef[1], constraints: [0..1]) with type_syms[2] = open_sym.
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Unit);
+    |types|::tref_nodes_set(@mutable tables.type_references, 1u64, |types|::TypeReferenceNode::Named { .. });
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |types|::TypeReferenceNode::Constrained {
+            base_type: make_test_handle(1u64),
+            constraints: make_test_span(0u64, 1u64)
+        }
+    );
+    tables.type_references.count = 3u64;
+    tables.type_references.constraint_count = 1u64;
+    |rside|::type_syms_set(@mutable resolved, 1u64, cursor_sym);
+    |rside|::type_syms_set(@mutable resolved, 2u64, open_sym);
+
+    // Build ReadDir definition and run Stage 03 `type_data_definition` in module `filesystem`.
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |decl|::DataMember::Field {
+            value: |decl|::DataField { type_reference: make_test_handle(2u64), .. }
+        }
+    );
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        1u64,
+        |decl|::DataMember::Field {
+            value: |decl|::DataField { type_reference: make_test_handle(1u64), .. }
+        }
+    );
+    tables.data_member_count = 2u64;
+    let read_dir_def: |decl|::DataDefinition = |decl|::DataDefinition { members: make_test_span(0u64, 2u64), .. };
+    |type_declarations|::type_data_definition(@tables, @resolved, read_dir_def, read_dir_sym, @mutable typed);
+    assert_ok(|tside|::is_ok(@typed));
+    assert_ok(cursor_field_sym > 0u32);
+    assert_ok(plain_field_sym > 0u32);
+    assert_ok(|tside|::binding_domains_get(@typed, (cursor_field_sym -| 1u32) as u64) == open_sym);
+    assert_ok(|tside|::binding_domains_get(@typed, (plain_field_sym -| 1u32) as u64) == 0u32);
+
+    // Switch active module to consumer `adapter` (mirrors `filesystem_adapter.omg:375`).
+    resolved.active_module = mod_adapter;
+    assert_ok(|rec_casts|::field_destination(@tables, @resolved, cursor_field_sym).arena_index == 0u32);
+
+    |fixtures|::prepare(@mutable tables.spellings, "filesystem DirectoryCursor Open Closed");
+    // Expr[0] = StructLiteral (`|filesystem|::DirectoryCursor { .. }`),
+    // Expr[1] = Cast (`as + |filesystem|::DirectoryCursor::Open`) with Stage 02 `expr_syms[1] = open_sym`.
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::StructLiteral { .. });
+    let single_cast_slot: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Cast { slot: single_cast_slot });
+    tables.expressions.count = 2u64;
+    |tside|::expr_types_set(@mutable typed, 0u64, cursor_ty);
+    |rside|::expr_syms_set(@mutable resolved, 0u64, cursor_sym);
+
+    let base_handle: |rel|::PageHandle = make_test_handle(0u64);
+    let outer_handle: |rel|::PageHandle = make_test_handle(1u64);
+
+    // Negative twin 1: wrong domain (`Closed`) into `cursor: DirectoryCursor in Open` must fail closed with zero partial typing.
+    |rside|::expr_syms_set(@mutable resolved, 1u64, closed_sym);
+    assert_ok(!|rec_casts|::account_field(@tables.spellings, @tables, @resolved, cursor_field_sym, cursor_ty, outer_handle, base_handle, @mutable typed));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == 0u32 && |tside|::expr_types_get(@typed, 1u64) == 0u32);
+
+    // Negative twin 2: adding a domain onto an unconstrained imported field (`plain: DirectoryCursor`) must fail closed.
+    |rside|::expr_syms_set(@mutable resolved, 1u64, open_sym);
+    assert_ok(!|rec_casts|::account_field(@tables.spellings, @tables, @resolved, plain_field_sym, cursor_ty, outer_handle, base_handle, @mutable typed));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == 0u32 && |tside|::expr_types_get(@typed, 1u64) == 0u32);
+
+    // Negative twin 3: domain attached to a different carrier (`OtherCursor::Open`) must fail closed.
+    |rside|::expr_syms_set(@mutable resolved, 1u64, other_open_sym);
+    assert_ok(!|rec_casts|::account_field(@tables.spellings, @tables, @resolved, cursor_field_sym, cursor_ty, outer_handle, base_handle, @mutable typed));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == 0u32 && |tside|::expr_types_get(@typed, 1u64) == 0u32);
+
+    // Negative twin 4: removing an absent domain (`as - |filesystem|::DirectoryCursor::Open`) on a fresh struct literal must fail closed.
+    let remove_cast_slot: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, first: true,.. }),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Cast { slot: remove_cast_slot });
+    tables.expressions.count = 3u64;
+    |rside|::expr_syms_set(@mutable resolved, 2u64, open_sym);
+    assert_ok(!|rec_casts|::account_field(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        cursor_field_sym,
+        cursor_ty,
+        make_test_handle(2u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 2u64) == 0u32 && |tside|::expr_types_get(@typed, 2u64) == 0u32);
+
+    // Negative twin 5: simultaneous extra domain (`as +Open +Closed`) into single-domain imported field must fail closed.
+    let extra_cast_slot: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(1u64),
+            target_type: make_test_handle(0u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Cast { slot: extra_cast_slot });
+    tables.expressions.count = 4u64;
+    |rside|::expr_syms_set(@mutable resolved, 1u64, open_sym);
+    |rside|::expr_syms_set(@mutable resolved, 3u64, closed_sym);
+    assert_ok(!|rec_casts|::account_field(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        cursor_field_sym,
+        cursor_ty,
+        make_test_handle(3u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 3u64) == 0u32 && |tside|::expr_types_get(@typed, 3u64) == 0u32);
+
+    // Negative twin 6: chained cast (`as +Open as +Open`) into single-domain imported field must fail closed.
+    let chained_cast_slot: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(1u64),
+            target_type: make_test_handle(0u64),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::Cast { slot: chained_cast_slot });
+    tables.expressions.count = 5u64;
+    |rside|::expr_syms_set(@mutable resolved, 4u64, open_sym);
+    assert_ok(!|rec_casts|::account_field(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        cursor_field_sym,
+        cursor_ty,
+        make_test_handle(4u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 4u64) == 0u32 && |tside|::expr_types_get(@typed, 4u64) == 0u32);
+
+    // Positive twin: valid cross-module struct-literal domain cast succeeds and publishes exact domain and carrier.
+    |rside|::expr_syms_set(@mutable resolved, 1u64, open_sym);
+    assert_ok(|rec_casts|::account_field(@tables.spellings, @tables, @resolved, cursor_field_sym, cursor_ty, outer_handle, base_handle, @mutable typed));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == open_sym);
+    assert_ok(|tside|::expr_types_get(@typed, 1u64) == cursor_ty);
+    assert_ok(|tside|::type_ref_types_get(@typed, 0u64) == cursor_ty);
+
+    |tside|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |rside|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_qualified_foreign_record_return_domain_cast_twins()
+    satisfies SemanticFixesTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
+    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
+    _ = |tside|::ensure_type_args(@mutable typed.pool, 16u64);
+
+    // Offsets: "fs" (0..2), "Block" (3..8), "Owned" (9..14), "Vacant" (15..21), "Hidden" (22..28), "Other" (29..34)
+    |fixtures|::prepare(@mutable tables.spellings, "fs Block Owned Vacant Hidden Other");
+
+    let provider_name: u32 = |rside|::intern_name(@mutable resolved.names, "provider");
+    let mod_provider: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, provider_name, true, 0u32, 0u64, 0u64);
+    let consumer_name: u32 = |rside|::intern_name(@mutable resolved.names, "consumer");
+    let mod_consumer: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, consumer_name, true, 0u32, 0u64, 0u64);
+    resolved.active_module = mod_consumer;
+
+    let fs_alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "fs");
+    |rside|::file_aliases_set(@mutable resolved, 0u64, |rside|::FileAlias { importer: 1u64, name: fs_alias_name, scope: mod_provider, same_instance: false,.. });
+    resolved.file_alias_count = 1u64;
+
+    let block_name: u32 = |rside|::intern_name(@mutable resolved.names, "Block");
+    let block_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_provider, block_name, true, 0u32, 0u64, 0u64);
+    let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
+    let other_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, mod_provider, other_name, true, 0u32, 0u64, 0u64);
+    let owned_name: u32 = |rside|::intern_name(@mutable resolved.names, "Owned");
+    let owned_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_provider, owned_name, true, 0u32, 0u64, 0u64);
+    let vacant_name: u32 = |rside|::intern_name(@mutable resolved.names, "Vacant");
+    let vacant_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_provider, vacant_name, true, 0u32, 0u64, 0u64);
+    let hidden_name: u32 = |rside|::intern_name(@mutable resolved.names, "Hidden");
+    let hidden_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_provider, hidden_name, false, 0u32, 0u64, 0u64);
+
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: owned_sym, leaf_name: owned_name, owner_name: block_name,.. });
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: vacant_sym, leaf_name: vacant_name, owner_name: block_name,.. });
+    _ = |rside|::domain_push(@mutable resolved, |rside|::MembershipDomain { symbol: hidden_sym, leaf_name: hidden_name, owner_name: block_name,.. });
+
+    let block_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, block_sym, 0u32, 0u32);
+    let other_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, other_sym, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, block_sym, block_ty);
+    |type_declarations|::set_sym_type(@mutable typed, other_sym, other_ty);
+    |type_declarations|::set_sym_type(@mutable typed, owned_sym, block_ty);
+    |type_declarations|::set_sym_type(@mutable typed, vacant_sym, block_ty);
+    |type_declarations|::set_sym_type(@mutable typed, hidden_sym, block_ty);
+
+    // Names: [0]="Block", [1]="Owned", [2]="Block", [3]="Vacant", [4]="Block", [5]="Hidden", [6]="Other", [7]="Owned"
+    |types|::tref_names_set(@mutable tables.type_references, 0u64, make_source_ident(1u32, 3u32, 8u32));
+    |types|::tref_names_set(@mutable tables.type_references, 1u64, make_source_ident(1u32, 9u32, 14u32));
+    |types|::tref_names_set(@mutable tables.type_references, 2u64, make_source_ident(1u32, 3u32, 8u32));
+    |types|::tref_names_set(@mutable tables.type_references, 3u64, make_source_ident(1u32, 15u32, 21u32));
+    |types|::tref_names_set(@mutable tables.type_references, 4u64, make_source_ident(1u32, 3u32, 8u32));
+    |types|::tref_names_set(@mutable tables.type_references, 5u64, make_source_ident(1u32, 22u32, 28u32));
+    |types|::tref_names_set(@mutable tables.type_references, 6u64, make_source_ident(1u32, 29u32, 34u32));
+    |types|::tref_names_set(@mutable tables.type_references, 7u64, make_source_ident(1u32, 9u32, 14u32));
+    tables.type_references.used = 8u64;
+
+    let fs_qual: |ids|::Identifier = make_source_ident(1u32, 0u32, 2u32);
+    let cons_owned: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: fs_qual, path: make_test_span(0u64, 2u64), .. },
+        ..
+    };
+    let cons_vacant: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: fs_qual, path: make_test_span(2u64, 2u64), .. },
+        ..
+    };
+    let cons_hidden: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: fs_qual, path: make_test_span(4u64, 2u64), .. },
+        ..
+    };
+    let cons_unqualified_owned: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { path: make_test_span(0u64, 2u64), .. },
+        ..
+    };
+    let cons_wrong_owner: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: fs_qual, path: make_test_span(6u64, 2u64), .. },
+        ..
+    };
+
+    |types|::tref_constraints_set(@mutable tables.type_references, 0u64, cons_owned);
+    |types|::tref_constraints_set(@mutable tables.type_references, 1u64, cons_vacant);
+    |types|::tref_constraints_set(@mutable tables.type_references, 2u64, cons_hidden);
+    |types|::tref_constraints_set(@mutable tables.type_references, 3u64, cons_unqualified_owned);
+    |types|::tref_constraints_set(@mutable tables.type_references, 4u64, cons_wrong_owner);
+    tables.type_references.constraint_count = 5u64;
+
+    // TypeRef[0]=Unit placeholder, TypeRef[1]=Constrained(Owned & Vacant),
+    // TypeRef[2]=Constrained(Hidden), TypeRef[3]=Constrained(unqualified Owned), TypeRef[4]=Constrained(Other::Owned)
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Unit);
+    |types|::tref_nodes_set(@mutable tables.type_references, 1u64, |types|::TypeReferenceNode::Constrained { constraints: make_test_span(0u64, 2u64),.. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 2u64, |types|::TypeReferenceNode::Constrained { constraints: make_test_span(2u64, 1u64),.. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 3u64, |types|::TypeReferenceNode::Constrained { constraints: make_test_span(3u64, 1u64),.. });
+    |types|::tref_nodes_set(@mutable tables.type_references, 4u64, |types|::TypeReferenceNode::Constrained { constraints: make_test_span(4u64, 1u64),.. });
+    tables.type_references.count = 5u64;
+
+    // Expr[0] = base StructLiteral (`|fs|::Block { .. }`)
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::StructLiteral { .. });
+    |tside|::expr_types_set(@mutable typed, 0u64, block_ty);
+    |rside|::expr_syms_set(@mutable resolved, 0u64, block_sym);
+
+    // Expr[1] = first cast (+|fs|::Block::Vacant), Expr[2] = second cast (+|fs|::Block::Owned)
+    let cast_vacant: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_vacant,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    let cast_owned_second: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(1u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_owned,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
+            ..
+        }
+    );
+    let cast_dup_vacant: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(1u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_vacant,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
+            ..
+        }
+    );
+    let cast_hidden: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_hidden,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    let cast_unqualified: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_unqualified_owned,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    let cast_wrong_owner: u32 = |exprs|::store_cast(
+        @mutable tables.expressions,
+        |exprs|::TableCastExpression {
+            value: make_test_handle(0u64),
+            target_type: make_test_handle(0u64),
+            semantic_domain: cons_wrong_owner,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Cast { slot: cast_vacant });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Cast { slot: cast_owned_second });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Cast { slot: cast_dup_vacant });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::Cast { slot: cast_hidden });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 5u64, |exprs|::ExpressionNode::Cast { slot: cast_unqualified });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 6u64, |exprs|::ExpressionNode::Cast { slot: cast_wrong_owner });
+    tables.expressions.count = 7u64;
+
+    let base_handle: |rel|::PageHandle = make_test_handle(0u64);
+
+    // Negative twin 1: duplicate foreign domain (`as +|fs|::Block::Vacant +|fs|::Block::Vacant`) must fail closed.
+    assert_ok(!|rec_casts|::account(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        make_test_handle(1u64),
+        block_ty,
+        make_test_handle(3u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == 0u32 && |tside|::membership_domains_get(@typed, 3u64) == 0u32);
+
+    // Negative twin 2: private foreign domain (`|fs|::Block::Hidden` across packages) must fail closed.
+    assert_ok(!|rec_casts|::account(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        make_test_handle(2u64),
+        block_ty,
+        make_test_handle(4u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 4u64) == 0u32);
+
+    // Negative twin 3: unqualified foreign domain (`Block::Owned` without `|fs|::`) must fail closed.
+    assert_ok(!|rec_casts|::account(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        make_test_handle(3u64),
+        block_ty,
+        make_test_handle(5u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 5u64) == 0u32);
+
+    // Negative twin 4: wrong owner prefix (`|fs|::Other::Owned`) must fail closed.
+    assert_ok(!|rec_casts|::account(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        make_test_handle(4u64),
+        block_ty,
+        make_test_handle(6u64),
+        base_handle,
+        @mutable typed
+    ));
+    assert_ok(|tside|::membership_domains_get(@typed, 6u64) == 0u32);
+
+    // Positive twin: multi-domain file-qualified return (`|fs|::Block in |fs|::Block::Owned & |fs|::Block::Vacant`)
+    // accepts reverse-ordered simultaneous additions and publishes exact membership domains.
+    assert_ok(|rec_casts|::account(@tables.spellings, @tables, @resolved, make_test_handle(1u64), block_ty, make_test_handle(2u64), base_handle, @mutable typed));
+    assert_ok(|tside|::membership_domains_get(@typed, 1u64) == vacant_sym && |tside|::membership_domains_get(@typed, 2u64) == owned_sym);
+    assert_ok(|tside|::expr_types_get(@typed, 1u64) == block_ty && |tside|::expr_types_get(@typed, 2u64) == block_ty);
+    assert_ok(|tside|::type_ref_types_get(@typed, 0u64) == block_ty);
+
+    |tside|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |rside|::resolved_syntax_side_table_release(move resolved);
 }

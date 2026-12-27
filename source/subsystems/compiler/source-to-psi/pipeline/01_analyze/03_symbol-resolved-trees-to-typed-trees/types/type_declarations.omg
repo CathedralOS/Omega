@@ -3326,6 +3326,7 @@ public machine type_data_definition(
                         };
                         bind_atomic_domain(tables, resolved, value.type_reference, field_sym, typed);
                         record_plain_scalar_field(tables, resolved, value.type_reference, field_sym, field_ty, typed);
+                        record_data_field_domain(tables, resolved, value.type_reference, field_sym, field_ty, typed);
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
@@ -3431,6 +3432,7 @@ public machine type_data_definition(
                         true -> {
                             bind_atomic_domain(tables, resolved, field.type_reference, field_sym, typed);
                             record_plain_scalar_field(tables, resolved, field.type_reference, field_sym, field_ty, typed);
+                            record_data_field_domain(tables, resolved, field.type_reference, field_sym, field_ty, typed);
                             set_sym_type(typed, field_sym, field_ty);
                             bind_callable(resolved, field.type_reference, field_ty, field_sym, !field.is_erased, field.name.source_span.span, typed)
                         },
@@ -4740,5 +4742,69 @@ machine record_plain_scalar_field(
             };
         },
         false -> {}
+    };
+}
+
+// Persists a single closed domain constraint declared on a record/generic-data
+// field so cross-module struct literals can validate record domain entry casts
+// without re-reading the declaring module's syntax tree tables.
+machine record_data_field_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    field_symbol: u32,
+    field_type: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let field_kind: u8 = |tside|::type_kind(@typed.pool, field_type);
+    let is_record_carrier: bool8 = field_kind == |tside|::TY_KIND_DATA || field_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
+    let reference_index: u64 = reference.arena_index as u64;
+    match is_record_carrier && field_symbol > 0u32 && (field_symbol as u64) <= typed.binding_domains.length {
+        false -> {},
+        true -> {
+            let field_slot: u64 = (field_symbol - 1u32) as u64;
+            let selected_domain: u32 = match reference_index > 0u64 && reference_index <= tables.type_references.count && reference_index <= tables.type_references.nodes.length
+                    && reference_index <= resolved.type_syms.length {
+                false -> 0u32,
+                true ->
+                    match |types|::tref_nodes_get(@tables.type_references, reference_index - 1u64) {
+                        |types|::TypeReferenceNode::Constrained { constraints,.. } ->
+                            match constraints.count == 1u32 {
+                                false -> 0u32,
+                                true -> {
+                                    let candidate_domain: u32 = |rside|::type_syms_get(resolved, reference_index - 1u64);
+                                    match lookup_symbol_kind(resolved, candidate_domain) == |rside|::KIND_DOMAIN {
+                                        true -> candidate_domain,
+                                        false -> 0u32
+                                    }
+                                }
+                            },
+                        |types|::TypeReferenceNode::Unit -> 0u32,
+                        |types|::TypeReferenceNode::Callable { .. } -> 0u32,
+                        |types|::TypeReferenceNode::Named { .. } -> 0u32,
+                        |types|::TypeReferenceNode::StaticSelection { .. } -> 0u32,
+                        |types|::TypeReferenceNode::ConstructorCarrier { .. } -> 0u32,
+                        |types|::TypeReferenceNode::SomeOpening { .. } -> 0u32,
+                        |types|::TypeReferenceNode::Generic { .. } -> 0u32,
+                        |types|::TypeReferenceNode::Reference { .. } -> 0u32,
+                        |types|::TypeReferenceNode::Slice { .. } -> 0u32,
+                        |types|::TypeReferenceNode::ConstExpression { .. } -> 0u32,
+                        |types|::TypeReferenceNode::FixedArray { .. } -> 0u32
+                    }
+            };
+            match selected_domain != 0u32 {
+                true -> {
+                    |tside|::binding_domains_set(typed, field_slot, selected_domain);
+                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_BINDING_DOMAINS, field_slot);
+                },
+                false ->
+                    match |tside|::binding_domains_get(typed, field_slot) != 0u32 {
+                        true -> {
+                            |tside|::binding_domains_set(typed, field_slot, 0u32);
+                        },
+                        false -> {}
+                    }
+            };
+        }
     };
 }
