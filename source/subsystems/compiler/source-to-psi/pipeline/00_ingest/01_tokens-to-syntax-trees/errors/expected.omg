@@ -1,5 +1,5 @@
 // Source-backed ParseError. Keep the spelling in the input until rendering.
-use source-syntax/dispatch.omg as dispatch_rules;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/relation_families.omg as families;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
