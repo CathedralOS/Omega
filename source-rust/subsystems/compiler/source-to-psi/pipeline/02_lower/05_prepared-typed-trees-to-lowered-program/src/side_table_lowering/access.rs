@@ -2,13 +2,13 @@
 // routes, and boundary conformance grants while keeping issuance routes
 // independent of carrier predicates.
 use super::context::{MachineSource, SideTableContext};
+use crate::Unserved;
 use crate::body::{DomainInstance, ValueType};
-use crate::{Unserved, refuse};
 use semantic_vocabulary::{MachineId, Proposition, SemanticDomainId};
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::item::{DomainDefinition, Item};
 use syntax_trees::types::TypeReferenceNode;
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
 pub(crate) struct IssuedDomain {
     pub instance: DomainInstance,
@@ -64,11 +64,8 @@ pub(crate) enum RouteKind {
 }
 
 pub(super) fn unsupported(machine: MachineId) -> terminal_check_tables::Refusal {
-    refuse(
-        machine,
-        Construct::Machine,
-        Unserved::Contract("runtime contract membership governed by an access policy"),
-    )
+    Unserved::Contract("runtime contract membership governed by an access policy")
+        .at_machine(machine)
 }
 
 pub(super) fn library_member(

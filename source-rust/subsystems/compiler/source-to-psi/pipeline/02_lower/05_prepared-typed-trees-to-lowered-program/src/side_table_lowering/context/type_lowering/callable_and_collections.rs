@@ -127,13 +127,10 @@ impl<'a> SideTableContext<'a> {
                 .collect();
             for value_type_ref in value_type_refs {
                 let Some(val_ty_id) = self.type_reference_type(value_type_ref) else {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type(
-                            "callable value type parameter missing TypeId in TypedSideTable",
-                        ),
-                    ));
+                    return Err(Unserved::Type(
+                        "callable value type parameter missing TypeId in TypedSideTable",
+                    )
+                    .at_machine(machine_id));
                 };
                 if let Some(lowered_val_ty) =
                     self.lower_type(machine_id, val_ty_id, spec_type_args)?
@@ -190,11 +187,7 @@ impl<'a> SideTableContext<'a> {
                 let entries = self
                     .authored_invocations(invokes_span, state_sig.parameters)
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unresolved callable invocation"),
-                        )
+                        Unserved::Type("unresolved callable invocation").at_machine(machine_id)
                     })?;
                 invocations =
                     self.parameter_invocations(&contract_sig.parameters, entries.parameters);
@@ -663,11 +656,7 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(ValueType::record(existing_id)));
         }
         let element_type_id = TypeId::new(element_type).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("array type missing element TypeId"),
-            )
+            Unserved::Type("array type missing element TypeId").at_machine(machine_id)
         })?;
         let array_extent = if let Some(override_extent) = extent_override {
             override_extent
@@ -693,11 +682,8 @@ impl<'a> SideTableContext<'a> {
                             )?;
                             terminal_psi::ArrayExtent::Application(app_id)
                         } else {
-                            return Err(refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("unresolved const-parameter array extent"),
-                            ));
+                            return Err(Unserved::Type("unresolved const-parameter array extent")
+                                .at_machine(machine_id));
                         }
                     }
                 }
@@ -766,19 +752,17 @@ impl<'a> SideTableContext<'a> {
                         let app_id = self.intern_extent_application(machine_id, target)?;
                         terminal_psi::ArrayExtent::Application(app_id)
                     } else {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("array extent missing or symbolic on side-table path"),
-                        ));
+                        return Err(Unserved::Type(
+                            "array extent missing or symbolic on side-table path",
+                        )
+                        .at_machine(machine_id));
                     }
                 }
                 _ => {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("array extent missing or symbolic on side-table path"),
-                    ));
+                    return Err(Unserved::Type(
+                        "array extent missing or symbolic on side-table path",
+                    )
+                    .at_machine(machine_id));
                 }
             }
         };
@@ -791,13 +775,7 @@ impl<'a> SideTableContext<'a> {
             )?,
             None => self.lower_type(machine_id, element_type_id, spec_type_args)?,
         }
-        .ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("unit element type in fixed array"),
-            )
-        })?;
+        .ok_or_else(|| Unserved::Type("unit element type in fixed array").at_machine(machine_id))?;
         // Lowering a reference yields its referent. A stored array element
         // also needs the descriptor, including when T specializes to @Item.
         let stored_type = crate::side_table_lowering::declarations::substitute_generic_param_type(
@@ -837,11 +815,9 @@ impl<'a> SideTableContext<'a> {
                 (record_id, qual, elem_mult)
             }
             ValueType::Rigid(_) => {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("rigid element type in fixed array"),
-                ));
+                return Err(
+                    Unserved::Type("rigid element type in fixed array").at_machine(machine_id)
+                );
             }
         };
         // A runtime selector reads the declared contract of every element.
@@ -888,11 +864,7 @@ impl<'a> SideTableContext<'a> {
                     {
                         qualification.domains =
                             qualification.domains.with(instance).ok_or_else(|| {
-                                refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type("invalid element domain set"),
-                                )
+                                Unserved::Type("invalid element domain set").at_machine(machine_id)
                             })?;
                     }
                 }
@@ -935,21 +907,11 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(ValueType::record(existing_id)));
         }
         let element_type_id = TypeId::new(element_raw_id).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("slice type missing element TypeId"),
-            )
+            Unserved::Type("slice type missing element TypeId").at_machine(machine_id)
         })?;
         let element_value = self
             .lower_type(machine_id, element_type_id, spec_type_args)?
-            .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("unit element type in slice"),
-                )
-            })?;
+            .ok_or_else(|| Unserved::Type("unit element type in slice").at_machine(machine_id))?;
         let is_plain_u8 = matches!(
             element_value,
             ValueType::Scalar(ScalarType::Integer(int_type), qual)
@@ -961,27 +923,13 @@ impl<'a> SideTableContext<'a> {
             let record_id = if let Some(shared_id) = self.shared_byte_view_record {
                 shared_id
             } else {
-                let id = self.push_derived_record(
-                    RecordType {
-                        declaration_identity: crate::body::RecordIdentity::Structural,
-                        multiplicity: StructuralMultiplicity::Unrestricted,
-                        cleanup: None,
-                        identity: std::sync::Arc::from("str"),
-                        shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                            access: Some(StructuralAccess::SharedBorrow),
-                        }),
-                        requires: std::sync::Arc::from([]),
-                        authored_layout: None,
-                        has_erased_lifetimes: false,
-                        erased: std::sync::Arc::from([]),
-                    },
-                    LoweredRecordMetadata {
-                        owner: None,
-                        field_names: Vec::new(),
-                        case_names: Vec::new(),
-                        case_field_names: CaseFieldNames::new(),
-                    },
-                );
+                let id = self.push_derived_record(RecordType::structural(
+                    std::sync::Arc::from("str"),
+                    StructuralMultiplicity::Unrestricted,
+                    StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                    }),
+                ));
                 self.shared_byte_view_record = Some(id);
                 id
             };
@@ -1000,11 +948,9 @@ impl<'a> SideTableContext<'a> {
                 ),
                 ValueType::Record(record_id, qual, _) => (record_id, qual),
                 ValueType::Rigid(_) => {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("rigid element type in slice"),
-                    ));
+                    return Err(
+                        Unserved::Type("rigid element type in slice").at_machine(machine_id)
+                    );
                 }
             };
             StorageShape::ElementView {
@@ -1045,25 +991,11 @@ impl<'a> SideTableContext<'a> {
             ),
             _ => format!("slice#{}#{}", cache_type_id.raw(), self.records.len() + 1),
         };
-        let record_id = self.push_derived_record(
-            RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity,
-                cleanup: None,
-                identity: std::sync::Arc::from(identity),
-                shape,
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            },
-        );
+        let record_id = self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(identity),
+            multiplicity,
+            shape,
+        ));
         if spec_type_args.is_empty() {
             self.bind_type_record(cache_type_id, record_id);
         }
@@ -1078,13 +1010,8 @@ impl<'a> SideTableContext<'a> {
         arguments: &[u32],
         spec_type_args: &[u32],
     ) -> Checked<StructuralMultiplicity> {
-        let unknown = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("layout storage without a concrete value type"),
-            )
-        };
+        let unknown =
+            || Unserved::Type("layout storage without a concrete value type").at_machine(machine);
         let &[value, _policy] = arguments else {
             return Err(unknown());
         };

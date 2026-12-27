@@ -26,12 +26,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             _ => None,
         });
         (
-            Expression {
-                call_context: None,
-                kind: ExpressionKind::Referent(std::sync::Arc::new(base)),
+            Expression::new(
+                ExpressionKind::Referent(std::sync::Arc::new(base)),
                 result,
                 source,
-            },
+            ),
             *referent,
         )
     }
@@ -278,12 +277,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         | ExpressionKind::CollectionSubslice { .. }
                 )
         ) {
-            let dummy = Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(false),
-                result: None,
-                source,
-            };
+            let dummy = Expression::new(ExpressionKind::Boolean(false), None, source);
             if let ExpressionKind::Borrow { place, .. } = std::mem::replace(value, dummy).kind {
                 *value = std::sync::Arc::unwrap_or_clone(place);
                 return true;
@@ -365,22 +359,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .get(ref_rec_id)
                 .map(|record| &record.shape)
         {
-            *value = Expression {
-                call_context: None,
-                kind: ExpressionKind::CollectionView {
-                    base: std::sync::Arc::new(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Slot(slot),
-                        result: value.result,
-                        source: value.source,
-                    }),
+            *value = Expression::new(
+                ExpressionKind::CollectionView {
+                    base: std::sync::Arc::new(Expression::new(
+                        ExpressionKind::Slot(slot),
+                        value.result,
+                        value.source,
+                    )),
                     access,
                     element: *element,
                     contract: None,
                 },
-                result: Some(expected_ty),
+                Some(expected_ty),
                 source,
-            };
+            );
             return true;
         }
         let Some(StorageShape::Reference {
@@ -465,24 +457,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             let inner = std::mem::replace(
                 value,
-                Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: None,
-                    source,
-                },
+                Expression::new(ExpressionKind::Slot(slot), None, source),
             );
-            *value = Expression {
-                call_context: None,
-                kind: ExpressionKind::Borrow {
+            *value = Expression::new(
+                ExpressionKind::Borrow {
                     access,
                     place: std::sync::Arc::new(inner),
                     home: None,
                     window: None,
                 },
-                result: Some(expected_ty),
+                Some(expected_ty),
                 source,
-            };
+            );
             return true;
         }
         false
@@ -583,21 +569,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ))
             )
         {
-            return Expression {
-                call_context: None,
-                kind: ExpressionKind::ByteLiteral(std::sync::Arc::from([])),
-                result: Some(value_type),
+            return Expression::new(
+                ExpressionKind::ByteLiteral(std::sync::Arc::from([])),
+                Some(value_type),
                 source,
-            };
+            );
         }
         if let ValueType::Scalar(scalar, qual) = value_type
             && !qual.is_none()
         {
             if for_mutable_omission && !qual.domains.is_empty() {
-                return Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Zero,
-                    result: Some(ValueType::Scalar(
+                return Expression::new(
+                    ExpressionKind::Zero,
+                    Some(ValueType::Scalar(
                         scalar,
                         crate::body::Qualification {
                             policy: qual.policy,
@@ -605,7 +589,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         },
                     )),
                     source,
-                };
+                );
             }
             if !qual.domains.is_empty() {
                 let mut clauses = Vec::new();
@@ -632,44 +616,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         "domain `{}`",
                         first_label.unwrap_or_else(|| "scalar".to_owned())
                     );
-                    return Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Establish {
-                            operand: std::sync::Arc::new(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Zero,
-                                result: Some(ValueType::plain(scalar)),
-                                source,
-                            }),
+                    return Expression::new(ExpressionKind::Establish {
+                            operand: std::sync::Arc::new(Expression::new(ExpressionKind::Zero, Some(ValueType::plain(scalar)), source)),
                             clauses: std::sync::Arc::from(clauses),
                             const_values: std::sync::Arc::from([]),
                             stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
                                 stated_domain.into_boxed_str(),
                             ),
-                        },
-                        result: Some(value_type),
-                        source,
-                    };
+                        }, Some(value_type), source);
                 }
             }
-            return Expression {
-                call_context: None,
-                kind: ExpressionKind::Requalify(std::sync::Arc::new(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Zero,
-                    result: Some(ValueType::plain(scalar)),
+            return Expression::new(
+                ExpressionKind::Requalify(std::sync::Arc::new(Expression::new(
+                    ExpressionKind::Zero,
+                    Some(ValueType::plain(scalar)),
                     source,
-                })),
-                result: Some(value_type),
+                ))),
+                Some(value_type),
                 source,
-            };
+            );
         }
-        Expression {
-            call_context: None,
-            kind: ExpressionKind::Zero,
-            result: Some(value_type),
-            source,
-        }
+        Expression::new(ExpressionKind::Zero, Some(value_type), source)
     }
 
     pub(super) fn cast_application(
@@ -832,12 +799,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expr.result = Some(target_ty);
                     } else {
                         let source = expr.source;
-                        expr.kind = ExpressionKind::Requalify(std::sync::Arc::new(Expression {
-                            call_context: None,
-                            kind: coerced_kind,
-                            result: Some(ValueType::plain(scalar)),
-                            source,
-                        }));
+                        expr.kind = ExpressionKind::Requalify(std::sync::Arc::new(
+                            Expression::new(coerced_kind, Some(ValueType::plain(scalar)), source),
+                        ));
                         expr.result = Some(target_ty);
                     }
                 }
@@ -928,11 +892,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let source = expr.source;
                     let elements = bytes
                         .iter()
-                        .map(|&byte| Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
-                            result: Some(u8_val_ty),
-                            source,
+                        .map(|&byte| {
+                            Expression::new(
+                                ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
+                                Some(u8_val_ty),
+                                source,
+                            )
                         })
                         .collect();
                     expr.kind = ExpressionKind::Array { elements };
@@ -1436,12 +1401,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if self.scope.is_borrowed(slot) && params.get(position).copied() == arg_expr.result);
                 let place_expr = if is_ref_descriptor && !forwards_parameter {
                     let referent_ty = params.get(position).copied().or(arg_expr.result);
-                    Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Referent(std::sync::Arc::new(arg_expr)),
-                        result: referent_ty,
-                        source: arg_source,
-                    }
+                    Expression::new(
+                        ExpressionKind::Referent(std::sync::Arc::new(arg_expr)),
+                        referent_ty,
+                        arg_source,
+                    )
                 } else {
                     arg_expr
                 };
@@ -1453,17 +1417,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     None
                 };
-                return Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Borrow {
+                return Expression::new(
+                    ExpressionKind::Borrow {
                         access,
                         place: std::sync::Arc::new(place_expr),
                         home,
                         window: None,
                     },
-                    result: arg_result,
-                    source: arg_source,
-                };
+                    arg_result,
+                    arg_source,
+                );
             }
             return arg_expr;
         }
@@ -1480,17 +1443,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => None,
             };
-            return Expression {
-                call_context: None,
-                kind: ExpressionKind::Borrow {
+            return Expression::new(
+                ExpressionKind::Borrow {
                     access,
                     place: std::sync::Arc::new(arg_expr),
                     home,
                     window: None,
                 },
-                result: arg_result,
-                source: arg_source,
-            };
+                arg_result,
+                arg_source,
+            );
         }
         arg_expr
     }
@@ -1642,11 +1604,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         destination: Option<&[std::sync::Arc<str>]>,
     ) -> Checked<Vec<std::sync::Arc<str>>> {
         let unavailable = || {
-            refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("unresolved implementation region binding"),
-            )
+            Unserved::Call("unresolved implementation region binding").at_machine(self.machine_id)
         };
         match &expression.kind {
             ExpressionKind::Slot(slot) => self
@@ -1750,12 +1708,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::Match { arms, default, .. } => {
                 crate::body::expressions::mutate_arc_slice(arms, |arms| {
                     for (_, arm_expr) in arms.iter_mut() {
-                        let placeholder = Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Boolean(false),
-                            result: None,
-                            source: arm_expr.source,
-                        };
+                        let placeholder =
+                            Expression::new(ExpressionKind::Boolean(false), None, arm_expr.source);
                         let taken = std::mem::replace(arm_expr, placeholder);
                         *arm_expr = self.wrap_returned_reference(taken);
                     }
@@ -1775,12 +1729,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::Block {
                 value: Some(tail), ..
             } => {
-                let placeholder = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Boolean(false),
-                    result: None,
-                    source: tail.source,
-                };
+                let placeholder =
+                    Expression::new(ExpressionKind::Boolean(false), None, tail.source);
                 let taken = std::mem::replace(std::sync::Arc::make_mut(tail), placeholder);
                 *std::sync::Arc::make_mut(tail) = self.wrap_returned_reference(taken);
                 if self.return_reference_access.is_some()
@@ -1837,17 +1787,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 None
             };
             let ret_result = self.result_type.or(expr.result);
-            return Expression {
-                call_context: None,
-                kind: ExpressionKind::Borrow {
+            return Expression::new(
+                ExpressionKind::Borrow {
                     access,
                     place: std::sync::Arc::new(expr),
                     home,
                     window: None,
                 },
-                result: ret_result,
-                source: expr_source,
-            };
+                ret_result,
+                expr_source,
+            );
         }
         // When returning a borrowed slice (`@mutable [T]` / `@[T]`), unwrap a
         // call-argument `Borrow` wrapper around `CollectionView`/`CollectionSubslice`

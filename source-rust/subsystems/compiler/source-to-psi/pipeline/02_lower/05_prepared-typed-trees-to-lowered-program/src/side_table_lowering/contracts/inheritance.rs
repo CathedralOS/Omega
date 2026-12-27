@@ -27,11 +27,7 @@ pub(super) fn inherit_satisfies_trait_contracts(
             .map(|name| name.as_str(context.syntax))
             .unwrap_or(machine_name);
         let invalid = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Contract("satisfies requires a resolved trait method"),
-            )
+            Unserved::Contract("satisfies requires a resolved trait method").at_machine(machine_id)
         };
         let owner = context
             .resolved
@@ -265,11 +261,10 @@ pub(super) fn lower_result_case_clauses(
     mut record_text: impl FnMut(&ProofFact, usize),
 ) -> Checked<()> {
     let Some((result_place, record_id)) = ensures_scope.result_place else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures on a result without cases"),
-        ));
+        return Err(
+            Unserved::Contract("outcome-specific ensures on a result without cases")
+                .at_machine(machine_id),
+        );
     };
     let Some(case_ident) = context
         .syntax
@@ -277,11 +272,10 @@ pub(super) fn lower_result_case_clauses(
         .identifier_path_members(result_case)
         .last()
     else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures missing result case name"),
-        ));
+        return Err(
+            Unserved::Contract("outcome-specific ensures missing result case name")
+                .at_machine(machine_id),
+        );
     };
     let case_name = case_ident.as_str(context.syntax);
     let selected = context.proof_symbol(case_ident.source_span());
@@ -293,41 +287,27 @@ pub(super) fn lower_result_case_clauses(
             .len()
             > 1
     {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("unresolved qualified result case"),
-        ));
+        return Err(Unserved::Contract("unresolved qualified result case").at_machine(machine_id));
     }
     let case_index = context
         .case_index(record_id, selected, case_name)
         .ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Contract("outcome-specific ensures names an unknown result case"),
-            )
+            Unserved::Contract("outcome-specific ensures names an unknown result case")
+                .at_machine(machine_id)
         })?;
     let record = context.records.get(record_id).ok_or_else(|| {
-        refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures missing record definition"),
-        )
+        Unserved::Contract("outcome-specific ensures missing record definition")
+            .at_machine(machine_id)
     })?;
     let StorageShape::Sum(cases) = &record.shape else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures on a non-sum result"),
-        ));
+        return Err(
+            Unserved::Contract("outcome-specific ensures on a non-sum result")
+                .at_machine(machine_id),
+        );
     };
     let case = cases.get(case_index).ok_or_else(|| {
-        refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures case index out of bounds"),
-        )
+        Unserved::Contract("outcome-specific ensures case index out of bounds")
+            .at_machine(machine_id)
     })?;
     let membership = Proposition::StructuralCaseMembership {
         subject: semantic_vocabulary::StructuralCaseSubject::new(result_place, Vec::new()),
@@ -411,11 +391,10 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                 continue;
             };
             if !context.conformance_satisfies_trait(implementation, trait_symbol) {
-                return Err(crate::refuse(
-                    caller_plan.machine_id,
-                    Construct::Machine,
-                    crate::Unserved::Contract("static argument does not implement the bound trait"),
-                ));
+                return Err(crate::Unserved::Contract(
+                    "static argument does not implement the bound trait",
+                )
+                .at_machine(caller_plan.machine_id));
             }
             let trait_args_handles = match context
                 .syntax
@@ -905,21 +884,16 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         return Ok(());
     };
     let Item::Conformance(conf) = context.syntax.items.item(item) else {
-        return Err(crate::refuse(
-            machine_id,
-            Construct::Machine,
-            crate::Unserved::Contract("invalid conformance owner"),
-        ));
+        return Err(crate::Unserved::Contract("invalid conformance owner").at_machine(machine_id));
     };
     let Some(trait_def) = context
         .conformance_owner(item)
         .and_then(|symbol| context.trait_definition(symbol))
     else {
-        return Err(crate::refuse(
-            machine_id,
-            Construct::Machine,
-            crate::Unserved::Contract("missing resolved trait for conformance"),
-        ));
+        return Err(
+            crate::Unserved::Contract("missing resolved trait for conformance")
+                .at_machine(machine_id),
+        );
     };
     let mut matched_sig = None;
     for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {

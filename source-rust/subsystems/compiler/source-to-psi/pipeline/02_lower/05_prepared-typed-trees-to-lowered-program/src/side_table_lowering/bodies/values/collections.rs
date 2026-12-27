@@ -17,11 +17,7 @@ impl BodyLowerer<'_, '_> {
         let scope = self.boundary_call_site_scope();
         let slot = self.context.dense_index.expression_slot(handle);
         let missing = || {
-            refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("missing instantiated collection contract"),
-            )
+            Unserved::Call("missing instantiated collection contract").at_machine(self.machine_id)
         };
         let (_, _, declared) = self
             .context
@@ -58,11 +54,9 @@ impl BodyLowerer<'_, '_> {
             _ => raw_base,
         };
         let Some(ValueType::Record(base_record_id, _, _)) = base.result else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("indexing on non-collection base"),
-            ));
+            return Err(
+                Unserved::Expression("indexing on non-collection base").at_machine(self.machine_id)
+            );
         };
         let (base, base_record_id) = self.project_record(base, base_record_id);
         let base_shape = self
@@ -71,11 +65,8 @@ impl BodyLowerer<'_, '_> {
             .get(base_record_id)
             .map(|record| record.shape.clone())
             .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("missing record shape for indexed collection"),
-                )
+                Unserved::Expression("missing record shape for indexed collection")
+                    .at_machine(self.machine_id)
             })?;
 
         // Range indexing: `collection[start..end]` -> CollectionView (for FixedArray)
@@ -130,17 +121,16 @@ impl BodyLowerer<'_, '_> {
                         terminal_psi::StructuralAccess::SharedBorrow,
                     );
                     let view_ty = Some(ValueType::record(view_record));
-                    let view_expr = Expression {
-                        call_context: None,
-                        kind: ExpressionKind::CollectionView {
+                    let view_expr = Expression::new(
+                        ExpressionKind::CollectionView {
                             base: std::sync::Arc::new(self.shared_borrow_place(collection, base)),
                             access: language_core::ReferenceAccess::Shared,
                             element,
                             contract: None,
                         },
-                        result: view_ty,
+                        view_ty,
                         source,
-                    };
+                    );
                     if start.is_none() && end.is_none() {
                         return Ok(view_expr);
                     }
@@ -150,17 +140,16 @@ impl BodyLowerer<'_, '_> {
                 };
                 let subslice_result = view_base.result.or(slice_result);
                 let contract = std::sync::Arc::new(default_range_contract());
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::CollectionSubslice {
+                return Ok(Expression::new(
+                    ExpressionKind::CollectionSubslice {
                         base: std::sync::Arc::new(view_base),
                         start,
                         end,
                         contract,
                     },
-                    result: subslice_result,
+                    subslice_result,
                     source,
-                });
+                ));
             }
         };
         let index = self.lower_collection_index(index)?;
@@ -173,17 +162,16 @@ impl BodyLowerer<'_, '_> {
                     .intern_scalar_element_record(u8_scalar, crate::body::Qualification::NONE);
                 let contract =
                     std::sync::Arc::new(default_index_contract(CollectionPrimitive::Read));
-                Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::ByteElement {
+                Ok(Expression::new(
+                    ExpressionKind::ByteElement {
                         base: std::sync::Arc::new(base),
                         index: std::sync::Arc::new(index),
                         element,
                         contract,
                     },
-                    result: result_type.or(Some(ValueType::plain(u8_scalar))),
+                    result_type.or(Some(ValueType::plain(u8_scalar))),
                     source,
-                })
+                ))
             }
             StorageShape::FixedArray {
                 element,
@@ -218,16 +206,15 @@ impl BodyLowerer<'_, '_> {
                     terminal_psi::ArrayExtent::Parameter { .. } => {}
                 }
                 let contract = std::sync::Arc::new(contract);
-                Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Index {
+                Ok(Expression::new(
+                    ExpressionKind::Index {
                         base: std::sync::Arc::new(base),
                         index: std::sync::Arc::new(index),
                         contract,
                     },
-                    result: elem_result,
+                    elem_result,
                     source,
-                })
+                ))
             }
             StorageShape::ElementView {
                 element,
@@ -247,22 +234,20 @@ impl BodyLowerer<'_, '_> {
                 };
                 let contract =
                     std::sync::Arc::new(default_index_contract(CollectionPrimitive::Read));
-                Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Index {
+                Ok(Expression::new(
+                    ExpressionKind::Index {
                         base: std::sync::Arc::new(base),
                         index: std::sync::Arc::new(index),
                         contract,
                     },
-                    result: elem_result,
+                    elem_result,
                     source,
-                })
+                ))
             }
-            _ => Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("indexing on unsupported storage shape"),
-            )),
+            _ => Err(
+                Unserved::Expression("indexing on unsupported storage shape")
+                    .at_machine(self.machine_id),
+            ),
         }
     }
 
@@ -341,17 +326,16 @@ impl BodyLowerer<'_, '_> {
             }
             if requested != language_core::ReferenceAccess::Shared {
                 let place_result = place.result;
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Borrow {
+                return Ok(Expression::new(
+                    ExpressionKind::Borrow {
                         access: requested,
                         place: std::sync::Arc::new(place),
                         home: None,
                         window: None,
                     },
-                    result: place_result,
+                    place_result,
                     source,
-                });
+                ));
             }
             return Ok(self.shared_borrow_place(target, place));
         }
@@ -375,20 +359,19 @@ impl BodyLowerer<'_, '_> {
         } else {
             None
         };
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Borrow {
+        Ok(Expression::new(
+            ExpressionKind::Borrow {
                 access: requested,
                 place: std::sync::Arc::new(place),
                 home,
                 window: None,
             },
-            result: place_result
+            place_result
                 .filter(|ty| !ty.qualification().domains.is_empty())
                 .or(result_type)
                 .or(place_result),
             source,
-        })
+        ))
     }
 
     pub(super) fn collection_call(
@@ -433,11 +416,8 @@ impl BodyLowerer<'_, '_> {
                 }),
             ),
             _ => {
-                return Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("invalid collection primitive arguments"),
-                ));
+                return Err(Unserved::Call("invalid collection primitive arguments")
+                    .at_machine(self.machine_id));
             }
         };
         let mut place =
@@ -473,11 +453,9 @@ impl BodyLowerer<'_, '_> {
             .expressions
             .expression_handles(call.arguments)
         else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("invalid collection write arguments"),
-            ));
+            return Err(
+                Unserved::Call("invalid collection write arguments").at_machine(self.machine_id)
+            );
         };
         let source = self.origin_for_expression(handle);
         let mut destination =

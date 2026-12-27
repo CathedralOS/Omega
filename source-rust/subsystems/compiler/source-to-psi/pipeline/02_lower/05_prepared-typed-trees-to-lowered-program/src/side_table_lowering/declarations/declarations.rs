@@ -33,17 +33,17 @@ use prepared_source::side_table::SpecId;
 use semantic_vocabulary::{AtomicCellType, MachineId};
 use symbol_resolved_trees::side_table::SymbolId;
 use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, State};
+use terminal_check_tables::Checked;
 use terminal_check_tables::program::BuildRequestOperation;
-use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, SideTableContext};
 use super::contracts::{lower_data_requires, lower_machine_contracts};
+use crate::Unserved;
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
     Signature, StorageShape, Termination,
 };
-use crate::{Unserved, refuse};
 
 mod boundary_methods;
 mod boundary_specializations;
@@ -1121,11 +1121,10 @@ pub(crate) fn lower_declarations_and_signatures(
                 if (method.installed_request.is_some() || description.is_some())
                     && boundary.is_none()
                 {
-                    return Err(refuse(
-                        bootstrap_machine,
-                        Construct::Machine,
-                        Unserved::Declaration("installed Build boundary could not be lowered"),
-                    ));
+                    return Err(Unserved::Declaration(
+                        "installed Build boundary could not be lowered",
+                    )
+                    .at_machine(bootstrap_machine));
                 }
             }
         }
@@ -1273,11 +1272,8 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 let operation =
                     super::build_ops::request_operation(method_name).ok_or_else(|| {
-                        refuse(
-                            bootstrap_machine,
-                            Construct::Machine,
-                            Unserved::Declaration("unknown installed Build request"),
-                        )
+                        Unserved::Declaration("unknown installed Build request")
+                            .at_machine(bootstrap_machine)
                     })?;
                 Some((symbol, operation))
             } else {
@@ -1353,11 +1349,10 @@ pub(crate) fn lower_declarations_and_signatures(
                 return Err(refusal);
             }
             if (request.is_some() || description.is_some()) && boundary.is_none() {
-                return Err(refuse(
-                    bootstrap_machine,
-                    Construct::Machine,
-                    Unserved::Declaration("cannot lower installed Build request"),
-                ));
+                return Err(
+                    Unserved::Declaration("cannot lower installed Build request")
+                        .at_machine(bootstrap_machine),
+                );
             }
         }
         // Register requirements inherited from ordinary parent traits (e.g.
@@ -2137,29 +2132,18 @@ pub(crate) fn lower_declarations_and_signatures(
                         terminal_psi::StructuralMultiplicity::Linear
                     }
                 };
-                let witness_id = context.records.push(crate::body::RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Structural,
-                    multiplicity,
-                    cleanup: None,
-                    identity: std::sync::Arc::from(format!(
+                let witness_id = context.records.push(RecordType::structural(
+                    std::sync::Arc::from(format!(
                         "template_param::{}::{}",
                         decl.name.as_str(context.syntax),
                         param.name.as_str(context.syntax)
                     )),
-                    shape: crate::body::StorageShape::Record(std::sync::Arc::from([])),
-                    requires: std::sync::Arc::from([]),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: std::sync::Arc::from([]),
-                });
+                    multiplicity,
+                    crate::body::StorageShape::Record(std::sync::Arc::from([])),
+                ));
                 context
                     .record_metadata
-                    .push(super::context::LoweredRecordMetadata {
-                        owner: None,
-                        field_names: Vec::new(),
-                        case_names: Vec::new(),
-                        case_field_names: super::context::CaseFieldNames::new(),
-                    });
+                    .push(LoweredRecordMetadata::default());
                 witnesses.push((param_index, witness_id));
             }
             let prev_witnesses_len = context.active_some_witnesses.len();

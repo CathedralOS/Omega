@@ -182,7 +182,7 @@ use reader::*;
 
 pub(in crate::side_table_lowering) use trait_laws::is_abstract_trait_law;
 pub(super) mod quotient_contracts;
-use crate::{Unserved, refuse};
+use crate::Unserved;
 use semantic_vocabulary::MachineId;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
@@ -190,7 +190,7 @@ use syntax_trees::expression::{
 use syntax_trees::item::{CapabilityContractKind, DataMember, Item, Machine, ProofFact, State};
 use syntax_trees::statement::{StatementNode, TransitionGuardNode};
 use syntax_trees::types::TypeReferenceHandle;
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 use typed_trees::side_table::TypeKind;
 
 fn data_symbol(context: &SideTableContext<'_>, reference: TypeReferenceHandle) -> Option<u32> {

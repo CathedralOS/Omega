@@ -117,11 +117,7 @@ pub(super) fn finalize_provider_roots(
                 .map(|declaration| declaration.name.source_span().source_id);
             let stored = machine_sources.push(source);
             if stored != plan.machine_id {
-                return Err(refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Machine("policy declaration source order"),
-                ));
+                return Err(Unserved::Machine("policy declaration source order").at_machine(entry));
             }
         }
     }
@@ -519,7 +515,7 @@ pub(super) fn finalize_provider_roots(
         prepared_provider_selections,
         &wasm_members,
     )
-    .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason)))?;
+    .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?;
     queue_native_callback_conformances(
         entry,
         &mut elaboration,

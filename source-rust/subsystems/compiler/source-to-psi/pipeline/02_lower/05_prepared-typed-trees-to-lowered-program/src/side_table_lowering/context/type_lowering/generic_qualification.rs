@@ -215,12 +215,7 @@ impl<'a> SideTableContext<'a> {
             .record_metadata
             .get(base_id)
             .cloned()
-            .unwrap_or_else(|| LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            });
+            .unwrap_or_default();
         self.record_metadata.push(meta);
         self.qualified_record_bases.push((base_id, id));
         Ok(id)
@@ -1173,12 +1168,7 @@ impl<'a> SideTableContext<'a> {
             .record_metadata
             .get(base_id)
             .cloned()
-            .unwrap_or_else(|| LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::default(),
-            });
+            .unwrap_or_default();
         self.record_metadata.push(meta);
         self.qualified_record_bases.push((base_id, id));
         Ok(id)
@@ -1191,18 +1181,16 @@ impl<'a> SideTableContext<'a> {
         qualification: Qualification,
     ) -> Checked<StructuralTypeId> {
         let Some(cell) = semantic_vocabulary::AtomicCellType::from_scalar(scalar) else {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("Atomic<T> scalar carrier is not atomic-supported"),
-            ));
+            return Err(
+                Unserved::Type("Atomic<T> scalar carrier is not atomic-supported")
+                    .at_machine(machine_id),
+            );
         };
         if cell.is_compare_exchange_only() && !qualification.is_none() {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("Atomic<u128> cannot carry domain qualifications"),
-            ));
+            return Err(
+                Unserved::Type("Atomic<u128> cannot carry domain qualifications")
+                    .at_machine(machine_id),
+            );
         }
         let shape = StorageShape::AtomicCell(cell, qualification);
         let record_id = if let Some(existing_id) =
@@ -1213,25 +1201,11 @@ impl<'a> SideTableContext<'a> {
             existing_id
         } else {
             let identity = format!("Atomic<{}>", self.scalar_identity(scalar, qualification));
-            self.push_derived_record(
-                RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Structural,
-                    multiplicity: StructuralMultiplicity::Affine,
-                    cleanup: None,
-                    identity: std::sync::Arc::from(identity),
-                    shape,
-                    requires: std::sync::Arc::from([]),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: std::sync::Arc::from([]),
-                },
-                LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: CaseFieldNames::new(),
-                },
-            )
+            self.push_derived_record(RecordType::structural(
+                std::sync::Arc::from(identity),
+                StructuralMultiplicity::Affine,
+                shape,
+            ))
         };
         Ok(record_id)
     }
@@ -1513,13 +1487,8 @@ impl<'a> SideTableContext<'a> {
         else {
             return Ok(qualification);
         };
-        let unsupported = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("unresolved atomic resident domain application"),
-            )
-        };
+        let unsupported =
+            || Unserved::Type("unresolved atomic resident domain application").at_machine(machine);
         for (ordinal, constraint) in self
             .syntax
             .type_references

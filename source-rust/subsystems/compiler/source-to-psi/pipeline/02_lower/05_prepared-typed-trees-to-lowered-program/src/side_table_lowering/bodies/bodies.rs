@@ -63,7 +63,7 @@ use syntax_trees::item::CrashCause as SyntaxCrashCause;
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionExit, TransitionGuardNode, TransitionTargetNode,
 };
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, MachineSource, ResolvedSideTableCall, SideTableContext};
@@ -73,7 +73,7 @@ use crate::body::{
     CallTarget, CaseSelector, CollectionContract, Expression, ExpressionKind, MatchOperand, Policy,
     RankRange, Ranking, Selector, Signature, Statement, StorageShape, Strict, Target, ValueType,
 };
-use crate::{SourceOrigin, Unserved, refuse};
+use crate::{SourceOrigin, Unserved};
 
 use std::sync::Arc;
 
@@ -190,11 +190,10 @@ pub(crate) fn lower_const_initializer_body(
 ) -> Checked<Body> {
     let mut scratch = BodyLoweringScratch::default();
     let Some(signature) = signatures.get(machine_id) else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Machine("missing signature for const initializer check"),
-        ));
+        return Err(
+            Unserved::Machine("missing signature for const initializer check")
+                .at_machine(machine_id),
+        );
     };
     scratch.reset_for_machine(signature);
     let mut collected_calls = Vec::new();
@@ -256,11 +255,10 @@ pub(crate) fn lower_open_generic_callback_body(
 ) -> Checked<Body> {
     let mut scratch = BodyLoweringScratch::default();
     let Some(signature) = signatures.get(machine_id) else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Machine("missing signature for open-generic callback check"),
-        ));
+        return Err(
+            Unserved::Machine("missing signature for open-generic callback check")
+                .at_machine(machine_id),
+        );
     };
     scratch.reset_for_machine(signature);
     let param_handles: Vec<_> = context
@@ -400,11 +398,10 @@ pub(crate) fn lower_open_generic_layout_body(
     } = target;
     let mut scratch = BodyLoweringScratch::default();
     let Some(signature) = signatures.get(machine_id) else {
-        return Err(refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Machine("missing signature for open-generic layout check"),
-        ));
+        return Err(
+            Unserved::Machine("missing signature for open-generic layout check")
+                .at_machine(machine_id),
+        );
     };
     scratch.reset_for_machine(signature);
     scratch.spec_type_args.extend_from_slice(spec_type_args);
@@ -575,11 +572,8 @@ pub(super) fn lower_machine_bodies_with_tail(
             continue;
         }
         let signature = signatures.get(plan.machine_id).ok_or_else(|| {
-            refuse(
-                plan.machine_id,
-                Construct::Machine,
-                Unserved::Machine("missing lowered signature for planned machine"),
-            )
+            Unserved::Machine("missing lowered signature for planned machine")
+                .at_machine(plan.machine_id)
         })?;
         let plan_overrides = context.plan_const_overrides(&plan).to_vec();
         let prev_const_overrides =
@@ -701,11 +695,8 @@ pub(super) fn lower_machine_bodies_with_tail(
                         continue;
                     }
                     let mismatch = || {
-                        refuse(
-                            target,
-                            Construct::Machine,
-                            Unserved::Call("generic argument has inconsistent retained domains"),
-                        )
+                        Unserved::Call("generic argument has inconsistent retained domains")
+                            .at_machine(target)
                     };
                     let formal = signatures
                         .get(target)
@@ -741,18 +732,12 @@ pub(super) fn lower_machine_bodies_with_tail(
                 // carrier (or the first observed tuple) and clone `target` for
                 // each additional qualification tuple.
                 let base_sig = signatures.get(target).cloned().ok_or_else(|| {
-                    refuse(
-                        target,
-                        Construct::Machine,
-                        Unserved::Call("generic argument has inconsistent retained domains"),
-                    )
+                    Unserved::Call("generic argument has inconsistent retained domains")
+                        .at_machine(target)
                 })?;
                 let base_body = bodies.get(target).cloned().ok_or_else(|| {
-                    refuse(
-                        target,
-                        Construct::Machine,
-                        Unserved::Call("generic argument has inconsistent retained domains"),
-                    )
+                    Unserved::Call("generic argument has inconsistent retained domains")
+                        .at_machine(target)
                 })?;
                 let base_name = names.get(target).cloned().unwrap_or_default();
                 let base_plan = context.machine_plan(target).cloned();
@@ -770,13 +755,8 @@ pub(super) fn lower_machine_bodies_with_tail(
                     let mut cloned_body = base_body.clone();
                     for (&position, &actual) in positions.iter().zip(tuple.iter()) {
                         let mismatch = || {
-                            refuse(
-                                target,
-                                Construct::Machine,
-                                Unserved::Call(
-                                    "generic argument has inconsistent retained domains",
-                                ),
-                            )
+                            Unserved::Call("generic argument has inconsistent retained domains")
+                                .at_machine(target)
                         };
                         let formal = cloned_sig
                             .parameters
@@ -1258,11 +1238,7 @@ fn lower_single_machine(
     collected_calls: &mut Vec<SideTableCallSite>,
 ) -> Checked<(Body, Option<Ranking>)> {
     let machine_decl = context.machine_decl(plan.source).ok_or_else(|| {
-        refuse(
-            plan.machine_id,
-            Construct::Machine,
-            Unserved::Machine("planned machine source is not a Machine"),
-        )
+        Unserved::Machine("planned machine source is not a Machine").at_machine(plan.machine_id)
     })?;
 
     scratch.reset_for_machine(signature);
@@ -1554,15 +1530,14 @@ fn lower_single_machine(
                 let u64_ty = ValueType::plain(ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
                 ));
-                vec![Expression {
-                    call_context: None,
-                    kind: ExpressionKind::CollectionMeasure {
+                vec![Expression::new(
+                    ExpressionKind::CollectionMeasure {
                         base: std::sync::Arc::new(subject_expr),
                         measure: crate::declaration_selection::CollectionMeasure::Length,
                     },
-                    result: Some(u64_ty),
+                    Some(u64_ty),
                     source,
-                }]
+                )]
             }
             _ => {
                 if !machine_decl.ranking_view.is_empty()

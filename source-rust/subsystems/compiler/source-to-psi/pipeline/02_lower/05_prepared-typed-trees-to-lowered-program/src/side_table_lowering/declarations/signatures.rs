@@ -604,11 +604,8 @@ fn lower_machine_signature_body(
             // occupy a placeholder `bool` slot in `erased`, and runtime uses fail closed.
             if super::super::indexed::family(context, param.type_reference).is_some() {
                 if param.relevance != language_core::BindingRelevance::Erased {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Parameter("runtime use of indexed evidence"),
-                    ));
+                    return Err(Unserved::Parameter("runtime use of indexed evidence")
+                        .at_machine(machine_id));
                 }
                 erased.push(parameters.len());
                 parameters.push(crate::body::ValueType::plain(
@@ -619,11 +616,8 @@ fn lower_machine_signature_body(
             let raw_type_id = context
                 .type_reference_type(param.type_reference)
                 .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Parameter("parameter missing TypeId in TypedSideTable"),
-                    )
+                    Unserved::Parameter("parameter missing TypeId in TypedSideTable")
+                        .at_machine(machine_id)
                 })?;
             let concrete_type_id = resolve_machine_type_param_reference(
                 context,
@@ -700,13 +694,10 @@ fn lower_machine_signature_body(
                     proof_fields: std::sync::Arc::from(
                         reference_observations(context, param.relevance, access, value_type)
                             .ok_or_else(|| {
-                                refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Parameter(
-                                        "erased reference requires shared scalar observations",
-                                    ),
+                                Unserved::Parameter(
+                                    "erased reference requires shared scalar observations",
                                 )
+                                .at_machine(machine_id)
                             })?,
                     ),
                     access,
@@ -736,13 +727,8 @@ fn lower_machine_signature_body(
                 continue;
             }
             let raw_type_id = context.type_reference_type(type_reference).ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Parameter(
-                        "runtime value type parameter missing TypeId in TypedSideTable",
-                    ),
-                )
+                Unserved::Parameter("runtime value type parameter missing TypeId in TypedSideTable")
+                    .at_machine(machine_id)
             })?;
             let concrete_type_id = resolve_machine_type_param_reference(
                 context,
@@ -804,11 +790,8 @@ fn lower_machine_signature_body(
                 context
                     .type_reference_type(state.return_type)
                     .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("machine return type missing TypeId in TypedSideTable"),
-                        )
+                        Unserved::Type("machine return type missing TypeId in TypedSideTable")
+                            .at_machine(machine_id)
                     })?;
             let concrete = resolve_machine_type_param_reference(
                 context,
@@ -867,11 +850,8 @@ fn lower_machine_signature_body(
                 state.map_or(arena::HandleSpan::empty(), |state| state.parameters),
             )
             .ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Contract("synchronous service invocation entry in invokes clause"),
-                )
+                Unserved::Contract("synchronous service invocation entry in invokes clause")
+                    .at_machine(machine_id)
             })?;
         Ceiling::Authored(entries.services)
     } else if machine_decl.bodyless || machine_decl.boundary {

@@ -1065,13 +1065,8 @@ impl BodyLowerer<'_, '_> {
             return Ok(());
         }
         let machine_id = self.machine_id;
-        let invalid = || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("package opening has no matching witness"),
-            )
-        };
+        let invalid =
+            || Unserved::Type("package opening has no matching witness").at_machine(machine_id);
         let ValueType::Record(record, ..) = value else {
             return Err(invalid());
         };
@@ -1125,11 +1120,7 @@ impl BodyLowerer<'_, '_> {
             .any(|(slot, _)| *slot == dest_slot)
         {
             let number = u32::try_from(self.scope.openings.len()).map_err(|_| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid package opening"),
-                )
+                Unserved::Expression("invalid package opening").at_machine(self.machine_id)
             })?;
             self.scope.openings.push((
                 dest_slot,
@@ -1144,13 +1135,8 @@ impl BodyLowerer<'_, '_> {
 
     fn open_package(&mut self, slot: usize, binders: &[StructuralTypeId]) -> Checked<FieldOpening> {
         let machine_id = self.machine_id;
-        let invalid = move || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Expression("invalid package opening"),
-            )
-        };
+        let invalid =
+            move || Unserved::Expression("invalid package opening").at_machine(machine_id);
         let opening = if let Some((_, opening)) = self
             .scope
             .openings
@@ -1218,11 +1204,8 @@ impl BodyLowerer<'_, '_> {
         let binders = schema.witnesses.clone();
         let machine_id = self.machine_id;
         let invalid = move || {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Expression("package projection requires a stable opening"),
-            )
+            Unserved::Expression("package projection requires a stable opening")
+                .at_machine(machine_id)
         };
         let slot = match &base.kind {
             ExpressionKind::Slot(slot) => *slot,

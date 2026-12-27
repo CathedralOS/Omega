@@ -557,27 +557,13 @@ impl<'a> SideTableContext<'a> {
             if let Some(shared_id) = self.shared_byte_view_record {
                 return shared_id;
             }
-            let id = self.push_derived_record(
-                RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Structural,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    cleanup: None,
-                    identity: std::sync::Arc::from("str"),
-                    shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                        access: Some(StructuralAccess::SharedBorrow),
-                    }),
-                    requires: std::sync::Arc::from([]),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: std::sync::Arc::from([]),
-                },
-                LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: CaseFieldNames::new(),
-                },
-            );
+            let id = self.push_derived_record(RecordType::structural(
+                std::sync::Arc::from("str"),
+                StructuralMultiplicity::Unrestricted,
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+            ));
             self.shared_byte_view_record = Some(id);
             return id;
         }
@@ -613,25 +599,11 @@ impl<'a> SideTableContext<'a> {
                 self.qualification_identity_suffix(qualification),
             )
         };
-        self.push_derived_record(
-            RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity,
-                cleanup: None,
-                identity: std::sync::Arc::from(identity),
-                shape: target_shape,
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            },
-        )
+        self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(identity),
+            multiplicity,
+            target_shape,
+        ))
     }
 
     pub(crate) fn intern_unborrowed_slice_record(
@@ -658,25 +630,11 @@ impl<'a> SideTableContext<'a> {
             element.get(),
             self.qualification_identity_suffix(qualification),
         );
-        self.push_derived_record(
-            RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity,
-                cleanup: None,
-                identity: std::sync::Arc::from(identity),
-                shape,
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            },
-        )
+        self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(identity),
+            multiplicity,
+            shape,
+        ))
     }
 
     pub(crate) fn intern_fixed_array_record(
@@ -718,29 +676,15 @@ impl<'a> SideTableContext<'a> {
             element.get(),
             self.qualification_identity_suffix(qualification),
         );
-        self.push_derived_record(
-            RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity,
-                cleanup: None,
-                identity: std::sync::Arc::from(identity),
-                shape: StorageShape::FixedArray {
-                    element,
-                    qualification,
-                    length,
-                },
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
+        self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(identity),
+            multiplicity,
+            StorageShape::FixedArray {
+                element,
+                qualification,
+                length,
             },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            },
-        )
+        ))
     }
 
     pub(crate) fn intern_bounded_owned_bytes_record(&mut self, capacity: u64) -> StructuralTypeId {
@@ -752,25 +696,11 @@ impl<'a> SideTableContext<'a> {
         {
             return existing_id;
         }
-        self.push_derived_record(
-            RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity: StructuralMultiplicity::Affine,
-                cleanup: None,
-                identity: std::sync::Arc::from(format!("activation_backing#{capacity}")),
-                shape: target_shape,
-                requires: std::sync::Arc::from([]),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: std::sync::Arc::from([]),
-            },
-            LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            },
-        )
+        self.push_derived_record(RecordType::structural(
+            std::sync::Arc::from(format!("activation_backing#{capacity}")),
+            StructuralMultiplicity::Affine,
+            target_shape,
+        ))
     }
 
     pub(crate) fn intern_reference_record(
@@ -785,11 +715,7 @@ impl<'a> SideTableContext<'a> {
                 self.intern_scalar_element_record(scalar_type, qual)
             }
             ValueType::Rigid(_) => {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("stored reference to rigid type"),
-                ));
+                return Err(Unserved::Type("stored reference to rigid type").at_machine(machine_id));
             }
         };
         // Only this interner creates reference shapes. Keep each permission
@@ -807,36 +733,21 @@ impl<'a> SideTableContext<'a> {
             descriptors.push(None);
         }
         let descriptor = descriptors.get_mut(referent_record_id).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("missing stored reference referent"),
-            )
+            Unserved::Type("missing stored reference referent").at_machine(machine_id)
         })?;
         if let Some(existing) = *descriptor {
             return Ok(existing);
         }
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
+        let record_id = self.records.push(RecordType::structural(
+            std::sync::Arc::from(format!("@{access:?}#{referent_record_id:?}")),
             multiplicity,
-            cleanup: None,
-            identity: std::sync::Arc::from(format!("@{access:?}#{referent_record_id:?}")),
-            shape: StorageShape::Reference {
+            StorageShape::Reference {
                 referent: referent_record_id,
                 access,
             },
-            requires: std::sync::Arc::from([]),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: std::sync::Arc::from([]),
-        });
+        ));
         *descriptor = Some(record_id);
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
+        self.record_metadata.push(LoweredRecordMetadata::default());
         Ok(record_id)
     }
 
@@ -970,11 +881,7 @@ impl<'a> SideTableContext<'a> {
             || acknowledgement.suspend_modality.is_guaranteed()
             || acknowledgement.block_modality.is_guaranteed()
         {
-            return Err(refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("invalid sealed observation call"),
-            ));
+            return Err(Unserved::Call("invalid sealed observation call").at_machine(machine));
         }
         Ok(Some(operation))
     }
@@ -998,11 +905,10 @@ impl<'a> SideTableContext<'a> {
         if acknowledgement.suspend_modality.is_guaranteed()
             || acknowledgement.block_modality.is_guaranteed()
         {
-            return Err(refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Expression("CPU feature queries never suspend or block"),
-            ));
+            return Err(
+                Unserved::Expression("CPU feature queries never suspend or block")
+                    .at_machine(machine),
+            );
         }
         Ok(Some(feature))
     }

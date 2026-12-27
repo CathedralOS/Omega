@@ -72,22 +72,14 @@ fn record(
         .map(|field| std::sync::Arc::clone(&field.identity))
         .collect();
     context.record_metadata.push(LoweredRecordMetadata {
-        owner: None,
         field_names,
-        case_names: Vec::new(),
-        case_field_names: Default::default(),
+        ..Default::default()
     });
-    context.records.push(RecordType {
-        declaration_identity: crate::body::RecordIdentity::Structural,
-        identity: std::sync::Arc::from(identity),
-        shape: StorageShape::Record(std::sync::Arc::from(fields)),
-        multiplicity: StructuralMultiplicity::Affine,
-        cleanup: None,
-        requires: std::sync::Arc::from([]),
-        authored_layout: None,
-        has_erased_lifetimes: false,
-        erased: std::sync::Arc::from([]),
-    })
+    context.records.push(RecordType::structural(
+        std::sync::Arc::from(identity),
+        StructuralMultiplicity::Affine,
+        StorageShape::Record(std::sync::Arc::from(fields)),
+    ))
 }
 
 pub(super) fn placed(
@@ -223,11 +215,7 @@ pub(super) fn placed(
     let schema_fields = schema_fields.clone();
     let placement = policy::placement(context, *layout_ref, symbol, *schema_ref, &schema_fields)
         .ok_or_else(|| {
-            crate::refuse(
-                machine,
-                terminal_check_tables::Construct::Machine,
-                crate::Unserved::Type("unsettled fixed layout or access plan"),
-            )
+            crate::Unserved::Type("unsettled fixed layout or access plan").at_machine(machine)
         })?;
     let mut fields = Vec::new();
     let mut members = Vec::new();
@@ -274,30 +262,18 @@ pub(super) fn placed(
                     format!("{view_identity}::accessor::{}::leaf", field.identity),
                     Vec::new(),
                 );
-                context.record_metadata.push(LoweredRecordMetadata {
-                    owner: None,
-                    field_names: Vec::new(),
-                    case_names: Vec::new(),
-                    case_field_names: Default::default(),
-                });
-                let accessor_array = context.records.push(RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Structural,
-                    identity: std::sync::Arc::from(format!(
-                        "{view_identity}::accessor::{}",
-                        field.identity
-                    )),
-                    shape: StorageShape::FixedArray {
+                context
+                    .record_metadata
+                    .push(LoweredRecordMetadata::default());
+                let accessor_array = context.records.push(RecordType::structural(
+                    std::sync::Arc::from(format!("{view_identity}::accessor::{}", field.identity)),
+                    StructuralMultiplicity::Affine,
+                    StorageShape::FixedArray {
                         element: leaf,
                         qualification: crate::body::Qualification::NONE,
                         length,
                     },
-                    multiplicity: StructuralMultiplicity::Affine,
-                    cleanup: None,
-                    requires: std::sync::Arc::from([]),
-                    authored_layout: None,
-                    has_erased_lifetimes: false,
-                    erased: std::sync::Arc::from([]),
-                });
+                ));
                 (accessor_array, leaf, element)
             } else {
                 let leaf = record(
@@ -637,15 +613,14 @@ impl BodyLowerer<'_, '_> {
                 ValueType::record(carrier),
                 StructuralAccess::MutableBorrow,
             )?;
-            return Ok(Some(Expression {
-                source,
-                call_context: None,
-                result: Some(ValueType::record(reference)),
-                kind: ExpressionKind::EstablishAccessReference {
+            return Ok(Some(Expression::new(
+                ExpressionKind::EstablishAccessReference {
                     access: language_core::ReferenceAccess::Mutable,
                     place: std::sync::Arc::new(place),
                 },
-            }));
+                Some(ValueType::record(reference)),
+                source,
+            )));
         }
         if self.context.views.is_empty() {
             return Ok(None);
@@ -819,11 +794,8 @@ impl BodyLowerer<'_, '_> {
             if let Some(value) = lowered_value {
                 arguments.push(value);
             }
-            return Ok(Some(Expression {
-                source,
-                call_context: None,
-                result: result_type,
-                kind: ExpressionKind::Call {
+            return Ok(Some(Expression::new(
+                ExpressionKind::Call {
                     callee: CallTarget::Boundary {
                         boundary,
                         installed_interrupt: None,
@@ -836,7 +808,9 @@ impl BodyLowerer<'_, '_> {
                     arguments: std::sync::Arc::from(arguments),
                     designated: None,
                 },
-            }));
+                result_type,
+                source,
+            )));
         }
         Ok(None)
     }
@@ -891,11 +865,8 @@ impl BodyLowerer<'_, '_> {
             },
         };
         Ok(Some(crate::body::Statement::Evaluate {
-            expression: Expression {
-                source,
-                call_context: None,
-                result: None,
-                kind: ExpressionKind::Call {
+            expression: Expression::new(
+                ExpressionKind::Call {
                     callee: CallTarget::Boundary {
                         boundary,
                         installed_interrupt: None,
@@ -908,7 +879,9 @@ impl BodyLowerer<'_, '_> {
                     arguments: std::sync::Arc::from([borrow_arg, value]),
                     designated: None,
                 },
-            },
+                None,
+                source,
+            ),
             discards_result: true,
         }))
     }
@@ -984,15 +957,7 @@ impl BodyLowerer<'_, '_> {
             .rows
             .get(boundary)
             .and_then(|row| row.signature.result);
-        let place = std::mem::replace(
-            expr,
-            Expression {
-                source,
-                call_context: None,
-                result: None,
-                kind: ExpressionKind::Zero,
-            },
-        );
+        let place = std::mem::replace(expr, Expression::new(ExpressionKind::Zero, None, source));
         let borrow_arg = Expression {
             source,
             call_context: None,
@@ -1004,11 +969,8 @@ impl BodyLowerer<'_, '_> {
                 window: None,
             },
         };
-        *expr = Expression {
-            source,
-            call_context: None,
-            result: result_type,
-            kind: ExpressionKind::Call {
+        *expr = Expression::new(
+            ExpressionKind::Call {
                 callee: CallTarget::Boundary {
                     boundary,
                     installed_interrupt: None,
@@ -1021,7 +983,9 @@ impl BodyLowerer<'_, '_> {
                 arguments: std::sync::Arc::from([borrow_arg]),
                 designated: None,
             },
-        };
+            result_type,
+            source,
+        );
         Ok(true)
     }
 }

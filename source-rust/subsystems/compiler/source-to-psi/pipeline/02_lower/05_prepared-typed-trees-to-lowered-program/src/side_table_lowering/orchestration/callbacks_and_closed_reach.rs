@@ -520,11 +520,8 @@ pub(in crate::side_table_lowering) fn attach_side_table_closed_reach_application
                     .iter()
                     .find(|entry| entry.id == selected_id)
                     .ok_or_else(|| {
-                        refuse(
-                            plan.machine_id,
-                            Construct::Machine,
-                            Unserved::Machine("selected callback lost its declaration"),
-                        )
+                        Unserved::Machine("selected callback lost its declaration")
+                            .at_machine(plan.machine_id)
                     })?;
                 parameter_kinds.push(3);
                 telescope.push(ClosedReachParameter::Machine(ClosedReachMachineBinding {

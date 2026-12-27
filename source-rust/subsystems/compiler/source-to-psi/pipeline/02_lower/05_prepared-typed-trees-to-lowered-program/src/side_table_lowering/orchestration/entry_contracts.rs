@@ -140,11 +140,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
         )
         .map_err(|error| {
             let refusal = crate::lower::machine_order::WalkRefusal::new(&error);
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Contract(refusal.detail),
-            )
+            Unserved::Contract(refusal.detail).at_machine(diagnostic)
         })?;
         terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
             &module.types.structural_types,
@@ -152,7 +148,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
             &module.identities,
             &mut contract,
         )
-        .map_err(|error| refuse(diagnostic, Construct::Machine, Unserved::Contract(error)))?;
+        .map_err(|error| Unserved::Contract(error).at_machine(diagnostic))?;
         let invocations = module
             .execution
             .callables

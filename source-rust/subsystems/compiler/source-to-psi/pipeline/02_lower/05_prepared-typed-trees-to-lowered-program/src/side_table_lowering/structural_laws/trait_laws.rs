@@ -283,13 +283,7 @@ pub(super) fn append_abstract_trait_law(
     if find_existing_law_statement(signature, owner).is_some() {
         return Ok(());
     }
-    let invalid = || {
-        refuse(
-            id,
-            Construct::Machine,
-            Unserved::Contract("unsupported generic algebraic law"),
-        )
-    };
+    let invalid = || Unserved::Contract("unsupported generic algebraic law").at_machine(id);
     let info = abstract_trait_law_info(context, machine).ok_or_else(invalid)?;
     let syntax = context.syntax;
     let type0 = signature
