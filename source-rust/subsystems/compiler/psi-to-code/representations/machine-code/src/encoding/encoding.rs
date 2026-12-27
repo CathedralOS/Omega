@@ -244,6 +244,38 @@ impl SelectedFormEncodedRowStore {
         (span, handle)
     }
 
+    /// Intern a footprint described by borrowed slices without writing bytes,
+    /// returning its 1-based handle for reuse across batch-encoded rows.
+    pub fn intern_footprint_parts(
+        &mut self,
+        register_reads: &[RegisterViewId],
+        register_writes: &[RegisterViewId],
+        encoded: &MachineEncodedEffects,
+    ) -> SelectedFormDecodedFootprintHandle {
+        let index = self
+            .footprints
+            .intern_parts(register_reads, register_writes, encoded);
+        // :FootprintHandleOneBased
+        SelectedFormDecodedFootprintHandle(
+            u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+        )
+    }
+
+    #[inline]
+    pub fn bytes_buffer_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.bytes
+    }
+
+    #[inline]
+    pub fn bytes_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[inline]
+    pub fn addresses_slice(&self) -> &[ResolvedPhysicalAddress] {
+        &self.addresses
+    }
+
     pub fn bytes(&self, span: SelectedFormEncodedByteSpan) -> &[u8] {
         let offset = span.offset as usize;
         let byte_count = span.byte_count as usize;
@@ -330,6 +362,35 @@ impl SelectedFormEncodedRowStore {
     ) -> Option<&mut ResolvedPhysicalAddress> {
         let index = usize::try_from(handle.0.checked_sub(1)?).ok()?;
         self.addresses.get_mut(index)
+    }
+
+    /// Merge only the deduplicated footprint table from `other`, returning the
+    /// old-to-new handle mapping so callers can merge `bytes`, `addresses`, and
+    /// `rows` in parallel across workers.
+    pub fn merge_footprints_only(
+        &mut self,
+        other: &Self,
+    ) -> Vec<SelectedFormDecodedFootprintHandle> {
+        let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
+        for footprint in &other.footprints.rows {
+            let index = self.footprints.intern_shared_ref(footprint);
+            // :FootprintHandleOneBased
+            handle_map.push(SelectedFormDecodedFootprintHandle(
+                u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+            ));
+        }
+        handle_map
+    }
+
+    /// Replace the contiguous byte and address backing buffers with merged
+    /// buffers assembled in parallel across workers.
+    pub fn replace_bytes_and_addresses(
+        &mut self,
+        bytes: Vec<u8>,
+        addresses: Vec<ResolvedPhysicalAddress>,
+    ) {
+        self.bytes = bytes;
+        self.addresses = addresses;
     }
 
     pub fn merge_store(

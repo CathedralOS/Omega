@@ -3,13 +3,140 @@
 // return-home and two-address alias-partition invariants.
 
 use super::X86_64SelectedFormEncodingError as Error;
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::{RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, SaturatingOperation,
     SelectedInstructionKind as Kind,
 };
+use std::sync::OnceLock;
 use target_x86_64::form_effects::saturating_forms::SaturatingForm;
 use target_x86_64::form_effects::trapping_forms::TrappingShape;
+
+const INVALID_REGISTER_CODE: u8 = u8::MAX;
+
+/// Pre-resolved dense view-ID lookup tables for the canonical x86-64 physical
+/// register model so hot encoding paths map `RegisterViewId` to hardware codes
+/// in O(1) without per-operand string matching.
+pub(crate) struct CanonicalViewTables {
+    gpr64_codes: Box<[u8]>,
+    xmm128_codes: Box<[u8]>,
+    pub(crate) rsp_view: RegisterViewId,
+    pub(crate) xmm0_view: RegisterViewId,
+    pub(crate) condition_flags_units: Vec<RegisterUnitId>,
+    pub(crate) ymm0_and_flags_units: Vec<RegisterUnitId>,
+    pub(crate) rsp_units: Vec<RegisterUnitId>,
+    pub(crate) rsp_and_rip_units: Vec<RegisterUnitId>,
+}
+
+pub(crate) fn canonical_view_tables() -> &'static CanonicalViewTables {
+    static TABLES: OnceLock<CanonicalViewTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let validated = crate::validated_x86_64_physical_register_model();
+        let model = validated.model();
+        let max_id = model
+            .views
+            .iter()
+            .map(|view| view.id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        let table_len = max_id + 1;
+        let mut gpr64_codes = vec![INVALID_REGISTER_CODE; table_len];
+        let mut xmm128_codes = vec![INVALID_REGISTER_CODE; table_len];
+        for view in &model.views {
+            let slot_index = view.id.0 as usize;
+            if view.bits == 64 && view.allocatable {
+                let code = match view.name.as_ref() {
+                    "rax" => Some(0),
+                    "rcx" => Some(1),
+                    "rdx" => Some(2),
+                    "rbx" => Some(3),
+                    "rbp" => Some(5),
+                    "rsi" => Some(6),
+                    "rdi" => Some(7),
+                    "r8" => Some(8),
+                    "r9" => Some(9),
+                    "r10" => Some(10),
+                    "r11" => Some(11),
+                    "r12" => Some(12),
+                    "r13" => Some(13),
+                    "r14" => Some(14),
+                    "r15" => Some(15),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    gpr64_codes[slot_index] = code;
+                }
+            }
+            if let Some(xmm_code) = target_x86_64::X86VectorBank::Xmm.encoding(validated, view.id) {
+                xmm128_codes[slot_index] = xmm_code;
+            }
+        }
+        let rsp_view_row = model
+            .view_named("rsp")
+            .expect("canonical x86-64 model defines rsp");
+        let xmm0_view_row = model
+            .view_named("xmm0")
+            .expect("canonical x86-64 model defines xmm0");
+        let condition_flags_units = model
+            .view_named("condition_flags")
+            .expect("canonical x86-64 model defines condition_flags")
+            .units
+            .clone();
+        let mut ymm0_and_flags = condition_flags_units.clone();
+        ymm0_and_flags.extend(
+            &model
+                .view_named("ymm0")
+                .expect("canonical x86-64 model defines ymm0")
+                .units,
+        );
+        let ymm0_and_flags_units = register_model::sorted_units(ymm0_and_flags);
+        CanonicalViewTables {
+            gpr64_codes: gpr64_codes.into_boxed_slice(),
+            xmm128_codes: xmm128_codes.into_boxed_slice(),
+            rsp_view: rsp_view_row.id,
+            xmm0_view: xmm0_view_row.id,
+            condition_flags_units,
+            ymm0_and_flags_units,
+            rsp_units: rsp_view_row.units.clone(),
+            rsp_and_rip_units: crate::register_model::units_of(&["rsp", "rip"]),
+        }
+    })
+}
+
+#[inline(always)]
+pub(crate) fn canonical_gpr64_code(view_id: RegisterViewId) -> Option<u8> {
+    let tables = canonical_view_tables();
+    let code = *tables.gpr64_codes.get(view_id.0 as usize)?;
+    (code != INVALID_REGISTER_CODE).then_some(code)
+}
+
+#[inline(always)]
+pub(crate) fn canonical_xmm128_code(view_id: RegisterViewId) -> Option<u8> {
+    let tables = canonical_view_tables();
+    let code = *tables.xmm128_codes.get(view_id.0 as usize)?;
+    (code != INVALID_REGISTER_CODE).then_some(code)
+}
+
+/// Stack-allocated register code list avoiding heap allocation for all scalar
+/// selected forms (up to 8 operands, spilling only if ever exceeded).
+pub(crate) struct InlineRegisterCodes {
+    inline: [u8; 8],
+    len: usize,
+    overflow: Vec<u8>,
+}
+
+impl std::ops::Deref for InlineRegisterCodes {
+    type Target = [u8];
+
+    #[inline(always)]
+    fn deref(&self) -> &[u8] {
+        if self.overflow.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.overflow
+        }
+    }
+}
 
 pub(crate) fn guard_canonical(physical: &ValidatedPhysicalRegisterModel) -> Result<(), Error> {
     if physical.identity() != crate::canonical_x86_64_physical_register_model_identity() {
@@ -242,6 +369,9 @@ pub(crate) fn resolve_gpr64_code(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        return canonical_gpr64_code(id).ok_or(Error::UnknownOrNonGpr64View(id));
+    }
     let view = physical
         .model()
         .view(id)
@@ -275,7 +405,7 @@ pub(crate) fn resolve_scalar_registers(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     operands: &[RegisterViewId],
-) -> Result<Vec<u8>, Error> {
+) -> Result<InlineRegisterCodes, Error> {
     // Float scalar returns arrive in `xmm0` rather than `rax`. We map `xmm0` to
     // dummy code 0 here so `validate_return_home` accepts it through the same
     // `[0]` check; `ReturnScalar` emits bare `ret` and never encodes the code.
@@ -283,14 +413,49 @@ pub(crate) fn resolve_scalar_registers(
         kind,
         Kind::ReturnScalar | Kind::ReturnAggregate { fragment_count: 1 }
     ) && let &[id] = operands
-        && physical
-            .model()
-            .view(id)
-            .is_some_and(|view| view.name.as_ref() == "xmm0")
     {
-        return Ok(vec![0]);
+        let is_xmm0 =
+            if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+                id == canonical_view_tables().xmm0_view
+            } else {
+                physical
+                    .model()
+                    .view(id)
+                    .is_some_and(|view| view.name.as_ref() == "xmm0")
+            };
+        if is_xmm0 {
+            return Ok(InlineRegisterCodes {
+                inline: [0; 8],
+                len: 1,
+                overflow: Vec::new(),
+            });
+        }
     }
-    resolve_registers(physical, operands)
+    resolve_inline_registers(physical, operands)
+}
+
+fn resolve_inline_registers(
+    physical: &ValidatedPhysicalRegisterModel,
+    operands: &[RegisterViewId],
+) -> Result<InlineRegisterCodes, Error> {
+    if operands.len() <= 8 {
+        let mut inline = [0u8; 8];
+        for (slot_index, &id) in operands.iter().enumerate() {
+            inline[slot_index] = resolve_gpr64_code(physical, id)?;
+        }
+        Ok(InlineRegisterCodes {
+            inline,
+            len: operands.len(),
+            overflow: Vec::new(),
+        })
+    } else {
+        let overflow = resolve_registers(physical, operands)?;
+        Ok(InlineRegisterCodes {
+            inline: [0; 8],
+            len: 0,
+            overflow,
+        })
+    }
 }
 
 pub(crate) fn resolve_registers(
