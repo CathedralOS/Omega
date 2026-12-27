@@ -882,7 +882,8 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             |resolve_batch|::load_binding(@authored, @mutable symbols);
             check(|side|::fact_syms_get(@symbols, 4) == 8);
             check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
-            check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
+            check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, |side|::MAX_LOCAL_SYMS + 1, 2000) in |side|::SyntaxExtent::Rows);
+            check(|side|::syntax_extent(0, |side|::EXPRESSION_SLOT_LIMIT + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
 
             |side|::resolved_syntax_side_table_release(move symbols);
         }

@@ -1724,3 +1724,48 @@ public machine test_selection_rows_grow_past_4096_files(
         };
     }
 }
+
+public machine test_syntax_extent_and_local_slot_past_legacy_caps_twins(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: syntax_extent accepts grown counts past legacy initial capacities.
+    require_true(|side|::syntax_extent(0u64, |side|::MAX_TYPE_SYMS + 1u64, |side|::MAX_LOCAL_SYMS + 1u64, 2000u64) in |side|::SyntaxExtent::Rows);
+    // Negative twin: syntax_extent fails closed past the u32 handle domain.
+    require_true(|side|::syntax_extent(0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64, 0u64, 0u64) in |side|::SyntaxExtent::Unknown);
+    require_true(|side|::syntax_extent(0u64, 0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64, 0u64) in |side|::SyntaxExtent::Unknown);
+    require_true(|side|::syntax_extent(0u64, 0u64, 0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64) in |side|::SyntaxExtent::Unknown);
+
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
+            |side|::init_side_table(@mutable resolved);
+            let name_ok: u32 = |side|::intern_name(@mutable resolved.names, "local_past_legacy");
+            let grown_slot: u32 = |side|::MAX_LOCAL_SYMS as u32;
+            let sym_ok: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_LOCAL, |side|::ROOT_SYMBOL, name_ok, false, grown_slot, 0u64, 1u64);
+            require_true(|side|::is_ok(@resolved) && sym_ok != |side|::SYMBOL_NONE);
+            require_true(|side|::local_syms_get(@resolved, |side|::MAX_LOCAL_SYMS) == sym_ok);
+
+            // Negative twin: statement slot at handle-domain limit fails closed with REFUSAL_INVALID_HANDLE.
+            let name_bad: u32 = |side|::intern_name(@mutable resolved.names, "local_at_limit");
+            _ = |side|::insert_symbol_raw(
+                @mutable resolved,
+                |side|::KIND_LOCAL,
+                |side|::ROOT_SYMBOL,
+                name_bad,
+                false,
+                |side|::EXPRESSION_SLOT_LIMIT as u32,
+                0u64,
+                1u64
+            );
+            require_true(!|side|::is_ok(@resolved) && resolved.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

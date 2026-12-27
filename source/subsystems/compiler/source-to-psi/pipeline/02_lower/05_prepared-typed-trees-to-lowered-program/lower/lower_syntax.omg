@@ -911,7 +911,7 @@ machine get_expr_type(
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            match slot < |tside|::MAX_EXPR_TYPES {
+            match slot < |tside|::PAGE_ROW_LIMIT {
                 true -> |tside|::expr_types_get(typed, slot),
                 false -> |tside|::TYPE_NONE
             }
@@ -4042,7 +4042,7 @@ machine finish_lower_expr(
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
+            match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |rside|::EXPRESSION_SLOT_LIMIT {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     let signature_binding: u32 = match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Call {
@@ -5624,9 +5624,9 @@ machine emit_assign_store(
                                         false -> {
                                             let operand_slot: u64 = match operand_handle.arena_index > 0u32 {
                                                 true -> (operand_handle.arena_index - 1u32) as u64,
-                                                false -> |rside|::MAX_EXPR_SYMS
+                                                false -> |rside|::EXPRESSION_SLOT_LIMIT
                                             };
-                                            let operand_sym: u32 = match operand_slot < |rside|::MAX_EXPR_SYMS {
+                                            let operand_sym: u32 = match operand_slot < |rside|::EXPRESSION_SLOT_LIMIT {
                                                 true -> |rside|::expr_syms_get(resolved, operand_slot),
                                                 false -> |rside|::SYMBOL_NONE
                                             };
@@ -5906,7 +5906,7 @@ machine publish_membership(
         index == 0 -> {
             values.fact_result = result;
         },
-        index <= |pside|::MAX_PREPARED_EXPRS -> set_expression_value(values, index - 1, result),
+        index <= |rside|::EXPRESSION_SLOT_LIMIT -> set_expression_value(values, index - 1, result),
         _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
     };
 }
@@ -6027,7 +6027,7 @@ machine forwarded_match(
             let returned: |rel|::PageHandle = pending_completion(tables, typed, stack, statement.generation);
             let name: u64 = returned.arena_index as u64;
             match {
-                name == 0 || name > tables.expressions.spans.length || name > |pside|::MAX_PREPARED_EXPRS || get_expr_type(typed, returned) != declared ->
+                name == 0 || name > tables.expressions.spans.length || name > |rside|::EXPRESSION_SLOT_LIMIT || get_expr_type(typed, returned) != declared ->
                     absent,
                 !(|exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Match) -> absent,
                 |rside|::result_owner_get(resolved, name - 1) != 0 || |rside|::expr_syms_get(resolved, name - 1) != symbol -> absent,
@@ -6141,7 +6141,7 @@ machine drain_lower_worklist(
                         true -> {
                             let slot: u64 = (work.handle.arena_index - 1u32) as u64;
                             match {
-                                slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= |pside|::MAX_PREPARED_EXPRS || slot >= tables.expressions.spans.length || slot >= typed.expr_types.length ->
+                                slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= |rside|::EXPRESSION_SLOT_LIMIT || slot >= tables.expressions.spans.length || slot >= typed.expr_types.length ->
                                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 nested_suspend(@tables.expressions, work.kind, |exprs|::expr_nodes_get(@tables.expressions, slot)) ->
                                     |lpir|::record_refusal(
@@ -6742,7 +6742,7 @@ machine drain_lower_worklist(
                         true -> |lpir|::append_inst(program, join_blk, |lpir|::OP_BLOCK_PARAM, work.aux_u32, 0u32, 0u32, 0u64),
                         false -> |lpir|::VALUE_NONE
                     };
-                    match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < |pside|::MAX_PREPARED_EXPRS {
+                    match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < |rside|::EXPRESSION_SLOT_LIMIT {
                         true -> set_expression_value(val_map, (work.handle.arena_index - 1u32) as u64, join_val),
                         false -> {}
                     };
