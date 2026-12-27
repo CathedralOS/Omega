@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {wire}/record_views.omg as views;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -69,30 +71,16 @@ public machine test_machine_columns(
     check(written > 0 && written <= buffers.input.name_pool.length);
     let packed: @[u8] = @buffers.input.name_pool[..written];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1, used: 0 };
-    let refused: |compact|::Module = |compact|::read(
-        packed,
-        @mutable buffers.scratch.meta_bytes[..],
-        @mutable buffers.scratch.pub_bytes[..],
-        @mutable buffers.scratch.identity_slots[..],
-        @mutable work,
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
-    );
-    check(!refused.ok);
+    mutable storage: |expanded|::Storage;
+    check(|expanded|::open(packed, @mutable storage, @mutable buffers.scratch.identity_slots[..], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
     work.limit = 1048576;
-    let opened: |compact|::Module = |compact|::read(
-        packed,
-        @mutable buffers.scratch.meta_bytes[..],
-        @mutable buffers.scratch.pub_bytes[..],
-        @mutable buffers.scratch.identity_slots[..],
-        @mutable work,
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+    check(
+        match |expanded|::open(packed, @mutable storage, @mutable buffers.scratch.identity_slots[..], @mutable work) {
+            |prefix|::PrefixResult::Decoded { identity_count,.. } -> identity_count == 2 && storage.layout.length == storage.layout.machines +| length,
+            _ -> false
+        }
     );
-    check(opened.ok && opened.identities == 2 && opened.nested_length == length);
-    check(|views|::view_bytes_equal(@buffers.scratch.pub_bytes[..], |views|::FieldSpan { offset: 0, length: length }, @buffers.artifact[..length]));
+    check(|views|::view_bytes_equal(@storage.bytes[..], |views|::FieldSpan { offset: storage.layout.machines, length: length }, @buffers.artifact[..length]));
     check(operations.length > 0);
     check(|rows|::join(machines, blocks, @operations[..operations.length - 1], @mutable buffers.artifact[..]) == 0);
     let copied: |rows|::Rows = |rows|::split(

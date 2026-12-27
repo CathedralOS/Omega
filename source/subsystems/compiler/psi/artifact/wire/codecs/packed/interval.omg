@@ -15,6 +15,31 @@ public data Interval [copy] {
     failed: bool8;
 }
 
+// Reset each root. Descendants become reachable only through a first visit
+// to their parent, which clears both children before updating its probability.
+public machine reset(
+    model: @mutable [u32]
+) -> bool8 {
+    model.length >= MODEL_CELLS && roots(model, 303)
+
+    machine roots(
+        model: @mutable [u32],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let index: u64 = (remaining -| 1) *% 256u64 +% 1u64;
+        transition {
+            remaining == 0 -> true,
+            index >= model.length -> false,
+            _ -> {
+                model[index] = 0;
+                roots(model, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine encoder(
 ) -> Interval {
     Interval { high: 4294967295u32, .. }
@@ -136,7 +161,17 @@ machine bits(
         },
         _ -> {
             let previous: u32 = match model[index] == 0u32 {
-                true -> 2048u32,
+                true -> {
+                    let left: u64 = index +% node;
+                    match remaining > 1 && left < model.length && model.length - left >= 2 {
+                        true -> {
+                            model[left] = 0;
+                            model[left + 1] = 0;
+                        },
+                        false -> {}
+                    };
+                    2048u32
+                },
                 false -> model[index]
             };
             let width: u32 = state.high -% state.low;

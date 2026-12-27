@@ -84,7 +84,7 @@ machine compress(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    transition !clear(dictionary, dictionary_slots(input.length)) || !clear(model, MODEL_SLOTS) {
+    transition !clear(dictionary, dictionary_slots(input.length)) || !|coder|::reset(model) {
         true -> 0u64,
         false -> |page|::encode(input, dictionary, model, stream)
     }
@@ -162,7 +162,7 @@ machine checked_page(
     stream: @mutable [u8]
 ) -> bool8 {
     // The temporary stream is also the output for the independent canonical parse.
-    input.length <= stream.length && copy_bytes(stream, input, input.length) && clear(model, MODEL_SLOTS) && |page|::decode(
+    input.length <= stream.length && copy_bytes(stream, input, input.length) && |coder|::reset(model) && |page|::decode(
         @mutable stream[..input.length],
         model,
         output

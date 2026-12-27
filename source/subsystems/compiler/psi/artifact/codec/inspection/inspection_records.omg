@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 // Decode the independently framed records a saved-program inspector needs before
 // closing the semantic module and attaching publication declarations and seals.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -17,6 +18,7 @@ use envelope.omg;
 // declaration attachments, then attach each intact seal to its execution site.
 public data RecordLayout [copy] {
     sections: |envelope|::EnvelopeSlices;
+    expanded_length: u64;
     entry: |prefix|::CallableEntry;
     identity_count: u64;
     identity_start: u64;
@@ -76,7 +78,9 @@ public machine read(
 ) -> InspectionRecords {
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable goals: [|evidence|::GoalLink; 1];
-    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0])
+    mutable storage: |expanded|::Storage;
+    mutable evidence_rows: [u8; 163840];
+    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0], @mutable storage, @mutable evidence_rows[..])
 }
 
 // The ordered names and catalog scratch each need one row per identity.
@@ -92,9 +96,12 @@ public machine identity_slots(
         envelope.status != |envelope|::ENV_OK || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> 0,
         _ -> {
             let names: u64 = |prefix|::prefix_slots(@bytes[at.semantic_start..at.semantic_start + at.semantic_len]);
-            // At least 48 bytes per seal, up to two keys per seal. The site
-            // bitset can represent at most 8192 buckets.
-            let bound: u64 = at.pub_evidence_len / 24;
+            // Compressed size does not bound the number of seals.
+            let start: u64 = at.pub_evidence_start;
+            let bound: u64 = match at.has_pub_evidence && bytes.length >= 48 && start <= bytes.length - 48 && at.pub_evidence_len >= 48 {
+                true -> (|byte_obs|::load_u32_le(bytes, start + 44) as u64) *% 2,
+                false -> 0
+            };
             let evidence: u64 = match bound < 8192 {
                 true -> bound,
                 false -> 8192
@@ -115,7 +122,9 @@ public machine read_with_declarations(
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
-    goals: @mutable [|evidence|::GoalLink]
+    goals: @mutable [|evidence|::GoalLink],
+    storage: @mutable |expanded|::Storage,
+    evidence_rows: @mutable [u8]
 ) -> InspectionRecords {
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
@@ -132,7 +141,7 @@ public machine read_with_declarations(
             transition parsed.status == |loading|::LOAD_OK {
                 false -> InspectionRecords::ResourceLimit,
                 true ->
-                    match |prefix|::decode_semantic_prefix(semantic, identities, @mutable work) {
+                    match |expanded|::open(semantic, storage, identities, @mutable work) {
                         |prefix|::PrefixResult::InvalidHeader { reason } -> InspectionRecords::InvalidSemanticHeader { reason: reason },
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
                         |prefix|::PrefixResult::Decoded { next, entry, identity_count, identity_start } -> {
@@ -145,6 +154,7 @@ public machine read_with_declarations(
                             let opt_check: OptimizationMatch = optimization_matches(optimization, @mutable enc, module);
                             let layout: RecordLayout = RecordLayout {
                                 sections: at,
+                                expanded_length: storage.layout.length,
                                 entry: entry,
                                 identity_count: identity_count,
                                 identity_start: identity_start,
@@ -159,7 +169,7 @@ public machine read_with_declarations(
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
                                 identity_count > identities.length -> InspectionRecords::ResourceLimit,
                                 // Keep ordered text spans live and reuse the prefix hash area.
-                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..], goals)
+                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..], goals, evidence_rows)
                             }
                         },
                         _ -> InspectionRecords::InvalidSemanticPrefix
@@ -198,7 +208,8 @@ machine read_publication(
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     keys: @mutable [|prefix|::IdentitySlot],
-    goals: @mutable [|evidence|::GoalLink]
+    goals: @mutable [|evidence|::GoalLink],
+    evidence_rows: @mutable [u8]
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     transition {
@@ -214,12 +225,17 @@ machine read_publication(
                         at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> invalid_sections(),
                         _ -> {
                             mutable read: RecordLayout = layout;
-                            match |evidence|::read(
+                            mutable page: |prefix|::PageScratch;
+                            match |evidence|::read_packed(
                                     @bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len],
                                     layout.semantic_identity,
                                     keys,
                                     goals,
-                                    @mutable read.work
+                                    @mutable read.work,
+                                    evidence_rows,
+                                    @mutable page.dictionary[..],
+                                    @mutable page.model[..],
+                                    @mutable page.stream[..]
                                 ) {
                                 |evidence|::Receipt::Invalid -> InspectionRecords::InvalidEvidence,
                                 |evidence|::Receipt::ResourceLimit -> InspectionRecords::ResourceLimit,
@@ -281,7 +297,8 @@ machine same(
     byte_index: u64
 ) -> bool8
     requires byte_index <= left_slice.length
-    terminates by left_slice.length - byte_index {
+    terminates by left_slice.length - byte_index
+{
     transition {
         left_slice.length != bytes.length -> false,
         byte_index == left_slice.length -> true,
@@ -298,21 +315,19 @@ machine same(
 // Seals and operation sites share the existing owner/obligation index.
 // Both readers close the same catalog, including dormant machines.
 public machine valid_goals(
-    artifact: @[u8],
+    rows: @[u8],
     layout: RecordLayout,
     sites: @|evidence|::SiteMatches,
     goals: @[|evidence|::GoalLink],
     size: u64
 ) -> bool8 {
-    let start: u64 = layout.sections.pub_evidence_start;
-    let byte_length: u64 = layout.sections.pub_evidence_len;
     transition {
         sites.ambiguous || sites.matched != layout.seal_count -> false,
         layout.seal_count == 0 -> true,
-        start > artifact.length || byte_length > artifact.length - start || size > goals.length -> false,
+        size > goals.length -> false,
         _ -> {
             mutable expected: |integer|::Payload;
-            verify(@artifact[start..start + byte_length], @goals[..size], @mutable expected, 0)
+            verify(rows, @goals[..size], @mutable expected, 0)
         }
     }
 
@@ -323,7 +338,8 @@ public machine valid_goals(
         index: u64
     ) -> bool8
         requires index <= links.length
-        terminates by links.length - index {
+        terminates by links.length - index
+    {
         transition index < links.length {
             false -> true,
             true -> {

@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 // Close the checked declarations, full module catalog, and proof-sealed
 // obligation sites of a published or unpublished PSIART v4 artifact.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -32,6 +33,7 @@ public data ModuleSummary [copy] {
     identity: |loading|::TerminalPsiIdentity;
     optimization_identity: [u8; 32];
     sections: |envelope|::EnvelopeSlices;
+    expanded_length: u64;
     entry: |prefix|::CallableEntry;
     identity_count: u64;
     identity_start: u64;
@@ -115,7 +117,8 @@ machine close_for_execution_small(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
@@ -172,7 +175,8 @@ machine close_for_execution_medium(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
@@ -229,7 +233,8 @@ machine close_for_execution_large(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
@@ -286,7 +291,8 @@ machine close_for_execution_tiered(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     transition {
         semantic.length <= 1048576u64 -> {
             let small: ModuleInspection = close_for_execution_small(
@@ -439,22 +445,25 @@ public machine read_for_execution(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection {
+    mutable storage: |expanded|::Storage;
     let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
         bytes,
         limits,
         identities,
         declaration_scratch,
         @mutable metadata.entry,
-        @mutable tables.goals_scratch[..]
+        @mutable tables.goals_scratch[..],
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
     );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -477,7 +486,7 @@ public machine read_for_execution(
                                 _ ->
                                     close_for_execution_tiered(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         layout,
                                         charged.account,
                                         identities,
@@ -523,7 +532,8 @@ machine close_read_small(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
@@ -580,7 +590,8 @@ machine close_read_medium(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
@@ -637,7 +648,8 @@ machine close_read_large(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
@@ -694,7 +706,8 @@ machine close_read_tiered(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     transition {
         semantic.length <= 1048576u64 -> {
             let small: ModuleInspection = close_read_small(
@@ -850,22 +863,25 @@ public machine read(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
+    mutable storage: |expanded|::Storage;
     let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
         bytes,
         limits,
         identities,
         declaration_scratch,
         metadata,
-        @mutable tables.goals_scratch[..]
+        @mutable tables.goals_scratch[..],
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
     );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -888,7 +904,7 @@ public machine read(
                                 _ ->
                                     close_read_tiered(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         layout,
                                         charged.account,
                                         identities,
@@ -937,22 +953,25 @@ public machine read_all(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
+    mutable storage: |expanded|::Storage;
     let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
         bytes,
         limits,
         identities,
         declaration_scratch,
         metadata,
-        @mutable tables.goals_scratch[..]
+        @mutable tables.goals_scratch[..],
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
     );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -975,7 +994,7 @@ public machine read_all(
                                 _ ->
                                     close_module_in_tables(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         layout,
                                         charged.account,
                                         identities,
@@ -1035,7 +1054,8 @@ machine close_module_in_tables(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     let keys_end: u64 = count + size;
     let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_in_tables(
         semantic,
@@ -1071,7 +1091,7 @@ machine close_module_in_tables(
                     }
             },
         tables.sites_scratch.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|records|::valid_goals(artifact, layout, @tables.sites_scratch, @tables.goals_scratch[..], size) ->
+        !|records|::valid_goals(@tables.evidence_rows[..], layout, @tables.sites_scratch, @tables.goals_scratch[..], size) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
@@ -1085,6 +1105,7 @@ machine close_module_in_tables(
                     identity: layout.semantic_identity,
                     optimization_identity: layout.optimization_identity,
                     sections: layout.sections,
+                    expanded_length: layout.expanded_length,
                     entry: layout.entry,
                     identity_count: layout.identity_count,
                     identity_start: layout.identity_start,
@@ -1112,7 +1133,8 @@ machine close_summary_indexed_small(
     metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
@@ -1169,7 +1191,8 @@ machine close_summary_indexed_medium(
     metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
@@ -1226,7 +1249,8 @@ machine close_summary_indexed_large(
     metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
@@ -1283,7 +1307,8 @@ machine close_summary_indexed_tiered(
     metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     transition {
         semantic.length <= 1048576u64 -> {
             let small: ModuleInspection = close_summary_indexed_small(
@@ -1354,15 +1379,25 @@ public machine read_summary_indexed(
     tables: @mutable |catalog|::ModuleCatalogTables,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    mutable storage: |expanded|::Storage;
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
+    );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -1385,7 +1420,7 @@ public machine read_summary_indexed(
                                 _ ->
                                     close_summary_indexed_tiered(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         goals,
                                         layout,
                                         charged.account,
@@ -1436,15 +1471,25 @@ public machine read_indexed_with_contracts_and_scratch(
     pub_calling: @mutable [u32],
     pub_known: @mutable [u64]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    mutable storage: |expanded|::Storage;
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
+    );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -1467,7 +1512,7 @@ public machine read_indexed_with_contracts_and_scratch(
                                 _ ->
                                     close_module_with_contracts_and_scratch(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         goals,
                                         layout,
                                         charged.account,
@@ -1532,15 +1577,25 @@ public machine read_indexed_with_contracts(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    mutable storage: |expanded|::Storage;
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
+    );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -1563,7 +1618,7 @@ public machine read_indexed_with_contracts(
                                 _ ->
                                     close_module_with_contracts(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         goals,
                                         layout,
                                         charged.account,
@@ -1623,15 +1678,25 @@ public machine read_indexed(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    mutable storage: |expanded|::Storage;
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage,
+        @mutable tables.evidence_rows[..]
+    );
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let start: u64 = layout.sections.semantic_start;
-            let byte_length: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = storage.layout.length;
             let count: u64 = layout.identity_count;
             let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                byte_length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) ->
+                    ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
                 byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
@@ -1654,7 +1719,7 @@ public machine read_indexed(
                                 _ ->
                                     close_module(
                                         bytes,
-                                        @bytes[start..start + byte_length],
+                                        @storage.bytes[..byte_length],
                                         goals,
                                         layout,
                                         charged.account,
@@ -1720,7 +1785,8 @@ machine close_module_with_contracts_and_scratch(
     pub_calling: @mutable [u32],
     pub_known: @mutable [u64]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
     sites.work = work;
@@ -1761,7 +1827,7 @@ machine close_module_with_contracts_and_scratch(
                     }
             },
         sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+        !|records|::valid_goals(@tables.evidence_rows[..], layout, @sites, goals, size) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
@@ -1775,6 +1841,7 @@ machine close_module_with_contracts_and_scratch(
                     identity: layout.semantic_identity,
                     optimization_identity: layout.optimization_identity,
                     sections: layout.sections,
+                    expanded_length: layout.expanded_length,
                     entry: layout.entry,
                     identity_count: layout.identity_count,
                     identity_start: layout.identity_start,
@@ -1816,7 +1883,8 @@ machine close_module_with_contracts(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
     sites.work = work;
@@ -1859,7 +1927,7 @@ machine close_module_with_contracts(
                     }
             },
         sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+        !|records|::valid_goals(@tables.evidence_rows[..], layout, @sites, goals, size) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
@@ -1873,6 +1941,7 @@ machine close_module_with_contracts(
                     identity: layout.semantic_identity,
                     optimization_identity: layout.optimization_identity,
                     sections: layout.sections,
+                    expanded_length: layout.expanded_length,
                     entry: layout.entry,
                     identity_count: layout.identity_count,
                     identity_start: layout.identity_start,
@@ -1913,7 +1982,8 @@ machine close_module_contracts_small(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 128];
@@ -1972,7 +2042,8 @@ machine close_module_contracts_medium(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 1024];
@@ -2031,7 +2102,8 @@ machine close_module_contracts_large(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
@@ -2090,7 +2162,8 @@ machine close_module(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
     transition {
         machines.length <= 128u64 ->
             close_module_contracts_small(
@@ -2296,7 +2369,8 @@ public machine validate_attached_publication_with_scratch(
         remaining: u64
     )
         requires remaining <= machine_rows.length, remaining <= known.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> {},
             _ -> {
@@ -2315,7 +2389,8 @@ public machine validate_attached_publication_with_scratch(
     ) -> u64
         requires index <= count, count <= tables.program_entry_contracts.length, count <= ids.length
         ensures result <= ids.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> count,
             true -> {
@@ -2335,7 +2410,8 @@ public machine validate_attached_publication_with_scratch(
     ) -> u64
         requires used <= index, index <= count, count <= calling_policy_requests.length, count <= ids.length
         ensures result <= ids.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> used,
             true ->
@@ -2354,7 +2430,8 @@ public machine validate_attached_publication_with_scratch(
         count: u64
     ) -> u64
         requires count <= ids.length
-        ensures result <= count {
+        ensures result <= count
+    {
         transition count <= 1u64 {
             true -> count,
             false -> {
@@ -2375,7 +2452,8 @@ public machine validate_attached_publication_with_scratch(
             index: u64
         ) -> bool8
             requires limit <= rows.length && index >= 1u64 && index <= limit
-            terminates by limit - index {
+            terminates by limit - index
+        {
             transition index < limit {
                 false -> true,
                 true ->
@@ -2392,7 +2470,8 @@ public machine validate_attached_publication_with_scratch(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index {
+            terminates by heap_size - root_index
+        {
             let tail_count: u64 = heap_size - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -2428,7 +2507,8 @@ public machine validate_attached_publication_with_scratch(
             remaining_roots: u64
         )
             requires heap_size <= heap.length && remaining_roots <= heap_size
-            terminates by remaining_roots {
+            terminates by remaining_roots
+        {
             transition remaining_roots > 0u64 {
                 false -> {},
                 true -> {
@@ -2444,7 +2524,8 @@ public machine validate_attached_publication_with_scratch(
             heap_size: u64
         )
             requires heap_size <= heap.length
-            terminates by heap_size {
+            terminates by heap_size
+        {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -2466,7 +2547,8 @@ public machine validate_attached_publication_with_scratch(
         ) -> u64
             requires limit <= rows.length && write_index >= 1u64 && write_index <= read_index && read_index <= limit
             ensures result <= limit
-            terminates by limit - read_index {
+            terminates by limit - read_index
+        {
             transition read_index < limit {
                 false -> write_index,
                 true -> {

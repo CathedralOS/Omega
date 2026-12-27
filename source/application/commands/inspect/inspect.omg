@@ -322,7 +322,7 @@ machine handle_profile_action(
                         },
                         true -> {
                             let outcome: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
-                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
+                                |catalog|::semantic(@scratch.tables),
                                 ids,
                                 summary,
                                 @scratch.tables,
@@ -387,7 +387,7 @@ machine handle_profile_action(
                                         },
                                         true -> {
                                             let status: u8 = |mobs|::verify_module_observation_profile(
-                                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
+                                                |catalog|::semantic(@scratch.tables),
                                                 ids,
                                                 summary,
                                                 @scratch.tables,
@@ -639,7 +639,7 @@ machine inspect_bytes_with_catalog(
                         false -> false,
                         true -> {
                             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
-                                @artifact[semantic_section_offset..semantic_section_offset + semantic_section_byte_count],
+                                |catalog|::semantic(@scratch.tables),
                                 ids,
                                 @summary,
                                 @scratch.tables,

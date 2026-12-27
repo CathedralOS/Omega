@@ -162,7 +162,8 @@ machine bind_value_decl_params_loop(
     total: u64
 ) -> bool8
     requires index <= total
-    terminates by total - index {
+    terminates by total - index
+{
     transition index >= total {
         true -> true,
         false -> {
@@ -198,7 +199,8 @@ machine bind_struct_param_rows_loop(
     total: u64
 ) -> bool8
     requires index <= total
-    terminates by total - index {
+    terminates by total - index
+{
     transition index >= total {
         true -> true,
         false -> {
@@ -757,7 +759,8 @@ machine access_inputs(
     found: u64
 ) -> u64
     requires index <= inputs.length, found <= inputs.length
-    terminates by inputs.length - index {
+    terminates by inputs.length - index
+{
     transition {
         index >= inputs.length || found >= inputs.length -> found,
         inputs[index].machine_id == id -> access_inputs(inputs, id, index + 1, found + 1),
@@ -1503,7 +1506,8 @@ machine exec_with_requests_mode(
         next_offset: u64,
         site: @|operations|::Operation
     ) -> OpOutcome
-        requires frame_ops_remaining > 0u64 {
+        requires frame_ops_remaining > 0u64
+    {
         let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
         transition fidx < frames_mut.length {
             false -> yield_op(RunEvent::Malformed { code: 1u8 }),
@@ -1539,7 +1543,8 @@ machine exec_call_op(
     fidx: u64,
     site: @|operations|::Operation
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let tag: u8 = site.tag;
     let has_scalars: bool8 = tag != 41u8;
     let has_structs: bool8 = tag != 33u8;
@@ -1666,7 +1671,8 @@ machine exec_boundary_call_op(
     fidx: u64,
     site: @|operations|::Operation
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let sres_id: u64 = site.scalar.identity;
     let has_sres: bool8 = sres_id != 0;
     let sres_ty: |places|::ScalarTypeWire = site.scalar.scalar_type;
@@ -1928,7 +1934,8 @@ machine skip_return_claim_binding_rows(
     vm: @|st|::InterpreterState,
     remaining: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1967,7 +1974,8 @@ machine spill_cleanup_scalars_loop(
 )
     requires base <= cleanup_scalars.length && count <= cleanup_scalars.length - base
     requires count <= tmp_scalars.length && cursor <= count
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor >= count {
         true -> {},
         false -> {
@@ -1986,7 +1994,8 @@ machine restore_cleanup_scalars_loop(
 )
     requires base <= cleanup_scalars.length && count <= cleanup_scalars.length - base
     requires count <= tmp_scalars.length && cursor <= count
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor >= count {
         true -> {},
         false -> {
@@ -2008,7 +2017,8 @@ machine spill_cleanup_places_loop(
 )
     requires base <= dst_pl.length && count <= dst_pl.length - base
     requires count <= src_pl.length && cursor <= count
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor >= count {
         true -> {},
         false -> {
@@ -2036,7 +2046,8 @@ machine restore_cleanup_places_loop(
 )
     requires base <= src_pl.length && count <= src_pl.length - base
     requires count <= dst_pl.length && cursor <= count
-    terminates by count - cursor {
+    terminates by count - cursor
+{
     transition cursor >= count {
         true -> {},
         false -> {
@@ -2395,7 +2406,8 @@ machine begin_return_cleanup(
     cleanup_offset: u64,
     cleanup_count: u64
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     transition cleanup_count == 0u64 {
         true -> {
             transition {
@@ -2462,7 +2474,8 @@ machine finish_cleanup_continuation(
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
     let frame: |st|::CallFrame = frames_mut[fidx];
     let mode: u8 = frame.cleanup_mode;
@@ -2544,7 +2557,8 @@ machine continue_cleanup_actions(
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let remaining: u64 = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[fidx].cleanup_remaining;
     transition remaining == 0u64 {
         true -> finish_cleanup_continuation(semantic, summary, tables, catalog_bufs, vm, fidx),
@@ -2751,7 +2765,8 @@ machine exec_external_completion(
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let boundary_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
@@ -3160,7 +3175,8 @@ machine digest_matches_hex_loop(
     index: u64
 ) -> bool8
     requires hex.length == 64u64, index <= 32u64
-    terminates by 32u64 - index {
+    terminates by 32u64 - index
+{
     transition index >= 32u64 {
         true -> true,
         false -> {
@@ -3179,7 +3195,8 @@ public machine verify_trusted_manifest(
     summary: @|mi|::ModuleSummary,
     hex: @[u8]
 ) -> bool8
-    requires hex.length == 64u64 {
+    requires hex.length == 64u64
+{
     mutable enc: |digest|::DomainDigestEncoder;
     mutable manifest: |loading|::TerminalArtifactManifest;
     |mi|::derive_manifest(artifact, summary, @mutable enc, @mutable manifest) && digest_matches_hex_loop(@manifest.identity, hex, 0u64)
@@ -3206,7 +3223,8 @@ public machine execute_compilation(
     catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: linux_cli, .. };
     let calls: [|requests|::Site; 0] = [];
     first_event(execute_bound(
@@ -3248,7 +3266,8 @@ public machine execute_compilation_capturing(
     stdout_buffer: @mutable [u8],
     stderr_buffer: @mutable [u8]
 ) -> CapturedExecution
-    terminates? {
+    terminates?
+{
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
@@ -3282,7 +3301,7 @@ public machine execute_compilation_capturing(
                 start > artifact.length || length > artifact.length - start || count > |st|::catalog_boundary_machines(catalog_bufs).length ->
                     CapturedExecution { event: RunEvent::InvalidArtifact, .. },
                 _ -> {
-                    let semantic: @[u8] = @artifact[start..start + length];
+                    let semantic: @[u8] = |catalog|::semantic(tables);
                     capture_stream_loop(
                         semantic,
                         @summary,
@@ -3312,7 +3331,8 @@ machine copy_captured_bytes(
     requires byte_count <= destination.length - destination_offset
     requires byte_count <= source.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
+    terminates by byte_count - byte_index
+{
     transition byte_index < byte_count {
         false -> {},
         true -> {
@@ -3334,7 +3354,8 @@ machine capture_stream_loop(
     stderr_buffer: @mutable [u8],
     current: CapturedExecution
 ) -> CapturedExecution
-    terminates? {
+    terminates?
+{
     mutable next: CapturedExecution = current;
     match current.event {
         RunEvent::WriteStdout { length } -> {
@@ -3418,7 +3439,7 @@ public machine prepare_record_value(
                     RecordPreparation::Stopped { event: RunEvent::InvalidArtifact },
                 summary.counts.boundary_machine_count != 0 -> RecordPreparation::Stopped { event: RunEvent::NoTargetEntry },
                 _ -> {
-                    let semantic: @[u8] = @artifact[start..start + length];
+                    let semantic: @[u8] = |catalog|::semantic(tables);
                     let review: |report|::ExecutionReview = |report|::execution_review(
                         semantic,
                         @summary,
@@ -3475,7 +3496,8 @@ public machine run_record_value(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     let prepared: |st|::PreparedRecord = vm.prepared_record;
     vm.prepared_record.machine_id = 0;
     let summary: |mi|::ModuleSummary = vm.waiting.summary;
@@ -3485,7 +3507,7 @@ public machine run_record_value(
         prepared.machine_id == 0 || root != 1 || root != vm.next_root_id || vm.frame_depth != 0 -> RunEvent::NoTargetEntry,
         start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
         _ -> {
-            let semantic: @[u8] = @artifact[start..start + length];
+            let semantic: @[u8] = |catalog|::semantic(tables);
             let calls: [|requests|::Site; 0] = [];
             mutable pending: |requests|::Pending;
             transition bind_record_value(semantic, @summary, tables, catalog_bufs, prepared, root, vm) {
@@ -3558,7 +3580,8 @@ public machine execute_record_function(
     catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     begin_launch(vm);
     transition record_type == 0 || context_type == 0 {
         true -> RunEvent::NoTargetEntry,
@@ -3614,7 +3637,8 @@ public machine execute_record_compilation(
     catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
-    terminates? {
+    terminates?
+{
     mutable empty: [|views|::FieldSpan; 1];
     execute_record_with_contents(
         artifact,
@@ -3652,7 +3676,8 @@ public machine execute_record_with_contents(
     catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
-    terminates? {
+    terminates?
+{
     let calls: [|requests|::Site; 0] = [];
     match start_record_with_requests(
             artifact,
@@ -3738,7 +3763,8 @@ public machine start_prepared_record_with_requests(
     vm: @mutable |st|::InterpreterState,
     out_binding: @mutable [u8; 32]
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let prepared: |st|::PreparedRecord = vm.prepared_record;
     vm.prepared_record.machine_id = 0u64;
     mutable zero_binding: [u8; 32];
@@ -3755,7 +3781,7 @@ public machine start_prepared_record_with_requests(
         _ -> {
             mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
             let event: RunEvent = first_event(execute_selected(
-                @artifact[start..start + length],
+                |catalog|::semantic(tables),
                 @summary,
                 tables,
                 catalog_bufs,
@@ -3796,7 +3822,8 @@ public machine start_record_with_requests(
     catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
     let no_bindings: [|native|::Published; 0] = [];
     begin_launch(vm);
@@ -3923,7 +3950,8 @@ public machine resume_verified_response(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let empty: [|aggregates|::Field; 0] = [];
     resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, catalog_bufs, vm)
 }
@@ -3940,7 +3968,8 @@ public machine resume_verified_with_fields(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
     resume_reply_with_binding(artifact, calls, $binding, response, fields, bytes, tables, catalog_bufs, vm)
 }
@@ -3953,7 +3982,8 @@ public machine resume_record_with_requests(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, catalog_bufs, vm)
 }
 
@@ -4007,7 +4037,8 @@ public machine resume_record_response(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let empty: [|aggregates|::Field; 0] = [];
     resume_reply(artifact, calls, response, @empty[..], "", tables, catalog_bufs, vm)
 }
@@ -4024,7 +4055,8 @@ public machine resume_record_with_fields(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
     resume_reply(artifact, calls, response, fields, bytes, tables, catalog_bufs, vm)
 }
@@ -4040,7 +4072,8 @@ machine resume_reply_with_binding(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let call: |requests|::Pending = vm.waiting.call;
     vm.waiting.call.available = false;
     let depth: u64 = vm.frame_depth;
@@ -4056,12 +4089,12 @@ machine resume_reply_with_binding(
         start > artifact.length || length > artifact.length - start -> refused,
         !|st|::same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
         _ -> {
-            let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, catalog_bufs, vm, call, response);
+            let outcome: OpOutcome = supply_result(|catalog|::semantic(tables), fields, bytes, @summary, tables, catalog_bufs, vm, call, response);
             transition outcome.kind != 0 {
                 true -> finished(outcome.event, 0),
                 false -> {
                     mutable pending: |requests|::Pending;
-                    let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, calls, @mutable pending);
+                    let next: RunEvent = step_until_event(|catalog|::semantic(tables), @summary, tables, catalog_bufs, vm, calls, @mutable pending);
                     finish_record_with_binding(binding, call.receiver_root, pending, next, vm)
                 }
             }
@@ -4079,7 +4112,8 @@ machine resume_reply(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates? {
+    terminates?
+{
     let call: |requests|::Pending = vm.waiting.call;
     let depth: u64 = vm.frame_depth;
     let summary: |mi|::ModuleSummary = vm.waiting.summary;
@@ -4129,7 +4163,8 @@ machine execute_bound(
     published: @[|native|::Published],
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
-    terminates? {
+    terminates?
+{
     begin_launch(vm);
     vm.contained = false;
     let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
@@ -4147,22 +4182,9 @@ machine execute_bound(
                             BoundStart::Refused { event: RunEvent::NoTargetEntry },
                         calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
                             BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                        !|hosted|::install_published(@artifact[start..start + length], @summary.counts, catalog_bufs, target, native_bytes, published, vm) ->
+                        !|hosted|::install_published(|catalog|::semantic(tables), @summary.counts, catalog_bufs, target, native_bytes, published, vm) ->
                             BoundStart::Refused { event: RunEvent::SynchronizationRefused },
-                        _ ->
-                            execute_selected(
-                                @artifact[start..start + length],
-                                @summary,
-                                tables,
-                                catalog_bufs,
-                                target,
-                                work_budget,
-                                input,
-                                spans,
-                                bytes,
-                                calls,
-                                vm
-                            )
+                        _ -> execute_selected(|catalog|::semantic(tables), @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
                     }
                 }
             }
@@ -4252,7 +4274,8 @@ machine execute_selected(
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
-    terminates? {
+    terminates?
+{
     let review: |report|::ExecutionReview = |report|::execution_review(
         semantic,
         selected,
@@ -4328,7 +4351,8 @@ public machine resume_stream(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     let ready: bool8 = vm.waiting.process_stream;
     vm.waiting.process_stream = false;
     let summary: |mi|::ModuleSummary = vm.waiting.summary;
@@ -4343,7 +4367,7 @@ public machine resume_stream(
             vm.out_len = 0;
             let calls: [|requests|::Site; 0] = [];
             mutable pending: |requests|::Pending;
-            let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending);
+            let next: RunEvent = step_until_event(|catalog|::semantic(tables), @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending);
             vm.waiting.process_stream = stream_event(next);
             next
         }
@@ -4360,7 +4384,8 @@ machine step_until_event(
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     transition vm.all_machines_indexed && !vm.work.track_sites && !vm.work.payment.bounded {
         true -> |fast_loop|::run_fast_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending),
         false -> step_until_event_slow(semantic, summary, tables, catalog_bufs, vm, calls, pending)
@@ -4376,7 +4401,8 @@ machine step_until_event_slow(
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length {
         false -> RunEvent::Malformed { code: 120u8 },
@@ -4439,7 +4465,8 @@ public machine execute_artifact(
     supplies: @[|native|::Binding],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates? {
+    terminates?
+{
     begin_launch(vm);
     vm.contained = contained;
     let host_cpu_observed: bool8 = match vm.cpu_observations {
@@ -4460,7 +4487,7 @@ public machine execute_artifact(
                         contained && summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
                         !contained && !verify_trusted_manifest(artifact, @summary, trusted_manifest) -> RunEvent::ManifestMismatch,
                         _ -> {
-                            let semantic: @[u8] = @artifact[start..start + length];
+                            let semantic: @[u8] = |catalog|::semantic(tables);
                             let names: @[|prefix|::IdentitySlot] = @identities[..summary.identity_count];
                             let contract: |schemas|::ProgramEntryContractRow = |contracts|::selected_contract(
                                 semantic,

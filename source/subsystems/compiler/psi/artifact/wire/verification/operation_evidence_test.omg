@@ -1,3 +1,4 @@
+use {psi_packed_tables}/packed.omg;
 use verification/proof_system.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -18,7 +19,8 @@ public trait OperationEvidenceTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         false -> {
@@ -34,6 +36,35 @@ machine read(
     limited(data, @mutable slots[..], 100)
 }
 
+// Mutate expanded rows in the fixtures, then pack them for the real reader.
+machine read_fixture(
+    data: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    slots: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount
+) -> |evidence|::Receipt {
+    mutable page: |prefix|::PageScratch;
+    mutable companion_bytes: [u8; 8192];
+    transition data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data [..48]).ok {
+        true -> |evidence|::Receipt::Invalid,
+        false -> {
+            let length: u64 = |packed|::write(
+                @data [48..],
+                @mutable companion_bytes[48..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..]
+            );
+            work.limit = work.limit +| (data.length - 48);
+            transition length == 0 || length > companion_bytes.length - 48 {
+                true -> |evidence|::Receipt::Invalid,
+                false -> |evidence|::read(@companion_bytes[..48 + length], module, slots, goals, work)
+            }
+        }
+    }
+}
+
 machine limited(
     data: @[u8],
     slots: @mutable [|prefix|::IdentitySlot],
@@ -45,7 +76,7 @@ machine limited(
         program_fingerprint: |loading|::bytes32_zero()
     };
     mutable goals: [|evidence|::GoalLink; 1];
-    |evidence|::read(data, module, slots, @mutable goals[..], @mutable work)
+    read_fixture(data, module, slots, @mutable goals[..], @mutable work)
 }
 
 machine invalid(
@@ -75,7 +106,8 @@ machine seal_parts(
     obligation: u64
 )
     requires start <= 140
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|bytes|::write_u64(data, start, 1).ok);
     require_true(|bytes|::write_u64(data, start + 8, obligation).ok);
     require_true(|bytes|::write_bytes(data, start + 16, "\x01\0\0\0\x01").ok);
@@ -92,8 +124,9 @@ machine seal_parts(
 machine companion(
     data: @mutable [u8]
 )
-    crashes? Trap {
-    require_true(|bytes|::write_bytes(data, 0, "PSIOEVD\0\x01\0\x8f\0").ok);
+    crashes? Trap
+{
+    require_true(|bytes|::write_bytes(data, 0, "PSIOEVD\0\x02\0\x8f\0").ok);
     require_true(|bytes|::write_u32(data, 44, 2).ok);
     seal_parts(data, 48, 2);
     require_true(|bytes|::write_bytes(
@@ -111,7 +144,8 @@ machine companion(
 
 public machine test_seal_framing_and_module()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 233];
     companion(@mutable data [..]);
     require_true(intact(@data [0..232], 2));
@@ -129,7 +163,8 @@ public machine test_seal_framing_and_module()
 
 public machine test_seal_keys_are_unique_across_the_companion()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 324];
@@ -161,7 +196,8 @@ public machine test_seal_keys_are_unique_across_the_companion()
 
 public machine test_seal_index_capacity_and_work()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 2];
@@ -189,7 +225,8 @@ public machine test_seal_index_capacity_and_work()
 
 public machine test_reused_seal_index_forgets_unoccupied_goals()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
@@ -206,7 +243,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     goals[1] = old;
     goals[2] = old;
     goals[3] = old;
-    require_true(|evidence|::read(@data [..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    require_true(read_fixture(@data [..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
     check(@slots[..], @goals[..], 0);
 
     machine check(
@@ -216,7 +253,8 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     )
         requires keys.length == links.length && index <= keys.length
         crashes? Trap
-        terminates by keys.length - index {
+        terminates by keys.length - index
+    {
         transition index < keys.length {
             false -> {},
             true -> {
@@ -227,7 +265,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                     match {
                         key.start == 0 -> link.start == 0 && link.fingerprint_start == 0,
                         key.end == 2 -> link.start == 64 && link.fingerprint_start == 108,
-                        key.end == 4 -> link.start == 156 && link.fingerprint_start == 200,
+                        key.end == 4 -> link.start == 108 && link.fingerprint_start == 200,
                         _ -> false
                     }
                 );
@@ -239,25 +277,26 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
 
 public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
     let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
-    require_true(|evidence|::read(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    require_true(read_fixture(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
     // Receipt alone supplies no operation owner. Simulate the catalog
     // linking the second seal at a site with a full-width operation ID.
     let op_entry: u64 = 4294967299;
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     let index: u64 = match keys[0].end == 4 {
         true -> 0,
         false -> 1
     };
     goals[index].psi_operation = op_entry;
     goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
-    match |evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
+    match |evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
             let expected: [u8; 32] = |loading|::read_bytes32_from(@data [200..232]);
             require_true(|loading|::bytes32_eq(fingerprint, expected));
@@ -266,36 +305,37 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
             crash Trap;
         }
     };
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [48..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
     // A projection uses the same owner index but cannot reuse an
     // integer goal or the seal for a different SSA index.
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
     goals[index].site.operation = 0;
     goals[index].projection_index = 5;
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 156);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 108);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
     require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
     goals[index].psi_block = op_entry;
     require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
     goals[index].psi_operation = 0;
-    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 156);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 108);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
     require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
     require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
     goals[index].psi_block = 0;
     goals[index].psi_operation = op_entry;
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
+    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     require_true(intact(@data [..], 2));
@@ -323,7 +363,8 @@ machine envelope_consumed(
 
 public machine test_proof_rule_count_excludes_fixed_premises()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 43];
     // Two rows. Transport with no equalities still takes its premise.
     require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
@@ -353,7 +394,8 @@ public machine test_proof_rule_count_excludes_fixed_premises()
 
 public machine test_operation_citations_use_their_own_sealed_list()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 147];
@@ -391,7 +433,8 @@ public machine test_operation_citations_use_their_own_sealed_list()
 // Exercise scope accounting separately from the logical rule judgments.
 public machine test_proof_scope_is_local_to_each_branch()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 70];
     require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
     require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
@@ -414,7 +457,8 @@ public machine test_proof_scope_is_local_to_each_branch()
         assumptions: u64,
         axioms: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
         let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
         require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
@@ -432,7 +476,8 @@ machine write_relation(
     right: u64
 )
     requires 39 <= data.length
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|bytes|::write_u32(data, 0, 1).ok);
     data [4] = tag;
     write_value(@mutable data [5..22], left, carrier);
@@ -444,7 +489,8 @@ machine write_relation(
         carrier: u8
     )
         requires 17 <= data.length
-        crashes? Trap {
+        crashes? Trap
+    {
         require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x01").ok);
         require_true(|bytes|::write_u64(data, 5, id).ok);
         data [13] = |places|::SCALAR_INTEGER;
@@ -456,7 +502,8 @@ machine write_relation(
 machine rules_match(
     data: @[u8]
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
@@ -467,7 +514,8 @@ machine rules_match(
 
 public machine test_relation_proofs_preserve_entire_value_id()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 106];
     data [0] = 1;
     require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
@@ -493,7 +541,8 @@ public machine test_relation_proofs_preserve_entire_value_id()
 
 public machine test_order_rules_check_middle_strictness_and_carrier()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 158];
     data [0] = 1;
     require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
@@ -527,7 +576,8 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
 
 public machine test_weakening_and_transitivity_lift_order_endpoints()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 156];
     data [0] = 1;
     require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
@@ -562,7 +612,8 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
         left: u64,
         right: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x10\x01\0\0\0\x02\x02\x20\0").ok);
         require_true(|bytes|::write_u64(data, 13, left).ok);
         require_true(|bytes|::write_bytes(data, 21, "\x01\0\0\0\x02\x02\x20\0").ok);
@@ -572,7 +623,8 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
 
 public machine test_math_literal_weakening_preserves_both_words()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Weaken mathematical -2^64 < 0 into the equivalent i128 order.
     // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
@@ -603,7 +655,8 @@ public machine test_math_literal_weakening_preserves_both_words()
 // its local handles (0,1) become (1,2) inside the conjunction.
 public machine test_nested_proposition_premises_survive_row_rebasing()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 326];
@@ -669,7 +722,8 @@ public machine test_nested_proposition_premises_survive_row_rebasing()
 // statement. An implication introduction cannot stop at that prefix.
 public machine test_implication_body_requires_the_complete_child()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 180];
@@ -689,7 +743,8 @@ public machine test_implication_body_requires_the_complete_child()
 
 public machine test_sealed_goal_must_equal_the_root_conclusion()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     // The first leaf proves Truth. The final row introduces And([Truth]).
@@ -722,7 +777,8 @@ machine reseal_first(
     data: @mutable [u8]
 )
     requires data.length >= 80
-    crashes? Trap {
+    crashes? Trap
+{
     let end: u64 = data.length - 32;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
@@ -740,7 +796,8 @@ machine wide_assumption(
     duplicate: bool8
 )
     requires width > 0 && width <= 257 && data.length == 144 + width * 5
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     require_true(|bytes|::write_bytes(data, 0, @seed[0..73]).ok);
@@ -766,7 +823,8 @@ machine wide_assumption(
     )
         requires index <= width && width <= 257
         terminates by width - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index == width {
             true -> {},
             false -> {
@@ -780,7 +838,8 @@ machine wide_assumption(
 
 public machine test_wide_assumption_still_requires_ordered_children()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 589];
     wide_assumption(@mutable data [..], 89, false);
     require_true(intact(@data [..], 1));
@@ -799,7 +858,8 @@ public machine test_wide_assumption_still_requires_ordered_children()
 // The result type does not determine the shift count or cast source.
 public machine test_integer_sites_retain_distinct_input_types()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sites: |evidence|::SiteMatches;
     sites.owner = 7;
     sites.work.limit = 64;
@@ -848,7 +908,8 @@ public machine test_integer_sites_retain_distinct_input_types()
 
 public machine test_address_operations_distinguish_counts_from_addresses()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let address: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64 };
     let count: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
     mutable sites: |evidence|::SiteMatches;
@@ -916,7 +977,8 @@ public machine test_address_operations_distinguish_counts_from_addresses()
 
 public machine test_dense_operation_owners_charge_once_per_id()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sites: |evidence|::SiteMatches;
     mutable ops_index: |evidence|::SiteOperationIndex;
     sites.owner = 1;
@@ -941,7 +1003,8 @@ public machine test_dense_operation_owners_charge_once_per_id()
         operation: u64
     )
         requires operation <= 8192
-        terminates by 8192 - operation {
+        terminates by 8192 - operation
+    {
         transition operation < 8192 {
             true -> {
                 |evidence|::observe_operation(
@@ -961,7 +1024,8 @@ public machine test_dense_operation_owners_charge_once_per_id()
 
 public machine test_operation_owners_are_local_to_one_machine()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_owner(63);
     check_owner(64);
     check_owner(8191);
@@ -971,7 +1035,8 @@ public machine test_operation_owners_are_local_to_one_machine()
     machine check_owner(
         operation: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable sites: |evidence|::SiteMatches;
         mutable ops_index: |evidence|::SiteOperationIndex;
         sites.work.limit = 16;
@@ -1042,7 +1107,8 @@ public machine test_operation_owners_are_local_to_one_machine()
 
 public machine test_finish_site_matches_unowned_seal_and_publication_error()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
@@ -1097,7 +1163,8 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
 
 public machine test_callee_declaration_can_follow_its_uses()
     satisfies OperationEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sites: |evidence|::SiteMatches;
     sites.owner = 1;
     sites.work.limit = 128;

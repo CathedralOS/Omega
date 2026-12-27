@@ -35,7 +35,8 @@ public machine execute(
     vm: @mutable |storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
 ) -> Evaluation
-    terminates? {
+    terminates?
+{
     output.entry_count = 0;
     output.align = 0;
     let run: |engine|::RecordPreparation = |engine|::prepare_record_value(
@@ -74,7 +75,7 @@ public machine execute(
                         target >= records.length -> 0,
                         records[target].header.shape.shape_tag != |kinds|::TAG_OPAQUE -> 0,
                         records[target].header.owns_linear_claim || records[target].header.shape.declares_requires -> 0,
-                        _ -> |schema|::stage(@artifact[start..start + length], @identities[..names], records, vm, binding.record_type, input)
+                        _ -> |schema|::stage(|catalog|::semantic(tables), @identities[..names], records, vm, binding.record_type, input)
                     };
                     let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, catalog_bufs, vm);
                     let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@m_rows[..machines], entry);
@@ -82,7 +83,7 @@ public machine execute(
                         root == 0 -> Evaluation::InvalidInput,
                         !(event in |engine|::RunEvent::CompleteNonUnit) -> Evaluation::Stopped { event: event },
                         !selected.found || selected.index >= m_rows.length -> Evaluation::InvalidPlan,
-                        |result|::read(@artifact[start..start + length], @identities[..names], @st_rows[..types], @m_rows[selected.index].contract, vm, output) ->
+                        |result|::read(|catalog|::semantic(tables), @identities[..names], @st_rows[..types], @m_rows[selected.index].contract, vm, output) ->
                             Evaluation::Returned,
                         _ -> Evaluation::InvalidPlan
                     }

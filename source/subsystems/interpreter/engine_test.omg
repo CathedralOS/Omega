@@ -1,3 +1,4 @@
+use {wire}/codec_bytes.omg as fixture_bytes;
 use engine/filesystem_io.omg as file_io;
 use descriptor_bindings.omg as hosted;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
@@ -75,7 +76,8 @@ public data EngineTestFn = machine(bufs: @mutable EngineTestBufs) reaches |vmem|
 public machine with_engine_bufs<const Test: EngineTestFn>()
     reaches |vmem|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     transition |st|::create_interpreter_state() {
         |st|::CreateStateOutcome::Failed -> {
             crash Trap;
@@ -137,7 +139,8 @@ public machine vm_scalar(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |vals|::ScalarVal
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::ScalarSlot] = |st|::opt_as_slice::<|st|::ScalarSlot>(@vm.scalars);
     transition index < slice.length {
         true -> slice[index].val,
@@ -151,7 +154,8 @@ public machine vm_place(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::PlaceBinding
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
     transition index < slice.length {
         true -> slice[index].binding,
@@ -165,7 +169,8 @@ public machine vm_frame(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::CallFrame
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
     transition index < slice.length {
         true -> slice[index],
@@ -179,7 +184,8 @@ public machine vm_cell(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::LeafCell
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::LeafCell] = |dyn|::as_slice::<|st|::LeafCell>(@vm.cells);
     transition index < slice.length {
         true -> slice[index],
@@ -193,7 +199,8 @@ public machine vm_byte_field(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::ByteFieldCell
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::ByteFieldCell] = |dyn|::as_slice::<|st|::ByteFieldCell>(@vm.byte_fields);
     transition index < slice.length {
         true -> slice[index],
@@ -207,7 +214,8 @@ public machine vm_byte(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
     transition index < slice.length {
         true -> slice[index],
@@ -221,7 +229,8 @@ public machine vm_out_byte(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
     transition index < slice.length {
         true -> slice[index],
@@ -235,7 +244,8 @@ public machine vm_field_id(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
         true -> slice[index].field_id,
@@ -249,7 +259,8 @@ public machine vm_zero_shape(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::ZeroShape
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition index < slice.length {
         true -> slice[index],
@@ -263,7 +274,8 @@ public machine vm_tmp_scalar(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |vals|::ScalarVal
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
     transition index < slice.length {
         true -> slice[index],
@@ -277,7 +289,8 @@ public machine vm_tmp_place(
     vm: @|st|::InterpreterState,
     index: u64
 ) -> |st|::PlaceBinding
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     transition index < slice.length {
         true -> slice[index],
@@ -293,7 +306,8 @@ public machine set_vm_frame(
     value: |st|::CallFrame
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -319,7 +333,8 @@ public machine set_vm_field_width(
     value: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -347,7 +362,8 @@ public machine set_vm_field_zero(
     value: |vals|::ScalarVal
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -375,7 +391,8 @@ public machine set_vm_field_case_id(
     value: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -403,7 +420,8 @@ public machine set_vm_tmp_place(
     value: |st|::PlaceBinding
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -421,7 +439,8 @@ public machine set_vm_zero_shape(
     value: |st|::ZeroShape
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -439,7 +458,8 @@ public machine set_vm_cell_root(
     root_id: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition index == 18446744073709551615u64 {
         true -> {
             crash Trap;
@@ -459,11 +479,30 @@ public machine set_vm_cell_root(
     }
 }
 
+machine retain_semantic(
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    semantic: @[u8],
+    length: u64
+)
+    crashes? Trap
+{
+    transition length <= semantic.length {
+        true -> {
+            require_ok(|fixture_bytes|::write_bytes(@mutable tables.expanded.bytes[..], 0, @semantic[..length]).ok);
+            tables.expanded.layout.length = length;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -573,7 +612,8 @@ machine write_raw_bytes_loop(
     byte_index: u64
 )
     requires byte_index <= text.length
-    terminates by text.length - byte_index {
+    terminates by text.length - byte_index
+{
     transition byte_index >= text.length {
         true -> {},
         false -> {
@@ -590,7 +630,8 @@ machine write_identity_string(
     slot_index: u64,
     text: @[u8]
 )
-    requires slot_index < identities.length {
+    requires slot_index < identities.length
+{
     let start_offset: u64 = writer.offset;
     write_raw_bytes_loop(writer, buffer, text, 0u64);
     let end_offset: u64 = writer.offset;
@@ -773,7 +814,8 @@ machine write_literal_places(
     second: u64,
     third: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u32 = match {
         third != 0 -> 3,
         second != 0 -> 2,
@@ -824,7 +866,8 @@ machine write_byte_literal_op(
     place_id: u64,
     literal_bytes: @[u8]
 )
-    requires literal_bytes.length <= 4294967295u64 {
+    requires literal_bytes.length <= 4294967295u64
+{
     write_op_header_unit(writer, buffer, op_id);
     _ = |wire|::write_u8(writer, buffer, 40u8);
     _ = |wire|::write_id(writer, buffer, place_id);
@@ -878,7 +921,8 @@ machine register_entry_machine(
     blocks_start_offset: u64,
     blocks_end_offset: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_818: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_818[0u64].body.machine_id = 1u64;
     let cat_819: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
@@ -904,7 +948,8 @@ machine register_boundary(
     identity_index: u32
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_835: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_835[row_index].boundary_id = boundary_id;
     let cat_836: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
@@ -923,7 +968,8 @@ machine register_boundary_with_trap_route(
     identity_index: u32
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let routes_start: u64 = writer.offset;
     let route_buckets: [|crash_wire|::Bucket; 1] = [|crash_wire|::Bucket { cause: |tags|::CRASH_CAUSE_TRAP, alternatives: |crash_wire|::Alternatives::Truth }];
     let empty_preds: [u8; 0] = [];
@@ -945,7 +991,8 @@ machine run_module(
     identity_count: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     run_module_with_types(bufs, semantic_length, boundary_count, identity_count, 0u64)
 }
 
@@ -957,7 +1004,8 @@ machine run_module_with_types(
     structural_type_count: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     transition semantic_length <= 4096u64 {
         false -> {
             crash Trap;
@@ -982,7 +1030,8 @@ machine run_module_with_types(
         vm: @mutable |st|::InterpreterState
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         transition vm.frame_depth > 0u64 && vm.frame_depth <= vm.frames.length {
             false -> |eng|::RunEvent::CompleteUnit,
             true -> {
@@ -1015,7 +1064,8 @@ machine fixture_operation(
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> |eng|::OpOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     let frame: |st|::CallFrame = vm_frame(vm, fidx);
     let used: u64 = vm.work.usage.total_units;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
@@ -1065,7 +1115,8 @@ machine fixture_operation(
 machine require_refused(
     outcome: |eng|::OpOutcome
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(outcome.kind == 2u8);
     match outcome.event {
         |eng|::RunEvent::SynchronizationRefused -> {},
@@ -1082,7 +1133,8 @@ public machine test_launch_indexes_every_published_structural_type(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |publish|::CanonicalPublishInput;
     mutable scratch: |publish|::CanonicalPublishScratch;
     |publish|::reset_publish_input(@mutable input);
@@ -1132,7 +1184,8 @@ public machine test_launch_indexes_every_published_structural_type(
     )
         requires index <= |catalog|::MAX_STRUCTURAL_TYPES
         terminates by |catalog|::MAX_STRUCTURAL_TYPES - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < |catalog|::MAX_STRUCTURAL_TYPES {
             false -> {},
             true -> {
@@ -1175,7 +1228,8 @@ public machine test_launch_indexes_every_published_structural_type(
     )
         requires count > 0 && count <= |catalog|::MAX_STRUCTURAL_TYPES
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         input.structural_type_count = count;
         input.structural_field_count = count;
         mutable artifact: [u8; 131072];
@@ -1242,7 +1296,8 @@ public machine test_native_layout_requires_real_regions(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let region: u64 = writer.offset;
@@ -1304,7 +1359,8 @@ public machine test_dispatch_rechecks_actual_site(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks: u64 = writer.offset;
@@ -1348,7 +1404,8 @@ machine check_exhaustion(
     expected_site: |schedule|::WorkChargeSite,
     used: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match event {
         |eng|::RunEvent::WorkExhausted { site, work_used, remaining_units, required_units, schedule_marker } -> {
             require_ok(schedule_marker == |schedule|::CURRENT_SCHEDULE_MARKER);
@@ -1366,7 +1423,8 @@ public machine test_work_exhaustion_preserves_instruction(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_off: u64 = writer.offset;
@@ -1426,7 +1484,8 @@ machine check_conditional_work(
     expected_edge: u64
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_off: u64 = writer.offset;
@@ -1461,7 +1520,8 @@ public machine test_work_charges_selected_edge(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_conditional_work(bufs, true, 701u64);
     check_conditional_work(bufs, false, 707u64);
 }
@@ -1502,7 +1562,8 @@ public machine test_ieee_float_ops_and_boundaries(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive program:
     //   v1 = 2.0f64 (0x4000000000000000)
     //   v2 = 3.0f64 (0x4008000000000000)
@@ -1741,7 +1802,8 @@ public machine test_c_numeric_boundaries_positive_and_negative(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_identity_string(@mutable writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 0u64, "abs");
     write_identity_string(@mutable writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 1u64, "toupper");
@@ -1844,7 +1906,8 @@ machine run_cpu_supports(
     result_type: |places|::ScalarTypeWire
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -1865,7 +1928,8 @@ machine require_unavailable_feature(
     bufs: @mutable EngineTestBufs
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // x86-64 AVX2
     let event: |eng|::RunEvent = run_cpu_supports(bufs, 0u8, 8u8, scalar_bool_type());
     require_ok(
@@ -1885,7 +1949,8 @@ machine check_feature_result(
     expected: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_cpu_supports(bufs, architecture_tag, feature_tag, scalar_bool_type())));
     let result: |vals|::ScalarVal = vm_scalar(@bufs.vm, 0u64);
     require_ok(result.tag == |vals|::VAL_BOOL && result.lo == |vals|::bool_val(expected).lo);
@@ -1896,7 +1961,8 @@ public machine test_cpu_supports_requires_observations(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
     require_unavailable_feature(bufs);
     bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed {
@@ -1928,7 +1994,8 @@ machine run_byte_read(
     result_type: |places|::ScalarTypeWire
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -1961,7 +2028,8 @@ public machine test_byte_read_little_endian(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Each read ends at the last byte. Both word reads are unaligned.
     require_ok(is_complete_unit(run_byte_read(bufs, 8u64, scalar_u8_type())));
     require_ok(vm_scalar(@bufs.vm, 2u64).width_bits == 8u16 && vm_scalar(@bufs.vm, 2u64).lo == 254u64);
@@ -1976,7 +2044,8 @@ public machine test_byte_read_requires_full_width(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_malformed(run_byte_read(bufs, 6u64, scalar_u32_type())));
     require_ok(is_malformed(run_byte_read(bufs, 2u64, scalar_u64_type())));
     require_ok(is_malformed(run_byte_read(bufs, 18446744073709551615u64, scalar_u64_type())));
@@ -1987,7 +2056,8 @@ public machine test_byte_read_rejects_invalid_result_types(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_u16_type())));
     require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_i32_type())));
     require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_f32_type())));
@@ -2013,7 +2083,8 @@ machine write_bounded_owned_bytes_type(
     capacity: u64
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], capacity);
@@ -2034,7 +2105,8 @@ machine write_byte_field_types(
     bufs: @mutable EngineTestBufs,
     shared: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     write_byte_view_type(writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
     let cat_1891: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     cat_1891[1].header.type_id = 22;
@@ -2064,7 +2136,8 @@ machine run_byte_field_length(
 ) -> |eng|::RunEvent
     requires bytes.length <= 3u64
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -2122,7 +2195,8 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "abc";
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
@@ -2171,7 +2245,8 @@ public machine test_byte_field_length_requires_stored_field(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: [u8; 3] = "abc";
     require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[..], 21, 77, 77)));
     require_ok(vm_scalar(@bufs.vm, 0u64).lo == 3u64);
@@ -2206,7 +2281,8 @@ public machine test_byte_view_store_requires_a_shared_destination(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_byte_field_length(bufs, "abc", 20, 0, 0)));
     require_ok(vm_scalar(@bufs.vm, 0).lo == 3 && vm_scalar(@bufs.vm, 1).lo == 1);
     require_ok(is_malformed(run_byte_field_length(bufs, "abc", 21, 0, 0)));
@@ -2224,7 +2300,8 @@ machine run_byte_field_access(
     scalar_store_tag: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -2282,7 +2359,8 @@ machine check_byte_field_contents(
     bufs: @EngineTestBufs,
     expected_tail: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.vm.byte_field_count == 1u64);
     let field: |st|::PlaceBinding = vm_byte_field(@bufs.vm, 0u64).binding;
     require_ok(field.len == 9u64);
@@ -2297,7 +2375,8 @@ public machine test_byte_field_store_replaces_one_byte(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |places|::ScalarTypeWire = scalar_u8_type();
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_complete_unit(run_byte_field_access(bufs, count, byte, byte, 0u8)));
@@ -2314,7 +2393,8 @@ public machine test_byte_field_result_types(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |places|::ScalarTypeWire = scalar_u8_type();
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_malformed(run_byte_field_access(bufs, scalar_i64_type(), byte, byte, 0u8)));
@@ -2335,7 +2415,8 @@ machine run_byte_access(
     field_length_id: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -2477,7 +2558,8 @@ public machine test_byte_operand_lengths(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     // Both operands have four bytes. A shared wrong length must not truncate both.
     require_ok(is_malformed(run_byte_access(bufs, count, 3u64, count, count, 77u64, 11u64)));
@@ -2493,7 +2575,8 @@ public machine test_byte_access_index_types(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_malformed(run_byte_access(bufs, count, 4u64, scalar_u32_type(), count, 77u64, 11u64)));
     require_ok(is_malformed(run_byte_access(bufs, count, 4u64, count, scalar_i64_type(), 77u64, 11u64)));
@@ -2504,7 +2587,8 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_complete_unit(run_byte_access(bufs, count, 4u64, count, count, 77u64, 11u64)));
     // v3=6 (slot 2), v4=true (slot 3), v6=true (slot 5), v9=3u8 (slot 9), v11=6 (slot 10)
@@ -2610,7 +2694,8 @@ public machine test_atomics_element_views_and_f16_simd(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -2892,7 +2977,8 @@ machine run_representation_bytes(
     end: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u8_type(), 2u64);
     let empty_offset: u64 = writer.offset;
@@ -2911,7 +2997,8 @@ machine check_representation_window(
     writing: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_representation_bytes(bufs, writing, 1u64, 2u64)));
     let window: |st|::PlaceBinding = vm_place(@bufs.vm, 1u64);
     require_ok(window.offset == 1u64 && window.len == 1u64 && window.root_id == vm_place(@bufs.vm, 0u64).root_id);
@@ -2929,7 +3016,8 @@ public machine test_shared_representation_byte_window(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_representation_window(bufs, false);
 }
 
@@ -2938,7 +3026,8 @@ public machine test_mutable_representation_byte_window(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_representation_window(bufs, true);
 }
 
@@ -2953,7 +3042,8 @@ machine run_whole_representation(
     destination: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u8_type(), 2u64);
     let empty_offset: u64 = writer.offset;
@@ -2982,7 +3072,8 @@ public machine test_whole_representation_captured_length(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_whole_representation(bufs, 1u64, 1u64, 79u8, 2u8, 3u64)));
     let window: |st|::PlaceBinding = vm_place(@bufs.vm, 2u64);
     require_ok(window.offset == 1u64 && window.len == 1u64 && window.cap == 1u64 && window.root_id == vm_place(@bufs.vm, 0u64).root_id);
@@ -2999,7 +3090,8 @@ public machine test_whole_representation_requires_shared_view(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_malformed(run_whole_representation(bufs, 1u64, 1u64, 98u8, 3u8, 3u64)));
     require_ok(is_malformed(run_whole_representation(bufs, 1u64, 1u64, 79u8, 3u8, 3u64)));
     require_ok(is_malformed(run_whole_representation(bufs, 1u64, 1u64, 79u8, 2u8, 4u64)));
@@ -3010,7 +3102,8 @@ public machine test_view_path_segment_tags(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 1u64);
     let pair: |st|::PathKey = |st|::path_append(field, |st|::SEG_KIND_INDEX, 1u64);
     let four: |st|::PathKey = |st|::path_concat_loop(pair, pair, 0u64);
@@ -3031,7 +3124,8 @@ machine write_scalar_pair(
     source: |places|::ScalarTypeWire,
     target: |places|::ScalarTypeWire
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_2865: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     cat_2865[0u64].header.type_id = 34u64;
     let cat_2866: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -3055,7 +3149,8 @@ machine write_scalar_types(
     target: |places|::ScalarTypeWire,
     length: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     write_scalar_pair(bufs, writer, source, target);
     let cat_2883: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     cat_2883[2u64].header.type_id = 31u64;
@@ -3074,7 +3169,8 @@ machine write_reference_types(
     bufs: @mutable EngineTestBufs,
     writer: @mutable |wire|::WireWriter
 )
-    crashes? Trap {
+    crashes? Trap
+{
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
     write_scalar_pair(bufs, writer, scalar_i64_type(), scalar_u64_type());
     let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -3115,7 +3211,8 @@ machine run_reference_array(
     index: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_reference_types(bufs, @mutable writer);
     let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -3170,7 +3267,8 @@ public machine test_array_keeps_shared_reference_identity(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_reference_array(bufs, 36, |tags|::ACCESS_OWNED, 1)));
     require_ok(vm_scalar(@bufs.vm, 1).lo == 42);
     let home: u64 = vm_place(@bufs.vm, 0).root_id;
@@ -3192,7 +3290,8 @@ public machine test_mutable_view_moves_into_one_member(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     bufs.vm.frame_depth = 1;
     set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
@@ -3273,7 +3372,8 @@ machine run_stored_reference(
     segment: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_pair(bufs, @mutable writer, scalar_i64_type(), target);
@@ -3326,7 +3426,8 @@ public machine test_stored_scalar_reference_preserves_the_original_signed_cell(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let signed: |places|::ScalarTypeWire = scalar_i64_type();
     let unsigned: |places|::ScalarTypeWire = scalar_u64_type();
     let referent: u8 = |places|::SEG_REFERENT;
@@ -3352,7 +3453,8 @@ machine run_byte_record_loan(
     member: u32
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u16_type(), 2);
@@ -3403,7 +3505,8 @@ public machine test_byte_array_record_loan(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_byte_record_loan(bufs, 0, 9)));
     require_ok(vm_scalar(@bufs.vm, 3).lo == 0x1234);
     require_ok(vm_place(@bufs.vm, 0).root_id == vm_place(@bufs.vm, 1).root_id);
@@ -3446,7 +3549,8 @@ machine copy_suffix_row(
     index: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let blocks: u64 = writer.offset;
@@ -3481,7 +3585,8 @@ public machine test_structural_copy_respects_the_slice_window(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(copy_suffix_row(bufs, 0)));
     let row: |st|::PlaceBinding = vm_place(@bufs.vm, 6);
     let first: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, row.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 0));
@@ -3607,7 +3712,8 @@ machine run_scalar_representation(
     result_type: |places|::ScalarTypeWire
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let wrapped: bool8 = match source {
         WordSource::ArrayField -> true,
@@ -3871,7 +3977,8 @@ public machine test_projected_representation(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let field: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: false };
     let item: WordSource = WordSource::Projected { array: true, member: 1u32, copy_element: false };
     let absent: WordSource = WordSource::Projected { array: false, member: 7u32, copy_element: false };
@@ -3904,7 +4011,8 @@ public machine test_nested_field_representation(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::ArrayField, scalar_u16_type(), 7u64, scalar_u16_type())));
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::RecordField, scalar_u8_type(), 9u64, scalar_u8_type())));
@@ -3924,7 +4032,8 @@ public machine test_packed_record_layout(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.vm.field_map_count = 0u64;
     bufs.vm.cell_count = 0u64;
     // u8, u8, u16 has no padding and permits a u16 spanning two fields.
@@ -3981,7 +4090,8 @@ public machine test_record_representation(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Records, scalar_u16_type(), 7u64, scalar_u16_type())));
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Records, scalar_u8_type(), 9u64, scalar_u8_type())));
@@ -3995,7 +4105,8 @@ public machine test_nested_array_representation(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Nested, scalar_u16_type(), 7u64, scalar_u16_type())));
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Nested, scalar_u8_type(), 9u64, scalar_u8_type())));
@@ -4009,7 +4120,8 @@ public machine test_scalar_representation_reads(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Whole, scalar_u8_type(), 6u64, scalar_u8_type())));
     require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0xabu64);
     let bytes: |st|::PlaceBinding = vm_place(@bufs.vm, 1u64);
@@ -4029,7 +4141,8 @@ public machine test_scalar_representation_refusals(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Whole, scalar_u64_type(), 0u64, scalar_u64_type())));
     require_ok(!|st|::frame_get_place(@bufs.vm, 4u64).found);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Whole, scalar_bool_type(), 0u64, scalar_bool_type())));
@@ -4043,7 +4156,8 @@ machine run_collection_length(
     result_type: |places|::ScalarTypeWire
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -4076,7 +4190,8 @@ machine check_collection_length(
     expected: u64
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_collection_length(bufs, tag, scalar_u64_type())));
     require_ok(vm_scalar(@bufs.vm, 1u64).lo == expected && vm_scalar(@bufs.vm, 1u64).width_bits == 64u16);
     require_ok(is_malformed(run_collection_length(bufs, tag, scalar_i64_type())));
@@ -4089,7 +4204,8 @@ public machine test_byte_sequence_length_requires_u64(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_collection_length(bufs, 115u8, 3u64);
 }
 
@@ -4098,7 +4214,8 @@ public machine test_element_view_length_requires_u64(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_collection_length(bufs, 112u8, 2u64);
 }
 
@@ -4107,7 +4224,8 @@ public machine test_fixed_array_length_requires_u64(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_collection_length(bufs, 147u8, 2u64);
 }
 
@@ -4121,7 +4239,8 @@ machine run_element_access(
     length_type: |places|::ScalarTypeWire
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -4163,7 +4282,8 @@ public machine test_element_read_requires_u64_counts(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_element_access(bufs, false, 1u64, scalar_u64_type(), scalar_u64_type())));
     require_ok(vm_scalar(@bufs.vm, 4u64).lo == 10u64);
     require_ok(is_malformed(run_element_access(bufs, false, 1u64, scalar_i64_type(), scalar_u64_type())));
@@ -4175,7 +4295,8 @@ public machine test_element_write_requires_u64_counts(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_u64_type())));
     let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64);
     let changed: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, vm_place(@bufs.vm, 0u64).root_id, path);
@@ -4194,7 +4315,8 @@ machine no_normal_fixture(
     returns: bool8,
     transfer: bool8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let start: u64 = writer.offset;
@@ -4259,7 +4381,8 @@ machine check_no_normal_call(
     transfer: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
     summary.counts.machine_count = 2u64;
     let length: u64 = no_normal_fixture(bufs, callee, returns, transfer);
@@ -4294,7 +4417,8 @@ public machine test_invoke_no_normal_checks_target_and_suspends_caller(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_no_normal_call(bufs, 3u64, false, false);
     check_no_normal_call(bufs, 2u64, false, true);
     check_no_normal_call(bufs, 2u64, false, false);
@@ -4310,7 +4434,8 @@ machine run_unaligned_words(
     writing: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u16_type(), 6u64);
     let empty_offset: u64 = writer.offset;
@@ -4389,7 +4514,8 @@ public machine test_unaligned_representation_words(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_unaligned_words(bufs, 5u64, false, false)));
     require_ok(vm_scalar(@bufs.vm, 4u64).lo == 2u64);
     require_ok(vm_scalar(@bufs.vm, 5u64).width_bits == 16u16 && vm_scalar(@bufs.vm, 5u64).lo == 0x1122u64);
@@ -4423,7 +4549,8 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks: u64 = writer.offset;
@@ -4551,7 +4678,8 @@ machine check_view_parameter(
     accepted: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4075: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -4573,7 +4701,8 @@ machine check_byte_view_parameter(
     accepted: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_types(bufs, @mutable writer, element, scalar_u8_type(), 2);
@@ -4593,7 +4722,8 @@ machine check_view_call(
     accepted: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: blocks, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar, 10, 0);
@@ -4670,7 +4800,8 @@ public machine test_slice_parameter_checks_the_captured_element_and_access(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     check_view_parameter(bufs, 32, 34, 0, shared, true);
     check_view_parameter(bufs, 32, 34, shared, shared, true);
@@ -4704,7 +4835,8 @@ public machine test_indexed_argument_lends_only_the_selected_cell(
 )
     satisfies EngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let loan: u8 = |tags|::ACCESS_MUTABLE_BORROW;
     let second: |places|::StructuralPathSeg = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1, .. };
     let outside: |places|::StructuralPathSeg = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 2, .. };
@@ -4728,7 +4860,8 @@ machine check_record_call(
     accepted: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let cat_4194: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -4871,7 +5004,8 @@ public machine test_owned_record_call_copies_before_forwarding(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_record_call(bufs, |tags|::ACCESS_OWNED, 31, 0, |tags|::ACCESS_OWNED, true);
     check_record_call(bufs, |tags|::ACCESS_MUTABLE_BORROW, 31, 0, |tags|::ACCESS_OWNED, false);
 }
@@ -4885,7 +5019,8 @@ public machine test_owned_argument_keeps_all_schema_cases(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = (64 + 32 * 32) * 3 + 32;
     let empty: |st|::PathKey = |st|::empty_path();
     let parent: |st|::PathKey = |st|::path_append(empty, |st|::SEG_KIND_FIELD, 9);
@@ -4944,7 +5079,8 @@ public machine test_owned_argument_keeps_all_schema_cases(
         parent: |st|::PathKey,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             !|st|::opt_ensure_len_zeroed_in_place::<|st|::CaseCell>(@mutable vm.cases, remaining) || !|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable vm.cells, remaining) ->
@@ -4980,7 +5116,8 @@ public machine test_mutable_record_call_checks_borrow_and_type(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let writable: u8 = |tags|::ACCESS_MUTABLE_BORROW;
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     check_record_call(bufs, writable, 31, 0, writable, true);
@@ -4999,7 +5136,8 @@ machine run_zeroed_projection(
     segment: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4450: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5036,7 +5174,8 @@ public machine test_zeroed_primitive_projection_retains_scalar_type(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // A runtime index without a bound value must fail before the zero fallback.
     require_ok(is_malformed(run_zeroed_projection(bufs, scalar_bool_type(), |places|::SEG_RUNTIME_INDEX)));
     require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_u32_type(), |places|::SEG_FIELD)));
@@ -5060,7 +5199,8 @@ machine run_zeroed_selection(
     wanted_case: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4508: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5132,7 +5272,8 @@ public machine test_zeroed_case_selection_through_record_and_array(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_zeroed_selection(bufs, 94, |stype|::TAG_SUM, 5001)));
     require_ok(bufs.vm.case_count == 4 && vm_scalar(@bufs.vm, 0).lo == 1);
     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
@@ -5153,7 +5294,8 @@ public machine test_canonical_nested_field_reads(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4588: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5219,7 +5361,8 @@ public machine test_constructed_case_projects_nested_selection(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4648: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5318,7 +5461,8 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4741: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5453,7 +5597,8 @@ machine write_byte_view_type(
     slot: u64,
     ty: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let st_rows_a: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     transition slot < st_rows_a.length {
         false -> {},
@@ -5482,7 +5627,8 @@ machine run_shared_view_array(
     access: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4884: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5528,7 +5674,8 @@ public machine test_zeroed_record_array_binds_distinct_empty_views(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(is_complete_unit(run_shared_view_array(bufs, 94, |tags|::ACCESS_SHARED_BORROW)));
     require_ok(vm_scalar(@bufs.vm, 0).lo == 0 && bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 0);
     require_ok(is_malformed(run_shared_view_array(bufs, 103, |tags|::ACCESS_SHARED_BORROW)));
@@ -5542,7 +5689,8 @@ public machine test_operation_preserves_structural_result_membership(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_result_header(@mutable writer, @mutable bufs.semantic[..], 101, 1, 36, |tags|::MULTIPLICITY_UNRESTRICTED, 17);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
@@ -5577,7 +5725,8 @@ public machine test_record_entry_owns_the_returned_storage(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_4939: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -5691,7 +5840,8 @@ machine write_cli_entry(
     access: u8,
     nested: bool8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 32);
@@ -5756,7 +5906,8 @@ machine write_cli_entry(
 // selected application supplies the argument list, even with zero arguments.
 machine saved_cli_input(
 ) -> |eng|::EntryInput
-    crashes? Trap {
+    crashes? Trap
+{
     let names: [|prefix|::IdentitySlot; 3] = [
         |prefix|::IdentitySlot { .. },
         |prefix|::IdentitySlot { start: 0, end: 7 },
@@ -5773,7 +5924,8 @@ public machine test_linux_cli_supplies_empty_list(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
     mutable input: |eng|::EntryInput = saved_cli_input();
@@ -5801,7 +5953,8 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 0 },
         |views|::FieldSpan { offset: 0, length: 3 }
@@ -5846,7 +5999,8 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 2;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
@@ -5910,7 +6064,8 @@ public machine test_standalone_exit_grant_expires_on_rejected_launch(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     let summary: |mi|::ModuleSummary = make_single_machine_summary(2u64, 0u64);
     mutable boundaries: [|st|::CatalogBoundaryRow; 2];
@@ -5974,7 +6129,8 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable metadata: |mi|::EntryMetadataBuffer;
     mutable fingerprint: [u8; 32];
     let spans: [|views|::FieldSpan; 0] = [];
@@ -6078,7 +6234,8 @@ machine write_input_entry(
     copied_type: u64,
     capture_list: bool8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_5306: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -6194,7 +6351,8 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = write_input_entry(bufs, |tags|::ACCESS_SHARED_BORROW, 0, false);
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 0 },
@@ -6240,7 +6398,8 @@ public machine test_copy_retains_the_selected_argument_descriptor(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 5 },
         |views|::FieldSpan { offset: 5, length: 3 }
@@ -6260,7 +6419,8 @@ machine check_copy(
     valid: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = write_input_entry(bufs, |tags|::ACCESS_SHARED_BORROW, copied_type, capture_list);
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 4;
@@ -6301,7 +6461,8 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = write_input_entry(bufs, |tags|::ACCESS_MUTABLE_BORROW, 0, false);
     mutable spans: [|views|::FieldSpan; 1];
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
@@ -6329,7 +6490,8 @@ machine product_assignment(
     projected: bool8,
     selection: u8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_5542: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -6431,7 +6593,8 @@ machine run_reference_store(
     requested: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_reference_types(bufs, @mutable writer);
     let types: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -6513,7 +6676,8 @@ public machine test_structural_store_requires_a_unit_result_and_whole_value(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // A replacement installs the second descriptor and leaves both homes intact.
     require_ok(is_complete_unit(run_reference_store(bufs, 118, false, |tags|::ACCESS_OWNED)));
     require_ok(is_complete_unit(run_reference_store(bufs, 118, true, |tags|::ACCESS_OWNED)));
@@ -6538,7 +6702,8 @@ public machine test_structural_store_requires_a_unit_result_and_whole_value(
         projected: bool8
     )
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         let length: u64 = product_assignment(workspace, tag, result, projected, 84);
         require_ok(is_malformed(run_module_with_types(workspace, length, 0, 0, 3)));
         let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
@@ -6553,7 +6718,8 @@ public machine test_product_assignment_and_copy_preserve_the_name(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = product_assignment(bufs, 118, |tags|::CALL_RESULT_UNIT, false, 84);
     require_ok(is_complete_unit(run_module_with_types(bufs, length, 0, 0, 3)));
 
@@ -6584,7 +6750,8 @@ public machine test_product_assignment_and_copy_preserve_the_name(
         sibling: |st|::PathKey
     )
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         let size: u64 = product_assignment(workspace, 118, |tags|::CALL_RESULT_UNIT, false, selection);
         require_ok(is_complete_unit(run_module_with_types(workspace, size, 0, 0, 3)));
         require_ok(!|st|::case_get(@workspace.vm, 1, taken).found && !|st|::byte_field_get(@workspace.vm, 1, name(taken, 5017)).found);
@@ -6609,7 +6776,8 @@ public machine test_store_payload_respects_the_destination_window(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |st|::PathKey = |st|::empty_path();
     let left: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 1);
     let right: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 2);
@@ -6649,7 +6817,8 @@ public machine test_return_keeps_only_reachable_local_storage(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |st|::PathKey = |st|::empty_path();
     let field: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 1);
     bufs.vm.cell_count = 0;
@@ -6714,7 +6883,8 @@ public machine test_literal_call_uses_the_current_machine_declaration(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(bufs, 1, 20, 20, false, true);
     exercise(bufs, 2, 20, 20, false, false);
     exercise(bufs, 1, 21, 20, false, false);
@@ -6730,7 +6900,8 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         accepted: bool8
     )
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
         _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
         write_byte_view_type(@mutable writer, right, |tags|::ACCESS_SHARED_BORROW, 0, 20);
@@ -6836,7 +7007,8 @@ public machine test_record_function_binds_owned_context(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_5901: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -6925,6 +7097,8 @@ public machine test_record_function_binds_owned_context(
             cat_5968[1].header.shape.declares_requires = true;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             summary.sections.semantic_len = length;
+            summary.expanded_length = length;
+            retain_semantic(@mutable bufs.tables, @bufs.semantic[..], length);
             require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             require_ok(bufs.vm.prepared_record.record_type == 31 && bufs.vm.prepared_record.context_type == 32);
             require_ok(bufs.vm.field_map_count > 0 && bufs.vm.next_root_id == 0 && bufs.vm.frame_depth == 0);
@@ -6994,7 +7168,8 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let blocks: u64 = writer.offset;
@@ -7085,7 +7260,8 @@ public machine test_entry_retains_the_returned_structural_projection(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let blocks: u64 = writer.offset;
@@ -7141,7 +7317,8 @@ public machine test_mixed_scalar_payload_preserves_common_word(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_6146: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -7227,7 +7404,8 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
 )
     satisfies EngineTests::dispatch
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let cat_6227: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -7282,7 +7460,8 @@ public machine test_structural_types(
 ) -> @[|st|::CatalogStructuralRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @[|st|::CatalogStructuralRow] = |st|::catalog_structural_types(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7297,7 +7476,8 @@ public machine test_structural_types_mut(
 ) -> @mutable [|st|::CatalogStructuralRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @mutable [|st|::CatalogStructuralRow] = |st|::catalog_structural_types_mut(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7312,7 +7492,8 @@ public machine test_boundary_machines(
 ) -> @[|st|::CatalogBoundaryRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @[|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7327,7 +7508,8 @@ public machine test_boundary_machines_mut(
 ) -> @mutable [|st|::CatalogBoundaryRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @mutable [|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines_mut(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7342,7 +7524,8 @@ public machine test_callable_contracts(
 ) -> @[|st|::CatalogContractRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @[|st|::CatalogContractRow] = |st|::catalog_callable_contracts(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7357,7 +7540,8 @@ public machine test_callable_contracts_mut(
 ) -> @mutable [|st|::CatalogContractRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @mutable [|st|::CatalogContractRow] = |st|::catalog_callable_contracts_mut(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7372,7 +7556,8 @@ public machine test_callable_descriptors(
 ) -> @[|st|::CatalogDescriptorRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @[|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7387,7 +7572,8 @@ public machine test_callable_descriptors_mut(
 ) -> @mutable [|st|::CatalogDescriptorRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @mutable [|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors_mut(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7402,7 +7588,8 @@ public machine test_machines(
 ) -> @[|st|::CatalogMachineRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @[|st|::CatalogMachineRow] = |st|::catalog_machines(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7417,7 +7604,8 @@ public machine test_machines_mut(
 ) -> @mutable [|st|::CatalogMachineRow]
     reaches none
     crashes? Trap
-    ensures result.length >= 64u64 {
+    ensures result.length >= 64u64
+{
     let rows: @mutable [|st|::CatalogMachineRow] = |st|::catalog_machines_mut(buffers);
     transition rows.length >= 64u64 {
         true -> rows,
@@ -7483,7 +7671,8 @@ machine is_sync_refused(
 machine reset_entry_literal_places(
     bufs: @mutable EngineTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     machines[0u64].body.structural_places_start = 0u64;
     machines[0u64].body.structural_places_end = 0u64;
@@ -7500,7 +7689,8 @@ machine write_atomic_once_sum_type(
     clause_count: u64,
     middle_has_field: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let cases_start: u64 = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 3u32);
     _ = |stype|::encode_case_header(writer, @mutable bufs.semantic[..], 1u32, 7001u64, 10u32, 1u64);
@@ -7559,7 +7749,8 @@ machine run_atomic_once_case(
     replacement_val: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
@@ -7600,7 +7791,8 @@ public machine test_atomic_access_direct_restricted_and_u128(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(bufs);
     // Positive: direct tag 93 wrapping u8 RMW Add, u64 RMW Sub, restricted tag 131 Store/Load.
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -7912,7 +8104,8 @@ public machine test_atomic_compare_exchange_once_observing_and_non_observing(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Observing mismatched -> case 7001 with observed prior payload (10), cell stays 10.
     require_ok(is_complete_unit(run_atomic_once_case(bufs, |tags|::MULTIPLICITY_UNRESTRICTED, false, false, 0u64, 2u8, 1u8, 2u8, false, 10u64, 99u64, 42u64)));
     let obs_miss_out: u64 = vm_place(@bufs.vm, 1u64).root_id;
@@ -7995,7 +8188,8 @@ public machine test_atomic_fence_and_read_scalar_application(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(bufs);
     // Positive AtomicFence orderings 1 (Receive), 2 (Publish), 3 (ReceivePublish).
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -8146,7 +8340,8 @@ machine run_external_completion_fixture(
     arg_high: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_identity_string(@mutable writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 0u64, "process_exit");
@@ -8178,7 +8373,8 @@ public machine test_external_completion_and_eliminate_empty(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fingerprint: [u8; 32];
     mutable different: [u8; 32];
     different[31] = 1u8;
@@ -8304,7 +8500,8 @@ machine counted_call(
     fd: u64,
     count: u64
 ) -> |eng|::OpOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_i32_type(), fd, 0)));
     require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::u64_val(count)));
     |descriptor|::execute("", vm, kind, 2, 1, true, 9, scalar_i64_type())
@@ -8315,14 +8512,16 @@ public machine test_counted_descriptor_transfers(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_counted_transfers(@mutable bufs.vm);
 }
 
 machine check_counted_transfers(
     vm: @mutable |st|::InterpreterState
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(vm);
     vm.frame_depth = 1;
     set_vm_frame(vm, 0, |st|::CallFrame { .. });
@@ -8393,7 +8592,8 @@ machine check_byte_destination(
     vm: @mutable |st|::InterpreterState,
     root: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable view: |st|::PlaceBinding = |st|::PlaceBinding {
         kind: |st|::PLACE_ELEM_VIEW,
         access: |tags|::ACCESS_MUTABLE_BORROW,
@@ -8429,7 +8629,8 @@ machine run_posix_write_fixture(
     slice_length: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_identity_string(@mutable writer, @mutable bufs.semantic[..], @mutable bufs.identities[..], 0u64, "posix_write");
@@ -8486,7 +8687,8 @@ public machine test_posix_write_fd_and_slice_fd(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // fd=1 writes full "hello" to stdout and returns byte count 5.
     match run_posix_write_fixture(bufs, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, scalar_i32_type(), 1u64, 0u64, false, 0u64, 0u64) {
         |eng|::RunEvent::WriteStdout { length } -> require_ok(length == 5u64),
@@ -8544,7 +8746,8 @@ machine append_field_chain(
     count: u64,
     next_id: u64
 ) -> |st|::PathKey
-    terminates by count {
+    terminates by count
+{
     transition count == 0u64 {
         true -> base,
         false -> append_field_chain(|st|::path_append(base, |st|::SEG_KIND_FIELD, next_id), count - 1u64, |vals|::wadd64(next_id, 1u64))
@@ -8556,7 +8759,8 @@ public machine test_path_key_overflow_and_rejected_segments(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |st|::PathKey = append_field_chain(|st|::empty_path(), 8, 1);
     let tail: |st|::PathKey = append_field_chain(|st|::empty_path(), 7, 9);
     let parent: |st|::PathKey = |st|::path_concat_loop(first, tail, 0);
@@ -8665,7 +8869,8 @@ public machine test_path_key_overflow_and_rejected_segments(
         buffer: @mutable [u8],
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -8681,7 +8886,8 @@ public machine test_compact_index_uses_the_value_after_the_obligation(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 71);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 90);
@@ -8719,7 +8925,8 @@ public machine test_successor_consumes_moved_places(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     bufs.vm.frame_depth = 1;
     set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
@@ -8779,7 +8986,8 @@ public machine test_selected_argument_memberships(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Whole place in 3 and 5, field 2 in 7, each element of field 2 in 9.
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
@@ -8903,7 +9111,8 @@ public machine test_clock_read_supplies_only_the_pending_loan(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 1, 7, 0, scalar_i64_type());
@@ -8921,7 +9130,8 @@ public machine test_clock_read_supplies_only_the_pending_loan(
         types: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::reset_interpreter_state(vm);
         vm.frame_depth = 1;
         set_vm_frame(vm, 0, |st|::CallFrame { .. });
@@ -8967,13 +9177,15 @@ public machine test_finite_poll_has_one_wait_budget(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check_waits(@mutable bufs.vm);
 
     machine check_waits(
         vm: @mutable |st|::InterpreterState
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::reset_interpreter_state(vm);
         vm.contained = true;
         |eng|::begin_launch(vm);
@@ -9002,7 +9214,8 @@ public machine test_finite_poll_has_one_wait_budget(
         count: u64,
         delay: u64
     ) -> |eng|::RunEvent
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::u64_val(address)));
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::int_val_from_type(scalar_u32_type(), count, 0)));
         require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2, |vals|::int_val_from_type(scalar_i32_type(), delay, 0)));
@@ -9015,7 +9228,8 @@ public machine test_published_descriptor_uses_its_exact_boundary(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_scalar_pair(bufs, @mutable writer, scalar_u8_type(), scalar_u64_type());
     mutable row: |st|::CatalogBoundaryRow = |st|::CatalogBoundaryRow { .. };
@@ -9161,7 +9375,8 @@ public machine test_published_descriptor_uses_its_exact_boundary(
         items: @[|native|::Published],
         expected: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::clear_host_boundary_slots(@mutable bufs.vm);
         let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { structural_type_count: 2, boundary_machine_count: 1, .. };
         let ok: bool8 = |hosted|::install_published(@bufs.semantic[..], @counts, @bufs.catalog_bufs, "linux_x86_64", "", items, @mutable bufs.vm);
@@ -9174,13 +9389,15 @@ public machine test_file_read_commits_only_the_returned_prefix(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(@mutable bufs.vm);
 
     machine exercise(
         vm: @mutable |st|::InterpreterState
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::reset_interpreter_state(vm);
         vm.frame_depth = 1;
         set_vm_frame(vm, 0, |st|::CallFrame { .. });
@@ -9253,13 +9470,15 @@ public machine test_metadata_writes_only_the_checked_output(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(@mutable bufs.vm);
 
     machine exercise(
         vm: @mutable |st|::InterpreterState
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::reset_interpreter_state(vm);
         vm.frame_depth = 1;
         set_vm_frame(vm, 0, |st|::CallFrame { .. });
@@ -9335,13 +9554,15 @@ public machine test_realpath_errors_update_one_guest_cell(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(@mutable bufs.vm);
 
     machine exercise(
         vm: @mutable |st|::InterpreterState
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |st|::reset_interpreter_state(vm);
         vm.filesystem = |st|::FilesystemMode::Product;
         require_ok(|file_io|::begin(vm));
@@ -9383,7 +9604,8 @@ public machine test_provider_coverage_follows_only_installed_bodies(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -9462,7 +9684,8 @@ machine register_simd_scalar_type(
     type_id: u64,
     scalar_type: |places|::ScalarTypeWire
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], scalar_type);
     let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -9500,7 +9723,8 @@ machine register_simd_array_type(
     multiplicity: u8,
     declares_requires: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     _ = |wire|::write_id(writer, @mutable bufs.semantic[..], elem_type_id);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
@@ -9538,7 +9762,8 @@ machine write_simd_array_op(
     type_id: u64,
     elem_ids: @[u64]
 )
-    requires elem_ids.length <= 4294967295u64 {
+    requires elem_ids.length <= 4294967295u64
+{
     write_op_header_struct(writer, buffer, op_id, place_id, type_id);
     _ = |wire|::write_u8(writer, buffer, 64u8);
     _ = |wire|::write_u32(writer, buffer, elem_ids.length as u32);
@@ -9552,7 +9777,8 @@ machine write_simd_array_op(
         cursor: u64
     )
         requires cursor <= ids.length
-        terminates by ids.length - cursor {
+        terminates by ids.length - cursor
+    {
         transition cursor >= ids.length {
             true -> {},
             false -> {
@@ -9573,7 +9799,8 @@ machine write_simd_repeated_array_op(
     first_id: u64,
     second_id: u64
 )
-    requires lane_count <= 4294967295u64 {
+    requires lane_count <= 4294967295u64
+{
     write_op_header_struct(writer, buffer, op_id, place_id, type_id);
     _ = |wire|::write_u8(writer, buffer, 64u8);
     _ = |wire|::write_u32(writer, buffer, lane_count as u32);
@@ -9589,7 +9816,8 @@ machine write_simd_repeated_array_op(
         cursor: u64
     )
         requires cursor <= count
-        terminates by count - cursor {
+        terminates by count - cursor
+    {
         transition cursor >= count {
             true -> {},
             false -> {
@@ -9624,7 +9852,8 @@ machine write_simd_const_seq(
         cursor: u64
     )
         requires cursor <= vals.length
-        terminates by vals.length - cursor {
+        terminates by vals.length - cursor
+    {
         transition cursor >= vals.length {
             true -> {},
             false -> {
@@ -9653,7 +9882,8 @@ machine write_simd_f32_seq(
         cursor: u64
     )
         requires cursor <= vals.length
-        terminates by vals.length - cursor {
+        terminates by vals.length - cursor
+    {
         transition cursor >= vals.length {
             true -> {},
             false -> {
@@ -9682,7 +9912,8 @@ machine write_simd_f64_seq(
         cursor: u64
     )
         requires cursor <= vals.length
-        terminates by vals.length - cursor {
+        terminates by vals.length - cursor
+    {
         transition cursor >= vals.length {
             true -> {},
             false -> {
@@ -9698,7 +9929,8 @@ machine read_simd_lane(
     place_index: u64,
     lane_index: u64
 ) -> |vals|::ScalarVal
-    crashes? Trap {
+    crashes? Trap
+{
     let binding: |st|::PlaceBinding = vm_place(vm, place_index);
     let elem_path: |st|::PathKey = |st|::path_append(binding.path, |st|::SEG_KIND_INDEX, |vals|::wadd64(binding.offset, lane_index));
     let lookup: |st|::ScalarLookupResult = |st|::cell_get(vm, binding.root_id, elem_path);
@@ -9716,7 +9948,8 @@ machine run_simd_module(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     transition expect_init_malformed {
         false -> run_module_with_types(bufs, semantic_length, 0u64, 0u64, structural_type_count),
         true -> {
@@ -9755,7 +9988,8 @@ machine run_simd_int_bin_i16x8(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -9820,7 +10054,8 @@ public machine test_packed_int_binary_and_refusals(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. WrappingAddI16x8 (sel 0): 0x7fff+1=0x8000, 0x8000+0xffff=0x7fff
     let left_i16: [u64; 8] = [
         0x7fffu64, 0x8000u64, 0x0f0fu64, 100u64, 0x4000u64, 10u64, 0xfff0u64, 1u64
@@ -9892,7 +10127,8 @@ public machine test_packed_int_binary_and_refusals(
         expect_init_malformed: bool8
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -9936,7 +10172,8 @@ public machine test_packed_int_binary_and_refusals(
     ) -> |eng|::RunEvent
         requires lanes <= 4294967295u64
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_u8_type());
@@ -9968,7 +10205,8 @@ public machine test_packed_int_binary_and_refusals(
         selector: u8
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_i64_type());
@@ -10004,7 +10242,8 @@ public machine test_packed_int_binary_and_refusals(
         case_bufs: @mutable EngineTestBufs
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_u8_type());
@@ -10043,7 +10282,8 @@ public machine test_packed_int_unary_shift_abs(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ShiftLeftI16x8 (143, sel 23, imm=2): ok; imm=16 refused during init.
     require_ok(is_complete_unit(run_int_unary_i16x8(bufs, 23u8, true, 2u8, 0x8000u64, 3u64, false)));
     require_ok(read_simd_lane(@bufs.vm, 1u64, 0u64).lo == 0u64 && read_simd_lane(@bufs.vm, 1u64, 4u64).lo == 12u64);
@@ -10062,7 +10302,8 @@ public machine test_packed_int_unary_widen(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Short-input widening: LoadI16x4ZeroExtend (sel 3) & WidenDupU8x4ToI16x8 (sel 14).
     require_ok(is_complete_unit(run_short_widen_case(bufs, 3u8, simd_int_type(|places|::INT_WIRE_SIGNED, 16u16), 7u64)));
     require_ok(read_simd_lane(@bufs.vm, 1u64, 0u64).lo == 7u64 && read_simd_lane(@bufs.vm, 1u64, 4u64).lo == 0u64);
@@ -10075,7 +10316,8 @@ public machine test_packed_int_unary_mask_reduce(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // MovemaskU8x16 (sel 19): high half negative -> 0xff00.
     require_ok(is_complete_unit(run_movemask_case(bufs)));
     require_ok(read_simd_lane(@bufs.vm, 1u64, 0u64).lo == 0xff00u64);
@@ -10090,7 +10332,8 @@ public machine test_packed_int_ternary(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Ternary (156): MulAddI16x8 (1), MulSubI16x8 (2), UdotAddU8x16ToU32x4 (4), unknown (10).
     require_ok(is_complete_unit(run_madd_i16x8_case(bufs, 1u8)));
     require_ok(read_simd_lane(@bufs.vm, 3u64, 0u64).lo == 11u64);
@@ -10111,7 +10354,8 @@ machine run_int_unary_i16x8(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -10149,7 +10393,8 @@ machine run_short_widen_case(
     elem_val: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -10179,7 +10424,8 @@ machine run_movemask_case(
     case_bufs: @mutable EngineTestBufs
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_u8_type());
@@ -10209,7 +10455,8 @@ machine run_reduce_add_i16x8_case(
     case_bufs: @mutable EngineTestBufs
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -10241,7 +10488,8 @@ machine run_madd_i16x8_case(
     selector: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let i16_ty: |places|::ScalarTypeWire = simd_int_type(|places|::INT_WIRE_SIGNED, 16u16);
@@ -10277,7 +10525,8 @@ machine run_udot_add_case(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_u8_type());
@@ -10313,7 +10562,8 @@ public machine test_packed_float_binary(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // PackedFloatBinary (148): MinF32x4 (19) & CmpEqF32x4 (13) with NaN and signed zero.
     let f32_left: [u32; 4] = [0x7fc00001u32, 0x80000000u32, 0x3f800000u32, 0x40000000u32];
     let f32_right: [u32; 4] = [0x40400000u32, 0x00000000u32, 0x7fc00002u32, 0x40000000u32];
@@ -10338,7 +10588,8 @@ public machine test_packed_float_unary(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // PackedFloatUnary (153): SqrtF32x4 (2), ConvertF32x4ToI32x4Saturating (5), NegF32x4 (6), unknown (30).
     let sq_in: [u32; 4] = [0x41100000u32, 0xbf800000u32, 0x7fc00000u32, 0x7f800000u32];
     require_ok(is_complete_unit(run_f32x4_un_case(bufs, 2u8, @sq_in[..], false, false)));
@@ -10372,7 +10623,8 @@ public machine test_packed_float_ternary(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // PackedFloatTernary (149): FmaF32x4 (0: a*b+c), FmaF32x8 (3: b*c+a), retired 1/2/4 rejected during init.
     require_ok(is_complete_unit(run_fma_case(bufs, 0u8, 4u64, false)));
     // a=2.0, b=3.0, c=5.0 -> a*b+c = 11.0 (0x41300000)
@@ -10394,7 +10646,8 @@ machine run_f32x4_bin_case(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_f32_type());
@@ -10436,7 +10689,8 @@ machine run_f32x4_un_case(
     expect_init_malformed: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_f32_type());
@@ -10472,7 +10726,8 @@ machine run_f64x2_reduce_case(
     in_bits: @[u64]
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_f64_type());
@@ -10505,7 +10760,8 @@ machine run_fma_case(
 ) -> |eng|::RunEvent
     requires lanes <= 4294967295u64
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     register_simd_scalar_type(case_bufs, @mutable writer, 0u64, 10u64, scalar_f32_type());
@@ -10539,7 +10795,8 @@ public machine test_packed_simd_validation_refusals(
 )
     satisfies EngineTests::packed_simd
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Non-SharedBorrow access refused.
     require_ok(is_malformed(run_validation_case(bufs, |tags|::ACCESS_OWNED, 4u64, false, |tags|::MULTIPLICITY_UNRESTRICTED, false, false)));
     require_ok(is_malformed(run_validation_case(bufs, |tags|::ACCESS_MUTABLE_BORROW, 4u64, false, |tags|::MULTIPLICITY_UNRESTRICTED, false, false)));
@@ -10566,7 +10823,8 @@ public machine test_packed_simd_validation_refusals(
     ) -> |eng|::RunEvent
         requires in_len <= 4294967295u64
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let elem_ty: |places|::ScalarTypeWire = match wrong_elem {
@@ -10618,7 +10876,8 @@ public machine test_linear_sum_inactive_payload_moves(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive: whole linear move (124) of an empty-payload case, re-move, and case check (66).
     require_ok(is_complete_unit(run_linear_move_case(bufs, 0u8)));
     // Positive: store linear empty-payload case into record field (78) and move field back out (77).
@@ -10633,7 +10892,8 @@ public machine test_linear_sum_inactive_payload_moves(
         mode: u8
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let empty_off: u64 = writer.offset;
@@ -10731,7 +10991,8 @@ public machine test_processor_state_and_register_ops(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Tag 126: CpuPause advances; bad result fails at runtime, trailing byte fails at init.
     require_ok(is_complete_unit(run_proc_case(bufs, 0u8, false)));
     require_ok(is_malformed(run_proc_case(bufs, 1u8, false)));
@@ -10772,7 +11033,8 @@ public machine test_processor_state_and_register_ops(
         expect_init_malformed: bool8
     ) -> |eng|::RunEvent
         terminates?
-        crashes? Trap {
+        crashes? Trap
+    {
         reset_entry_literal_places(case_bufs);
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let empty_off: u64 = writer.offset;
@@ -11038,7 +11300,8 @@ machine register_align_scalar_type(
     type_id: u64,
     scalar_type: |places|::ScalarTypeWire
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], scalar_type);
     let shape_end: u64 = writer.offset;
@@ -11071,7 +11334,8 @@ machine register_align_array_type(
     literal_extent: bool8,
     lane_count: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     _ = |wire|::write_id(writer, @mutable bufs.semantic[..], elem_type_id);
     match literal_extent {
@@ -11119,7 +11383,8 @@ machine register_align_record_type(
     first_scalar: |places|::ScalarTypeWire,
     second_scalar: |places|::ScalarTypeWire
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     match shape_tag == |stype|::TAG_RECORD_AUTHORED {
         true -> {
@@ -11163,7 +11428,8 @@ machine register_align_simple_shape(
     shape_tag: u8,
     target_type: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_start: u64 = writer.offset;
     let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
     require_ok(row_index < rows.length);
@@ -11194,7 +11460,8 @@ machine run_align_case(
     expect_init_malformed: bool8
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     reset_entry_literal_places(case_bufs);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let u8_ty: |places|::ScalarTypeWire = scalar_u8_type();
@@ -11296,7 +11563,8 @@ public machine test_storage_alignment_op(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive cases: primitive scalars, fixed array, packed/authored records, reference/view carriers, and projected field clamped to root alignment.
     run_align_case(bufs, 0u8, 1u64, true, false);
     run_align_case(bufs, 1u8, 4u64, true, false);
@@ -11376,7 +11644,8 @@ public machine test_crash_route_closed_integer_predicates(
 )
     satisfies EngineTests::ops_safety
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |places|::ScalarTypeWire = scalar_u64_type();
     let u32_ty: |places|::ScalarTypeWire = scalar_u32_type();
     let args_3_7: [|vals|::ScalarVal; 2] = [|vals|::u64_val(3u64), |vals|::u64_val(7u64)];

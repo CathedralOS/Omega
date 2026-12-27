@@ -214,10 +214,11 @@ public data Coercion [copy] {
 public machine decode_prelude_and_proof_scope(
     bytes: @[u8],
     offset: u64,
+    proof: @mutable u64,
     identity_count: u64,
     param_types_scratch: @mutable [u32]
 ) -> PreludeAndProofScopeResult {
-    let theorem_params: SectionCountResult = decode_theorem_parameters(bytes, offset);
+    let theorem_params: SectionCountResult = decode_theorem_parameters(bytes, $proof);
     let theorem_apps: SectionCountResult = match theorem_params.status == |codec|::CODEC_OK {
         true -> decode_theorem_applications(bytes, theorem_params.next),
         false -> |pre_wire|::failed_section_count(theorem_params.status, offset)
@@ -238,8 +239,9 @@ public machine decode_prelude_and_proof_scope(
         true -> decode_identity_formations(bytes, carriers.next, identity_count),
         false -> |pre_wire|::failed_section_count(carriers.status, offset)
     };
+    $proof = formations.next;
     let qualifications: ScalarQualificationsResult = match formations.status == |codec|::CODEC_OK {
-        true -> decode_scalar_qualifications(bytes, formations.next, identity_count),
+        true -> decode_scalar_qualifications(bytes, offset, identity_count),
         false -> |pre_wire|::failed_scalar_qualifications(formations.status, offset)
     };
     let quotients: QuotientCatalogResult = match qualifications.status == |codec|::CODEC_OK {

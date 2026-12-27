@@ -44,7 +44,8 @@ machine check(
 )
     ensures condition
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -59,7 +60,8 @@ machine publish_plan(
     buffer: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffer.input);
     buffer.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let machine_name: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::build");
@@ -229,7 +231,8 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
     satisfies ReturnedProductTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |publish|::CanonicalPublishResult = publish_plan(b);
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     let artifact: @[u8] = @b.artifact[..published.written];
@@ -278,7 +281,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                     crash Trap;
                 }
             };
-            let semantic: @[u8] = @artifact[start..start + size];
+            let semantic: @[u8] = |tables|::semantic(@b.tables);
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
             mutable out: [u8; 32];
             check(|product|::complete_closed(
@@ -323,7 +326,8 @@ machine exercise(
 )
     terminates?
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let types: @[|catalog|::StructuralRow] = |storage|::catalog_structural_types_prefix(@session_buffers.catalog_bufs, 6);
     mutable out: [u8; 32];
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
@@ -564,7 +568,8 @@ machine check_plan(
     successor: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
     match |planner|::allocate_dynamic_manifest_buffers() {
@@ -659,7 +664,8 @@ machine check_named_variant(
     root: u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
     match |planner|::allocate_dynamic_manifest_buffers() {
@@ -719,7 +725,8 @@ public machine test_returned_settings_round_trip_and_completeness(
 )
     satisfies ReturnedProductTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check(buffers.product_text.length > 0u64);
     // Empty receiver (mask 0) and complete receiver (x86 + subsystem + optimizations) are accepted.
     check(|returned_settings|::settings_record_complete(0u8));
@@ -781,7 +788,8 @@ public machine test_returned_settings_round_trip_and_completeness(
         expected_status: u8
     )
         reaches |os_vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable manifest: |planner|::ParsedBuildManifest;
         mutable validated: |planner|::ValidatedBuildPlan;
         match |planner|::allocate_dynamic_manifest_buffers() {

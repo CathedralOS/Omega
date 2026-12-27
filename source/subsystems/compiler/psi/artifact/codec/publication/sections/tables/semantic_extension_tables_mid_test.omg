@@ -21,7 +21,8 @@ public trait SemanticExtensionMidTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -44,7 +45,8 @@ machine make_digest(
     )
         requires dst.length == 32u64
         requires index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition index >= 32u64 {
             true -> {},
             false -> {
@@ -337,7 +339,7 @@ machine test_slots4_8_proof_decls(
     );
     let w5: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_scalar_predicate_definitions_section(
         @mutable buf[..],
-        w4.next_pos,
+        768,
         @preds[..],
         @erased[..],
         @vdecls[..],
@@ -345,7 +347,7 @@ machine test_slots4_8_proof_decls(
     );
     let w6: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_proposition_applications_section(
         @mutable buf[..],
-        w5.next_pos,
+        w4.next_pos,
         @prop_apps[..],
         @bargs[..],
         @reqs[..],
@@ -354,7 +356,8 @@ machine test_slots4_8_proof_decls(
     );
     let w7: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_evidence_terms_section(@mutable buf[..], w6.next_pos, @ev_terms[..], @reqs[..], @spans[..], pool);
     let w8: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_evidence_contract_lanes_section(@mutable buf[..], w7.next_pos, @lanes[..], @subjects[..], pool);
-    let dec: |pc_cat|::ProofDeclarationsAndEvidenceResult = |pc_cat|::decode_proof_declarations_and_evidence(@buf[..], 0u64);
+    mutable predicates: u64 = 768;
+    let dec: |pc_cat|::ProofDeclarationsAndEvidenceResult = |pc_cat|::decode_proof_declarations_and_evidence(@buf[..], 0u64, @mutable predicates);
     let bad_slot: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_scalar_predicate_definitions_section(
         @mutable buf[..],
         0u64,
@@ -365,7 +368,7 @@ machine test_slots4_8_proof_decls(
     );
     w4.code == |ext|::EXT_OK && w5.code == |ext|::EXT_OK && w6.code == |ext|::EXT_OK && w7.code == |ext|::EXT_OK && w8.code == |ext|::EXT_OK && dec.status == |decl_err|::CODEC_OK
         && dec.proposition_declaration_count == 1u64 && dec.scalar_predicate_count == 1u64 && dec.proposition_application_count == 1u64 && dec.evidence_term_count == 1u64
-        && dec.evidence_contract_lane_count == 2u64 && dec.next_offset == w8.next_pos && bad_slot.code == |ext|::EXT_ERR_INVALID_SPAN
+        && dec.evidence_contract_lane_count == 2u64 && dec.next_offset == w8.next_pos && predicates == w5.next_pos && bad_slot.code == |ext|::EXT_ERR_INVALID_SPAN
 }
 
 machine test_slots9_11_outputs_and_conf(
@@ -541,7 +544,8 @@ machine test_slots9_11_outputs_and_conf(
 
 machine run_all_mid_tests()
     satisfies SemanticExtensionMidTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 192];
     fill_pool(@mutable pool);
     require_true(test_slot1_envelopes(@pool[..]));

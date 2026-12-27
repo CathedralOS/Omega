@@ -41,7 +41,8 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -54,7 +55,8 @@ machine imported(
     locator: |adapter|::Locator
 ) -> |decoder|::DecodedImportLocator
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition locator {
         |adapter|::Locator::Import { value } -> value,
         _ -> {
@@ -81,7 +83,8 @@ data FixtureBuffers [linear] {
 machine fixture_buffers_create(
 ) -> FixtureBuffers
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: |db|::DynamicBuffer<|adapter|::Locator> = match |db|::allocate::<|adapter|::Locator>(2u64) {
         |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer } -> move buffer,
         |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
@@ -102,7 +105,8 @@ machine fixture_buffers_create(
 machine fixture_buffers_release(
     fixture_bufs: FixtureBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { rows, pool_bytes } = move fixture_bufs;
     |db|::release::<u8>(move pool_bytes);
     |db|::release::<|adapter|::Locator>(move rows);
@@ -112,7 +116,8 @@ machine row_at(
     fixture_bufs: @FixtureBuffers,
     index: u64
 ) -> |adapter|::Locator
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|adapter|::Locator] = |db|::as_slice::<|adapter|::Locator>(@fixture_bufs.rows);
     check(index < slice.length);
     slice[index]
@@ -123,7 +128,8 @@ machine set_row_at(
     index: u64,
     value: |adapter|::Locator
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @mutable [|adapter|::Locator] = |db|::as_mut_slice::<|adapter|::Locator>(@mutable fixture_bufs.rows);
     check(index < slice.length);
     slice[index] = value;
@@ -134,7 +140,8 @@ machine declaration(
     sign: u8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // The case ID, field ID and field identity deliberately differ.
     let text: @[u8] = "ForeignBinding::Syscall number";
     field_value.identities[1] = |prefix|::IdentitySlot { start: 0, end: 23 };
@@ -175,7 +182,8 @@ machine stage(
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
     field_value.owner.invocation = 4;
@@ -211,7 +219,8 @@ machine commit(
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let result: |tickets|::Result = |adapter|::commit(
         @mutable field_value.host,
         act_bufs,
@@ -233,7 +242,8 @@ machine store(
     value: |values|::ScalarVal
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check(|storage|::cell_set(vm, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE_FIELD, 2), value));
 }
 
@@ -243,7 +253,8 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     satisfies NativeRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
@@ -292,7 +303,8 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
     satisfies NativeRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
@@ -342,7 +354,8 @@ machine publish(
     preparation: u64,
     width: u64
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     mutable author: |published|::Origin;
     author.source_id = 2;
     author.span.start = 4;
@@ -387,7 +400,8 @@ machine execute(
     site_bufs: @mutable |sites|::BindingsBuffers,
     vm: @|storage|::InterpreterState
 ) -> |sites|::Outcome
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |sites|::commit(
         bindings,
         site_bufs,
@@ -407,7 +421,8 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     satisfies NativeRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable bindings: |sites|::Bindings;
     mutable site_bufs: |sites|::BindingsBuffers = match |sites|::allocate_buffers() {
@@ -561,7 +576,8 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     satisfies NativeRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
@@ -585,7 +601,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     buffers.session.host.receiver_type = 7;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.waiting.summary.identity_count = field_value.identities.length;
-    buffers.vm.waiting.summary.sections.semantic_len = field_value.semantic.length;
+    buffers.vm.waiting.summary.expanded_length = field_value.semantic.length;
     buffers.vm.waiting.serial = 2;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
@@ -665,7 +681,8 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         buffers: @mutable |fixtures|::Buffers,
         field_value: @Fixture
     ) -> |requests|::Response
-        reaches |os_vm|::OsPageMemory {
+        reaches |os_vm|::OsPageMemory
+    {
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
@@ -689,7 +706,8 @@ public machine test_aud5_foreign_export_locator_decoding_and_validation(
     satisfies NativeRequestTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);

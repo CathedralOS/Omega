@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_packed_tables}/packed.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
@@ -59,24 +60,10 @@ machine encode_operation_evidence_section(
     fp: @[u8; 32],
     out: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
-    transition input.evidence_seal_count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
-        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, 0u64, "PSIOEVD\0\x01\0\x8F\0");
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_bytes(out, 12u64, @fp[..]),
-                _ -> w0
-            };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_u32(out, 44u64, input.evidence_seal_count as u32),
-                _ -> w1
-            };
-            transition !w2.ok {
-                true -> w2,
-                _ -> encode_operation_evidence_seals(input, out, 48u64, 0u64)
-            }
-        }
-    }
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |canon|::CANONICAL_MAX_EVIDENCE_BYTES];
+    let length: u64 = encode_packed(input, fp, out, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
+    |codec_bytes|::WriteResult { ok: length != 0, next_pos: length }
 }
 
 // Fingerprint each seal over its original parts, then pack the concatenated

@@ -35,8 +35,6 @@ public machine index_size(
     }
 }
 
-// One slot per seal admits arbitrary ordering. Extra slots (up to twice
-// the count) reduce collisions. Ordered keys need no scratch.
 public machine read(
     bytes: @[u8],
     module: |loading|::TerminalPsiIdentity,
@@ -44,17 +42,9 @@ public machine read(
     goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
-    mutable cursor_position: |cursor|::Cursor = |cursor|::cursor_new();
-    let magic: [u8; 8] = "PSIOEVD\0";
-    let markers: u32 = 1u32 | (143u32 << 16u32);
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable cursor_position, @magic, markers);
-    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable cursor_position, 32);
-    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable cursor_position, 48);
-    transition {
-        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> Receipt::Invalid,
-        module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
-        _ -> receive_rows(bytes, cursor_position.offset, count.value, scratch, goals, work)
-    }
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; 163840];
+    read_packed(bytes, module, scratch, goals, work, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..])
 }
 
 // The seal count bounds the expanded table. Each goal span addresses the

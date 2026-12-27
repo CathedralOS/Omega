@@ -185,7 +185,8 @@ public machine select_entry(
         selected: u64
     ) -> u64
         requires slot <= count && count <= program.machines.length
-        terminates by count - slot {
+        terminates by count - slot
+    {
         transition {
             slot == count && selected == 0 && unbound -> count,
             slot == count -> selected,
@@ -234,7 +235,8 @@ machine direct_execution(
         suspends_anywhere: bool8
     ) -> bool8
         requires remaining <= program.machines.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(typed, program, program.inst_count as u64)),
             _ -> {
@@ -260,7 +262,8 @@ machine direct_execution(
         remaining: u64
     ) -> bool8
         requires remaining <= program.insts.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             |lowered_ir|::insts_at(program, remaining - 1).op == |lowered_ir|::OP_BOUNDARY_CALL -> {
@@ -298,7 +301,8 @@ machine direct_execution(
         remaining: u64
     ) -> bool8
         requires remaining <= program.boundary_provider_selections.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> false,
             _ -> {
@@ -778,7 +782,8 @@ machine max_machine_blocks_in_program(
         best: u64
     ) -> u64
         requires limit <= program.machines.length
-        terminates by limit -| index {
+        terminates by limit -| index
+    {
         transition index >= limit {
             true -> best,
             false -> {
@@ -1354,12 +1359,8 @@ public machine verify_canonical_psiart_closed_module(
         false -> {
             // Round trips retain checked operations, including their seals.
             // An empty target keeps every machine in the portable artifact.
-            // A machine occupies at least one semantic byte. Bound the
-            // scratch by both the actual input and the catalog domain.
-            let count: u64 = match decoded_envelope.slices.semantic_len < |canonical_publish|::CANONICAL_MAX_MACHINES {
-                true -> decoded_envelope.slices.semantic_len,
-                false -> |canonical_publish|::CANONICAL_MAX_MACHINES
-            };
+            // Packed pages can represent many machines in a few bytes.
+            let count: u64 = |canonical_publish|::CANONICAL_MAX_MACHINES;
             match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(count) {
                 |dyn|::CreateOutcome::Failed -> fail,
                 |dyn|::CreateOutcome::Ok { buffer as owned } -> {

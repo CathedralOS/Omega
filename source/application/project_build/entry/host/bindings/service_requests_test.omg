@@ -71,7 +71,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     mutable names: [|prefix|::IdentitySlot; 10];
     names[9] = |prefix|::IdentitySlot { start: 0, end: 5 };
     names[4] = |prefix|::IdentitySlot { start: 5, end: 11 };
-    summary.sections.semantic_len = semantic.length;
+    summary.expanded_length = semantic.length;
     summary.counts.service_count = 2;
     summary.counts.service_parent_count = 1;
     buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, parents_count: 1, .. };
@@ -441,7 +441,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
     mutable summary: |inspection|::ModuleSummary;
     summary.identity_count = 10;
-    summary.sections.semantic_len = 4;
+    summary.expanded_length = 4;
     mutable names: [|prefix|::IdentitySlot; 10];
     names[9] = |prefix|::IdentitySlot { start: 0, end: 4 };
     summary.counts.service_count = 1;

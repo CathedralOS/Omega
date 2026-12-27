@@ -18,7 +18,8 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     match condition {
         true -> {},
         _ -> {
@@ -30,7 +31,8 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -38,7 +40,8 @@ machine read_byte_checked(
     buffer: @[u8],
     byte_offset: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     transition byte_offset < buffer.length {
         true -> buffer[byte_offset],
         false -> out_of_bounds()
@@ -46,7 +49,8 @@ machine read_byte_checked(
 
     machine out_of_bounds(
     ) -> u8
-        crashes Trap {
+        crashes Trap
+    {
         crash Trap;
     }
 }
@@ -56,7 +60,8 @@ machine write_byte_checked(
     byte_offset: u64,
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match byte_offset < buffer.length {
         true -> {
             buffer[byte_offset] = value;
@@ -73,7 +78,8 @@ machine write_empty_placement(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_u64(writer, buffer, 1001u64));
     require_ok(|wire|::write_bool(writer, buffer, false));
     require_ok(|wire|::write_u64(writer, buffer, 8u64));
@@ -89,7 +95,8 @@ machine write_minimal_boundary_machine_row(
     buffer: @mutable [u8],
     boundary_id: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, boundary_id));
     require_ok(|wire|::write_bool(writer, buffer, false)); // declaration: None
     require_ok(|wire|::write_bool(writer, buffer, false)); // numeric_intrinsic: None
@@ -132,7 +139,8 @@ machine write_sample_access_view_input(
     position: u32
 )
     requires position < 4294967295u32
-    crashes? Trap {
+    crashes? Trap
+{
     let commitment: [u8; 32] = "1234567890abcdef1234567890abcdef";
     let record: |tags|::AccessViewInputRecord = |tags|::AccessViewInputRecord {
         machine_id: machine_id,
@@ -162,7 +170,8 @@ machine write_minimal_reborrow_row(
     machine_id: u64,
     operation_id: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, machine_id));
     require_ok(|wire|::write_id(writer, buffer, operation_id));
     require_ok(|wire|::write_u8(writer, buffer, |catalog|::RESTORATION_EXCLUSIVE_REACTIVATION));
@@ -201,7 +210,8 @@ machine write_minimal_reborrow_row(
 
 public machine test_empty_and_combined_sequential_catalogs()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable view_plans: [|catalog|::AccessViewPlanRow; 2];
     mutable lifecycles: [|catalog|::AccessLifecyclePlanRow; 2];
     mutable view_inputs: [|catalog|::AccessViewInputRow; 2];
@@ -394,7 +404,8 @@ public machine test_empty_and_combined_sequential_catalogs()
 
 public machine test_access_view_plans_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -571,7 +582,8 @@ public machine test_access_view_plans_catalog_positive_and_negative()
 
 public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -681,7 +693,8 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
 
 public machine test_access_view_inputs_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -726,7 +739,8 @@ public machine test_access_view_inputs_catalog_positive_and_negative()
 
 public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -849,7 +863,8 @@ public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
 
 public machine test_execution_payloads()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(read_execution("\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x04").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x0a\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
@@ -883,7 +898,8 @@ machine read_execution(
 
 public machine test_write_execution_payloads()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_encoding(|execution|::Execution { tag: |execution|::PROVIDER,.. }, 0u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::ACCESS_VIEW,.. }, 3u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_READ_BYTE,.. }, 19u8, 1);
@@ -914,7 +930,8 @@ machine check_encoding(
     tag: u8,
     width: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable buffer: [u8; 17];
     require_ok(|execution|::write(@mutable writer, @mutable buffer[..], value));
@@ -926,7 +943,8 @@ machine check_encoding(
 
 public machine test_boundary_machines_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_boundary_machines(10u8, 99u64);
     check_boundary_machines(19u8, 0u64);
     check_boundary_machines(20u8, 0u64)
@@ -936,7 +954,8 @@ machine check_boundary_machines(
     execution_tag: u8,
     requirement: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 1536];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let nonzero_digest: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -988,7 +1007,7 @@ machine check_boundary_machines(
         },
         false -> {}
     };
-    // Marker 329 operational_dependencies: None
+    // operational_dependencies: None
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
 
     // numeric_intrinsic: Some(Negation(F64)) -> [3, 1, 0, 0, 0*20]
@@ -1277,7 +1296,8 @@ machine zero_range(
     byte_index: u64
 )
     requires start <= buffer.length && byte_count <= buffer.length - start && byte_index <= byte_count
-    terminates by byte_count - byte_index {
+    terminates by byte_count - byte_index
+{
     match byte_index == byte_count {
         true -> {},
         false -> {
@@ -1294,7 +1314,8 @@ machine zero_range(
 
 public machine test_calling_signatures_and_abi_and_policy_catalogs()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // --- Section 6: calling_signatures ---
     mutable sig_buffer: [u8; 128];
     mutable sig_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1554,7 +1575,8 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
 
 public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scalar_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: 2u8,
@@ -1843,7 +1865,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
 
 public machine test_boundary_operational_dependencies_wire_decode()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let nonzero_digest: [u8; 32] = "1234567890abcdef1234567890abcdef";
@@ -1870,7 +1893,7 @@ public machine test_boundary_operational_dependencies_wire_decode()
     require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
     // execution: Provider (tag 0)
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
-    // Marker 329 operational_dependencies: Some([false/[], false/[0], true/[], false/[0], false/[]])
+    // operational_dependencies: Some([false/[], false/[0], true/[], false/[0], false/[]])
     let dep_flag_offset: u64 = writer.offset;
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
     // Axis 0: concrete=false, params=[]
@@ -1942,4 +1965,3 @@ public machine test_boundary_operational_dependencies_wire_decode()
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
     write_byte_checked(@mutable buffer[..], dep_concrete_offset, saved_conc);
 }
-

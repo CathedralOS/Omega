@@ -1,3 +1,4 @@
+use publication/providers/provider_candidates.omg as candidates;
 // End-to-end canonical `PSITERM\0` semantic-module round-trip test combining
 // operations (#28723 + PSI-03 Slice A-2), prelude (#28700), middle slots 1-17
 // (#28708 + #28735), and access/tail sections (#28680/#28689) through
@@ -41,7 +42,8 @@ machine require_ok(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -63,7 +65,8 @@ machine make_digest(
         index: u64
     )
         requires dst.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition index >= 32u64 {
             true -> {},
             false -> {
@@ -85,7 +88,8 @@ machine write_zero_slots(
         offset: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> offset,
             false -> {
@@ -260,7 +264,8 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies FullPsitermRoundtripTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(build_minimal_module_input(buffers));
 
     // Prelude pre-bytes: 18 empty list slots (72B).
@@ -306,11 +311,7 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     let folded_len: u64 = apps_res.next_pos;
     require_ok(folded_len <= folded_and_apps.length);
 
-    // Middle slots 1-11 (44B).
-    mutable mid_eleven: [u8; 44];
-    require_ok(write_zero_slots(@mutable mid_eleven[..], 11u64) == 44u64);
-
-    // Middle slots 12-17: slots 12-16 empty (20B) + real slot-17 declaration contract (#28735).
+    // Seven empty declaration lists precede the contract.
     mutable empty_pool: [u8; 4];
     let empty_u32: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
     let body: |mid_con|::DeclarationContractBody = make_empty_contract_body(empty_u32);
@@ -319,10 +320,10 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     require_ok(body_res.code == |ext|::EXT_OK && body_res.next_pos > 0u64 && body_res.next_pos <= body_buf.length);
     let contract_entries: [|mid_con|::DeclarationContractEntry; 1] = [|mid_con|::DeclarationContractEntry { contract_id: 10u64, body_bytes: |ext|::ExtensionByteSpan { start: 0u64, len: body_res.next_pos } }];
     mutable mid_tail_six: [u8; 512];
-    require_ok(write_zero_slots(@mutable mid_tail_six[..], 5u64) == 20u64);
+    require_ok(write_zero_slots(@mutable mid_tail_six[..], 7u64) == 28u64);
     let con_res: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(
         @mutable mid_tail_six[..],
-        20u64,
+        28u64,
         @contract_entries[..],
         @body_buf[..body_res.next_pos]
     );
@@ -358,21 +359,26 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     let tail_len: u64 = tail_res.next_pos;
     require_ok(tail_len <= tail_nine.length);
 
+    mutable proofs: [u8; 128];
+    require_ok(tail_len >= 32);
+    let proof_rows: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable proofs[..], 64, @tail_nine[32..tail_len]);
+    require_ok(proof_rows.ok && proof_rows.next_pos <= proofs.length);
+    let empty_rows: [|candidates|::Row; 0] = [];
     // Encode complete canonical PSITERM\0 semantic module.
     let encoded: |codec_bytes|::WriteResult = |sem_sec|::encode_semantic_module_with_all_extensions(
         @buffers.input,
         @mutable buffers.scratch,
+        @empty_rows[..],
         @mutable buffers.artifact[..],
-        unsupported_zero,
-        @prelude_pre[..],
+        @proofs[..proof_rows.next_pos],
+        @prelude_pre[28..],
         @folded_and_apps[..folded_len],
-        @mid_eleven[..],
         @mid_tail_six[..mid_tail_len],
         @qual_changes[..],
         @access_four[..],
         @calling_sigs[..],
         @exports_opaque[..],
-        @tail_nine[..tail_len]
+        @tail_nine[..32]
     );
     require_ok(encoded.ok && encoded.next_pos > 0u64 && encoded.next_pos <= buffers.artifact.length);
     let sem_len: u64 = encoded.next_pos;
@@ -406,17 +412,17 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     let bad_mid: |codec_bytes|::WriteResult = |sem_sec|::encode_semantic_module_with_all_extensions(
         @buffers.input,
         @mutable buffers.scratch,
+        @empty_rows[..],
         @mutable buffers.artifact[..],
-        unsupported_zero,
-        @prelude_pre[..],
+        @proofs[..proof_rows.next_pos],
+        @prelude_pre[28..],
         @folded_and_apps[..folded_len],
-        @mid_eleven[..],
         @mid_tail_six[..23u64],
         @qual_changes[..],
         @access_four[..],
         @calling_sigs[..],
         @exports_opaque[..],
-        @tail_nine[..tail_len]
+        @tail_nine[..32]
     );
     require_ok(!bad_mid.ok);
 }
@@ -425,7 +431,8 @@ public machine test_combined_extended_and_slice_a2_operation_stream(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies FullPsitermRoundtripTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.struct_id_count = 2u64;
     buffers.input.struct_ids[0] = 61u64;

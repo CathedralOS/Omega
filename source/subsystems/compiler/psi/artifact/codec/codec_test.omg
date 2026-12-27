@@ -1,3 +1,5 @@
+use compact_module.omg as compact;
+use {psi_packed_tables}/packed.omg as packed_table;
 use {psi_artifact_wire}/verification/proof_system.omg;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
@@ -147,7 +149,8 @@ public data CodecTestBufs {
 public data CodecTestFn = machine(bufs: @mutable CodecTestBufs) crashes? Trap;
 
 public machine with_codec_bufs<const Test: CodecTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CodecTestBufs;
     Test(@mutable bufs);
 }
@@ -163,7 +166,8 @@ machine require_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         _ -> {
@@ -203,7 +207,8 @@ machine slices_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == right_slice.length && index <= left_slice.length
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition index < left_slice.length {
             true ->
                 match left_slice[index] == right_slice[index] {
@@ -219,7 +224,8 @@ public machine test_envelope_publication_and_limits(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sem_arr: [u8; 19] = "semantic-payload-01";
     let opt_arr: [u8; 7] = "opt-rec";
     let dbg_arr: [u8; 13] = "dbg-map-bytes";
@@ -347,7 +353,8 @@ public machine test_manifest_and_closed_module_custody(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 17u8);
     let opt_id: [u8; 32] = sample_digest(42u8);
     let empty_arr: [u8; 1] = [0u8];
@@ -430,7 +437,8 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.buf_a[0u64] = 0u8;
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 33u8);
     let inv_scope: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 9u64 };
@@ -625,7 +633,8 @@ public machine test_entry_receipt_and_application_custody(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 7u8);
     let sig_id: [u8; 32] = sample_digest(7u8);
     let root_name: [u8; 4] = "Root";
@@ -767,7 +776,8 @@ machine fill_callback_roots(
     callback_index: u64
 )
     requires callback_index <= callbacks.length
-    terminates by callbacks.length - callback_index {
+    terminates by callbacks.length - callback_index
+{
     transition callback_index < callbacks.length {
         false -> {},
         true -> {
@@ -788,7 +798,8 @@ machine verify_callback_roots(
 )
     requires attached_roots.length >= 1u64 && callback_count <= attached_roots.length - 1u64 && callback_index <= callback_count
     terminates by callback_count - callback_index
-    crashes? Trap {
+    crashes? Trap
+{
     transition callback_index < callback_count {
         false -> {},
         true -> {
@@ -803,7 +814,8 @@ public machine test_entry_receipt_unbounded_roots_slice(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let semantic_id: |cm|::TerminalPsiIdentity = sample_psi_id(291u16, 9u8);
     let signature_id: [u8; 32] = sample_digest(9u8);
     let portable_meta: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(
@@ -911,10 +923,11 @@ public machine test_inspection_reads_independent_records(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
-    let semantic: [u8; 21] = "PSITERM\0I\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 35] = "PSITERM\0J\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -927,11 +940,11 @@ public machine test_inspection_reads_independent_records(
     let opt_len: u64 = encoded.len;
     // PublishedEntryMetadata from Rust's named-machine exporter.
     let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
-    mutable evidence: [u8; 48];
-    require_ok(|bytes|::write_bytes(@mutable evidence[..], 0, "PSIOEVD\0\x01\0\x8F\0").ok);
+    mutable evidence: [u8; 49];
+    require_ok(|bytes|::write_bytes(@mutable evidence[..], 0, "PSIOEVD\0\x02\0\x8F\0").ok);
     require_ok(|bytes|::write_bytes(@mutable evidence[..], 12, @fp[..]).ok);
     let publication: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@declaration[..], true, @evidence[..], @mutable bufs.pub_buf[..]);
-    require_ok(publication.status == |env|::ENV_OK && publication.written == 77);
+    require_ok(publication.status == |env|::ENV_OK && publication.written == 78);
     let empty: @[u8] = @evidence[0..0];
     let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
         @semantic[..],
@@ -939,7 +952,7 @@ public machine test_inspection_reads_independent_records(
         false,
         empty,
         true,
-        @bufs.pub_buf[0..77],
+        @bufs.pub_buf[0..78],
         @mutable bufs.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
@@ -950,7 +963,7 @@ public machine test_inspection_reads_independent_records(
     mutable slots: [|prefix|::IdentitySlot; 2];
     require_ok(
         match |records|::read(@bufs.buf_a[0..count], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
-            |records|::InspectionRecords::PendingModuleValidation { layout } -> (layout.next_semantic_table == 21 && layout.seal_count == 0),
+            |records|::InspectionRecords::PendingModuleValidation { layout } -> (layout.next_semantic_table == 9 && layout.seal_count == 0),
             _ -> false
         }
     );
@@ -981,7 +994,8 @@ public machine test_scalar_inspection_refusals(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable parameters: [|scalar|::ScalarValue; 4];
     mutable operations: [|scalar|::ScalarOperation; 4];
     mutable arguments: [u64; 4];
@@ -1003,7 +1017,7 @@ public machine test_scalar_inspection_refusals(
             _ -> false
         }
     );
-    let semantic: [u8; 21] = "PSITERM\0I\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 35] = "PSITERM\0J\x01\x8F\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -1053,7 +1067,8 @@ public data PublishTestBufs {
 public data PublishTestFn = machine(bufs: @mutable PublishTestBufs) crashes? Trap;
 
 public machine with_publish_bufs<const Test: PublishTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PublishTestBufs;
     Test(@mutable bufs);
 }
@@ -1070,7 +1085,8 @@ public machine test_publication_entry_bytes(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublicationEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     mutable source_bytes: [u8; 16384];
     let source: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(@mutable bufs.input, @mutable bufs.scratch, @mutable source_bytes[..]);
@@ -1088,7 +1104,8 @@ public machine test_publication_entry_bytes(
     )
         requires index <= source.length, source.length == canonical.length
         terminates by source.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < source.length {
             false -> {},
             true -> {
@@ -1103,7 +1120,8 @@ public machine test_publish_selected_record(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublicationEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let schema: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Schema");
     let record: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Record");
@@ -1257,7 +1275,8 @@ public machine test_public_contracts(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let main_name: @[u8] = "main.omg::main";
     let main_digest: [u8; 32] = [
         243, 103, 245, 230, 188, 9, 86, 55, 233, 98, 110, 64, 84, 104, 27, 87, 47, 35, 48, 52, 51, 19, 212, 71, 135, 216, 70, 0, 73, 111, 231, 101
@@ -1359,7 +1378,8 @@ public machine test_public_contracts(
         header: u64
     ) -> bool8
         requires header <= 32
-        crashes? Trap {
+        crashes? Trap
+    {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         require_ok(result.ok && bufs.scratch.decl_start[0] <= 16285);
         same(@bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], bufs.scratch.decl_start[0] + header, expected, 0)
@@ -1372,7 +1392,8 @@ public machine test_public_contracts(
         offset: u64
     ) -> bool8
         requires start <= 16317, 16349 <= encoded.length, offset <= 32
-        terminates by 32 - offset {
+        terminates by 32 - offset
+    {
         transition {
             offset == 32 -> true,
             offset < 32 && start + offset < encoded.length && encoded[start + offset] == expected[offset] -> same(encoded, start, expected, offset + 1),
@@ -1392,7 +1413,8 @@ public machine test_signed_local_borrowed_as_unsigned(
     bufs: @mutable PublishTestBufs
 )
     satisfies ScalarViewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let signed: |scalar|::ScalarType = |scalar|::signed_type(64);
     let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(64);
@@ -1442,7 +1464,8 @@ public machine test_signed_local_borrowed_as_unsigned(
     machine refuse(
         work: @mutable PublishTestBufs
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(!|canon|::publish_canonical_psiart_v4(@work.input, @mutable work.scratch, @mutable work.artifact[..]).ok);
     }
 
@@ -1450,15 +1473,17 @@ public machine test_signed_local_borrowed_as_unsigned(
         artifact: @[u8],
         scratch: @mutable |canon|::CanonicalPublishScratch
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
         let start: u64 = decoded.slices.semantic_start;
         let size: u64 = decoded.slices.semantic_len;
         require_ok(decoded.status == |env|::ENV_OK && start <= artifact.length && size <= artifact.length - start);
-        let semantic: @[u8] = @artifact[start..start + size];
+        let packed: @[u8] = @artifact[start..start + size];
         mutable tables: |catalog|::ModuleCatalogTables;
         mutable slices: TestCatalogSlices;
-        let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, @mutable scratch.identity_slots[..], @mutable tables, @mutable slices);
+        let module: |catalog|::SemanticModuleResult = decode_test_semantic(packed, @mutable scratch.identity_slots[..], @mutable tables, @mutable slices);
+        let semantic: @[u8] = |catalog|::semantic(@tables);
         require_ok(module.status == 0 && module.next == size && slices.machines[0].body.operation_count == 5);
         // Compare the published operation to the independent wire codec.
         mutable view: |eref|::EstablishReference;
@@ -1480,7 +1505,8 @@ public machine test_boolean_cell_has_storage_without_a_numeric_view(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::boolean_type(), false, 0);
     require_ok(cell == 1);
@@ -1508,7 +1534,8 @@ public machine test_scalar_storage_cleanup(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 16) == 2);
@@ -1531,7 +1558,8 @@ public machine test_published_boolean_storage_widths(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 8 };
     let bit: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 1 };
     let row: |canon|::PublishedStructuralTypeSpec = |canon|::make_primitive_scalar_type_spec(1, 0, 1, bit);
@@ -1557,7 +1585,8 @@ public machine test_published_boolean_storage_widths(
         wire: @[u8]
     )
         requires wire.length <= 3
-        crashes? Trap {
+        crashes? Trap
+    {
         let size: u64 = wire.length;
         let spec: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: width };
         let row: |canon|::PublishedStructuralTypeSpec = |canon|::make_primitive_scalar_type_spec(1, 0, 1, spec);
@@ -1580,7 +1609,8 @@ public machine test_envelope_seal_no_debug_matches_envelope_encode(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let semantic_payload: [u8; 7] = [11u8, 22u8, 33u8, 44u8, 55u8, 66u8, 77u8];
     let optimization_payload: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
     let publication_payload: [u8; 4] = [9u8, 8u8, 7u8, 6u8];
@@ -1623,7 +1653,8 @@ public machine test_envelope_seal_no_debug_matches_envelope_encode(
         index: u64
     )
         requires index <= source.length && start <= destination.length && source.length <= destination.length - start
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> {
                 destination[start + index] = source[index];
@@ -1638,7 +1669,8 @@ public machine test_system_build_semantic_writer_capacity(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     let limit: u64 = |canon|::CANONICAL_MAX_SEMANTIC_BYTES;
     require_ok(limit == 134217728);
     mutable optimization: |loading|::OptExecEncodeResult;
@@ -1669,7 +1701,8 @@ public machine test_last_module_projection_keeps_the_individual_depth_limit(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let limit: u64 = bufs.input.path_segs.length;
     require_ok(limit == |canon|::CANONICAL_MAX_PATH_SEGS && limit > 512);
@@ -1693,7 +1726,8 @@ public machine test_fixed_array_coordinate_fits_the_last_name_bytes(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let byte: |scalar|::ScalarType = |scalar|::unsigned_type(8);
     require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, false, 0) == 1);
@@ -1720,7 +1754,8 @@ public machine test_publish_fixed_scalar_array(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -1882,7 +1917,7 @@ machine published_profile(
                 true -> {
                     mutable workspace: |mobs|::ObservationProfileWorkspace;
                     let profile: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
-                        @artifact[start..start + size],
+                        |catalog|::semantic(@tables),
                         @scratch.identity_slots[..],
                         @summary,
                         @tables,
@@ -1908,7 +1943,8 @@ public machine test_scalar_leaf_program(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A signed shift count, widened result, and Boolean return exercise every
     // operand layout across a sealed public envelope.
     |canon|::reset_publish_input(@mutable bufs.input);
@@ -2136,7 +2172,8 @@ public machine test_scalar_leaf_program(
         left: u64,
         right: u64
     ) -> |scalar|::ScalarOperation
-        requires id <= 8 {
+        requires id <= 8
+    {
         |scalar|::ScalarOperation {
             id: id,
             kind: kind,
@@ -2156,7 +2193,8 @@ machine check_independent_bodies(
     bufs: @mutable PublishTestBufs,
     accepted: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = published.written;
     transition published.ok && used > 35 && used <= bufs.artifact.length {
@@ -2193,10 +2231,11 @@ machine check_unowned_seal(
     owner: u64
 )
     requires size >= 48 && size <= 8110
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..size], |cm|::default_load_limits());
     let publication: u64 = decoded.slices.publication_len;
-    require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 48 && !decoded.slices.has_debug);
+    require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 49 && !decoded.slices.has_debug);
     transition publication <= size {
         true -> {
             require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 27, publication + 82).ok);
@@ -2242,7 +2281,8 @@ public machine test_publication_schema_owners(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
@@ -2293,7 +2333,8 @@ machine check_opt_out(
     artifact: @[u8],
     terminates_locally: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |scope|::ScalarGraph;
     mutable graph_rows: [|scope|::GraphMachine; 4];
     read_published_graph(artifact, 1, @mutable graph, @mutable graph_rows[..]);
@@ -2306,19 +2347,21 @@ machine read_published_graph(
     graph: @mutable |scope|::ScalarGraph,
     graph_rows: @mutable [|scope|::GraphMachine]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     require_ok(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
-    let bytes: @[u8] = @artifact[start..start + length];
+    let packed: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable types: [u32; 1024];
     mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
     mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
-    let module: |catalog|::SemanticModuleResult = decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(packed, @mutable ids[..], @mutable tables, @mutable slices);
+    let bytes: @[u8] = |catalog|::semantic(@tables);
     require_ok(module.status == 0 && module.counts.machine_count == count && module.identity_count <= ids.length);
     require_ok(|scope|::bind_graph(
         bytes,
@@ -2350,7 +2393,8 @@ public machine test_unit_call_sites(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -2507,7 +2551,8 @@ public machine test_unit_call_sites(
         bufs: @mutable PublishTestBufs,
         accepted: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         let total_count: u64 = published.written;
         require_ok(published.ok && total_count > 35 && total_count <= bufs.artifact.length);
@@ -2537,7 +2582,8 @@ public machine test_published_scalar_call_arguments(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::argument_capacity
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     repeated_calls(@mutable bufs.input, false);
     require_ok(bufs.input.args.length == 1048576);
@@ -2572,7 +2618,8 @@ public machine test_mutable_record_parameter_leaves_the_cleanup_with_the_owner(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec { id: 1, multiplicity: |decl_tags|::MULTIPLICITY_AFFINE, .. };
     bufs.input.structural_type_count = 1;
@@ -2588,7 +2635,8 @@ public machine test_published_mixed_call_arguments(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::argument_capacity
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "u32");
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -2646,7 +2694,8 @@ machine repeated_calls(
     input: @mutable |canon|::CanonicalPublishInput,
     mixed: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     input.ops[0] = |scalar|::ScalarOperation {
         id: 1,
         result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(32) },
@@ -2678,7 +2727,8 @@ machine repeated_calls(
     )
         requires index <= 2048
         terminates by 2048 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 2048 {
             false -> {},
             true -> {
@@ -2785,7 +2835,8 @@ public machine test_literal_destination_does_not_publish_an_empty_write_frame(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[u8]");
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -2809,7 +2860,8 @@ public machine test_store_through_a_write_only_parameter_keeps_the_conservative_
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "u32");
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -2858,7 +2910,8 @@ public machine test_checked_integer_operations_share_one_machine_owner(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     with_helper(bufs);
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     bufs.input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: ty }, 3, 0);
@@ -2935,7 +2988,8 @@ machine with_helper(
 machine check_helper_frames(
     bufs: @mutable PublishTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bufs.artifact.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
@@ -2959,7 +3013,8 @@ public machine test_published_trapping_observations(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_primitive(bufs, |sop_enc|::TRAPPING_ADD);
 
     machine check_primitive(
@@ -2968,7 +3023,8 @@ public machine test_published_trapping_observations(
     )
         requires primitive >= 1 && primitive <= 8
         terminates by 8u8 - primitive
-        crashes? Trap {
+        crashes? Trap
+    {
         unit_program(bufs);
         let conversion: bool8 = primitive == |sop_enc|::TRAPPING_CONVERT;
         let shift: bool8 = primitive == |sop_enc|::TRAPPING_SHIFT_LEFT || primitive == |sop_enc|::TRAPPING_SHIFT_RIGHT;
@@ -3039,7 +3095,8 @@ public machine test_published_module_operation_budget(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let count: u64 = bufs.input.ops.length;
     require_ok(count >= 9491);
@@ -3077,7 +3134,8 @@ public machine test_published_module_operation_budget(
         index: u64
     )
         requires index <= operations.length
-        terminates by operations.length - index {
+        terminates by operations.length - index
+    {
         transition index < operations.length {
             false -> {},
             true -> {
@@ -3096,7 +3154,8 @@ public machine test_publish_integer_constant_words(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(128);
     let signed: |scalar|::ScalarType = |scalar|::signed_type(128);
@@ -3125,7 +3184,8 @@ public machine test_installed_entry_catalog(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
@@ -3186,7 +3246,8 @@ public machine test_freestanding_entry_uses_target_address_and_fixed_byte_count(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
         id: 3,
@@ -3224,7 +3285,8 @@ public machine test_shared_entry_record(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature { id: 7, parameter_count: 2, .. };
     key.parameters[0].identity = 17;
@@ -3254,7 +3316,8 @@ public machine test_physical_entry_storage(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let address_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(address))");
     let result_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(i32))");
@@ -3293,7 +3356,8 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     require_ok(|entry_fixture|::add_executable_entry(@mutable bufs.input, "linux_x86_64"));
     // Replace the fixture's synthetic association with a separate policy.
@@ -3412,7 +3476,8 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
         id: u32,
         expected: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let index: u64 = id as u64;
         require_ok(index > 0 && index <= scratch.identity_count && index <= scratch.identity_slots.length);
         let slot: |prefix|::IdentitySlot = scratch.identity_slots[index - 1];
@@ -3447,7 +3512,8 @@ public machine test_canonical_entry_contracts(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let before_names: u64 = bufs.input.name_len;
     require_ok(!|canon|::append_toolchain_entry(
@@ -3569,7 +3635,8 @@ public machine test_canonical_entry_contracts(
     machine rejected(
         bufs: @mutable PublishTestBufs
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     }
 
@@ -3601,7 +3668,8 @@ public machine test_canonical_publish_roundtrip(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build a 2-machine canonical program: caller(x: u32) -> u32 { leaf(x) }, leaf(y: u32) -> u32 { y +% 1u32 }.
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
@@ -3987,7 +4055,8 @@ public machine test_canonical_publish_cyclic_cfg(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: cyclic scalar CFG with terminates? opt-out (termination: false).
     // Block 1 -> Jump Block 2(x); Block 2(v3) -> v4 = v3 +% 1; v5 = v4 < 10; Branch(v5, Block 2(v4), Block 3(v4)); Block 3(v8) -> Return v8.
     |canon|::reset_publish_input(@mutable bufs.input);
@@ -4154,7 +4223,8 @@ public machine test_canonical_publish_crash_routes(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: caller(ok: bool) -> () calls guard(ok) which crashes Trap when false;
     // both declare crash_mask = CRASH_MASK_TRAP.
     |canon|::reset_publish_input(@mutable bufs.input);
@@ -4365,7 +4435,8 @@ machine require_structural_requirements(
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable TestCatalogSlices
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let pair: @[u8] = "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02";
     let choice: @[u8] = "\x01\0\0\0\x01\0\0\0\x01";
     require_ok(!|canon|::push_structural_requirements(@mutable bufs.input, 2, "\0\0\0\0"));
@@ -4385,21 +4456,22 @@ machine require_structural_requirements(
     let start: u64 = decoded.slices.semantic_start;
     let size: u64 = decoded.slices.semantic_len;
     require_ok(decoded.status == |env|::ENV_OK && start <= length && size <= length - start);
-    let semantic: @[u8] = @bufs.artifact[start..start + size];
-    let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, ids, tables, slices);
+    let packed: @[u8] = @bufs.artifact[start..start + size];
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(packed, ids, tables, slices);
+    let semantic: @[u8] = |catalog|::semantic(tables);
     require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 11);
     require_ok(slices.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED && slices.structural_types[1].header.shape.declares_requires);
     require_ok(slices.structural_types[1].field_count == 2 && slices.structural_types[1].clause_count == 2);
     let first: u64 = slices.structural_types[1].payload_end;
     let end: u64 = slices.structural_types[1].end;
-    require_ok(first < end && end <= size);
+    require_ok(first < end && end <= semantic.length);
     require_ok(|lists|::bytes_equal(@semantic[first..end], pair, 0));
     require_ok(slices.structural_types[2].target_type == 2 && !slices.structural_types[2].header.shape.declares_requires);
     require_ok(slices.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM_WITH_REQUIRES && slices.structural_types[4].header.shape.declares_requires);
     require_ok(slices.structural_types[4].case_count == 2 && slices.structural_types[4].field_count == 1 && slices.structural_types[4].clause_count == 1);
     let cases: u64 = slices.structural_types[4].payload_end;
     let after: u64 = slices.structural_types[4].end;
-    require_ok(cases < after && after <= size);
+    require_ok(cases < after && after <= semantic.length);
     require_ok(|lists|::bytes_equal(@semantic[cases..after], choice, 0));
 
     // Direct table producers cannot attach requirements to an array, lose
@@ -4420,7 +4492,8 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -4796,7 +4869,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         && slices.structural_types[6].target_type == 11u64 && slices.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
     require_ok(slices.structural_types[1].header.has_erased_lifetimes && slices.structural_types[4].header.has_erased_lifetimes);
     require_ok(!slices.structural_types[0].header.has_erased_lifetimes && !slices.structural_types[10].header.has_erased_lifetimes);
-    require_borrowed_byte_views(sem_bytes, @tables, @slices, 0);
+    require_borrowed_byte_views(|catalog|::semantic(@tables), @tables, @slices, 0);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
@@ -4911,7 +4984,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     let bytes: @[u8] = @bufs.artifact[start..start + length];
     let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     require_ok(decoded.status == 0 && decoded.next == length && decoded.counts.structural_type_count == 11);
-    require_borrowed_byte_views(bytes, @tables, @slices, |sdomain|::BYTE_PREDICATE_VALID_UTF8);
+    require_borrowed_byte_views(|catalog|::semantic(@tables), @tables, @slices, |sdomain|::BYTE_PREDICATE_VALID_UTF8);
 
     bufs.input.structural_fields[3].inline_carrier = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -4950,7 +5023,8 @@ machine require_borrowed_byte_views(
     slices: @TestCatalogSlices,
     predicates: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let shared_start: u64 = slices.structural_types[7].header.shape.offset;
     let shared_end: u64 = slices.structural_types[7].payload_end;
     require_ok(slices.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
@@ -4989,7 +5063,8 @@ public machine test_canonical_publish_domains_and_services(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -5443,7 +5518,8 @@ machine check_boundary_directory(
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable TestCatalogSlices
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = 256;
     bufs.input.root_reach_dep_count = 0;
     fill(@mutable bufs.input, 0);
@@ -5477,7 +5553,8 @@ machine check_boundary_directory(
     )
         requires index <= 256
         terminates by 256 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 256 {
             false -> {},
             true -> {
@@ -5532,7 +5609,8 @@ machine contains_slice(
         limit: u64
     ) -> bool8
         requires position <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
-        terminates by limit - position {
+        terminates by limit - position
+    {
         transition position <= haystack.length && needle.length <= haystack.length - position {
             false -> false,
             _ -> {
@@ -5556,7 +5634,8 @@ public machine test_boundary_dispatch_capacity(
     storage: @mutable DispatchTestBufs
 )
     satisfies DispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish_dispatch_block(@mutable storage.publication, @mutable storage.artifact[..]);
 }
 
@@ -5564,7 +5643,8 @@ machine publish_dispatch_block(
     bufs: @mutable PublishTestBufs,
     output: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let n_svc_base: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcBase");
     let n_svc_child: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcChild");
@@ -5657,7 +5737,8 @@ machine check_boundary_dispatch_capacity(
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable TestCatalogSlices
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = bufs.input.ops.length;
     require_ok(count > |canon|::CANONICAL_MAX_STRUCT_OPS && count == bufs.input.struct_ops.length);
     fill(@mutable bufs.input.ops[..], @mutable bufs.input.struct_ops[..], 1);
@@ -5687,7 +5768,8 @@ machine check_boundary_dispatch_capacity(
         index: u64
     )
         requires index <= ops.length && rows.length == ops.length
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         transition index < ops.length {
             false -> {},
             true -> {
@@ -5706,7 +5788,8 @@ public machine test_canonical_publish_boundary_machines(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -6030,7 +6113,7 @@ public machine test_canonical_publish_boundary_machines(
             let counts_ok: bool8 = summary.counts.boundary_machine_count == 2u64 && summary.counts.concrete_reach_count == 1u64 && summary.counts.reach_dependency_count == 1u64
                 && summary.counts.reach_upper_bound_count == 2u64;
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
-                sem_bytes,
+                |catalog|::semantic(@tables),
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
@@ -6273,7 +6356,8 @@ public machine test_structural_declaration_limits(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     unit_program(bufs);
     let names: u64 = |canon|::push_name_bytes(@mutable bufs.input, "ABxy");
     require_ok(names < |canon|::CANONICAL_MAX_NAMES);
@@ -6337,7 +6421,8 @@ public machine test_structural_declaration_limits(
         index: u64
     )
         requires index <= 768
-        terminates by 768 - index {
+        terminates by 768 - index
+    {
         transition index < 768 && names < |canon|::CANONICAL_MAX_NAMES {
             false -> {},
             true -> {
@@ -6404,7 +6489,8 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -6470,7 +6556,8 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
         index: u64
     )
         requires index <= 17
-        terminates by 17 - index {
+        terminates by 17 - index
+    {
         let at: u64 = first +| index;
         transition index < 17 && index < input.structural_fields.length && at < input.record_field_inits.length {
             false -> {},
@@ -6499,7 +6586,8 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let places: u64 = |canon|::CANONICAL_MAX_STRUCTURAL_PLACES;
     let results: u64 = |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS;
@@ -6583,7 +6671,8 @@ public machine test_canonical_publish_floor_structural_capacity(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -6678,7 +6767,8 @@ public machine test_canonical_publish_floor_structural_capacity(
         total: u64
     ) -> bool8
         requires index <= total, total <= 48u64
-        terminates by total - index {
+        terminates by total - index
+    {
         transition index == total {
             true -> true,
             _ -> {
@@ -6747,7 +6837,8 @@ public machine test_canonical_publish_scalar_spec_helpers(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -6952,7 +7043,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -7205,7 +7297,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         declared: bool8,
         count: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         require_ok(result.ok && result.written <= bufs.artifact.length);
         let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
@@ -7237,7 +7330,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         index: u64
     )
         requires start <= 16317u64, 16349u64 <= source.length, index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition index < 32u64 {
             true -> {
                 destination[index] = source[start + index];
@@ -7254,7 +7348,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         index: u64
     ) -> bool8
         requires start <= 16317u64, 16349u64 <= source.length, index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition {
             index == 32u64 -> true,
             expected[index] != source[start + index] -> false,
@@ -7267,7 +7362,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4-block terminating cyclic machine:
     //   b1 (entry): jump -> b2(x)
     //   b2 (header, param v3: u32): c = (0 < v3); branch c ? b3(v3) [edge 2, Preserving] : b4(v3) [edge 3]
@@ -7476,8 +7572,9 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     mutable tables: |catalog|::ModuleCatalogTables;
 
     mutable slices: TestCatalogSlices;
-    let semantic: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
+    let packed: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(packed, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
+    let semantic: @[u8] = |catalog|::semantic(@tables);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(slices.machines[0].contract.termination == 1u8 && slices.machine_envelopes[0].envelope.terminates);
     require_ok(slices.machines[0].body.block_count == 4u64);
@@ -7533,7 +7630,8 @@ public machine test_canonical_publish_external_completion(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -7708,7 +7806,8 @@ public machine test_zeroed_sum_requires_a_first_case_and_complete_payload(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.structural_type_count = 1;
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -7737,7 +7836,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
 
@@ -8418,7 +8518,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
-                sem_bytes,
+                |catalog|::semantic(@tables),
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
@@ -8542,7 +8642,8 @@ public machine test_canonical_publish_conditional_structural_edges(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
 
@@ -8930,7 +9031,7 @@ public machine test_canonical_publish_conditional_structural_edges(
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
-                sem_bytes,
+                |catalog|::semantic(@tables),
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
@@ -9031,7 +9132,8 @@ public machine test_checked_interval_arithmetic_evidence(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable width: |evidence|::Payload;
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(8);
     let slice: |scalar|::ScalarType = |scalar|::signed_type(8);
@@ -9073,7 +9175,8 @@ public machine test_checked_interval_arithmetic_evidence(
         left: |evidence|::OperandFact,
         right: |evidence|::OperandFact
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|evidence|::encode(out, 1, tag, ty, 1, 2, left, right));
         let end: u64 = out.cursor.next_pos;
         require_ok(end > 0 && end <= out.bytes.length);
@@ -9089,7 +9192,8 @@ public machine test_arithmetic_evidence_matches_rust(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let index: |scalar|::ScalarType = |scalar|::signed_type(64);
     let first: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
@@ -9196,7 +9300,8 @@ public machine test_arithmetic_evidence_matches_rust(
         size: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op_entry, 2, rhs, ty, ty, left, right));
         let end: u64 = input.evidence_payload_len;
@@ -9218,7 +9323,8 @@ machine fingerprint(
     hash: u64
 ) -> u64
     requires at <= payload.length
-    terminates by payload.length - at {
+    terminates by payload.length - at
+{
     transition at < payload.length {
         true -> fingerprint(payload, at + 1, (hash ^ (payload[at] as u64)) *% 1099511628211u64),
         false -> hash
@@ -9232,7 +9338,8 @@ public machine test_shift_and_index_goals(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let index: |scalar|::ScalarType = |scalar|::signed_type(32);
     let small: |scalar|::ScalarType = |scalar|::signed_type(8);
@@ -9276,7 +9383,8 @@ public machine test_shift_and_index_goals(
         size: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_runtime_index_seal_with_facts(input, 1, id, 1, ty, 7, fact));
         check_goal(input, start, size, expected);
@@ -9293,7 +9401,8 @@ public machine test_shift_and_index_goals(
         size: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, id, op_entry, 2, 1, ty, ct, first_value, second_value));
         check_goal(input, start, size, expected);
@@ -9305,7 +9414,8 @@ public machine test_shift_and_index_goals(
         size: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let end: u64 = input.evidence_payload_len;
         transition {
             start > end || end > input.evidence_payload_bytes.length || size > end - start -> {
@@ -9325,7 +9435,8 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let entry_index: |scalar|::ScalarType = |scalar|::signed_type(64);
     let unknown: |evidence|::OperandFact = |canon|::operand_fact_unknown();
@@ -9510,7 +9621,8 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
     )
         requires index <= expected.length
         terminates by expected.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition {
             index == expected.length -> {},
             index >= actual.length -> {
@@ -9528,7 +9640,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let name_off: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::sealed_leaf");
@@ -9883,7 +9996,8 @@ public machine test_exact_cast_evidence(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let index: |scalar|::ScalarType = |scalar|::signed_type(32);
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let small: |scalar|::ScalarType = |scalar|::signed_type(8);
@@ -9911,7 +10025,8 @@ public machine test_exact_cast_evidence(
         size: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable width: |evidence|::Payload;
         require_ok(|evidence|::encode_cast(@mutable width, 1, source, target, 1, fact));
         let end: u64 = width.cursor.next_pos;
@@ -9925,7 +10040,8 @@ public machine test_mixed_width_shift_seals(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_count(@mutable bufs.input, 0u64);
 
     machine check_count(
@@ -9934,7 +10050,8 @@ public machine test_mixed_width_shift_seals(
     )
         requires count <= 32u64
         terminates by 32u64 - count
-        crashes? Trap {
+        crashes? Trap
+    {
         |canon|::reset_publish_input(input);
         let amount: |evidence|::OperandFact = |evidence|::OperandFact {
             is_const: true,
@@ -9997,7 +10114,8 @@ public machine test_nested_fixed_array_publication_and_refusal(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -10105,7 +10223,8 @@ public machine test_multiblock_shared_borrowed_return_origins(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let fn_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::pick");
@@ -10275,7 +10394,8 @@ public machine test_bounded_nonconstant_shift_left_seals(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let u32_ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     let i8_ty: |scalar|::ScalarType = |scalar|::signed_type(8);
@@ -10396,7 +10516,8 @@ public machine test_bounded_nonconstant_shift_left_seals(
     machine verify_payload(
         payload: @|evidence|::Payload
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let end: u64 = payload.cursor.next_pos;
         transition end <= payload.bytes.length {
             true -> require_ok(|oevd|::check_publication_payload(@payload.bytes[..end])),
@@ -10411,7 +10532,8 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let u8_ty: |scalar|::ScalarType = |scalar|::unsigned_type(8);
 
@@ -10621,7 +10743,8 @@ public machine test_write_only_reference_return_and_access_isolation(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let i32_cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::signed_type(32), false, 0u64);
     require_ok(i32_cell != 0u64);
@@ -10739,7 +10862,8 @@ public machine test_conditional_requires_ensures_soundness(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let i64_ty: |scalar|::ScalarType = |scalar|::signed_type(64);
 
@@ -11241,7 +11365,8 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     bufs: @mutable PublishTestBufs
 )
     satisfies CanonicalPublishSealTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let i32_ty: |scalar|::ScalarType = |scalar|::signed_type(32);
 
@@ -11459,7 +11584,8 @@ public machine test_calling_policy_requests_unbounded_slices(
     _bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build 8 distinct valid sorted ABIs, 140 requests (> legacy 128 cap),
     // 560 instances (> legacy 512 cap), and 1120 signature refs (> legacy 1024 cap).
     let pool: [u8; 44] = "Entry::callTApp0App1App2App3App4App5App6App7";
@@ -11609,7 +11735,8 @@ public machine test_calling_policy_requests_unbounded_slices(
         index: u64
     )
         requires out_abis.length == 8u64 && pool.length == 44u64 && index <= 8u64
-        terminates by 8u64 - index {
+        terminates by 8u64 - index
+    {
         transition index < 8u64 {
             false -> {},
             true -> {
@@ -11635,7 +11762,8 @@ public machine test_calling_policy_requests_unbounded_slices(
         row: |policies|::Abi
     )
         requires out_abis.length == 8u64 && position < 8u64
-        terminates by position {
+        terminates by position
+    {
         transition position == 0u64 {
             true -> {
                 out_abis[0u64] = row;
@@ -11662,7 +11790,8 @@ public machine test_calling_policy_requests_unbounded_slices(
         index: u64
     )
         requires out_reqs.length == 140u64 && out_keys.length == 140u64 && index <= 140u64
-        terminates by 140u64 - index {
+        terminates by 140u64 - index
+    {
         transition index < 140u64 {
             false -> {},
             true -> {
@@ -11685,7 +11814,8 @@ public machine test_calling_policy_requests_unbounded_slices(
         index: u64
     )
         requires out_insts.length == 560u64 && out_keys.length == 560u64 && index <= 560u64
-        terminates by 560u64 - index {
+        terminates by 560u64 - index
+    {
         transition index < 560u64 {
             false -> {},
             true -> {
@@ -11708,7 +11838,8 @@ public machine test_calling_policy_requests_unbounded_slices(
         index: u64
     )
         requires out_sigs.length == 1120u64 && abis.length == 8u64 && index <= 1120u64
-        terminates by 1120u64 - index {
+        terminates by 1120u64 - index
+    {
         transition index < 1120u64 {
             false -> {},
             true -> {
@@ -11723,7 +11854,8 @@ public machine test_program_interfaces_unbounded_slices(
     _bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build 140 schemas (> legacy 128 cap), 140 schema keys (> 128 cap),
     // and 80 entry contracts (> legacy 64 cap) with distinct target names.
     // Pool layout:
@@ -11861,7 +11993,8 @@ public machine test_program_interfaces_unbounded_slices(
         index: u64
     )
         requires base <= destination.length && source.length <= destination.length - base && index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             false -> {},
             true -> {
@@ -11876,7 +12009,8 @@ public machine test_program_interfaces_unbounded_slices(
         index: u64
     )
         requires destination.length == 318u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         transition index < 80u64 {
             false -> {},
             true -> {
@@ -11903,7 +12037,8 @@ public machine test_program_interfaces_unbounded_slices(
     )
         requires out_schemas.length == 140u64 && out_keys.length == 140u64 && index <= 140u64
         terminates by 140u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 140u64 {
             false -> {},
             true -> {
@@ -11943,7 +12078,8 @@ public machine test_program_interfaces_unbounded_slices(
         index: u64
     )
         requires out_entries.length == 80u64 && out_sigs.length == 160u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         transition index < 80u64 {
             false -> {},
             true -> {
@@ -11970,7 +12106,8 @@ public machine test_affine_sum_fixed_array_publication_and_refusal(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     let elem_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::Seg");
     let arr_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "array(named(name(root::Seg)),literal(1))");
@@ -12022,7 +12159,8 @@ public data DispatchTestBufs {
 public data DispatchTestFn = machine(storage: @mutable DispatchTestBufs) crashes? Trap;
 
 public machine with_dispatch_bufs<const Test: DispatchTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: DispatchTestBufs;
     Test(@mutable storage);
 }
@@ -12032,4 +12170,65 @@ public trait DispatchTests {
         storage: @mutable DispatchTestBufs
     )
         crashes? Trap;
+}
+
+public machine pack_fixture(
+    data: @mutable [u8],
+    names: u64,
+    proofs: u64,
+    machines: u64,
+    length: u64
+) -> u64
+    ensures result <= 4096
+    crashes? Trap
+{
+    mutable parents: [u8; 4096];
+    mutable blocks: [u8; 4096];
+    mutable operations: [u8; 4096];
+    mutable output: [u8; 4096];
+    mutable page: |prefix|::PageScratch;
+    require_ok(names < proofs && proofs < machines && machines < length && length <= data.length);
+    let written: u64 = |compact|::write(
+        @data [..names],
+        @data [names..proofs],
+        @data [proofs..machines],
+        @data [machines..length],
+        @mutable parents[..],
+        @mutable blocks[..],
+        @mutable operations[..],
+        @mutable output[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    require_ok(written > 0 && written <= output.length);
+    require_ok(|bytes|::write_bytes(data, 0, @output[..written]).ok);
+    written
+}
+
+public machine pack_seals(
+    data: @mutable [u8],
+    end: u64
+) -> u64
+    ensures result <= data.length
+    crashes? Trap
+{
+    transition end == 0 {
+        true -> 0,
+        false -> {
+            mutable page: |prefix|::PageScratch;
+            mutable output: [u8; 2048];
+            require_ok(end >= 48 && end <= data.length);
+            let length: u64 = |packed_table|::write(
+                @data [48..end],
+                @mutable output[..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..]
+            );
+            require_ok(length > 0 && length <= output.length && length <= data.length - 48);
+            require_ok(|bytes|::write_bytes(data, 48, @output[..length]).ok);
+            48 + length
+        }
+    }
 }

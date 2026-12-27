@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as module;
 use activation/record_fields.omg as record;
 use activation/layout_policy.omg as policy;
 use activation/published_policy_test.omg as tagged_policy;
@@ -34,7 +35,8 @@ public trait ReturnedLayoutTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -57,7 +59,8 @@ machine name(
     text: @[u8]
 )
     requires identity < fixture.names.length
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = fixture.writer.offset;
     check(|wire|::write_bytes(@mutable fixture.writer, @mutable fixture.bytes[..], text) == |codec|::CODEC_OK);
     fixture.names[identity] = |prefix|::IdentitySlot { start: start, end: fixture.writer.offset };
@@ -68,7 +71,8 @@ machine field(
     identity: u32,
     child: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable member: |fields|::FieldDeclaration;
     member.header = |fields|::StructuralFieldHeader {
         field_id: 90 + (identity as u64),
@@ -98,7 +102,8 @@ machine field(
 machine declarations(
     fixture: @mutable Fixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     fixture.writer = |wire|::writer_new();
     fixture.contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     fixture.contract.result_structural_type_id = 11;
@@ -176,7 +181,8 @@ machine payload(
     identity: u64,
     bits: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_CASE_FIELD, identity);
     check(|storage|::cell_set(vm, 1, path, |values|::u64_val(bits)));
 }
@@ -194,7 +200,8 @@ public machine test_projected_record_policy_owns_its_active_placements(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fixture: Fixture;
     declarations(@mutable fixture);
     mutable output: |layout|::LayoutPlan;
@@ -298,7 +305,8 @@ machine sum(
     count: u32
 )
     requires slot < fixture.records.length
-    crashes? Trap {
+    crashes? Trap
+{
     fixture.records[slot].header.type_id = owner;
     fixture.records[slot].header.shape.shape_tag = |types|::TAG_SUM;
     fixture.records[slot].header.shape.offset = fixture.writer.offset;
@@ -313,14 +321,16 @@ machine variant(
     identity: u32,
     fields: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], identity, id, identity, fields) == 0);
 }
 
 machine input_declarations(
     fixture: @mutable Fixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     fixture.writer = |wire|::writer_new();
     name(fixture, 1, "key");
     name(fixture, 2, "size");
@@ -376,7 +386,8 @@ public machine test_schema_fields_use_published_cases_and_complete_tails(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fixture: Fixture;
     input_declarations(@mutable fixture);
     let array: |storage|::PathKey = member(|storage|::empty_path(), 37);
@@ -467,7 +478,8 @@ machine schema_declarations(
     fixture: @mutable Fixture,
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap {
+    crashes? Trap
+{
     input_declarations(fixture);
     name(fixture, 18, "fields");
     name(fixture, 19, "field_declaration_order");
@@ -755,7 +767,8 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fixture: Fixture;
     schema_declarations(@mutable fixture, @mutable buffers.vm);
     let input: |layout|::Schema = schema_value();
@@ -813,7 +826,8 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
 machine returning_word(
     buffers: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     let record: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Word");
     let payload: u64 = |publish|::push_name_bytes(@mutable buffers.input, "payload");
@@ -850,7 +864,8 @@ machine publish_owned(
     context_shape: u8
 ) -> |publish|::CanonicalPublishResult
     requires owner < |publish|::CANONICAL_MAX_STRUCTURAL_TYPES
-    crashes? Trap {
+    crashes? Trap
+{
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = match result_type == owner {
         true -> |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo"),
@@ -932,7 +947,8 @@ machine evaluate_policy(
     plan: @mutable |layout|::LayoutPlan
 ) -> |policy|::Evaluation
     requires size <= buffers.artifact.length
-    terminates? {
+    terminates?
+{
     // Inspection needs both the live names and an equally large
     // scratch range. Schema and LayoutPlan together exceed 64 names.
     mutable identities: [|prefix|::IdentitySlot; 256];
@@ -957,7 +973,8 @@ public machine test_layout_policy_returns_case_tags(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let owner: u64 = |declarations|::SCHEMA;
@@ -1005,7 +1022,8 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let owner: u64 = |declarations|::SCHEMA;
@@ -1042,7 +1060,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                         _ -> {
                             check(st_rows.length > 11 && st_rows[4].clause_count == 2 && st_rows[7].clause_count == 2 && st_rows[11].clause_count == 4);
                             let input: |layout|::Schema = schema_value();
-                            let semantic: @[u8] = @buffers.artifact[start..start + length];
+                            let semantic: @[u8] = |module|::semantic(@buffers.tables);
                             let identities: @[|prefix|::IdentitySlot] = @buffers.identities[..names];
                             let records: @[|catalog|::StructuralRow] = @st_rows[..count];
                             let binding: |storage|::PreparedRecord = buffers.vm.prepared_record;
@@ -1077,7 +1095,8 @@ machine check_returned_schema(
     vm: @|storage|::InterpreterState,
     owner: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let schema: |schema_input|::Members = |schema_input|::members(semantic, identities, records, vm, owner);
     let item: |schema_input|::CaseMembers = |schema_input|::case_members(semantic, identities, records, vm, schema.cases.element);
     let field: |inputs|::Binding = |inputs|::bind(semantic, identities, records, schema.fields.element);
@@ -1132,7 +1151,8 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |publish|::CanonicalPublishResult = returning_word(buffers);
     let size: u64 = published.written;
     transition size <= buffers.artifact.length {
@@ -1166,7 +1186,7 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                         },
                         _ -> {
                             let root: u64 = word_input(
-                                @buffers.artifact[start..start + length],
+                                |module|::semantic(@buffers.tables),
                                 @buffers.identities[..names],
                                 @st_rows[..types],
                                 @mutable buffers.vm,
@@ -1216,7 +1236,8 @@ public machine test_layout_policy_rejects_record_in_place_of_opaque_target(
 )
     satisfies ReturnedLayoutTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let published: |publish|::CanonicalPublishResult = publish_owned(buffers, |declarations|::SCHEMA, |tagged_policy|::PLAN, |types|::TAG_RECORD_PACKED);
@@ -1229,7 +1250,8 @@ machine reject_policy_input(
     fingerprint: [u8; 32]
 )
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     transition size <= buffers.artifact.length {
         false -> {
             crash Trap;

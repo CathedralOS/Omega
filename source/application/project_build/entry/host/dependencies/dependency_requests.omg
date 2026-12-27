@@ -102,7 +102,8 @@ public data HostBuffersOutcome {
 
 public machine allocate_host_buffers(
 ) -> HostBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     transition |db|::allocate::<|checked|::RequiredArtifactRow>(0u64) {
         |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Failed -> HostBuffersOutcome::Failed,
         |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Ok { buffer as artifacts } ->
@@ -140,7 +141,8 @@ machine allocate_host_buffers_tail(
     sites: |db|::DynamicBuffer<Site>,
     issued: |db|::DynamicBuffer<|registrations|::Registration>
 ) -> HostBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     transition |db|::allocate::<Dependency>(0u64) {
         |db|::CreateOutcome::<Dependency>::Failed -> {
             |db|::release::<|registrations|::Registration>(move issued);
@@ -204,7 +206,8 @@ machine allocate_host_buffers_tail(
 public machine release_host_buffers(
     buffers: HostBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let {
         artifacts,
         validations,
@@ -308,7 +311,8 @@ public machine push_site(
     buffers: @mutable HostBuffers,
     site: Site
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |db|::push_in_place::<Site>(@mutable buffers.sites, site)
 }
 
@@ -316,7 +320,8 @@ public machine restore_host_text(
     buffers: @mutable HostBuffers,
     bytes: @[u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |db|::clear::<u8>(@mutable buffers.text);
     |db|::extend_bytes_in_place(@mutable buffers.text, bytes)
 }
@@ -325,7 +330,8 @@ public machine ensure_host_rows(
     buffers: @mutable HostBuffers,
     count: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.issued, count) && |db|::ensure_len_zeroed_in_place::<Dependency>(
         @mutable buffers.dependencies,
         count
@@ -339,7 +345,8 @@ machine find_site_sorted(
     end: u64
 ) -> Source
     requires first <= end && end <= sites.length
-    terminates by end - first {
+    terminates by end - first
+{
     transition first == end {
         true -> Source::Unknown,
         false -> {
@@ -369,7 +376,8 @@ machine source_at(
     found: Source
 ) -> Source
     requires index <= sites.length
-    terminates by sites.length - index {
+    terminates by sites.length - index
+{
     transition index == sites.length {
         true -> found,
         false -> {
@@ -419,7 +427,8 @@ machine retain_reach(
     value: |storage|::PlaceBinding,
     row: @mutable Dependency
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = host.registrations.count;
     let marker: u64 = |storage|::opaque_identity(vm, value);
     let parents: u64 = host.roots.catalog.parent_count;
@@ -512,7 +521,8 @@ machine retain_reach(
         remap_start: u64
     ) -> |sets|::ResolvedOptionsSummary
         requires used <= host.roots.service_paths.length && parents <= host.roots.catalog.parents.length
-        reaches |os_vm|::OsPageMemory {
+        reaches |os_vm|::OsPageMemory
+    {
         let failed: |sets|::ResolvedOptionsSummary = |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. };
         let count: u64 = host.roots.catalog.count;
         transition |db|::allocate_zeroed::<u8>(count) {
@@ -561,7 +571,8 @@ machine retain_reach(
         prog_count: u64,
         remap_count: u64
     ) -> bool8
-        reaches |os_vm|::OsPageMemory {
+        reaches |os_vm|::OsPageMemory
+    {
         transition prog_count == 0 {
             true -> true,
             false -> {
@@ -609,7 +620,8 @@ machine issue(
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> u64
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let receiver: u64 = call.receiver_root;
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let slot: u64 = host.registrations.count;
@@ -674,7 +686,8 @@ machine issue_into_buffers(
     next: u64,
     base_end: u64
 ) -> u64
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let text_ok: bool8 = retain(semantic, vm, alias, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), start, |storage|::tmp_scalar_at(vm, 0).val.lo == 1)
         && retain(semantic, vm, locator, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), next, source in Source::Bundled);
     transition !text_ok {
@@ -805,7 +818,8 @@ machine bytes_equal(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition {
         index == left.length -> true,
         left[index] != right[index] -> false,
@@ -821,7 +835,8 @@ machine find_artifact_name(
     index: u64
 ) -> u64
     requires count <= obligations.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index == count {
         true -> count,
         false -> {
@@ -843,7 +858,8 @@ machine find_artifact_marker(
     index: u64
 ) -> u64
     requires count <= obligations.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> count,
         obligations[index].opaque_identity == opaque_identity && obligations[index].structural_type == structural_type -> index,
@@ -874,7 +890,8 @@ public machine filesystem_require(
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let denied: |requests|::Reply = |requests|::Reply {
         serial: call.serial,
@@ -1038,7 +1055,8 @@ public machine validate_dependency(
     host_bufs: @mutable HostBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let operand: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
@@ -1088,19 +1106,18 @@ public machine answer(
     host: @mutable Host,
     host_bufs: @mutable HostBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
-    let start: u64 = vm.waiting.summary.sections.semantic_start;
-    let length: u64 = vm.waiting.summary.sections.semantic_len;
     let identity: u64 = match {
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> 0,
-        start > artifact.length || length > artifact.length - start -> 0,
+        semantic.length != vm.waiting.summary.expanded_length -> 0,
         _ -> {
             host.last_serial = call.serial;
-            issue(host, host_bufs, dep_bufs, call, @artifact[start..start + length], vm)
+            issue(host, host_bufs, dep_bufs, call, semantic, vm)
         }
     };
     |requests|::Reply {
@@ -1117,13 +1134,14 @@ machine response(
     host_bufs: @mutable HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, host_bufs, dep_bufs, artifact, vm) },
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, host_bufs, dep_bufs, semantic, vm) },
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;

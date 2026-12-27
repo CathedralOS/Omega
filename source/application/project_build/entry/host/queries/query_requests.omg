@@ -35,7 +35,8 @@ public machine select(
     sites: @[|requests|::Site],
     waiting: @|requests|::Waiting
 ) -> Selection
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = waiting.call;
     transition {
         publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,
@@ -117,7 +118,7 @@ machine prepare_in_scope(
             );
             transition {
                 alias.length == 0 -> 0,
-                semantic.length != waiting.summary.sections.semantic_len || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->
+                semantic.length != waiting.summary.expanded_length || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->
                     0,
                 _ -> {
                     let answer: |answers|::Answer = |answers|::describe_in_scope(
@@ -174,7 +175,8 @@ public machine resume(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
-    terminates? {
+    terminates?
+{
     resume_in_scope(
         artifact,
         entry,
@@ -221,7 +223,8 @@ public machine resume_in_scope(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
-    terminates? {
+    terminates?
+{
     let absent: [u8; 32];
     resume_in_scope_with_binding(
         artifact,
@@ -272,7 +275,8 @@ public machine resume_in_scope_verified(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
-    terminates? {
+    terminates?
+{
     resume_in_scope_with_binding(
         artifact,
         entry,
@@ -323,7 +327,8 @@ machine resume_in_scope_with_binding(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
-    terminates? {
+    terminates?
+{
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let byte_length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
@@ -339,7 +344,7 @@ machine resume_in_scope_with_binding(
                 entry,
                 sites,
                 @vm.waiting,
-                @artifact[start..start + byte_length],
+                |catalog|::semantic(tables),
                 names,
                 @st_rows[..count],
                 build,

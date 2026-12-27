@@ -31,7 +31,8 @@ public machine install(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let services: u64 = summary.counts.service_count;
     let parents: u64 = summary.counts.service_parent_count;
     let first: u64 = host.count;
@@ -41,7 +42,7 @@ public machine install(
         publication.refused || publication.count > publication.calls.length || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) ->
             false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
-        semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
+        semantic.length != summary.expanded_length || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
         retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], service_names, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
@@ -66,7 +67,8 @@ machine retain_names(
     slot: u64
 ) -> bool8
     requires slot <= host.catalog.names.length
-    terminates by host.catalog.names.length - slot {
+    terminates by host.catalog.names.length - slot
+{
     transition {
         slot == host.catalog.count -> true,
         slot >= host.catalog.names.length || slot >= host.catalog.services.length -> false,
@@ -86,7 +88,8 @@ machine retain_name(
     span: |prefix|::IdentitySlot,
     slot: u64
 ) -> bool8
-    requires slot < host.catalog.names.length {
+    requires slot < host.catalog.names.length
+{
     let start: u64 = host.service_bytes;
     transition {
         span.start >= span.end || span.end > semantic.length -> false,
@@ -119,7 +122,8 @@ machine calls_machine_sorted(
     index: u64
 ) -> bool8
     requires index <= calls.length
-    terminates by calls.length - index {
+    terminates by calls.length - index
+{
     transition {
         calls.length <= 1 || index >= calls.length - 1 -> true,
         calls[index].machine_id > calls[index + 1].machine_id -> false,
@@ -135,7 +139,8 @@ machine find_machine_lower_bound(
 ) -> u64
     requires first <= end && end <= calls.length
     ensures result <= calls.length
-    terminates by end - first {
+    terminates by end - first
+{
     transition first == end {
         true -> first,
         false -> {
@@ -162,7 +167,8 @@ machine pair(
 ) -> bool8
     requires index <= calls.length && prepared <= index && committed <= index
     reaches |os_vm|::OsPageMemory
-    terminates by calls.length - index {
+    terminates by calls.length - index
+{
     transition index == calls.length {
         true -> prepared == committed,
         false -> {
@@ -191,7 +197,8 @@ machine install_pair(
     machine_sorted: bool8,
     row: |source|::Call
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let start_index: u64 = match machine_sorted {
         true -> find_machine_lower_bound(calls, row.machine_id, 0, calls.length),
         false -> 0
@@ -351,7 +358,8 @@ machine preparation(
     found: |tickets|::Site
 ) -> |tickets|::Site
     requires index <= calls.length
-    terminates by calls.length - index {
+    terminates by calls.length - index
+{
     transition index == calls.length {
         true -> found,
         false -> {
@@ -443,7 +451,8 @@ public machine describe(
     invocation: u64,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let identity: u64 = match {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> 0,
