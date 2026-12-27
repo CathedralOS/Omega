@@ -15,8 +15,8 @@
 //   CSR tables and writes into a caller-owned byte slice, failing closed if the
 //   output buffer is too small or any CSR span is out of bounds.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use diagnostics/diagnostics.omg as diag;
+use {omega}/language/core/collections/byte_observation.omg;
+use diagnostics/diagnostics.omg;
 
 public data SummaryWriteResult [copy] {
     ok: bool8;
@@ -43,7 +43,7 @@ public data ProviderCandidateRow [copy] {
 }
 
 public data StructuralTypeShapeRow [copy] {
-    kind: |diag|::TypeShapeSummaryKind;
+    kind: |diagnostics|::TypeShapeSummaryKind;
     referent_type_id: u64;
     access: ReferenceAccessKind;
     detail_span: TextSpan;
@@ -90,7 +90,7 @@ public data BoundaryMachineRow [copy] {
 }
 
 public data ProofFormalRow [copy] {
-    source: |diag|::ProofFormalSourceKind;
+    source: |diagnostics|::ProofFormalSourceKind;
     position: u64;
     type_identity: u64;
 }
@@ -163,7 +163,7 @@ public data MachineRow [copy] {
     id: u64;
     has_attachment: bool8;
     attachment_type_id: u64;
-    result_kind: |diag|::TerminalResultKind;
+    result_kind: |diagnostics|::TerminalResultKind;
     services_start: u64;
     services_len: u64;
     cycles_start: u64;
@@ -195,19 +195,19 @@ machine fail_write(
 }
 
 machine append_byte_mode(
-    out: @mutable [u8],
+    output: @mutable [u8],
     position: u64,
     byte: u8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match position < out.length {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match position < output.length {
         false -> fail_write(position),
         true -> {
             match write_output {
                 true -> {
-                    out[position] = byte;
+                    output[position] = byte;
                 },
                 false -> {}
             };
@@ -217,46 +217,46 @@ machine append_byte_mode(
 }
 
 machine copy_bytes_loop(
-    out: @mutable [u8],
+    output: @mutable [u8],
     source: @[u8],
-    index: u64
+    byte_index: u64
 )
-    requires out.length == source.length
-    requires index <= source.length
-    terminates by source.length - index {
+    requires output.length == source.length
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
     transition {
-        source.length >= 32u64 && index <= source.length - 32u64 -> {
-            |byte_obs|::store_u64_le(out, index, |byte_obs|::load_u64_le(source, index));
-            |byte_obs|::store_u64_le(out, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-            |byte_obs|::store_u64_le(out, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-            |byte_obs|::store_u64_le(out, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
-            copy_bytes_loop(out, source, index + 32u64)
+        source.length >= 32u64 && byte_index <= source.length - 32u64 -> {
+            |byte_observation|::store_u64_le(output, byte_index, |byte_observation|::load_u64_le(source, byte_index));
+            |byte_observation|::store_u64_le(output, byte_index + 8u64, |byte_observation|::load_u64_le(source, byte_index + 8u64));
+            |byte_observation|::store_u64_le(output, byte_index + 16u64, |byte_observation|::load_u64_le(source, byte_index + 16u64));
+            |byte_observation|::store_u64_le(output, byte_index + 24u64, |byte_observation|::load_u64_le(source, byte_index + 24u64));
+            copy_bytes_loop(output, source, byte_index + 32u64)
         },
-        source.length >= 8u64 && index <= source.length - 8u64 -> {
-            |byte_obs|::store_u64_le(out, index, |byte_obs|::load_u64_le(source, index));
-            copy_bytes_loop(out, source, index + 8u64)
+        source.length >= 8u64 && byte_index <= source.length - 8u64 -> {
+            |byte_observation|::store_u64_le(output, byte_index, |byte_observation|::load_u64_le(source, byte_index));
+            copy_bytes_loop(output, source, byte_index + 8u64)
         },
-        index < source.length -> {
-            out[index] = source[index];
-            copy_bytes_loop(out, source, index + 1u64)
+        byte_index < source.length -> {
+            output[byte_index] = source[byte_index];
+            copy_bytes_loop(output, source, byte_index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine append_bytes_mode(
-    out: @mutable [u8],
+    output: @mutable [u8],
     position: u64,
     source: @[u8],
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match source.length <= out.length - position {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match source.length <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
-                true -> copy_bytes_loop(@mutable out[position..position + source.length], source, 0u64),
+                true -> copy_bytes_loop(@mutable output[position..position + source.length], source, 0u64),
                 false -> {}
             };
             ok_write(position + source.length)
@@ -275,56 +275,56 @@ public machine append_bytes(
     append_bytes_mode(out, position, source, true)
 }
 
-machine count_u64_digits_loop(
+machine count_decimal_digits(
     value: u64,
-    digits: u64
+    digit_count: u64
 ) -> u64
-    requires digits >= 1u64
-    requires digits <= 20u64
+    requires digit_count >= 1u64
+    requires digit_count <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by 20u64 - digits {
-    match value >= 10u64 && digits < 20u64 {
-        false -> digits,
-        true -> count_u64_digits_loop(value / 10u64, digits + 1u64)
+    terminates by 20u64 - digit_count {
+    match value >= 10u64 && digit_count < 20u64 {
+        false -> digit_count,
+        true -> count_decimal_digits(value / 10u64, digit_count + 1u64)
     }
 }
 
-machine write_u64_digits_rev_loop(
-    out: @mutable [u8],
-    remaining_count: u64,
-    remaining: u64
+machine write_decimal_digits_backwards(
+    output: @mutable [u8],
+    remaining_value: u64,
+    remaining_digits: u64
 )
-    requires remaining <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    requires remaining_digits <= output.length
+    terminates by remaining_digits {
+    match remaining_digits == 0u64 {
         true -> {},
         false -> {
-            let slot: u64 = remaining - 1u64;
-            let digit: u8 = ((remaining_count % 10u64) + 48u64) as u8;
-            out[slot] = digit;
-            write_u64_digits_rev_loop(out, remaining_count / 10u64, slot)
+            let digit_index: u64 = remaining_digits - 1u64;
+            let digit_byte: u8 = ((remaining_value % 10u64) + 48u64) as u8;
+            output[digit_index] = digit_byte;
+            write_decimal_digits_backwards(output, remaining_value / 10u64, digit_index)
         }
     }
 }
 
-machine append_u64_dec_mode(
-    out: @mutable [u8],
+machine append_decimal_u64_mode(
+    output: @mutable [u8],
     position: u64,
     value: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    let n_digits: u64 = count_u64_digits_loop(value, 1u64);
-    match n_digits <= out.length - position {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    let digit_count: u64 = count_decimal_digits(value, 1u64);
+    match digit_count <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
-                true -> write_u64_digits_rev_loop(@mutable out[position..position + n_digits], value, n_digits),
+                true -> write_decimal_digits_backwards(@mutable output[position..position + digit_count], value, digit_count),
                 false -> {}
             };
-            ok_write(position + n_digits)
+            ok_write(position + digit_count)
         }
     }
 }
@@ -336,41 +336,41 @@ public machine append_u64_dec(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    append_u64_dec_mode(out, position, value, true)
+    append_decimal_u64_mode(out, position, value, true)
 }
 
-machine lower_hex_nibble(
+machine lowercase_hex_digit(
     nibble: u8
 ) -> u8 {
-    let count: u8 = nibble & 15u8;
-    match count < 10u8 {
-        true -> count + 48u8,
-        false -> (count - 10u8) + 97u8
+    let digit_value: u8 = nibble & 15u8;
+    match digit_value < 10u8 {
+        true -> digit_value + 48u8,
+        false -> (digit_value - 10u8) + 97u8
     }
 }
 
-machine append_hex_u16_4_mode(
-    out: @mutable [u8],
+machine append_four_hex_digits_mode(
+    output: @mutable [u8],
     position: u64,
     value: u16,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match 4u64 <= out.length - position {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match 4u64 <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
                 true -> {
-                    let d0: u8 = lower_hex_nibble(((value >> 12u16) & 15u16) as u8);
-                    let d1: u8 = lower_hex_nibble(((value >> 8u16) & 15u16) as u8);
-                    let d2: u8 = lower_hex_nibble(((value >> 4u16) & 15u16) as u8);
-                    let d3: u8 = lower_hex_nibble((value & 15u16) as u8);
-                    let slice: @mutable [u8] = @mutable out[position..position + 4u64];
-                    slice[0u64] = d0;
-                    slice[1u64] = d1;
-                    slice[2u64] = d2;
-                    slice[3u64] = d3;
+                    let most_significant_digit: u8 = lowercase_hex_digit(((value >> 12u16) & 15u16) as u8);
+                    let upper_middle_digit: u8 = lowercase_hex_digit(((value >> 8u16) & 15u16) as u8);
+                    let lower_middle_digit: u8 = lowercase_hex_digit(((value >> 4u16) & 15u16) as u8);
+                    let least_significant_digit: u8 = lowercase_hex_digit((value & 15u16) as u8);
+                    let hex_digits: @mutable [u8] = @mutable output[position..position + 4u64];
+                    hex_digits[0u64] = most_significant_digit;
+                    hex_digits[1u64] = upper_middle_digit;
+                    hex_digits[2u64] = lower_middle_digit;
+                    hex_digits[3u64] = least_significant_digit;
                 },
                 false -> {}
             };
@@ -386,27 +386,27 @@ public machine append_hex_u16_4(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    append_hex_u16_4_mode(out, position, value, true)
+    append_four_hex_digits_mode(out, position, value, true)
 }
 
-machine append_hex_u8_2_mode(
-    out: @mutable [u8],
+machine append_two_hex_digits_mode(
+    output: @mutable [u8],
     position: u64,
     value: u8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match 2u64 <= out.length - position {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match 2u64 <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
                 true -> {
-                    let hi: u8 = lower_hex_nibble((value >> 4u8) & 15u8);
-                    let lo: u8 = lower_hex_nibble(value & 15u8);
-                    let slice: @mutable [u8] = @mutable out[position..position + 2u64];
-                    slice[0u64] = hi;
-                    slice[1u64] = lo;
+                    let high_digit: u8 = lowercase_hex_digit((value >> 4u8) & 15u8);
+                    let low_digit: u8 = lowercase_hex_digit(value & 15u8);
+                    let hex_digits: @mutable [u8] = @mutable output[position..position + 2u64];
+                    hex_digits[0u64] = high_digit;
+                    hex_digits[1u64] = low_digit;
                 },
                 false -> {}
             };
@@ -422,194 +422,200 @@ public machine append_hex_u8_2(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    append_hex_u8_2_mode(out, position, value, true)
+    append_two_hex_digits_mode(out, position, value, true)
 }
 
 // Flat short-circuiting writer combinators over SummaryWriteResult.
 machine then_byte(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     byte: u8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> append_byte_mode(out, prev.written, byte, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true -> append_byte_mode(output, previous_write.written, byte, write_output)
     }
 }
 
 machine then_bytes(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     source: @[u8],
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> append_bytes_mode(out, prev.written, source, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true -> append_bytes_mode(output, previous_write.written, source, write_output)
     }
 }
 
 machine then_span(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    pool: @[u8],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    text_pool: @[u8],
     span: TextSpan,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
-            match span.offset <= pool.length && span.length <= pool.length - span.offset {
-                false -> fail_write(prev.written),
-                true -> append_bytes_mode(out, prev.written, @pool[span.offset..span.offset + span.length], write_output)
+            match span.offset <= text_pool.length && span.length <= text_pool.length - span.offset {
+                false -> fail_write(previous_write.written),
+                true -> append_bytes_mode(output, previous_write.written, @text_pool[span.offset..span.offset + span.length], write_output)
             }
     }
 }
 
 machine then_u64(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     value: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> append_u64_dec_mode(out, prev.written, value, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true -> append_decimal_u64_mode(output, previous_write.written, value, write_output)
     }
 }
 
 machine then_bool(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     value: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
             match value {
-                true -> append_bytes_mode(out, prev.written, "true", write_output),
-                false -> append_bytes_mode(out, prev.written, "false", write_output)
+                true -> append_bytes_mode(output, previous_write.written, "true", write_output),
+                false -> append_bytes_mode(output, previous_write.written, "false", write_output)
             }
     }
 }
 
-machine then_hex_u16_4(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+machine then_four_hex_digits(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     value: u16,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> append_hex_u16_4_mode(out, prev.written, value, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true -> append_four_hex_digits_mode(output, previous_write.written, value, write_output)
     }
 }
 
-machine then_hex_u8_2(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+machine then_two_hex_digits(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     value: u8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> append_hex_u8_2_mode(out, prev.written, value, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true -> append_two_hex_digits_mode(output, previous_write.written, value, write_output)
     }
 }
 
 machine then_identity_or(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
-    identity_id: u64,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
+    identity_index: u64,
     fallback: @[u8],
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
-            match identity_id < identities_spans.length {
-                false -> append_bytes_mode(out, prev.written, fallback, write_output),
+            match identity_index < identity_spans.length {
+                false -> append_bytes_mode(output, previous_write.written, fallback, write_output),
                 true -> {
-                    let span: TextSpan = identities_spans[identity_id];
-                    match span.offset <= identities_bytes.length && span.length <= identities_bytes.length - span.offset {
-                        false -> fail_write(prev.written),
-                        true -> append_bytes_mode(out, prev.written, @identities_bytes[span.offset..span.offset + span.length], write_output)
+                    let identity_span: TextSpan = identity_spans[identity_index];
+                    match identity_span.offset <= identity_bytes.length && identity_span.length <= identity_bytes.length - identity_span.offset {
+                        false -> fail_write(previous_write.written),
+                        true ->
+                            append_bytes_mode(
+                                output,
+                                previous_write.written,
+                                @identity_bytes[identity_span.offset..identity_span.offset + identity_span.length],
+                                write_output
+                            )
                     }
                 }
             }
     }
 }
 
-machine find_structural_type_loop(
+machine linear_search_structural_type(
     types: @[StructuralTypeRow],
     target_id: u64,
-    index: u64
+    type_index: u64
 ) -> u64
-    requires index <= types.length
+    requires type_index <= types.length
     ensures result <= types.length
-    terminates by types.length - index {
-    match index < types.length {
+    terminates by types.length - type_index {
+    match type_index < types.length {
         false -> types.length,
         true ->
-            match types[index].id == target_id {
-                true -> index,
-                false -> find_structural_type_loop(types, target_id, index + 1u64)
+            match types[type_index].id == target_id {
+                true -> type_index,
+                false -> linear_search_structural_type(types, target_id, type_index + 1u64)
             }
     }
 }
 
-machine find_service_loop(
+machine linear_search_service(
     services: @[ServiceRow],
     target_id: u64,
-    index: u64
+    service_index: u64
 ) -> u64
-    requires index <= services.length
+    requires service_index <= services.length
     ensures result <= services.length
-    terminates by services.length - index {
-    match index < services.length {
+    terminates by services.length - service_index {
+    match service_index < services.length {
         false -> services.length,
         true ->
-            match services[index].id == target_id {
-                true -> index,
-                false -> find_service_loop(services, target_id, index + 1u64)
+            match services[service_index].id == target_id {
+                true -> service_index,
+                false -> linear_search_service(services, target_id, service_index + 1u64)
             }
     }
 }
 
-machine find_boundary_loop(
+machine linear_search_boundary(
     boundaries: @[BoundaryMachineRow],
     target_id: u64,
-    index: u64
+    boundary_index: u64
 ) -> u64
-    requires index <= boundaries.length
+    requires boundary_index <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - index {
-    match index < boundaries.length {
+    terminates by boundaries.length - boundary_index {
+    match boundary_index < boundaries.length {
         false -> boundaries.length,
         true ->
-            match boundaries[index].id == target_id {
-                true -> index,
-                false -> find_boundary_loop(boundaries, target_id, index + 1u64)
+            match boundaries[boundary_index].id == target_id {
+                true -> boundary_index,
+                false -> linear_search_boundary(boundaries, target_id, boundary_index + 1u64)
             }
     }
 }
@@ -621,395 +627,405 @@ data SortedLookupFlags [copy] {
     machines_sorted: bool8;
 }
 
-machine find_machine_loop(
+machine linear_search_machine(
     machines: @[MachineRow],
     target_id: u64,
-    index: u64
+    machine_index: u64
 ) -> u64
-    requires index <= machines.length
+    requires machine_index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - index {
-    match index < machines.length {
+    terminates by machines.length - machine_index {
+    match machine_index < machines.length {
         false -> machines.length,
         true ->
-            match machines[index].id == target_id {
-                true -> index,
-                false -> find_machine_loop(machines, target_id, index + 1u64)
+            match machines[machine_index].id == target_id {
+                true -> machine_index,
+                false -> linear_search_machine(machines, target_id, machine_index + 1u64)
             }
     }
 }
 
 machine types_strictly_sorted_loop(
     types: @[StructuralTypeRow],
-    index: u64
+    type_index: u64
 ) -> bool8
-    requires index <= types.length
-    terminates by types.length - index {
-    match types.length > 1u64 && index < types.length - 1u64 {
+    requires type_index <= types.length
+    terminates by types.length - type_index {
+    match types.length > 1u64 && type_index < types.length - 1u64 {
         false -> true,
         true ->
-            match types[index].id < types[index + 1u64].id {
+            match types[type_index].id < types[type_index + 1u64].id {
                 false -> false,
-                true -> types_strictly_sorted_loop(types, index + 1u64)
+                true -> types_strictly_sorted_loop(types, type_index + 1u64)
             }
     }
 }
 
 machine services_strictly_sorted_loop(
     services: @[ServiceRow],
-    index: u64
+    service_index: u64
 ) -> bool8
-    requires index <= services.length
-    terminates by services.length - index {
-    match services.length > 1u64 && index < services.length - 1u64 {
+    requires service_index <= services.length
+    terminates by services.length - service_index {
+    match services.length > 1u64 && service_index < services.length - 1u64 {
         false -> true,
         true ->
-            match services[index].id < services[index + 1u64].id {
+            match services[service_index].id < services[service_index + 1u64].id {
                 false -> false,
-                true -> services_strictly_sorted_loop(services, index + 1u64)
+                true -> services_strictly_sorted_loop(services, service_index + 1u64)
             }
     }
 }
 
 machine boundaries_strictly_sorted_loop(
     boundaries: @[BoundaryMachineRow],
-    index: u64
+    boundary_index: u64
 ) -> bool8
-    requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    match boundaries.length > 1u64 && index < boundaries.length - 1u64 {
+    requires boundary_index <= boundaries.length
+    terminates by boundaries.length - boundary_index {
+    match boundaries.length > 1u64 && boundary_index < boundaries.length - 1u64 {
         false -> true,
         true ->
-            match boundaries[index].id < boundaries[index + 1u64].id {
+            match boundaries[boundary_index].id < boundaries[boundary_index + 1u64].id {
                 false -> false,
-                true -> boundaries_strictly_sorted_loop(boundaries, index + 1u64)
+                true -> boundaries_strictly_sorted_loop(boundaries, boundary_index + 1u64)
             }
     }
 }
 
 machine machines_strictly_sorted_loop(
     machines: @[MachineRow],
-    index: u64
+    machine_index: u64
 ) -> bool8
-    requires index <= machines.length
-    terminates by machines.length - index {
-    match machines.length > 1u64 && index < machines.length - 1u64 {
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index {
+    match machines.length > 1u64 && machine_index < machines.length - 1u64 {
         false -> true,
         true ->
-            match machines[index].id < machines[index + 1u64].id {
+            match machines[machine_index].id < machines[machine_index + 1u64].id {
                 false -> false,
-                true -> machines_strictly_sorted_loop(machines, index + 1u64)
+                true -> machines_strictly_sorted_loop(machines, machine_index + 1u64)
             }
     }
 }
 
-machine bsearch_structural_type_loop(
+machine binary_search_structural_type(
     types: @[StructuralTypeRow],
     target_id: u64,
-    lo: u64,
-    hi: u64
+    start_index: u64,
+    end_exclusive: u64
 ) -> u64
-    requires lo <= hi && hi <= types.length
+    requires start_index <= end_exclusive && end_exclusive <= types.length
     ensures result <= types.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by end_exclusive - start_index {
+    match start_index >= end_exclusive {
         true -> types.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_id: u64 = types[mid].id;
+            let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
+            let middle_id: u64 = types[middle_index].id;
             match {
-                mid_id == target_id -> mid,
-                mid_id < target_id -> bsearch_structural_type_loop(types, target_id, mid + 1u64, hi),
-                _ -> bsearch_structural_type_loop(types, target_id, lo, mid)
+                middle_id == target_id -> middle_index,
+                middle_id < target_id -> binary_search_structural_type(types, target_id, middle_index + 1u64, end_exclusive),
+                _ -> binary_search_structural_type(types, target_id, start_index, middle_index)
             }
         }
     }
 }
 
-machine bsearch_service_loop(
+machine binary_search_service(
     services: @[ServiceRow],
     target_id: u64,
-    lo: u64,
-    hi: u64
+    start_index: u64,
+    end_exclusive: u64
 ) -> u64
-    requires lo <= hi && hi <= services.length
+    requires start_index <= end_exclusive && end_exclusive <= services.length
     ensures result <= services.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by end_exclusive - start_index {
+    match start_index >= end_exclusive {
         true -> services.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_id: u64 = services[mid].id;
+            let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
+            let middle_id: u64 = services[middle_index].id;
             match {
-                mid_id == target_id -> mid,
-                mid_id < target_id -> bsearch_service_loop(services, target_id, mid + 1u64, hi),
-                _ -> bsearch_service_loop(services, target_id, lo, mid)
+                middle_id == target_id -> middle_index,
+                middle_id < target_id -> binary_search_service(services, target_id, middle_index + 1u64, end_exclusive),
+                _ -> binary_search_service(services, target_id, start_index, middle_index)
             }
         }
     }
 }
 
-machine bsearch_boundary_loop(
+machine binary_search_boundary(
     boundaries: @[BoundaryMachineRow],
     target_id: u64,
-    lo: u64,
-    hi: u64
+    start_index: u64,
+    end_exclusive: u64
 ) -> u64
-    requires lo <= hi && hi <= boundaries.length
+    requires start_index <= end_exclusive && end_exclusive <= boundaries.length
     ensures result <= boundaries.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by end_exclusive - start_index {
+    match start_index >= end_exclusive {
         true -> boundaries.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_id: u64 = boundaries[mid].id;
+            let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
+            let middle_id: u64 = boundaries[middle_index].id;
             match {
-                mid_id == target_id -> mid,
-                mid_id < target_id -> bsearch_boundary_loop(boundaries, target_id, mid + 1u64, hi),
-                _ -> bsearch_boundary_loop(boundaries, target_id, lo, mid)
+                middle_id == target_id -> middle_index,
+                middle_id < target_id -> binary_search_boundary(boundaries, target_id, middle_index + 1u64, end_exclusive),
+                _ -> binary_search_boundary(boundaries, target_id, start_index, middle_index)
             }
         }
     }
 }
 
-machine bsearch_machine_loop(
+machine binary_search_machine(
     machines: @[MachineRow],
     target_id: u64,
-    lo: u64,
-    hi: u64
+    start_index: u64,
+    end_exclusive: u64
 ) -> u64
-    requires lo <= hi && hi <= machines.length
+    requires start_index <= end_exclusive && end_exclusive <= machines.length
     ensures result <= machines.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by end_exclusive - start_index {
+    match start_index >= end_exclusive {
         true -> machines.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_id: u64 = machines[mid].id;
+            let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
+            let middle_id: u64 = machines[middle_index].id;
             match {
-                mid_id == target_id -> mid,
-                mid_id < target_id -> bsearch_machine_loop(machines, target_id, mid + 1u64, hi),
-                _ -> bsearch_machine_loop(machines, target_id, lo, mid)
+                middle_id == target_id -> middle_index,
+                middle_id < target_id -> binary_search_machine(machines, target_id, middle_index + 1u64, end_exclusive),
+                _ -> binary_search_machine(machines, target_id, start_index, middle_index)
             }
         }
     }
 }
 
-machine find_structural_type_fast(
+machine find_structural_type(
     types: @[StructuralTypeRow],
     target_id: u64,
     is_sorted: bool8
 ) -> u64
     ensures result <= types.length {
     match is_sorted && types.length > 8u64 {
-        true -> bsearch_structural_type_loop(types, target_id, 0u64, types.length),
-        false -> find_structural_type_loop(types, target_id, 0u64)
+        true -> binary_search_structural_type(types, target_id, 0u64, types.length),
+        false -> linear_search_structural_type(types, target_id, 0u64)
     }
 }
 
-machine find_service_fast(
+machine find_service(
     services: @[ServiceRow],
     target_id: u64,
     is_sorted: bool8
 ) -> u64
     ensures result <= services.length {
     match is_sorted && services.length > 8u64 {
-        true -> bsearch_service_loop(services, target_id, 0u64, services.length),
-        false -> find_service_loop(services, target_id, 0u64)
+        true -> binary_search_service(services, target_id, 0u64, services.length),
+        false -> linear_search_service(services, target_id, 0u64)
     }
 }
 
-machine find_boundary_fast(
+machine find_boundary(
     boundaries: @[BoundaryMachineRow],
     target_id: u64,
     is_sorted: bool8
 ) -> u64
     ensures result <= boundaries.length {
     match is_sorted && boundaries.length > 8u64 {
-        true -> bsearch_boundary_loop(boundaries, target_id, 0u64, boundaries.length),
-        false -> find_boundary_loop(boundaries, target_id, 0u64)
+        true -> binary_search_boundary(boundaries, target_id, 0u64, boundaries.length),
+        false -> linear_search_boundary(boundaries, target_id, 0u64)
     }
 }
 
-machine find_machine_fast(
+machine find_machine(
     machines: @[MachineRow],
     target_id: u64,
     is_sorted: bool8
 ) -> u64
     ensures result <= machines.length {
     match is_sorted && machines.length > 8u64 {
-        true -> bsearch_machine_loop(machines, target_id, 0u64, machines.length),
-        false -> find_machine_loop(machines, target_id, 0u64)
+        true -> binary_search_machine(machines, target_id, 0u64, machines.length),
+        false -> linear_search_machine(machines, target_id, 0u64)
     }
 }
 
-machine then_structural_type_identity_or_fast(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+machine then_type_identity_or_fallback(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     types: @[StructuralTypeRow],
     type_id: u64,
     fallback: @[u8],
     types_sorted: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true -> {
-            let index: u64 = find_structural_type_fast(types, type_id, types_sorted);
-            match index < types.length {
-                false -> append_bytes_mode(out, prev.written, fallback, write_output),
-                true -> then_identity_or(out, prev, identities_bytes, identities_spans, types[index].identity, fallback, write_output)
+            let type_index: u64 = find_structural_type(types, type_id, types_sorted);
+            match type_index < types.length {
+                false -> append_bytes_mode(output, previous_write.written, fallback, write_output),
+                true -> then_identity_or(output, previous_write, identity_bytes, identity_spans, types[type_index].identity, fallback, write_output)
             }
         }
     }
 }
 
-machine then_attachment_identity_fast(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+machine then_attachment_identity(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     types: @[StructuralTypeRow],
     has_attachment: bool8,
     attachment_type_id: u64,
     types_sorted: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
     match has_attachment {
-        false -> then_bytes(out, prev, "none", write_output),
+        false -> then_bytes(output, previous_write, "none", write_output),
         true ->
-            then_structural_type_identity_or_fast(out, prev, identities_bytes, identities_spans, types, attachment_type_id, "none", types_sorted, write_output)
+            then_type_identity_or_fallback(
+                output,
+                previous_write,
+                identity_bytes,
+                identity_spans,
+                types,
+                attachment_type_id,
+                "none",
+                types_sorted,
+                write_output
+            )
     }
 }
 
-machine then_service_identity_or_unknown_fast(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+machine then_service_identity_with_sort_order(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
     service_id: u64,
     services_sorted: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true -> {
-            let index: u64 = find_service_fast(services, service_id, services_sorted);
-            match index < services.length {
-                false -> append_bytes_mode(out, prev.written, "unknown", write_output),
-                true -> then_identity_or(out, prev, identities_bytes, identities_spans, services[index].identity, "unknown", write_output)
+            let service_index: u64 = find_service(services, service_id, services_sorted);
+            match service_index < services.length {
+                false -> append_bytes_mode(output, previous_write.written, "unknown", write_output),
+                true -> then_identity_or(output, previous_write, identity_bytes, identity_spans, services[service_index].identity, "unknown", write_output)
             }
         }
     }
 }
 
 machine then_service_identity_or_unknown(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
     service_id: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    then_service_identity_or_unknown_fast(out, prev, identities_bytes, identities_spans, services, service_id, false, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    then_service_identity_with_sort_order(output, previous_write, identity_bytes, identity_spans, services, service_id, false, write_output)
 }
 
-machine format_type_shape_impl(
-    out: @mutable [u8],
+machine format_type_shape_pass(
+    output: @mutable [u8],
     position: u64,
     text_pool: @[u8],
     shape: StructuralTypeShapeRow,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
+    requires position <= output.length
+    ensures result.written <= output.length {
     match shape.kind {
-        |diag|::TypeShapeSummaryKind::TypeParameter -> append_bytes_mode(out, position, "unresolved type parameter", write_output),
-        |diag|::TypeShapeSummaryKind::Opaque -> append_bytes_mode(out, position, "opaque", write_output),
-        |diag|::TypeShapeSummaryKind::BorrowingOpaque -> {
-            let second_value: SummaryWriteResult = append_bytes_mode(out, position, "opaque (", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, shape.count_a, write_output);
-            then_bytes(out, r2, " retained lifetime parameters)", write_output)
+        |diagnostics|::TypeShapeSummaryKind::TypeParameter -> append_bytes_mode(output, position, "unresolved type parameter", write_output),
+        |diagnostics|::TypeShapeSummaryKind::Opaque -> append_bytes_mode(output, position, "opaque", write_output),
+        |diagnostics|::TypeShapeSummaryKind::BorrowingOpaque -> {
+            let after_opaque_prefix: SummaryWriteResult = append_bytes_mode(output, position, "opaque (", write_output);
+            let after_lifetime_parameter_count: SummaryWriteResult = then_u64(output, after_opaque_prefix, shape.count_a, write_output);
+            then_bytes(output, after_lifetime_parameter_count, " retained lifetime parameters)", write_output)
         },
-        |diag|::TypeShapeSummaryKind::Reference -> {
-            let high_word: SummaryWriteResult = append_bytes_mode(out, position, "reference(referent=type:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, high_word, shape.referent_type_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, ",access=", write_output);
-            let r4: SummaryWriteResult = match shape.access {
-                ReferenceAccessKind::Shared -> then_bytes(out, r3, "Shared", write_output),
-                ReferenceAccessKind::Mutable -> then_bytes(out, r3, "Mutable", write_output),
-                ReferenceAccessKind::WriteOnly -> then_bytes(out, r3, "WriteOnly", write_output)
+        |diagnostics|::TypeShapeSummaryKind::Reference -> {
+            let after_reference_prefix: SummaryWriteResult = append_bytes_mode(output, position, "reference(referent=type:", write_output);
+            let after_referent_type: SummaryWriteResult = then_u64(output, after_reference_prefix, shape.referent_type_id, write_output);
+            let after_access_label: SummaryWriteResult = then_bytes(output, after_referent_type, ",access=", write_output);
+            let after_access_kind: SummaryWriteResult = match shape.access {
+                ReferenceAccessKind::Shared -> then_bytes(output, after_access_label, "Shared", write_output),
+                ReferenceAccessKind::Mutable -> then_bytes(output, after_access_label, "Mutable", write_output),
+                ReferenceAccessKind::WriteOnly -> then_bytes(output, after_access_label, "WriteOnly", write_output)
             };
-            then_byte(out, r4, 41u8, write_output)
+            then_byte(output, after_access_kind, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::PrimitiveScalar -> {
-            let right_value: SummaryWriteResult = append_bytes_mode(out, position, "primitive_scalar(", write_output);
-            let r2: SummaryWriteResult = then_span(out, right_value, text_pool, shape.detail_span, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::PrimitiveScalar -> {
+            let after_scalar_prefix: SummaryWriteResult = append_bytes_mode(output, position, "primitive_scalar(", write_output);
+            let after_scalar_name: SummaryWriteResult = then_span(output, after_scalar_prefix, text_pool, shape.detail_span, write_output);
+            then_byte(output, after_scalar_name, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::AtomicCell -> {
-            let second_register: SummaryWriteResult = append_bytes_mode(out, position, "atomic_cell(", write_output);
-            let r2: SummaryWriteResult = then_span(out, second_register, text_pool, shape.detail_span, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::AtomicCell -> {
+            let after_atomic_cell_prefix: SummaryWriteResult = append_bytes_mode(output, position, "atomic_cell(", write_output);
+            let after_atomic_cell_name: SummaryWriteResult = then_span(output, after_atomic_cell_prefix, text_pool, shape.detail_span, write_output);
+            then_byte(output, after_atomic_cell_name, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::ByteSeqBorrowedView -> append_bytes_mode(out, position, "byte_sequence(borrowed_view)", write_output),
-        |diag|::TypeShapeSummaryKind::ByteSeqBoundedView -> {
-            let second_value_2: SummaryWriteResult = append_bytes_mode(out, position, "byte_sequence(bounded_view,capacity=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_2, shape.count_a, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::ByteSeqBorrowedView -> append_bytes_mode(output, position, "byte_sequence(borrowed_view)", write_output),
+        |diagnostics|::TypeShapeSummaryKind::ByteSeqBoundedView -> {
+            let after_bounded_view_prefix: SummaryWriteResult = append_bytes_mode(output, position, "byte_sequence(bounded_view,capacity=", write_output);
+            let after_view_capacity: SummaryWriteResult = then_u64(output, after_bounded_view_prefix, shape.count_a, write_output);
+            then_byte(output, after_view_capacity, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::ByteSeqBoundedOwned -> {
-            let second_value_3: SummaryWriteResult = append_bytes_mode(out, position, "byte_sequence(bounded_owned,capacity=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_3, shape.count_a, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::ByteSeqBoundedOwned -> {
+            let after_bounded_owned_prefix: SummaryWriteResult = append_bytes_mode(output, position, "byte_sequence(bounded_owned,capacity=", write_output);
+            let after_owned_capacity: SummaryWriteResult = then_u64(output, after_bounded_owned_prefix, shape.count_a, write_output);
+            then_byte(output, after_owned_capacity, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::Record -> {
-            let second_value_4: SummaryWriteResult = append_bytes_mode(out, position, "record(fields=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_4, shape.count_a, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::Record -> {
+            let after_record_prefix: SummaryWriteResult = append_bytes_mode(output, position, "record(fields=", write_output);
+            let after_field_count: SummaryWriteResult = then_u64(output, after_record_prefix, shape.count_a, write_output);
+            then_byte(output, after_field_count, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::FixedArray -> {
-            let second_value_5: SummaryWriteResult = append_bytes_mode(out, position, "fixed_array(element=type:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_5, shape.referent_type_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, ",length=", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, shape.count_a, write_output);
-            then_byte(out, r4, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::FixedArray -> {
+            let after_array_prefix: SummaryWriteResult = append_bytes_mode(output, position, "fixed_array(element=type:", write_output);
+            let after_element_type: SummaryWriteResult = then_u64(output, after_array_prefix, shape.referent_type_id, write_output);
+            let after_length_label: SummaryWriteResult = then_bytes(output, after_element_type, ",length=", write_output);
+            let after_array_length: SummaryWriteResult = then_u64(output, after_length_label, shape.count_a, write_output);
+            then_byte(output, after_array_length, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::ElementView -> {
-            let second_value_6: SummaryWriteResult = append_bytes_mode(out, position, "element_view(element=type:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_6, shape.referent_type_id, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::ElementView -> {
+            let after_element_view_prefix: SummaryWriteResult = append_bytes_mode(output, position, "element_view(element=type:", write_output);
+            let after_element_type: SummaryWriteResult = then_u64(output, after_element_view_prefix, shape.referent_type_id, write_output);
+            then_byte(output, after_element_type, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::Sum -> {
-            let second_value_7: SummaryWriteResult = append_bytes_mode(out, position, "sum(cases=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_7, shape.count_a, write_output);
-            then_byte(out, r2, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::Sum -> {
+            let after_sum_prefix: SummaryWriteResult = append_bytes_mode(output, position, "sum(cases=", write_output);
+            let after_case_count: SummaryWriteResult = then_u64(output, after_sum_prefix, shape.count_a, write_output);
+            then_byte(output, after_case_count, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::Mixed -> {
-            let second_value_8: SummaryWriteResult = append_bytes_mode(out, position, "mixed(fields=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_8, shape.count_a, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, ",cases=", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, shape.count_b, write_output);
-            then_byte(out, r4, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::Mixed -> {
+            let after_mixed_prefix: SummaryWriteResult = append_bytes_mode(output, position, "mixed(fields=", write_output);
+            let after_field_count: SummaryWriteResult = then_u64(output, after_mixed_prefix, shape.count_a, write_output);
+            let after_cases_label: SummaryWriteResult = then_bytes(output, after_field_count, ",cases=", write_output);
+            let after_case_count: SummaryWriteResult = then_u64(output, after_cases_label, shape.count_b, write_output);
+            then_byte(output, after_case_count, 41u8, write_output)
         },
-        |diag|::TypeShapeSummaryKind::TargetSum -> {
-            let second_value_9: SummaryWriteResult = append_bytes_mode(out, position, "target_sum(fields=", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value_9, shape.count_a, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, ",cases=", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, shape.count_b, write_output);
-            then_byte(out, r4, 41u8, write_output)
+        |diagnostics|::TypeShapeSummaryKind::TargetSum -> {
+            let after_target_sum_prefix: SummaryWriteResult = append_bytes_mode(output, position, "target_sum(fields=", write_output);
+            let after_field_count: SummaryWriteResult = then_u64(output, after_target_sum_prefix, shape.count_a, write_output);
+            let after_cases_label: SummaryWriteResult = then_bytes(output, after_field_count, ",cases=", write_output);
+            let after_case_count: SummaryWriteResult = then_u64(output, after_cases_label, shape.count_b, write_output);
+            then_byte(output, after_case_count, 41u8, write_output)
         }
     }
 }
@@ -1022,123 +1038,147 @@ public machine format_type_shape(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    let check: SummaryWriteResult = format_type_shape_impl(out, position, text_pool, shape, false);
-    match check.ok {
+    let preflight: SummaryWriteResult = format_type_shape_pass(out, position, text_pool, shape, false);
+    match preflight.ok {
         false -> fail_write(position),
-        true -> format_type_shape_impl(out, position, text_pool, shape, true)
+        true -> format_type_shape_pass(out, position, text_pool, shape, true)
     }
 }
 
 machine append_prefixed_id_list_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    items: @[u64],
-    index: u64,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identifiers: @[u64],
+    identifier_index: u64,
     prefix: @[u8],
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= items.length
-    ensures result.written <= out.length
-    terminates by items.length - index {
-    match prev.ok && index < items.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires identifier_index <= identifiers.length
+    ensures result.written <= output.length
+    terminates by identifiers.length - identifier_index {
+    match previous_write.ok && identifier_index < identifiers.length {
+        false -> previous_write,
         true -> {
-            let second_value: SummaryWriteResult = match index == 0u64 {
-                true -> prev,
-                false -> then_byte(out, prev, 44u8, write_output)
+            let after_separator: SummaryWriteResult = match identifier_index == 0u64 {
+                true -> previous_write,
+                false -> then_byte(output, previous_write, 44u8, write_output)
             };
-            let r2: SummaryWriteResult = then_bytes(out, second_value, prefix, write_output);
-            let r3: SummaryWriteResult = then_u64(out, r2, items[index], write_output);
-            append_prefixed_id_list_loop(out, r3, items, index + 1u64, prefix, write_output)
+            let after_identifier_prefix: SummaryWriteResult = then_bytes(output, after_separator, prefix, write_output);
+            let after_identifier: SummaryWriteResult = then_u64(output, after_identifier_prefix, identifiers[identifier_index], write_output);
+            append_prefixed_id_list_loop(output, after_identifier, identifiers, identifier_index + 1u64, prefix, write_output)
         }
     }
 }
 
 machine then_bracketed_prefixed_ids(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    pool: @[u64],
-    start: u64,
-    byte_length: u64,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identifiers: @[u64],
+    start_index: u64,
+    identifier_count: u64,
     prefix: @[u8],
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
-            match start <= pool.length && byte_length <= pool.length - start {
-                false -> fail_write(prev.written),
+            match start_index <= identifiers.length && identifier_count <= identifiers.length - start_index {
+                false -> fail_write(previous_write.written),
                 true -> {
-                    let second_value: SummaryWriteResult = then_byte(out, prev, 91u8, write_output);
-                    let r2: SummaryWriteResult = append_prefixed_id_list_loop(out, second_value, @pool[start..start + byte_length], 0u64, prefix, write_output);
-                    then_byte(out, r2, 93u8, write_output)
+                    let after_opening_bracket: SummaryWriteResult = then_byte(output, previous_write, 91u8, write_output);
+                    let after_identifiers: SummaryWriteResult = append_prefixed_id_list_loop(
+                        output,
+                        after_opening_bracket,
+                        @identifiers[start_index..start_index + identifier_count],
+                        0u64,
+                        prefix,
+                        write_output
+                    );
+                    then_byte(output, after_identifiers, 93u8, write_output)
                 }
             }
     }
 }
 
 machine append_service_ceiling_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
-    ceiling: @[u64],
-    index: u64,
+    service_ids: @[u64],
+    service_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= ceiling.length
-    ensures result.written <= out.length
-    terminates by ceiling.length - index {
-    match prev.ok && index < ceiling.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires service_index <= service_ids.length
+    ensures result.written <= output.length
+    terminates by service_ids.length - service_index {
+    match previous_write.ok && service_index < service_ids.length {
+        false -> previous_write,
         true -> {
-            let sid: u64 = ceiling[index];
-            let second_value: SummaryWriteResult = match index == 0u64 {
-                true -> prev,
-                false -> then_byte(out, prev, 44u8, write_output)
+            let service_id: u64 = service_ids[service_index];
+            let after_separator: SummaryWriteResult = match service_index == 0u64 {
+                true -> previous_write,
+                false -> then_byte(output, previous_write, 44u8, write_output)
             };
-            let r2: SummaryWriteResult = then_bytes(out, second_value, "service:", write_output);
-            let r3: SummaryWriteResult = then_u64(out, r2, sid, write_output);
-            let r4: SummaryWriteResult = then_byte(out, r3, 58u8, write_output);
-            let r5: SummaryWriteResult = then_service_identity_or_unknown(out, r4, identities_bytes, identities_spans, services, sid, write_output);
-            append_service_ceiling_loop(out, r5, identities_bytes, identities_spans, services, ceiling, index + 1u64, write_output)
+            let after_service_prefix: SummaryWriteResult = then_bytes(output, after_separator, "service:", write_output);
+            let after_service_id: SummaryWriteResult = then_u64(output, after_service_prefix, service_id, write_output);
+            let after_identity_separator: SummaryWriteResult = then_byte(output, after_service_id, 58u8, write_output);
+            let after_service_identity: SummaryWriteResult = then_service_identity_or_unknown(
+                output,
+                after_identity_separator,
+                identity_bytes,
+                identity_spans,
+                services,
+                service_id,
+                write_output
+            );
+            append_service_ceiling_loop(
+                output,
+                after_service_identity,
+                identity_bytes,
+                identity_spans,
+                services,
+                service_ids,
+                service_index + 1u64,
+                write_output
+            )
         }
     }
 }
 
-machine format_service_ceiling_impl(
-    out: @mutable [u8],
+machine format_service_ceiling_pass(
+    output: @mutable [u8],
     position: u64,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
-    service_ids_pool: @[u64],
-    start: u64,
-    byte_length: u64,
+    service_ids: @[u64],
+    start_index: u64,
+    service_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match start <= service_ids_pool.length && byte_length <= service_ids_pool.length - start {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match start_index <= service_ids.length && service_count <= service_ids.length - start_index {
         false -> fail_write(position),
         true -> {
-            let second_value: SummaryWriteResult = append_byte_mode(out, position, 91u8, write_output);
-            let r2: SummaryWriteResult = append_service_ceiling_loop(
-                out,
-                second_value,
-                identities_bytes,
-                identities_spans,
+            let after_opening_bracket: SummaryWriteResult = append_byte_mode(output, position, 91u8, write_output);
+            let after_service_list: SummaryWriteResult = append_service_ceiling_loop(
+                output,
+                after_opening_bracket,
+                identity_bytes,
+                identity_spans,
                 services,
-                @service_ids_pool[start..start + byte_length],
+                @service_ids[start_index..start_index + service_count],
                 0u64,
                 write_output
             );
-            then_byte(out, r2, 93u8, write_output)
+            then_byte(output, after_service_list, 93u8, write_output)
         }
     }
 }
@@ -1155,7 +1195,7 @@ public machine format_service_ceiling(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    let check: SummaryWriteResult = format_service_ceiling_impl(
+    let preflight: SummaryWriteResult = format_service_ceiling_pass(
         out,
         position,
         identities_bytes,
@@ -1166,90 +1206,109 @@ public machine format_service_ceiling(
         byte_length,
         false
     );
-    match check.ok {
+    match preflight.ok {
         false -> fail_write(position),
-        true -> format_service_ceiling_impl(out, position, identities_bytes, identities_spans, services, service_ids_pool, start, byte_length, true)
+        true -> format_service_ceiling_pass(out, position, identities_bytes, identities_spans, services, service_ids_pool, start, byte_length, true)
     }
 }
 
 machine then_service_ceiling(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
-    service_ids_pool: @[u64],
-    start: u64,
-    byte_length: u64,
+    service_ids: @[u64],
+    start_index: u64,
+    service_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> format_service_ceiling_impl(out, prev.written, identities_bytes, identities_spans, services, service_ids_pool, start, byte_length, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true ->
+            format_service_ceiling_pass(
+                output,
+                previous_write.written,
+                identity_bytes,
+                identity_spans,
+                services,
+                service_ids,
+                start_index,
+                service_count,
+                write_output
+            )
     }
 }
 
 machine append_proof_formals_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     formals: @[ProofFormalRow],
-    index: u64,
+    formal_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= formals.length
-    ensures result.written <= out.length
-    terminates by formals.length - index {
-    match prev.ok && index < formals.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires formal_index <= formals.length
+    ensures result.written <= output.length
+    terminates by formals.length - formal_index {
+    match previous_write.ok && formal_index < formals.length {
+        false -> previous_write,
         true -> {
-            let formal: ProofFormalRow = formals[index];
-            let second_value: SummaryWriteResult = match index == 0u64 {
-                true -> prev,
-                false -> then_byte(out, prev, 44u8, write_output)
+            let formal: ProofFormalRow = formals[formal_index];
+            let after_separator: SummaryWriteResult = match formal_index == 0u64 {
+                true -> previous_write,
+                false -> then_byte(output, previous_write, 44u8, write_output)
             };
-            let r2: SummaryWriteResult = match formal.source {
-                |diag|::ProofFormalSourceKind::ValueParameter -> then_bytes(out, second_value, "source:parameter:", write_output),
-                |diag|::ProofFormalSourceKind::GenericParameter -> then_bytes(out, second_value, "source:generic:", write_output)
+            let after_source_kind: SummaryWriteResult = match formal.source {
+                |diagnostics|::ProofFormalSourceKind::ValueParameter -> then_bytes(output, after_separator, "source:parameter:", write_output),
+                |diagnostics|::ProofFormalSourceKind::GenericParameter -> then_bytes(output, after_separator, "source:generic:", write_output)
             };
-            let r3: SummaryWriteResult = then_u64(out, r2, formal.position, write_output);
-            let r4: SummaryWriteResult = then_byte(out, r3, 58u8, write_output);
-            let r5: SummaryWriteResult = then_identity_or(out, r4, identities_bytes, identities_spans, formal.type_identity, "unknown", write_output);
-            append_proof_formals_loop(out, r5, identities_bytes, identities_spans, formals, index + 1u64, write_output)
+            let after_formal_position: SummaryWriteResult = then_u64(output, after_source_kind, formal.position, write_output);
+            let after_identity_separator: SummaryWriteResult = then_byte(output, after_formal_position, 58u8, write_output);
+            let after_type_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_identity_separator,
+                identity_bytes,
+                identity_spans,
+                formal.type_identity,
+                "unknown",
+                write_output
+            );
+            append_proof_formals_loop(output, after_type_identity, identity_bytes, identity_spans, formals, formal_index + 1u64, write_output)
         }
     }
 }
 
-machine format_proof_formals_impl(
-    out: @mutable [u8],
+machine format_proof_formals_pass(
+    output: @mutable [u8],
     position: u64,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
-    formals_pool: @[ProofFormalRow],
-    start: u64,
-    byte_length: u64,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
+    proof_formals: @[ProofFormalRow],
+    start_index: u64,
+    formal_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires position <= out.length
-    ensures result.written <= out.length {
-    match start <= formals_pool.length && byte_length <= formals_pool.length - start {
+    requires position <= output.length
+    ensures result.written <= output.length {
+    match start_index <= proof_formals.length && formal_count <= proof_formals.length - start_index {
         false -> fail_write(position),
         true -> {
-            let second_value: SummaryWriteResult = append_byte_mode(out, position, 91u8, write_output);
-            let r2: SummaryWriteResult = append_proof_formals_loop(
-                out,
-                second_value,
-                identities_bytes,
-                identities_spans,
-                @formals_pool[start..start + byte_length],
+            let after_opening_bracket: SummaryWriteResult = append_byte_mode(output, position, 91u8, write_output);
+            let after_proof_formals: SummaryWriteResult = append_proof_formals_loop(
+                output,
+                after_opening_bracket,
+                identity_bytes,
+                identity_spans,
+                @proof_formals[start_index..start_index + formal_count],
                 0u64,
                 write_output
             );
-            then_byte(out, r2, 93u8, write_output)
+            then_byte(output, after_proof_formals, 93u8, write_output)
         }
     }
 }
@@ -1265,535 +1324,600 @@ public machine format_proof_formals(
 ) -> SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
-    let check: SummaryWriteResult = format_proof_formals_impl(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, false);
-    match check.ok {
+    let preflight: SummaryWriteResult = format_proof_formals_pass(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, false);
+    match preflight.ok {
         false -> fail_write(position),
-        true -> format_proof_formals_impl(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, true)
+        true -> format_proof_formals_pass(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, true)
     }
 }
 
 machine then_proof_formals(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
-    formals_pool: @[ProofFormalRow],
-    start: u64,
-    byte_length: u64,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
+    proof_formals: @[ProofFormalRow],
+    start_index: u64,
+    formal_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
-        true -> format_proof_formals_impl(out, prev.written, identities_bytes, identities_spans, formals_pool, start, byte_length, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
+        true ->
+            format_proof_formals_pass(output, previous_write.written, identity_bytes, identity_spans, proof_formals, start_index, formal_count, write_output)
     }
 }
 
 machine append_claim_transfers_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     transfers: @[ClaimTransferRow],
-    index: u64,
+    transfer_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= transfers.length
-    ensures result.written <= out.length
-    terminates by transfers.length - index {
-    match prev.ok && index < transfers.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires transfer_index <= transfers.length
+    ensures result.written <= output.length
+    terminates by transfers.length - transfer_index {
+    match previous_write.ok && transfer_index < transfers.length {
+        false -> previous_write,
         true -> {
-            let item: ClaimTransferRow = transfers[index];
-            let second_value: SummaryWriteResult = match index == 0u64 {
-                true -> prev,
-                false -> then_byte(out, prev, 44u8, write_output)
+            let transfer: ClaimTransferRow = transfers[transfer_index];
+            let after_separator: SummaryWriteResult = match transfer_index == 0u64 {
+                true -> previous_write,
+                false -> then_byte(output, previous_write, 44u8, write_output)
             };
-            let r2: SummaryWriteResult = then_bytes(out, second_value, "claim:", write_output);
-            let r3: SummaryWriteResult = then_u64(out, r2, item.claim_id, write_output);
-            let r4: SummaryWriteResult = then_bytes(out, r3, "->argument:", write_output);
-            let r5: SummaryWriteResult = then_u64(out, r4, item.argument_index, write_output);
-            append_claim_transfers_loop(out, r5, transfers, index + 1u64, write_output)
+            let after_claim_prefix: SummaryWriteResult = then_bytes(output, after_separator, "claim:", write_output);
+            let after_claim_id: SummaryWriteResult = then_u64(output, after_claim_prefix, transfer.claim_id, write_output);
+            let after_argument_label: SummaryWriteResult = then_bytes(output, after_claim_id, "->argument:", write_output);
+            let after_argument_index: SummaryWriteResult = then_u64(output, after_argument_label, transfer.argument_index, write_output);
+            append_claim_transfers_loop(output, after_argument_index, transfers, transfer_index + 1u64, write_output)
         }
     }
 }
 
 machine then_bracketed_claim_transfers(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    pool: @[ClaimTransferRow],
-    start: u64,
-    byte_length: u64,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    claim_transfers: @[ClaimTransferRow],
+    start_index: u64,
+    transfer_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
-            match start <= pool.length && byte_length <= pool.length - start {
-                false -> fail_write(prev.written),
+            match start_index <= claim_transfers.length && transfer_count <= claim_transfers.length - start_index {
+                false -> fail_write(previous_write.written),
                 true -> {
-                    let second_value: SummaryWriteResult = then_byte(out, prev, 91u8, write_output);
-                    let r2: SummaryWriteResult = append_claim_transfers_loop(out, second_value, @pool[start..start + byte_length], 0u64, write_output);
-                    then_byte(out, r2, 93u8, write_output)
+                    let after_opening_bracket: SummaryWriteResult = then_byte(output, previous_write, 91u8, write_output);
+                    let after_transfers: SummaryWriteResult = append_claim_transfers_loop(
+                        output,
+                        after_opening_bracket,
+                        @claim_transfers[start_index..start_index + transfer_count],
+                        0u64,
+                        write_output
+                    );
+                    then_byte(output, after_transfers, 93u8, write_output)
                 }
             }
     }
 }
 
-machine append_boundary_requires_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+machine append_boundary_requirements_loop(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     text_pool: @[u8],
-    requires_list: @[BoundaryRequirementRow],
-    index: u64,
+    requirements: @[BoundaryRequirementRow],
+    requirement_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= requires_list.length
-    ensures result.written <= out.length
-    terminates by requires_list.length - index {
-    match prev.ok && index < requires_list.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires requirement_index <= requirements.length
+    ensures result.written <= output.length
+    terminates by requirements.length - requirement_index {
+    match previous_write.ok && requirement_index < requirements.length {
+        false -> previous_write,
         true -> {
-            let req: BoundaryRequirementRow = requires_list[index];
-            let second_value: SummaryWriteResult = match index == 0u64 {
-                true -> prev,
-                false -> then_byte(out, prev, 44u8, write_output)
+            let requirement: BoundaryRequirementRow = requirements[requirement_index];
+            let after_separator: SummaryWriteResult = match requirement_index == 0u64 {
+                true -> previous_write,
+                false -> then_byte(output, previous_write, 44u8, write_output)
             };
-            let r2: SummaryWriteResult = then_bytes(out, second_value, "argument:", write_output);
-            let r3: SummaryWriteResult = then_u64(out, r2, req.argument_index, write_output);
-            let r4: SummaryWriteResult = then_bytes(out, r3, ":domain:", write_output);
-            let r5: SummaryWriteResult = then_u64(out, r4, req.domain_id, write_output);
-            let r6: SummaryWriteResult = then_bytes(out, r5, ":path:", write_output);
-            let r7: SummaryWriteResult = then_span(out, r6, text_pool, req.path_span, write_output);
-            append_boundary_requires_loop(out, r7, text_pool, requires_list, index + 1u64, write_output)
+            let after_argument_prefix: SummaryWriteResult = then_bytes(output, after_separator, "argument:", write_output);
+            let after_argument_index: SummaryWriteResult = then_u64(output, after_argument_prefix, requirement.argument_index, write_output);
+            let after_domain_label: SummaryWriteResult = then_bytes(output, after_argument_index, ":domain:", write_output);
+            let after_domain_id: SummaryWriteResult = then_u64(output, after_domain_label, requirement.domain_id, write_output);
+            let after_path_label: SummaryWriteResult = then_bytes(output, after_domain_id, ":path:", write_output);
+            let after_requirement_path: SummaryWriteResult = then_span(output, after_path_label, text_pool, requirement.path_span, write_output);
+            append_boundary_requirements_loop(output, after_requirement_path, text_pool, requirements, requirement_index + 1u64, write_output)
         }
     }
 }
 
-machine then_bracketed_boundary_requires(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+machine then_bracketed_boundary_requirements(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     text_pool: @[u8],
-    pool: @[BoundaryRequirementRow],
-    start: u64,
-    byte_length: u64,
+    requirements: @[BoundaryRequirementRow],
+    start_index: u64,
+    requirement_count: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    match prev.ok {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    match previous_write.ok {
+        false -> previous_write,
         true ->
-            match start <= pool.length && byte_length <= pool.length - start {
-                false -> fail_write(prev.written),
+            match start_index <= requirements.length && requirement_count <= requirements.length - start_index {
+                false -> fail_write(previous_write.written),
                 true -> {
-                    let second_value: SummaryWriteResult = then_byte(out, prev, 91u8, write_output);
-                    let r2: SummaryWriteResult = append_boundary_requires_loop(
-                        out,
-                        second_value,
+                    let after_opening_bracket: SummaryWriteResult = then_byte(output, previous_write, 91u8, write_output);
+                    let after_requirements: SummaryWriteResult = append_boundary_requirements_loop(
+                        output,
+                        after_opening_bracket,
                         text_pool,
-                        @pool[start..start + byte_length],
+                        @requirements[start_index..start_index + requirement_count],
                         0u64,
                         write_output
                     );
-                    then_byte(out, r2, 93u8, write_output)
+                    then_byte(output, after_requirements, 93u8, write_output)
                 }
             }
     }
 }
 
 machine write_operation_prefix(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     machine_id: u64,
     block_id: u64,
     operation_id: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    let second_value: SummaryWriteResult = then_bytes(out, prev, "operation machine=machine:", write_output);
-    let r2: SummaryWriteResult = then_u64(out, second_value, machine_id, write_output);
-    let r3: SummaryWriteResult = then_bytes(out, r2, " block=block:", write_output);
-    let r4: SummaryWriteResult = then_u64(out, r3, block_id, write_output);
-    let r5: SummaryWriteResult = then_bytes(out, r4, " id=operation:", write_output);
-    then_u64(out, r5, operation_id, write_output)
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    let after_machine_label: SummaryWriteResult = then_bytes(output, previous_write, "operation machine=machine:", write_output);
+    let after_machine_id: SummaryWriteResult = then_u64(output, after_machine_label, machine_id, write_output);
+    let after_block_label: SummaryWriteResult = then_bytes(output, after_machine_id, " block=block:", write_output);
+    let after_block_id: SummaryWriteResult = then_u64(output, after_block_label, block_id, write_output);
+    let after_operation_label: SummaryWriteResult = then_bytes(output, after_block_id, " id=operation:", write_output);
+    then_u64(output, after_operation_label, operation_id, write_output)
 }
 
 machine write_operation_summary(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
     boundaries: @[BoundaryMachineRow],
     machines: @[MachineRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
     machine_id: u64,
     block_id: u64,
     operation: OperationRow,
-    sorted: SortedLookupFlags,
+    lookup_flags: SortedLookupFlags,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    let after_struct: SummaryWriteResult = match operation.has_structural_result {
-        false -> prev,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    let after_structural_result_line: SummaryWriteResult = match operation.has_structural_result {
+        false -> previous_write,
         true -> {
-            let s1: SummaryWriteResult = then_bytes(out, prev, "structural_result machine=machine:", write_output);
-            let s2: SummaryWriteResult = then_u64(out, s1, machine_id, write_output);
-            let s3: SummaryWriteResult = then_bytes(out, s2, " operation=operation:", write_output);
-            let s4: SummaryWriteResult = then_u64(out, s3, operation.id, write_output);
-            let s5: SummaryWriteResult = then_bytes(out, s4, " result=", write_output);
-            let s6: SummaryWriteResult = then_span(out, s5, text_pool, operation.structural_result_span, write_output);
-            then_byte(out, s6, 10u8, write_output)
+            let after_machine_label: SummaryWriteResult = then_bytes(output, previous_write, "structural_result machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_machine_label, machine_id, write_output);
+            let after_operation_label: SummaryWriteResult = then_bytes(output, after_machine_id, " operation=operation:", write_output);
+            let after_operation_id: SummaryWriteResult = then_u64(output, after_operation_label, operation.id, write_output);
+            let after_result_label: SummaryWriteResult = then_bytes(output, after_operation_id, " result=", write_output);
+            let after_result_text: SummaryWriteResult = then_span(output, after_result_label, text_pool, operation.structural_result_span, write_output);
+            then_byte(output, after_result_text, 10u8, write_output)
         }
     };
     match operation.kind {
         OperationSummaryKind::CallUnit -> {
-            let c1: SummaryWriteResult = then_bytes(out, after_struct, "call_lanes machine=machine:", write_output);
-            let c2: SummaryWriteResult = then_u64(out, c1, machine_id, write_output);
-            let c3: SummaryWriteResult = then_bytes(out, c2, " block=block:", write_output);
-            let c4: SummaryWriteResult = then_u64(out, c3, block_id, write_output);
-            let c5: SummaryWriteResult = then_bytes(out, c4, " operation=operation:", write_output);
-            let c6: SummaryWriteResult = then_u64(out, c5, operation.id, write_output);
-            let c7: SummaryWriteResult = then_bytes(out, c6, " runtime_scalars=", write_output);
-            let c8: SummaryWriteResult = then_span(out, c7, text_pool, operation.runtime_scalars_span, write_output);
-            let c9: SummaryWriteResult = then_bytes(out, c8, " erased_scalars=", write_output);
-            let c10: SummaryWriteResult = then_span(out, c9, text_pool, operation.erased_scalars_span, write_output);
-            let c11: SummaryWriteResult = then_bytes(out, c10, " erased_proofs=", write_output);
-            let c12: SummaryWriteResult = then_span(out, c11, text_pool, operation.erased_proofs_span, write_output);
-            let c13: SummaryWriteResult = then_byte(out, c12, 10u8, write_output);
+            let after_call_lanes_prefix: SummaryWriteResult = then_bytes(output, after_structural_result_line, "call_lanes machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_call_lanes_prefix, machine_id, write_output);
+            let after_block_label: SummaryWriteResult = then_bytes(output, after_machine_id, " block=block:", write_output);
+            let after_block_id: SummaryWriteResult = then_u64(output, after_block_label, block_id, write_output);
+            let after_operation_label: SummaryWriteResult = then_bytes(output, after_block_id, " operation=operation:", write_output);
+            let after_operation_id: SummaryWriteResult = then_u64(output, after_operation_label, operation.id, write_output);
+            let after_runtime_scalars_label: SummaryWriteResult = then_bytes(output, after_operation_id, " runtime_scalars=", write_output);
+            let after_runtime_scalars: SummaryWriteResult = then_span(
+                output,
+                after_runtime_scalars_label,
+                text_pool,
+                operation.runtime_scalars_span,
+                write_output
+            );
+            let after_erased_scalars_label: SummaryWriteResult = then_bytes(output, after_runtime_scalars, " erased_scalars=", write_output);
+            let after_erased_scalars: SummaryWriteResult = then_span(output, after_erased_scalars_label, text_pool, operation.erased_scalars_span, write_output);
+            let after_erased_proofs_label: SummaryWriteResult = then_bytes(output, after_erased_scalars, " erased_proofs=", write_output);
+            let after_erased_proofs: SummaryWriteResult = then_span(output, after_erased_proofs_label, text_pool, operation.erased_proofs_span, write_output);
+            let after_call_lanes_line: SummaryWriteResult = then_byte(output, after_erased_proofs, 10u8, write_output);
 
-            let o1: SummaryWriteResult = write_operation_prefix(out, c13, machine_id, block_id, operation.id, write_output);
-            let o2: SummaryWriteResult = then_bytes(out, o1, " kind=CallUnit callee=machine:", write_output);
-            let o3: SummaryWriteResult = then_u64(out, o2, operation.callee_or_boundary_or_service_id, write_output);
-            let o4: SummaryWriteResult = then_bytes(out, o3, " callee_attachment=", write_output);
-            let m_idx: u64 = find_machine_fast(machines, operation.callee_or_boundary_or_service_id, sorted.machines_sorted);
-            let o5: SummaryWriteResult = match m_idx < machines.length {
-                false -> then_bytes(out, o4, "none", write_output),
+            let after_operation_prefix: SummaryWriteResult = write_operation_prefix(
+                output,
+                after_call_lanes_line,
+                machine_id,
+                block_id,
+                operation.id,
+                write_output
+            );
+            let after_callee_label: SummaryWriteResult = then_bytes(output, after_operation_prefix, " kind=CallUnit callee=machine:", write_output);
+            let after_callee_id: SummaryWriteResult = then_u64(output, after_callee_label, operation.callee_or_boundary_or_service_id, write_output);
+            let after_attachment_label: SummaryWriteResult = then_bytes(output, after_callee_id, " callee_attachment=", write_output);
+            let callee_index: u64 = find_machine(machines, operation.callee_or_boundary_or_service_id, lookup_flags.machines_sorted);
+            let after_callee_attachment: SummaryWriteResult = match callee_index < machines.length {
+                false -> then_bytes(output, after_attachment_label, "none", write_output),
                 true ->
-                    then_attachment_identity_fast(
-                        out,
-                        o4,
-                        identities_bytes,
-                        identities_spans,
+                    then_attachment_identity(
+                        output,
+                        after_attachment_label,
+                        identity_bytes,
+                        identity_spans,
                         types,
-                        machines[m_idx].has_attachment,
-                        machines[m_idx].attachment_type_id,
-                        sorted.types_sorted,
+                        machines[callee_index].has_attachment,
+                        machines[callee_index].attachment_type_id,
+                        lookup_flags.types_sorted,
                         write_output
                     )
             };
-            let o6: SummaryWriteResult = then_bytes(out, o5, " arguments=", write_output);
-            let o7: SummaryWriteResult = then_bracketed_prefixed_ids(
-                out,
-                o6,
-                arg_places_pool,
+            let after_arguments_label: SummaryWriteResult = then_bytes(output, after_callee_attachment, " arguments=", write_output);
+            let after_argument_places: SummaryWriteResult = then_bracketed_prefixed_ids(
+                output,
+                after_arguments_label,
+                argument_places,
                 operation.arg_places_start,
                 operation.arg_places_len,
                 "place:",
                 write_output
             );
-            let o8: SummaryWriteResult = then_bytes(out, o7, " transfers=", write_output);
-            let o9: SummaryWriteResult = then_bracketed_claim_transfers(
-                out,
-                o8,
-                transfers_pool,
+            let after_transfers_label: SummaryWriteResult = then_bytes(output, after_argument_places, " transfers=", write_output);
+            let after_claim_transfers: SummaryWriteResult = then_bracketed_claim_transfers(
+                output,
+                after_transfers_label,
+                claim_transfers,
                 operation.transfers_start,
                 operation.transfers_len,
                 write_output
             );
-            then_byte(out, o9, 10u8, write_output)
+            then_byte(output, after_claim_transfers, 10u8, write_output)
         },
         OperationSummaryKind::BoundaryCall -> {
-            let o1: SummaryWriteResult = write_operation_prefix(out, after_struct, machine_id, block_id, operation.id, write_output);
-            let o2: SummaryWriteResult = then_bytes(out, o1, " kind=BoundaryCall boundary=boundary:", write_output);
-            let o3: SummaryWriteResult = then_u64(out, o2, operation.callee_or_boundary_or_service_id, write_output);
-            let o4: SummaryWriteResult = then_bytes(out, o3, " boundary_identity=", write_output);
-            let b_idx: u64 = find_boundary_fast(boundaries, operation.callee_or_boundary_or_service_id, sorted.boundaries_sorted);
-            let o5: SummaryWriteResult = match b_idx < boundaries.length {
-                false -> then_bytes(out, o4, "unknown", write_output),
-                true -> then_identity_or(out, o4, identities_bytes, identities_spans, boundaries[b_idx].identity, "", write_output)
+            let after_operation_prefix: SummaryWriteResult = write_operation_prefix(
+                output,
+                after_structural_result_line,
+                machine_id,
+                block_id,
+                operation.id,
+                write_output
+            );
+            let after_boundary_label: SummaryWriteResult = then_bytes(output, after_operation_prefix, " kind=BoundaryCall boundary=boundary:", write_output);
+            let after_boundary_id: SummaryWriteResult = then_u64(output, after_boundary_label, operation.callee_or_boundary_or_service_id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_boundary_id, " boundary_identity=", write_output);
+            let boundary_index: u64 = find_boundary(boundaries, operation.callee_or_boundary_or_service_id, lookup_flags.boundaries_sorted);
+            let after_boundary_identity: SummaryWriteResult = match boundary_index < boundaries.length {
+                false -> then_bytes(output, after_identity_label, "unknown", write_output),
+                true -> then_identity_or(output, after_identity_label, identity_bytes, identity_spans, boundaries[boundary_index].identity, "", write_output)
             };
-            let o6: SummaryWriteResult = then_bytes(out, o5, " arguments=", write_output);
-            let o7: SummaryWriteResult = then_bracketed_prefixed_ids(
-                out,
-                o6,
-                arg_places_pool,
+            let after_arguments_label: SummaryWriteResult = then_bytes(output, after_boundary_identity, " arguments=", write_output);
+            let after_argument_places: SummaryWriteResult = then_bracketed_prefixed_ids(
+                output,
+                after_arguments_label,
+                argument_places,
                 operation.arg_places_start,
                 operation.arg_places_len,
                 "place:",
                 write_output
             );
-            let o8: SummaryWriteResult = then_bytes(out, o7, " completion_receipts=", write_output);
-            let o9: SummaryWriteResult = then_bracketed_claim_transfers(
-                out,
-                o8,
-                transfers_pool,
+            let after_receipts_label: SummaryWriteResult = then_bytes(output, after_argument_places, " completion_receipts=", write_output);
+            let after_completion_receipts: SummaryWriteResult = then_bracketed_claim_transfers(
+                output,
+                after_receipts_label,
+                claim_transfers,
                 operation.transfers_start,
                 operation.transfers_len,
                 write_output
             );
-            then_byte(out, o9, 10u8, write_output)
+            then_byte(output, after_completion_receipts, 10u8, write_output)
         },
         OperationSummaryKind::PortWrite -> {
-            let o1: SummaryWriteResult = write_operation_prefix(out, after_struct, machine_id, block_id, operation.id, write_output);
-            let o2: SummaryWriteResult = then_bytes(out, o1, " kind=PortWrite service=service:", write_output);
-            let o3: SummaryWriteResult = then_u64(out, o2, operation.callee_or_boundary_or_service_id, write_output);
-            let o4: SummaryWriteResult = then_bytes(out, o3, " service_identity=", write_output);
-            let o5: SummaryWriteResult = then_service_identity_or_unknown_fast(
-                out,
-                o4,
-                identities_bytes,
-                identities_spans,
-                services,
-                operation.callee_or_boundary_or_service_id,
-                sorted.services_sorted,
+            let after_operation_prefix: SummaryWriteResult = write_operation_prefix(
+                output,
+                after_structural_result_line,
+                machine_id,
+                block_id,
+                operation.id,
                 write_output
             );
-            let o6: SummaryWriteResult = then_bytes(out, o5, " port=0x", write_output);
-            let o7: SummaryWriteResult = then_hex_u16_4(out, o6, operation.port, write_output);
-            let o8: SummaryWriteResult = then_bytes(out, o7, " value=0x", write_output);
-            let o9: SummaryWriteResult = then_hex_u8_2(out, o8, operation.port_value, write_output);
-            then_byte(out, o9, 10u8, write_output)
+            let after_service_label: SummaryWriteResult = then_bytes(output, after_operation_prefix, " kind=PortWrite service=service:", write_output);
+            let after_service_id: SummaryWriteResult = then_u64(output, after_service_label, operation.callee_or_boundary_or_service_id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_service_id, " service_identity=", write_output);
+            let after_service_identity: SummaryWriteResult = then_service_identity_with_sort_order(
+                output,
+                after_identity_label,
+                identity_bytes,
+                identity_spans,
+                services,
+                operation.callee_or_boundary_or_service_id,
+                lookup_flags.services_sorted,
+                write_output
+            );
+            let after_port_label: SummaryWriteResult = then_bytes(output, after_service_identity, " port=0x", write_output);
+            let after_port_number: SummaryWriteResult = then_four_hex_digits(output, after_port_label, operation.port, write_output);
+            let after_value_label: SummaryWriteResult = then_bytes(output, after_port_number, " value=0x", write_output);
+            let after_port_value: SummaryWriteResult = then_two_hex_digits(output, after_value_label, operation.port_value, write_output);
+            then_byte(output, after_port_value, 10u8, write_output)
         },
         OperationSummaryKind::Other -> {
-            let o1: SummaryWriteResult = write_operation_prefix(out, after_struct, machine_id, block_id, operation.id, write_output);
-            let o2: SummaryWriteResult = then_bytes(out, o1, " kind=", write_output);
-            let o3: SummaryWriteResult = then_span(out, o2, text_pool, operation.other_kind_span, write_output);
-            then_byte(out, o3, 10u8, write_output)
+            let after_operation_prefix: SummaryWriteResult = write_operation_prefix(
+                output,
+                after_structural_result_line,
+                machine_id,
+                block_id,
+                operation.id,
+                write_output
+            );
+            let after_kind_label: SummaryWriteResult = then_bytes(output, after_operation_prefix, " kind=", write_output);
+            let after_operation_kind: SummaryWriteResult = then_span(output, after_kind_label, text_pool, operation.other_kind_span, write_output);
+            then_byte(output, after_operation_kind, 10u8, write_output)
         }
     }
 }
 
 machine write_block_operations_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
     boundaries: @[BoundaryMachineRow],
     machines: @[MachineRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
     machine_id: u64,
     block_id: u64,
-    ops: @[OperationRow],
-    index: u64,
-    sorted: SortedLookupFlags,
+    operations: @[OperationRow],
+    operation_index: u64,
+    lookup_flags: SortedLookupFlags,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= ops.length
-    ensures result.written <= out.length
-    terminates by ops.length - index {
-    match prev.ok && index < ops.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires operation_index <= operations.length
+    ensures result.written <= output.length
+    terminates by operations.length - operation_index {
+    match previous_write.ok && operation_index < operations.length {
+        false -> previous_write,
         true -> {
-            let next: SummaryWriteResult = write_operation_summary(
-                out,
-                prev,
-                identities_bytes,
-                identities_spans,
+            let after_operation_summary: SummaryWriteResult = write_operation_summary(
+                output,
+                previous_write,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
                 services,
                 boundaries,
                 machines,
-                arg_places_pool,
-                transfers_pool,
+                argument_places,
+                claim_transfers,
                 machine_id,
                 block_id,
-                ops[index],
-                sorted,
+                operations[operation_index],
+                lookup_flags,
                 write_output
             );
             write_block_operations_loop(
-                out,
-                next,
-                identities_bytes,
-                identities_spans,
+                output,
+                after_operation_summary,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
                 services,
                 boundaries,
                 machines,
-                arg_places_pool,
-                transfers_pool,
+                argument_places,
+                claim_transfers,
                 machine_id,
                 block_id,
-                ops,
-                index + 1u64,
-                sorted,
+                operations,
+                operation_index + 1u64,
+                lookup_flags,
                 write_output
             )
         }
     }
 }
 
-machine write_block_params_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+machine write_block_parameters_loop(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     text_pool: @[u8],
     machine_id: u64,
     block_id: u64,
-    params: @[TextSpan],
-    index: u64,
+    parameter_spans: @[TextSpan],
+    parameter_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= params.length
-    ensures result.written <= out.length
-    terminates by params.length - index {
-    match prev.ok && index < params.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires parameter_index <= parameter_spans.length
+    ensures result.written <= output.length
+    terminates by parameter_spans.length - parameter_index {
+    match previous_write.ok && parameter_index < parameter_spans.length {
+        false -> previous_write,
         true -> {
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "block_parameter machine=machine:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, machine_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " block=block:", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, block_id, write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " index=", write_output);
-            let r6: SummaryWriteResult = then_u64(out, r5, index, write_output);
-            let r7: SummaryWriteResult = then_bytes(out, r6, " declaration=", write_output);
-            let r8: SummaryWriteResult = then_span(out, r7, text_pool, params[index], write_output);
-            let r9: SummaryWriteResult = then_byte(out, r8, 10u8, write_output);
-            write_block_params_loop(out, r9, text_pool, machine_id, block_id, params, index + 1u64, write_output)
+            let after_parameter_prefix: SummaryWriteResult = then_bytes(output, previous_write, "block_parameter machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_parameter_prefix, machine_id, write_output);
+            let after_block_label: SummaryWriteResult = then_bytes(output, after_machine_id, " block=block:", write_output);
+            let after_block_id: SummaryWriteResult = then_u64(output, after_block_label, block_id, write_output);
+            let after_index_label: SummaryWriteResult = then_bytes(output, after_block_id, " index=", write_output);
+            let after_parameter_index: SummaryWriteResult = then_u64(output, after_index_label, parameter_index, write_output);
+            let after_declaration_label: SummaryWriteResult = then_bytes(output, after_parameter_index, " declaration=", write_output);
+            let after_declaration: SummaryWriteResult = then_span(output, after_declaration_label, text_pool, parameter_spans[parameter_index], write_output);
+            let after_block_parameter_line: SummaryWriteResult = then_byte(output, after_declaration, 10u8, write_output);
+            write_block_parameters_loop(
+                output,
+                after_block_parameter_line,
+                text_pool,
+                machine_id,
+                block_id,
+                parameter_spans,
+                parameter_index + 1u64,
+                write_output
+            )
         }
     }
 }
 
 machine write_blocks_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
     boundaries: @[BoundaryMachineRow],
     machines: @[MachineRow],
-    proof_formals_pool: @[ProofFormalRow],
-    block_struct_params_pool: @[TextSpan],
-    ops_pool: @[OperationRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
+    proof_formals: @[ProofFormalRow],
+    block_parameter_spans: @[TextSpan],
+    operations: @[OperationRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
     machine_id: u64,
     blocks: @[BlockRow],
-    index: u64,
-    sorted: SortedLookupFlags,
+    block_index: u64,
+    lookup_flags: SortedLookupFlags,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <=
+    requires previous_write.written <= output.length
+    requires block_index <=
     blocks.length
-    ensures result.written <= out.length
+    ensures result.written <= output.length
     terminates by
-    blocks.length - index {
-    match prev.ok && index < blocks.length {
-        false -> prev,
+    blocks.length - block_index {
+    match previous_write.ok && block_index < blocks.length {
+        false -> previous_write,
         true -> {
-            let block: BlockRow = blocks[index];
-            let s1: SummaryWriteResult = then_bytes(out, prev, "block_signature machine=machine:", write_output);
-            let s2: SummaryWriteResult = then_u64(out, s1, machine_id, write_output);
-            let s3: SummaryWriteResult = then_bytes(out, s2, " block=block:", write_output);
-            let s4: SummaryWriteResult = then_u64(out, s3, block.id, write_output);
-            let s5: SummaryWriteResult = then_bytes(out, s4, " runtime_scalars=", write_output);
-            let s6: SummaryWriteResult = then_span(out, s5, text_pool, block.runtime_scalars_span, write_output);
-            let s7: SummaryWriteResult = then_bytes(out, s6, " erased_scalars=", write_output);
-            let s8: SummaryWriteResult = then_span(out, s7, text_pool, block.erased_scalars_span, write_output);
-            let s9: SummaryWriteResult = then_bytes(out, s8, " erased_proofs=", write_output);
-            let s10: SummaryWriteResult = then_proof_formals(
-                out,
-                s9,
-                identities_bytes,
-                identities_spans,
-                proof_formals_pool,
+            let block: BlockRow = blocks[block_index];
+            let after_signature_prefix: SummaryWriteResult = then_bytes(output, previous_write, "block_signature machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_signature_prefix, machine_id, write_output);
+            let after_block_label: SummaryWriteResult = then_bytes(output, after_machine_id, " block=block:", write_output);
+            let after_block_id: SummaryWriteResult = then_u64(output, after_block_label, block.id, write_output);
+            let after_runtime_scalars_label: SummaryWriteResult = then_bytes(output, after_block_id, " runtime_scalars=", write_output);
+            let after_runtime_scalars: SummaryWriteResult = then_span(output, after_runtime_scalars_label, text_pool, block.runtime_scalars_span, write_output);
+            let after_erased_scalars_label: SummaryWriteResult = then_bytes(output, after_runtime_scalars, " erased_scalars=", write_output);
+            let after_erased_scalars: SummaryWriteResult = then_span(output, after_erased_scalars_label, text_pool, block.erased_scalars_span, write_output);
+            let after_erased_proofs_label: SummaryWriteResult = then_bytes(output, after_erased_scalars, " erased_proofs=", write_output);
+            let after_erased_proofs: SummaryWriteResult = then_proof_formals(
+                output,
+                after_erased_proofs_label,
+                identity_bytes,
+                identity_spans,
+                proof_formals,
                 block.erased_proofs_start,
                 block.erased_proofs_len,
                 write_output
             );
-            let s11: SummaryWriteResult = then_byte(out, s10, 10u8, write_output);
-            match s11.ok {
-                false -> s11,
+            let after_block_signature_line: SummaryWriteResult = then_byte(output, after_erased_proofs, 10u8, write_output);
+            match after_block_signature_line.ok {
+                false -> after_block_signature_line,
                 true ->
-                    match block.struct_params_start <= block_struct_params_pool.length && block.struct_params_len <= block_struct_params_pool.length - block.struct_params_start
-                            && block.ops_start <= ops_pool.length && block.ops_len <= ops_pool.length - block.ops_start {
-                        false -> fail_write(s11.written),
+                    match block.struct_params_start <= block_parameter_spans.length && block.struct_params_len <= block_parameter_spans.length - block.struct_params_start
+                            && block.ops_start <= operations.length && block.ops_len <= operations.length - block.ops_start {
+                        false -> fail_write(after_block_signature_line.written),
                         true -> {
-                            let p_res: SummaryWriteResult = write_block_params_loop(
-                                out,
-                                s11,
+                            let after_block_parameters: SummaryWriteResult = write_block_parameters_loop(
+                                output,
+                                after_block_signature_line,
                                 text_pool,
                                 machine_id,
                                 block.id,
-                                @block_struct_params_pool[block.struct_params_start..block.struct_params_start + block.struct_params_len],
+                                @block_parameter_spans[block.struct_params_start..block.struct_params_start + block.struct_params_len],
                                 0u64,
                                 write_output
                             );
-                            let op_res: SummaryWriteResult = write_block_operations_loop(
-                                out,
-                                p_res,
-                                identities_bytes,
-                                identities_spans,
+                            let after_block_operations: SummaryWriteResult = write_block_operations_loop(
+                                output,
+                                after_block_parameters,
+                                identity_bytes,
+                                identity_spans,
                                 text_pool,
                                 types,
                                 services,
                                 boundaries,
                                 machines,
-                                arg_places_pool,
-                                transfers_pool,
+                                argument_places,
+                                claim_transfers,
                                 machine_id,
                                 block.id,
-                                @ops_pool[block.ops_start..block.ops_start + block.ops_len],
+                                @operations[block.ops_start..block.ops_start + block.ops_len],
                                 0u64,
-                                sorted,
+                                lookup_flags,
                                 write_output
                             );
-                            let t1: SummaryWriteResult = then_bytes(out, op_res, "terminator machine=machine:", write_output);
-                            let t2: SummaryWriteResult = then_u64(out, t1, machine_id, write_output);
-                            let t3: SummaryWriteResult = then_bytes(out, t2, " block=block:", write_output);
-                            let t4: SummaryWriteResult = then_u64(out, t3, block.id, write_output);
-                            let t5: SummaryWriteResult = match block.terminator_kind {
+                            let after_terminator_prefix: SummaryWriteResult = then_bytes(
+                                output,
+                                after_block_operations,
+                                "terminator machine=machine:",
+                                write_output
+                            );
+                            let after_terminator_machine_id: SummaryWriteResult = then_u64(output, after_terminator_prefix, machine_id, write_output);
+                            let after_terminator_block_label: SummaryWriteResult = then_bytes(
+                                output,
+                                after_terminator_machine_id,
+                                " block=block:",
+                                write_output
+                            );
+                            let after_terminator_block_id: SummaryWriteResult = then_u64(output, after_terminator_block_label, block.id, write_output);
+                            let after_terminator_details: SummaryWriteResult = match block.terminator_kind {
                                 TerminatorSummaryKind::ReturnUnit -> {
-                                    let u1: SummaryWriteResult = then_bytes(out, t4, " kind=ReturnUnit edge=edge:", write_output);
-                                    let u2: SummaryWriteResult = then_u64(out, u1, block.terminator_edge_id, write_output);
-                                    let u3: SummaryWriteResult = then_bytes(out, u2, " cleanup_actions=", write_output);
-                                    then_span(out, u3, text_pool, block.terminator_detail_span, write_output)
+                                    let after_edge_label: SummaryWriteResult = then_bytes(
+                                        output,
+                                        after_terminator_block_id,
+                                        " kind=ReturnUnit edge=edge:",
+                                        write_output
+                                    );
+                                    let after_edge_id: SummaryWriteResult = then_u64(output, after_edge_label, block.terminator_edge_id, write_output);
+                                    let after_cleanup_actions_label: SummaryWriteResult = then_bytes(output, after_edge_id, " cleanup_actions=", write_output);
+                                    then_span(output, after_cleanup_actions_label, text_pool, block.terminator_detail_span, write_output)
                                 },
                                 TerminatorSummaryKind::Other -> {
-                                    let u1: SummaryWriteResult = then_bytes(out, t4, " kind=", write_output);
-                                    then_span(out, u1, text_pool, block.terminator_detail_span, write_output)
+                                    let after_kind_label: SummaryWriteResult = then_bytes(output, after_terminator_block_id, " kind=", write_output);
+                                    then_span(output, after_kind_label, text_pool, block.terminator_detail_span, write_output)
                                 }
                             };
-                            let t6: SummaryWriteResult = then_byte(out, t5, 10u8, write_output);
+                            let after_terminator_line: SummaryWriteResult = then_byte(output, after_terminator_details, 10u8, write_output);
                             write_blocks_loop(
-                                out,
-                                t6,
-                                identities_bytes,
-                                identities_spans,
+                                output,
+                                after_terminator_line,
+                                identity_bytes,
+                                identity_spans,
                                 text_pool,
                                 types,
                                 services,
                                 boundaries,
                                 machines,
-                                proof_formals_pool,
-                                block_struct_params_pool,
-                                ops_pool,
-                                arg_places_pool,
-                                transfers_pool,
+                                proof_formals,
+                                block_parameter_spans,
+                                operations,
+                                argument_places,
+                                claim_transfers,
                                 machine_id,
                                 blocks,
-                                index + 1u64,
-                                sorted,
+                                block_index + 1u64,
+                                lookup_flags,
                                 write_output
                             )
                         }
@@ -1804,88 +1928,102 @@ machine write_blocks_loop(
 }
 
 machine write_control_cycles_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     machine_id: u64,
     cycles: @[u64],
-    index: u64,
+    cycle_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= cycles.length
-    ensures result.written <= out.length
-    terminates by cycles.length - index {
-    match prev.ok && index < cycles.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires cycle_index <= cycles.length
+    ensures result.written <= output.length
+    terminates by cycles.length - cycle_index {
+    match previous_write.ok && cycle_index < cycles.length {
+        false -> previous_write,
         true -> {
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "control_cycle machine=machine:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, machine_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " component=", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, cycles[index], write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " ranking=natural\n", write_output);
-            write_control_cycles_loop(out, r5, machine_id, cycles, index + 1u64, write_output)
+            let after_control_cycle_prefix: SummaryWriteResult = then_bytes(output, previous_write, "control_cycle machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_control_cycle_prefix, machine_id, write_output);
+            let after_component_label: SummaryWriteResult = then_bytes(output, after_machine_id, " component=", write_output);
+            let after_component_id: SummaryWriteResult = then_u64(output, after_component_label, cycles[cycle_index], write_output);
+            let after_control_cycle_line: SummaryWriteResult = then_bytes(output, after_component_id, " ranking=natural\n", write_output);
+            write_control_cycles_loop(output, after_control_cycle_line, machine_id, cycles, cycle_index + 1u64, write_output)
         }
     }
 }
 
-machine write_machine_params_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+machine write_machine_parameters_loop(
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
-    qual_domains_pool: @[u64],
+    qualification_domains: @[u64],
     machine_id: u64,
-    params: @[StructuralParameterRow],
-    index: u64,
+    parameters: @[StructuralParameterRow],
+    parameter_index: u64,
     types_sorted: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= params.length
-    ensures result.written <= out.length
-    terminates by params.length - index {
-    match prev.ok && index < params.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires parameter_index <= parameters.length
+    ensures result.written <= output.length
+    terminates by parameters.length - parameter_index {
+    match previous_write.ok && parameter_index < parameters.length {
+        false -> previous_write,
         true -> {
-            let param: StructuralParameterRow = params[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "parameter machine=machine:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, machine_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " index=", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, index, write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " place=place:", write_output);
-            let r6: SummaryWriteResult = then_u64(out, r5, param.place_id, write_output);
-            let r7: SummaryWriteResult = then_bytes(out, r6, " type=", write_output);
-            let r8: SummaryWriteResult = then_structural_type_identity_or_fast(
-                out,
-                r7,
-                identities_bytes,
-                identities_spans,
+            let parameter: StructuralParameterRow = parameters[parameter_index];
+            let after_parameter_prefix: SummaryWriteResult = then_bytes(output, previous_write, "parameter machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_parameter_prefix, machine_id, write_output);
+            let after_index_label: SummaryWriteResult = then_bytes(output, after_machine_id, " index=", write_output);
+            let after_parameter_index: SummaryWriteResult = then_u64(output, after_index_label, parameter_index, write_output);
+            let after_place_label: SummaryWriteResult = then_bytes(output, after_parameter_index, " place=place:", write_output);
+            let after_place_id: SummaryWriteResult = then_u64(output, after_place_label, parameter.place_id, write_output);
+            let after_type_label: SummaryWriteResult = then_bytes(output, after_place_id, " type=", write_output);
+            let after_type_identity: SummaryWriteResult = then_type_identity_or_fallback(
+                output,
+                after_type_label,
+                identity_bytes,
+                identity_spans,
                 types,
-                param.structural_type_id,
+                parameter.structural_type_id,
                 "unknown",
                 types_sorted,
                 write_output
             );
-            let r9: SummaryWriteResult = then_bytes(out, r8, " multiplicity=", write_output);
-            let r10: SummaryWriteResult = then_span(out, r9, text_pool, param.multiplicity_span, write_output);
-            let r11: SummaryWriteResult = then_bytes(out, r10, " qualifications=", write_output);
-            let r12: SummaryWriteResult = then_bracketed_prefixed_ids(out, r11, qual_domains_pool, param.qual_start, param.qual_len, "domain:", write_output);
-            let r13: SummaryWriteResult = then_bytes(out, r12, " projected_qualifications=", write_output);
-            let r14: SummaryWriteResult = then_span(out, r13, text_pool, param.projected_qual_span, write_output);
-            let r15: SummaryWriteResult = then_byte(out, r14, 10u8, write_output);
-            write_machine_params_loop(
-                out,
-                r15,
-                identities_bytes,
-                identities_spans,
+            let after_multiplicity_label: SummaryWriteResult = then_bytes(output, after_type_identity, " multiplicity=", write_output);
+            let after_multiplicity: SummaryWriteResult = then_span(output, after_multiplicity_label, text_pool, parameter.multiplicity_span, write_output);
+            let after_qualifications_label: SummaryWriteResult = then_bytes(output, after_multiplicity, " qualifications=", write_output);
+            let after_qualifications: SummaryWriteResult = then_bracketed_prefixed_ids(
+                output,
+                after_qualifications_label,
+                qualification_domains,
+                parameter.qual_start,
+                parameter.qual_len,
+                "domain:",
+                write_output
+            );
+            let after_projected_qualifications_label: SummaryWriteResult = then_bytes(output, after_qualifications, " projected_qualifications=", write_output);
+            let after_projected_qualifications: SummaryWriteResult = then_span(
+                output,
+                after_projected_qualifications_label,
+                text_pool,
+                parameter.projected_qual_span,
+                write_output
+            );
+            let after_parameter_line: SummaryWriteResult = then_byte(output, after_projected_qualifications, 10u8, write_output);
+            write_machine_parameters_loop(
+                output,
+                after_parameter_line,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
-                qual_domains_pool,
+                qualification_domains,
                 machine_id,
-                params,
-                index + 1u64,
+                parameters,
+                parameter_index + 1u64,
                 types_sorted,
                 write_output
             )
@@ -1894,168 +2032,181 @@ machine write_machine_params_loop(
 }
 
 machine write_entry_claims_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     machine_id: u64,
     claims: @[EntryClaimRow],
-    index: u64,
+    claim_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= claims.length
-    ensures result.written <= out.length
-    terminates by claims.length - index {
-    match prev.ok && index < claims.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires claim_index <= claims.length
+    ensures result.written <= output.length
+    terminates by claims.length - claim_index {
+    match previous_write.ok && claim_index < claims.length {
+        false -> previous_write,
         true -> {
-            let claim: EntryClaimRow = claims[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "claim machine=machine:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, machine_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " id=claim:", write_output);
-            let r4: SummaryWriteResult = then_u64(out, r3, claim.claim_id, write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " input=place:", write_output);
-            let r6: SummaryWriteResult = then_u64(out, r5, claim.input_place_id, write_output);
-            let r7: SummaryWriteResult = then_byte(out, r6, 10u8, write_output);
-            write_entry_claims_loop(out, r7, machine_id, claims, index + 1u64, write_output)
+            let claim: EntryClaimRow = claims[claim_index];
+            let after_claim_prefix: SummaryWriteResult = then_bytes(output, previous_write, "claim machine=machine:", write_output);
+            let after_machine_id: SummaryWriteResult = then_u64(output, after_claim_prefix, machine_id, write_output);
+            let after_claim_label: SummaryWriteResult = then_bytes(output, after_machine_id, " id=claim:", write_output);
+            let after_claim_id: SummaryWriteResult = then_u64(output, after_claim_label, claim.claim_id, write_output);
+            let after_input_label: SummaryWriteResult = then_bytes(output, after_claim_id, " input=place:", write_output);
+            let after_input_place_id: SummaryWriteResult = then_u64(output, after_input_label, claim.input_place_id, write_output);
+            let after_claim_line: SummaryWriteResult = then_byte(output, after_input_place_id, 10u8, write_output);
+            write_entry_claims_loop(output, after_claim_line, machine_id, claims, claim_index + 1u64, write_output)
         }
     }
 }
 
 machine write_machine_summary(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
     boundaries: @[BoundaryMachineRow],
     machines: @[MachineRow],
-    service_ids_pool: @[u64],
-    cycles_pool: @[u64],
-    proof_formals_pool: @[ProofFormalRow],
-    struct_params_pool: @[StructuralParameterRow],
-    qual_domains_pool: @[u64],
-    claims_pool: @[EntryClaimRow],
-    blocks_pool: @[BlockRow],
-    block_struct_params_pool: @[TextSpan],
-    ops_pool: @[OperationRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
-    mach: MachineRow,
-    sorted: SortedLookupFlags,
+    service_ids: @[u64],
+    control_cycles: @[u64],
+    proof_formals: @[ProofFormalRow],
+    structural_parameters: @[StructuralParameterRow],
+    qualification_domains: @[u64],
+    entry_claims: @[EntryClaimRow],
+    blocks: @[BlockRow],
+    block_parameter_spans: @[TextSpan],
+    operations: @[OperationRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
+    machine_row: MachineRow,
+    lookup_flags: SortedLookupFlags,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    ensures result.written <= out.length {
-    let h1: SummaryWriteResult = then_bytes(out, prev, "machine id=machine:", write_output);
-    let h2: SummaryWriteResult = then_u64(out, h1, mach.id, write_output);
-    let h3: SummaryWriteResult = then_bytes(out, h2, " attachment=", write_output);
-    let h4: SummaryWriteResult = then_attachment_identity_fast(
-        out,
-        h3,
-        identities_bytes,
-        identities_spans,
+    requires previous_write.written <= output.length
+    ensures result.written <= output.length {
+    let after_machine_prefix: SummaryWriteResult = then_bytes(output, previous_write, "machine id=machine:", write_output);
+    let after_machine_id: SummaryWriteResult = then_u64(output, after_machine_prefix, machine_row.id, write_output);
+    let after_attachment_label: SummaryWriteResult = then_bytes(output, after_machine_id, " attachment=", write_output);
+    let after_attachment_identity: SummaryWriteResult = then_attachment_identity(
+        output,
+        after_attachment_label,
+        identity_bytes,
+        identity_spans,
         types,
-        mach.has_attachment,
-        mach.attachment_type_id,
-        sorted.types_sorted,
+        machine_row.has_attachment,
+        machine_row.attachment_type_id,
+        lookup_flags.types_sorted,
         write_output
     );
-    let h5: SummaryWriteResult = then_bytes(out, h4, " result=", write_output);
-    let h6: SummaryWriteResult = match mach.result_kind {
-        |diag|::TerminalResultKind::Unit -> then_bytes(out, h5, "unit", write_output),
-        |diag|::TerminalResultKind::Scalar -> then_bytes(out, h5, "scalar", write_output),
-        |diag|::TerminalResultKind::Structural -> then_bytes(out, h5, "structural", write_output)
+    let after_result_label: SummaryWriteResult = then_bytes(output, after_attachment_identity, " result=", write_output);
+    let after_result_kind: SummaryWriteResult = match machine_row.result_kind {
+        |diagnostics|::TerminalResultKind::Unit -> then_bytes(output, after_result_label, "unit", write_output),
+        |diagnostics|::TerminalResultKind::Scalar -> then_bytes(output, after_result_label, "scalar", write_output),
+        |diagnostics|::TerminalResultKind::Structural -> then_bytes(output, after_result_label, "structural", write_output)
     };
-    let h7: SummaryWriteResult = then_bytes(out, h6, " services=", write_output);
-    let h8: SummaryWriteResult = then_service_ceiling(
-        out,
-        h7,
-        identities_bytes,
-        identities_spans,
+    let after_services_label: SummaryWriteResult = then_bytes(output, after_result_kind, " services=", write_output);
+    let after_service_ceiling: SummaryWriteResult = then_service_ceiling(
+        output,
+        after_services_label,
+        identity_bytes,
+        identity_spans,
         services,
-        service_ids_pool,
-        mach.services_start,
-        mach.services_len,
+        service_ids,
+        machine_row.services_start,
+        machine_row.services_len,
         write_output
     );
-    let h9: SummaryWriteResult = then_byte(out, h8, 10u8, write_output);
-    match h9.ok {
-        false -> h9,
+    let after_machine_header: SummaryWriteResult = then_byte(output, after_service_ceiling, 10u8, write_output);
+    match after_machine_header.ok {
+        false -> after_machine_header,
         true ->
-            match mach.cycles_start <= cycles_pool.length && mach.cycles_len <= cycles_pool.length - mach.cycles_start && mach.struct_params_start <= struct_params_pool.length
-                    && mach.struct_params_len <= struct_params_pool.length - mach.struct_params_start && mach.claims_start <= claims_pool.length
-                    && mach.claims_len <= claims_pool.length - mach.claims_start && mach.blocks_start <= blocks_pool.length && mach.blocks_len <= blocks_pool.length - mach.blocks_start {
-                false -> fail_write(h9.written),
+            match machine_row.cycles_start <= control_cycles.length && machine_row.cycles_len <= control_cycles.length - machine_row.cycles_start
+                    && machine_row.struct_params_start <= structural_parameters.length && machine_row.struct_params_len <= structural_parameters.length - machine_row.struct_params_start
+                    && machine_row.claims_start <= entry_claims.length && machine_row.claims_len <= entry_claims.length - machine_row.claims_start
+                    && machine_row.blocks_start <= blocks.length && machine_row.blocks_len <= blocks.length - machine_row.blocks_start {
+                false -> fail_write(after_machine_header.written),
                 true -> {
-                    let cyc: SummaryWriteResult = write_control_cycles_loop(
-                        out,
-                        h9,
-                        mach.id,
-                        @cycles_pool[mach.cycles_start..mach.cycles_start + mach.cycles_len],
+                    let after_control_cycles: SummaryWriteResult = write_control_cycles_loop(
+                        output,
+                        after_machine_header,
+                        machine_row.id,
+                        @control_cycles[machine_row.cycles_start..machine_row.cycles_start + machine_row.cycles_len],
                         0u64,
                         write_output
                     );
-                    let sig1: SummaryWriteResult = then_bytes(out, cyc, "signature machine=machine:", write_output);
-                    let sig2: SummaryWriteResult = then_u64(out, sig1, mach.id, write_output);
-                    let sig3: SummaryWriteResult = then_bytes(out, sig2, " runtime_scalars=", write_output);
-                    let sig4: SummaryWriteResult = then_span(out, sig3, text_pool, mach.runtime_scalars_span, write_output);
-                    let sig5: SummaryWriteResult = then_bytes(out, sig4, " erased_scalars=", write_output);
-                    let sig6: SummaryWriteResult = then_span(out, sig5, text_pool, mach.erased_scalars_span, write_output);
-                    let sig7: SummaryWriteResult = then_bytes(out, sig6, " erased_proofs=", write_output);
-                    let sig8: SummaryWriteResult = then_proof_formals(
-                        out,
-                        sig7,
-                        identities_bytes,
-                        identities_spans,
-                        proof_formals_pool,
-                        mach.erased_proofs_start,
-                        mach.erased_proofs_len,
+                    let after_signature_prefix: SummaryWriteResult = then_bytes(output, after_control_cycles, "signature machine=machine:", write_output);
+                    let after_signature_machine_id: SummaryWriteResult = then_u64(output, after_signature_prefix, machine_row.id, write_output);
+                    let after_runtime_scalars_label: SummaryWriteResult = then_bytes(output, after_signature_machine_id, " runtime_scalars=", write_output);
+                    let after_runtime_scalars: SummaryWriteResult = then_span(
+                        output,
+                        after_runtime_scalars_label,
+                        text_pool,
+                        machine_row.runtime_scalars_span,
                         write_output
                     );
-                    let sig9: SummaryWriteResult = then_byte(out, sig8, 10u8, write_output);
-                    let pr: SummaryWriteResult = write_machine_params_loop(
-                        out,
-                        sig9,
-                        identities_bytes,
-                        identities_spans,
+                    let after_erased_scalars_label: SummaryWriteResult = then_bytes(output, after_runtime_scalars, " erased_scalars=", write_output);
+                    let after_erased_scalars: SummaryWriteResult = then_span(
+                        output,
+                        after_erased_scalars_label,
+                        text_pool,
+                        machine_row.erased_scalars_span,
+                        write_output
+                    );
+                    let after_erased_proofs_label: SummaryWriteResult = then_bytes(output, after_erased_scalars, " erased_proofs=", write_output);
+                    let after_erased_proofs: SummaryWriteResult = then_proof_formals(
+                        output,
+                        after_erased_proofs_label,
+                        identity_bytes,
+                        identity_spans,
+                        proof_formals,
+                        machine_row.erased_proofs_start,
+                        machine_row.erased_proofs_len,
+                        write_output
+                    );
+                    let after_signature_line: SummaryWriteResult = then_byte(output, after_erased_proofs, 10u8, write_output);
+                    let after_machine_parameters: SummaryWriteResult = write_machine_parameters_loop(
+                        output,
+                        after_signature_line,
+                        identity_bytes,
+                        identity_spans,
                         text_pool,
                         types,
-                        qual_domains_pool,
-                        mach.id,
-                        @struct_params_pool[mach.struct_params_start..mach.struct_params_start + mach.struct_params_len],
+                        qualification_domains,
+                        machine_row.id,
+                        @structural_parameters[machine_row.struct_params_start..machine_row.struct_params_start + machine_row.struct_params_len],
                         0u64,
-                        sorted.types_sorted,
+                        lookup_flags.types_sorted,
                         write_output
                     );
-                    let cl: SummaryWriteResult = write_entry_claims_loop(
-                        out,
-                        pr,
-                        mach.id,
-                        @claims_pool[mach.claims_start..mach.claims_start + mach.claims_len],
+                    let after_entry_claims: SummaryWriteResult = write_entry_claims_loop(
+                        output,
+                        after_machine_parameters,
+                        machine_row.id,
+                        @entry_claims[machine_row.claims_start..machine_row.claims_start + machine_row.claims_len],
                         0u64,
                         write_output
                     );
                     write_blocks_loop(
-                        out,
-                        cl,
-                        identities_bytes,
-                        identities_spans,
+                        output,
+                        after_entry_claims,
+                        identity_bytes,
+                        identity_spans,
                         text_pool,
                         types,
                         services,
                         boundaries,
                         machines,
-                        proof_formals_pool,
-                        block_struct_params_pool,
-                        ops_pool,
-                        arg_places_pool,
-                        transfers_pool,
-                        mach.id,
-                        @blocks_pool[mach.blocks_start..mach.blocks_start + mach.blocks_len],
+                        proof_formals,
+                        block_parameter_spans,
+                        operations,
+                        argument_places,
+                        claim_transfers,
+                        machine_row.id,
+                        @blocks[machine_row.blocks_start..machine_row.blocks_start + machine_row.blocks_len],
                         0u64,
-                        sorted,
+                        lookup_flags,
                         write_output
                     )
                 }
@@ -2064,240 +2215,310 @@ machine write_machine_summary(
 }
 
 machine write_provider_candidates_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     candidates: @[ProviderCandidateRow],
-    index: u64,
+    candidate_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= candidates.length
-    ensures result.written <= out.length
-    terminates by candidates.length - index {
-    match prev.ok && index < candidates.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires candidate_index <= candidates.length
+    ensures result.written <= output.length
+    terminates by candidates.length - candidate_index {
+    match previous_write.ok && candidate_index < candidates.length {
+        false -> previous_write,
         true -> {
-            let cand: ProviderCandidateRow = candidates[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "provider_candidate boundary=boundary:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, cand.boundary_id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " requirement=", write_output);
-            let r4: SummaryWriteResult = then_identity_or(out, r3, identities_bytes, identities_spans, cand.requirement_identity, "", write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " provider=", write_output);
-            let r6: SummaryWriteResult = then_identity_or(out, r5, identities_bytes, identities_spans, cand.provider_identity, "", write_output);
-            let r7: SummaryWriteResult = then_bytes(out, r6, " candidate=", write_output);
-            let r8: SummaryWriteResult = then_identity_or(out, r7, identities_bytes, identities_spans, cand.candidate_identity, "", write_output);
-            let r9: SummaryWriteResult = then_bytes(out, r8, " callable=machine:", write_output);
-            let r10: SummaryWriteResult = then_u64(out, r9, cand.candidate_machine_id, write_output);
-            let r11: SummaryWriteResult = then_byte(out, r10, 10u8, write_output);
-            write_provider_candidates_loop(out, r11, identities_bytes, identities_spans, candidates, index + 1u64, write_output)
+            let candidate: ProviderCandidateRow = candidates[candidate_index];
+            let after_candidate_prefix: SummaryWriteResult = then_bytes(output, previous_write, "provider_candidate boundary=boundary:", write_output);
+            let after_boundary_id: SummaryWriteResult = then_u64(output, after_candidate_prefix, candidate.boundary_id, write_output);
+            let after_requirement_label: SummaryWriteResult = then_bytes(output, after_boundary_id, " requirement=", write_output);
+            let after_requirement_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_requirement_label,
+                identity_bytes,
+                identity_spans,
+                candidate.requirement_identity,
+                "",
+                write_output
+            );
+            let after_provider_label: SummaryWriteResult = then_bytes(output, after_requirement_identity, " provider=", write_output);
+            let after_provider_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_provider_label,
+                identity_bytes,
+                identity_spans,
+                candidate.provider_identity,
+                "",
+                write_output
+            );
+            let after_candidate_label: SummaryWriteResult = then_bytes(output, after_provider_identity, " candidate=", write_output);
+            let after_candidate_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_candidate_label,
+                identity_bytes,
+                identity_spans,
+                candidate.candidate_identity,
+                "",
+                write_output
+            );
+            let after_callable_label: SummaryWriteResult = then_bytes(output, after_candidate_identity, " callable=machine:", write_output);
+            let after_callable_machine_id: SummaryWriteResult = then_u64(output, after_callable_label, candidate.candidate_machine_id, write_output);
+            let after_provider_candidate_line: SummaryWriteResult = then_byte(output, after_callable_machine_id, 10u8, write_output);
+            write_provider_candidates_loop(
+                output,
+                after_provider_candidate_line,
+                identity_bytes,
+                identity_spans,
+                candidates,
+                candidate_index + 1u64,
+                write_output
+            )
         }
     }
 }
 
 machine write_access_inputs_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
     text_pool: @[u8],
     inputs: @[TextSpan],
-    index: u64,
+    input_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= inputs.length
-    ensures result.written <= out.length
-    terminates by inputs.length - index {
-    match prev.ok && index < inputs.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires input_index <= inputs.length
+    ensures result.written <= output.length
+    terminates by inputs.length - input_index {
+    match previous_write.ok && input_index < inputs.length {
+        false -> previous_write,
         true -> {
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "access_input ", write_output);
-            let r2: SummaryWriteResult = then_span(out, second_value, text_pool, inputs[index], write_output);
-            let r3: SummaryWriteResult = then_byte(out, r2, 10u8, write_output);
-            write_access_inputs_loop(out, r3, text_pool, inputs, index + 1u64, write_output)
+            let after_access_input_prefix: SummaryWriteResult = then_bytes(output, previous_write, "access_input ", write_output);
+            let after_access_input: SummaryWriteResult = then_span(output, after_access_input_prefix, text_pool, inputs[input_index], write_output);
+            let after_access_input_line: SummaryWriteResult = then_byte(output, after_access_input, 10u8, write_output);
+            write_access_inputs_loop(output, after_access_input_line, text_pool, inputs, input_index + 1u64, write_output)
         }
     }
 }
 
 machine write_structural_types_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
-    index: u64,
+    type_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= types.length
-    ensures result.written <= out.length
-    terminates by types.length - index {
-    match prev.ok && index < types.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires type_index <= types.length
+    ensures result.written <= output.length
+    terminates by types.length - type_index {
+    match previous_write.ok && type_index < types.length {
+        false -> previous_write,
         true -> {
-            let decl: StructuralTypeRow = types[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "type id=type:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, decl.id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " identity=", write_output);
-            let r4: SummaryWriteResult = then_identity_or(out, r3, identities_bytes, identities_spans, decl.identity, "", write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " shape=", write_output);
-            let r6: SummaryWriteResult = match r5.ok {
-                false -> r5,
-                true -> format_type_shape_impl(out, r5.written, text_pool, decl.shape, write_output)
+            let type_row: StructuralTypeRow = types[type_index];
+            let after_type_prefix: SummaryWriteResult = then_bytes(output, previous_write, "type id=type:", write_output);
+            let after_type_id: SummaryWriteResult = then_u64(output, after_type_prefix, type_row.id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_type_id, " identity=", write_output);
+            let after_type_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_identity_label,
+                identity_bytes,
+                identity_spans,
+                type_row.identity,
+                "",
+                write_output
+            );
+            let after_shape_label: SummaryWriteResult = then_bytes(output, after_type_identity, " shape=", write_output);
+            let after_type_shape: SummaryWriteResult = match after_shape_label.ok {
+                false -> after_shape_label,
+                true -> format_type_shape_pass(output, after_shape_label.written, text_pool, type_row.shape, write_output)
             };
-            let r7: SummaryWriteResult = then_bytes(out, r6, " copyable=", write_output);
-            let r8: SummaryWriteResult = then_bool(out, r7, decl.copyable, write_output);
-            let r9: SummaryWriteResult = then_byte(out, r8, 10u8, write_output);
-            write_structural_types_loop(out, r9, identities_bytes, identities_spans, text_pool, types, index + 1u64, write_output)
+            let after_copyable_label: SummaryWriteResult = then_bytes(output, after_type_shape, " copyable=", write_output);
+            let after_copyable_flag: SummaryWriteResult = then_bool(output, after_copyable_label, type_row.copyable, write_output);
+            let after_type_line: SummaryWriteResult = then_byte(output, after_copyable_flag, 10u8, write_output);
+            write_structural_types_loop(output, after_type_line, identity_bytes, identity_spans, text_pool, types, type_index + 1u64, write_output)
         }
     }
 }
 
 machine write_structural_domains_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     domains: @[StructuralDomainRow],
-    index: u64,
+    domain_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= domains.length
-    ensures result.written <= out.length
-    terminates by domains.length - index {
-    match prev.ok && index < domains.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires domain_index <= domains.length
+    ensures result.written <= output.length
+    terminates by domains.length - domain_index {
+    match previous_write.ok && domain_index < domains.length {
+        false -> previous_write,
         true -> {
-            let decl: StructuralDomainRow = domains[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "domain id=domain:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, decl.id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " identity=", write_output);
-            let r4: SummaryWriteResult = then_identity_or(out, r3, identities_bytes, identities_spans, decl.identity, "", write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " carrier=type:", write_output);
-            let r6: SummaryWriteResult = then_u64(out, r5, decl.carrier_type_id, write_output);
-            let r7: SummaryWriteResult = then_bytes(out, r6, " content_projection=", write_output);
-            let r8: SummaryWriteResult = then_span(out, r7, text_pool, decl.content_projection_span, write_output);
-            let r9: SummaryWriteResult = then_byte(out, r8, 10u8, write_output);
-            write_structural_domains_loop(out, r9, identities_bytes, identities_spans, text_pool, domains, index + 1u64, write_output)
+            let domain_row: StructuralDomainRow = domains[domain_index];
+            let after_domain_prefix: SummaryWriteResult = then_bytes(output, previous_write, "domain id=domain:", write_output);
+            let after_domain_id: SummaryWriteResult = then_u64(output, after_domain_prefix, domain_row.id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_domain_id, " identity=", write_output);
+            let after_domain_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_identity_label,
+                identity_bytes,
+                identity_spans,
+                domain_row.identity,
+                "",
+                write_output
+            );
+            let after_carrier_label: SummaryWriteResult = then_bytes(output, after_domain_identity, " carrier=type:", write_output);
+            let after_carrier_type_id: SummaryWriteResult = then_u64(output, after_carrier_label, domain_row.carrier_type_id, write_output);
+            let after_projection_label: SummaryWriteResult = then_bytes(output, after_carrier_type_id, " content_projection=", write_output);
+            let after_content_projection: SummaryWriteResult = then_span(
+                output,
+                after_projection_label,
+                text_pool,
+                domain_row.content_projection_span,
+                write_output
+            );
+            let after_domain_line: SummaryWriteResult = then_byte(output, after_content_projection, 10u8, write_output);
+            write_structural_domains_loop(output, after_domain_line, identity_bytes, identity_spans, text_pool, domains, domain_index + 1u64, write_output)
         }
     }
 }
 
 machine write_services_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     services: @[ServiceRow],
-    service_parents_pool: @[u64],
-    index: u64,
+    parent_service_ids: @[u64],
+    service_index: u64,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= services.length
-    ensures result.written <= out.length
-    terminates by services.length - index {
-    match prev.ok && index < services.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires service_index <= services.length
+    ensures result.written <= output.length
+    terminates by services.length - service_index {
+    match previous_write.ok && service_index < services.length {
+        false -> previous_write,
         true -> {
-            let decl: ServiceRow = services[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "service id=service:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, decl.id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " identity=", write_output);
-            let r4: SummaryWriteResult = then_identity_or(out, r3, identities_bytes, identities_spans, decl.identity, "", write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " parents=", write_output);
-            let r6: SummaryWriteResult = then_bracketed_prefixed_ids(
-                out,
-                r5,
-                service_parents_pool,
-                decl.parents_start,
-                decl.parents_len,
+            let service_row: ServiceRow = services[service_index];
+            let after_service_prefix: SummaryWriteResult = then_bytes(output, previous_write, "service id=service:", write_output);
+            let after_service_id: SummaryWriteResult = then_u64(output, after_service_prefix, service_row.id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_service_id, " identity=", write_output);
+            let after_service_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_identity_label,
+                identity_bytes,
+                identity_spans,
+                service_row.identity,
+                "",
+                write_output
+            );
+            let after_parents_label: SummaryWriteResult = then_bytes(output, after_service_identity, " parents=", write_output);
+            let after_parent_services: SummaryWriteResult = then_bracketed_prefixed_ids(
+                output,
+                after_parents_label,
+                parent_service_ids,
+                service_row.parents_start,
+                service_row.parents_len,
                 "service:",
                 write_output
             );
-            let r7: SummaryWriteResult = then_byte(out, r6, 10u8, write_output);
-            write_services_loop(out, r7, identities_bytes, identities_spans, services, service_parents_pool, index + 1u64, write_output)
+            let after_service_line: SummaryWriteResult = then_byte(output, after_parent_services, 10u8, write_output);
+            write_services_loop(output, after_service_line, identity_bytes, identity_spans, services, parent_service_ids, service_index + 1u64, write_output)
         }
     }
 }
 
 machine write_boundaries_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
-    service_ids_pool: @[u64],
+    service_ids: @[u64],
     boundaries: @[BoundaryMachineRow],
-    boundary_requires_pool: @[BoundaryRequirementRow],
-    index: u64,
+    boundary_requirements: @[BoundaryRequirementRow],
+    boundary_index: u64,
     types_sorted: bool8,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= boundaries.length
-    ensures result.written <= out.length
-    terminates by boundaries.length - index {
-    match prev.ok && index < boundaries.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires boundary_index <= boundaries.length
+    ensures result.written <= output.length
+    terminates by boundaries.length - boundary_index {
+    match previous_write.ok && boundary_index < boundaries.length {
+        false -> previous_write,
         true -> {
-            let bnd: BoundaryMachineRow = boundaries[index];
-            let second_value: SummaryWriteResult = then_bytes(out, prev, "boundary id=boundary:", write_output);
-            let r2: SummaryWriteResult = then_u64(out, second_value, bnd.id, write_output);
-            let r3: SummaryWriteResult = then_bytes(out, r2, " identity=", write_output);
-            let r4: SummaryWriteResult = then_identity_or(out, r3, identities_bytes, identities_spans, bnd.identity, "", write_output);
-            let r5: SummaryWriteResult = then_bytes(out, r4, " attachment=", write_output);
-            let r6: SummaryWriteResult = then_attachment_identity_fast(
-                out,
-                r5,
-                identities_bytes,
-                identities_spans,
+            let boundary_row: BoundaryMachineRow = boundaries[boundary_index];
+            let after_boundary_prefix: SummaryWriteResult = then_bytes(output, previous_write, "boundary id=boundary:", write_output);
+            let after_boundary_id: SummaryWriteResult = then_u64(output, after_boundary_prefix, boundary_row.id, write_output);
+            let after_identity_label: SummaryWriteResult = then_bytes(output, after_boundary_id, " identity=", write_output);
+            let after_boundary_identity: SummaryWriteResult = then_identity_or(
+                output,
+                after_identity_label,
+                identity_bytes,
+                identity_spans,
+                boundary_row.identity,
+                "",
+                write_output
+            );
+            let after_attachment_label: SummaryWriteResult = then_bytes(output, after_boundary_identity, " attachment=", write_output);
+            let after_attachment_identity: SummaryWriteResult = then_attachment_identity(
+                output,
+                after_attachment_label,
+                identity_bytes,
+                identity_spans,
                 types,
-                bnd.has_attachment,
-                bnd.attachment_type_id,
+                boundary_row.has_attachment,
+                boundary_row.attachment_type_id,
                 types_sorted,
                 write_output
             );
-            let r7: SummaryWriteResult = then_bytes(out, r6, " services=", write_output);
-            let r8: SummaryWriteResult = then_service_ceiling(
-                out,
-                r7,
-                identities_bytes,
-                identities_spans,
+            let after_services_label: SummaryWriteResult = then_bytes(output, after_attachment_identity, " services=", write_output);
+            let after_service_ceiling: SummaryWriteResult = then_service_ceiling(
+                output,
+                after_services_label,
+                identity_bytes,
+                identity_spans,
                 services,
-                service_ids_pool,
-                bnd.services_start,
-                bnd.services_len,
+                service_ids,
+                boundary_row.services_start,
+                boundary_row.services_len,
                 write_output
             );
-            let r9: SummaryWriteResult = then_bytes(out, r8, " requirements=", write_output);
-            let r10: SummaryWriteResult = then_bracketed_boundary_requires(
-                out,
-                r9,
+            let after_requirements_label: SummaryWriteResult = then_bytes(output, after_service_ceiling, " requirements=", write_output);
+            let after_requirements: SummaryWriteResult = then_bracketed_boundary_requirements(
+                output,
+                after_requirements_label,
                 text_pool,
-                boundary_requires_pool,
-                bnd.requires_start,
-                bnd.requires_len,
+                boundary_requirements,
+                boundary_row.requires_start,
+                boundary_row.requires_len,
                 write_output
             );
-            let r11: SummaryWriteResult = then_byte(out, r10, 10u8, write_output);
+            let after_boundary_line: SummaryWriteResult = then_byte(output, after_requirements, 10u8, write_output);
             write_boundaries_loop(
-                out,
-                r11,
-                identities_bytes,
-                identities_spans,
+                output,
+                after_boundary_line,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
                 services,
-                service_ids_pool,
+                service_ids,
                 boundaries,
-                boundary_requires_pool,
-                index + 1u64,
+                boundary_requirements,
+                boundary_index + 1u64,
                 types_sorted,
                 write_output
             )
@@ -2306,175 +2527,210 @@ machine write_boundaries_loop(
 }
 
 machine write_machines_loop(
-    out: @mutable [u8],
-    prev: SummaryWriteResult,
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    output: @mutable [u8],
+    previous_write: SummaryWriteResult,
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     services: @[ServiceRow],
     boundaries: @[BoundaryMachineRow],
     machines: @[MachineRow],
-    service_ids_pool: @[u64],
-    cycles_pool: @[u64],
-    proof_formals_pool: @[ProofFormalRow],
-    struct_params_pool: @[StructuralParameterRow],
-    qual_domains_pool: @[u64],
-    claims_pool: @[EntryClaimRow],
-    blocks_pool: @[BlockRow],
-    block_struct_params_pool: @[TextSpan],
-    ops_pool: @[OperationRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
-    index: u64,
-    sorted: SortedLookupFlags,
+    service_ids: @[u64],
+    control_cycles: @[u64],
+    proof_formals: @[ProofFormalRow],
+    structural_parameters: @[StructuralParameterRow],
+    qualification_domains: @[u64],
+    entry_claims: @[EntryClaimRow],
+    blocks: @[BlockRow],
+    block_parameter_spans: @[TextSpan],
+    operations: @[OperationRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
+    machine_index: u64,
+    lookup_flags: SortedLookupFlags,
     write_output: bool8
 ) -> SummaryWriteResult
-    requires prev.written <= out.length
-    requires index <= machines.length
-    ensures result.written <= out.length
-    terminates by machines.length - index {
-    match prev.ok && index < machines.length {
-        false -> prev,
+    requires previous_write.written <= output.length
+    requires machine_index <= machines.length
+    ensures result.written <= output.length
+    terminates by machines.length - machine_index {
+    match previous_write.ok && machine_index < machines.length {
+        false -> previous_write,
         true -> {
-            let next: SummaryWriteResult = write_machine_summary(
-                out,
-                prev,
-                identities_bytes,
-                identities_spans,
+            let after_machine_summary: SummaryWriteResult = write_machine_summary(
+                output,
+                previous_write,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
                 services,
                 boundaries,
                 machines,
-                service_ids_pool,
-                cycles_pool,
-                proof_formals_pool,
-                struct_params_pool,
-                qual_domains_pool,
-                claims_pool,
-                blocks_pool,
-                block_struct_params_pool,
-                ops_pool,
-                arg_places_pool,
-                transfers_pool,
-                machines[index],
-                sorted,
+                service_ids,
+                control_cycles,
+                proof_formals,
+                structural_parameters,
+                qualification_domains,
+                entry_claims,
+                blocks,
+                block_parameter_spans,
+                operations,
+                argument_places,
+                claim_transfers,
+                machines[machine_index],
+                lookup_flags,
                 write_output
             );
             write_machines_loop(
-                out,
-                next,
-                identities_bytes,
-                identities_spans,
+                output,
+                after_machine_summary,
+                identity_bytes,
+                identity_spans,
                 text_pool,
                 types,
                 services,
                 boundaries,
                 machines,
-                service_ids_pool,
-                cycles_pool,
-                proof_formals_pool,
-                struct_params_pool,
-                qual_domains_pool,
-                claims_pool,
-                blocks_pool,
-                block_struct_params_pool,
-                ops_pool,
-                arg_places_pool,
-                transfers_pool,
-                index + 1u64,
-                sorted,
+                service_ids,
+                control_cycles,
+                proof_formals,
+                structural_parameters,
+                qualification_domains,
+                entry_claims,
+                blocks,
+                block_parameter_spans,
+                operations,
+                argument_places,
+                claim_transfers,
+                machine_index + 1u64,
+                lookup_flags,
                 write_output
             )
         }
     }
 }
 
-machine format_terminal_summary_impl(
-    out: @mutable [u8],
+machine format_terminal_summary_pass(
+    output: @mutable [u8],
     selected_machine: @[u8],
     entry_debug_text: @[u8],
-    identities_bytes: @[u8],
-    identities_spans: @[TextSpan],
+    identity_bytes: @[u8],
+    identity_spans: @[TextSpan],
     text_pool: @[u8],
     provider_candidates: @[ProviderCandidateRow],
     access_inputs: @[TextSpan],
     types: @[StructuralTypeRow],
     domains: @[StructuralDomainRow],
     services: @[ServiceRow],
-    service_parents_pool: @[u64],
+    parent_service_ids: @[u64],
     boundaries: @[BoundaryMachineRow],
-    boundary_requires_pool: @[BoundaryRequirementRow],
+    boundary_requirements: @[BoundaryRequirementRow],
     machines: @[MachineRow],
-    service_ids_pool: @[u64],
-    cycles_pool: @[u64],
-    proof_formals_pool: @[ProofFormalRow],
-    struct_params_pool: @[StructuralParameterRow],
-    qual_domains_pool: @[u64],
-    claims_pool: @[EntryClaimRow],
-    blocks_pool: @[BlockRow],
-    block_struct_params_pool: @[TextSpan],
-    ops_pool: @[OperationRow],
-    arg_places_pool: @[u64],
-    transfers_pool: @[ClaimTransferRow],
+    service_ids: @[u64],
+    control_cycles: @[u64],
+    proof_formals: @[ProofFormalRow],
+    structural_parameters: @[StructuralParameterRow],
+    qualification_domains: @[u64],
+    entry_claims: @[EntryClaimRow],
+    blocks: @[BlockRow],
+    block_parameter_spans: @[TextSpan],
+    operations: @[OperationRow],
+    argument_places: @[u64],
+    claim_transfers: @[ClaimTransferRow],
     write_output: bool8
 ) -> SummaryWriteResult
-    ensures result.written <= out.length {
-    let h1: SummaryWriteResult = append_bytes_mode(out, 0u64, "psi selected_machine=", write_output);
-    let h2: SummaryWriteResult = then_bytes(out, h1, selected_machine, write_output);
-    let h3: SummaryWriteResult = then_bytes(out, h2, " entry=", write_output);
-    let h4: SummaryWriteResult = then_bytes(out, h3, entry_debug_text, write_output);
-    let h5: SummaryWriteResult = then_byte(out, h4, 10u8, write_output);
-    let pc: SummaryWriteResult = write_provider_candidates_loop(out, h5, identities_bytes, identities_spans, provider_candidates, 0u64, write_output);
-    let ai: SummaryWriteResult = write_access_inputs_loop(out, pc, text_pool, access_inputs, 0u64, write_output);
-    let ty: SummaryWriteResult = write_structural_types_loop(out, ai, identities_bytes, identities_spans, text_pool, types, 0u64, write_output);
-    let dm: SummaryWriteResult = write_structural_domains_loop(out, ty, identities_bytes, identities_spans, text_pool, domains, 0u64, write_output);
-    let sorted: SortedLookupFlags = SortedLookupFlags {
+    ensures result.written <= output.length {
+    let after_selected_machine_label: SummaryWriteResult = append_bytes_mode(output, 0u64, "psi selected_machine=", write_output);
+    let after_selected_machine: SummaryWriteResult = then_bytes(output, after_selected_machine_label, selected_machine, write_output);
+    let after_entry_label: SummaryWriteResult = then_bytes(output, after_selected_machine, " entry=", write_output);
+    let after_entry_text: SummaryWriteResult = then_bytes(output, after_entry_label, entry_debug_text, write_output);
+    let after_summary_header: SummaryWriteResult = then_byte(output, after_entry_text, 10u8, write_output);
+    let after_provider_candidates: SummaryWriteResult = write_provider_candidates_loop(
+        output,
+        after_summary_header,
+        identity_bytes,
+        identity_spans,
+        provider_candidates,
+        0u64,
+        write_output
+    );
+    let after_access_inputs: SummaryWriteResult = write_access_inputs_loop(output, after_provider_candidates, text_pool, access_inputs, 0u64, write_output);
+    let after_structural_types: SummaryWriteResult = write_structural_types_loop(
+        output,
+        after_access_inputs,
+        identity_bytes,
+        identity_spans,
+        text_pool,
+        types,
+        0u64,
+        write_output
+    );
+    let after_structural_domains: SummaryWriteResult = write_structural_domains_loop(
+        output,
+        after_structural_types,
+        identity_bytes,
+        identity_spans,
+        text_pool,
+        domains,
+        0u64,
+        write_output
+    );
+    let lookup_flags: SortedLookupFlags = SortedLookupFlags {
         types_sorted: types.length > 8u64 && types_strictly_sorted_loop(types, 0u64),
         services_sorted: services.length > 8u64 && services_strictly_sorted_loop(services, 0u64),
         boundaries_sorted: boundaries.length > 8u64 && boundaries_strictly_sorted_loop(boundaries, 0u64),
         machines_sorted: machines.length > 8u64 && machines_strictly_sorted_loop(machines, 0u64)
     };
-    let sv: SummaryWriteResult = write_services_loop(out, dm, identities_bytes, identities_spans, services, service_parents_pool, 0u64, write_output);
-    let bd: SummaryWriteResult = write_boundaries_loop(
-        out,
-        sv,
-        identities_bytes,
-        identities_spans,
+    let after_services: SummaryWriteResult = write_services_loop(
+        output,
+        after_structural_domains,
+        identity_bytes,
+        identity_spans,
+        services,
+        parent_service_ids,
+        0u64,
+        write_output
+    );
+    let after_boundaries: SummaryWriteResult = write_boundaries_loop(
+        output,
+        after_services,
+        identity_bytes,
+        identity_spans,
         text_pool,
         types,
         services,
-        service_ids_pool,
+        service_ids,
         boundaries,
-        boundary_requires_pool,
+        boundary_requirements,
         0u64,
-        sorted.types_sorted,
+        lookup_flags.types_sorted,
         write_output
     );
     write_machines_loop(
-        out,
-        bd,
-        identities_bytes,
-        identities_spans,
+        output,
+        after_boundaries,
+        identity_bytes,
+        identity_spans,
         text_pool,
         types,
         services,
         boundaries,
         machines,
-        service_ids_pool,
-        cycles_pool,
-        proof_formals_pool,
-        struct_params_pool,
-        qual_domains_pool,
-        claims_pool,
-        blocks_pool,
-        block_struct_params_pool,
-        ops_pool,
-        arg_places_pool,
-        transfers_pool,
+        service_ids,
+        control_cycles,
+        proof_formals,
+        structural_parameters,
+        qualification_domains,
+        entry_claims,
+        blocks,
+        block_parameter_spans,
+        operations,
+        argument_places,
+        claim_transfers,
         0u64,
-        sorted,
+        lookup_flags,
         write_output
     )
 }
@@ -2508,7 +2764,7 @@ public machine format_terminal_summary(
     transfers_pool: @[ClaimTransferRow]
 ) -> SummaryWriteResult
     ensures result.written <= out.length {
-    let check: SummaryWriteResult = format_terminal_summary_impl(
+    let preflight: SummaryWriteResult = format_terminal_summary_pass(
         out,
         selected_machine,
         entry_debug_text,
@@ -2537,10 +2793,10 @@ public machine format_terminal_summary(
         transfers_pool,
         false
     );
-    match check.ok {
+    match preflight.ok {
         false -> fail_write(0u64),
         true ->
-            format_terminal_summary_impl(
+            format_terminal_summary_pass(
                 out,
                 selected_machine,
                 entry_debug_text,
