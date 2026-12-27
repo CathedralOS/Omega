@@ -417,10 +417,7 @@ public machine accumulate_structural_buffer_requests(
             true -> {
                 let entry: StructuralBufferDescriptor = buffers[index];
                 match entry.buffer_kind == STORAGE_BUFFER_STRUCTURAL && entry.reference_request_count > 0u64 {
-                    true -> RequestTotalsResult {
-                            status: REF_STAGE_ERR_UNDECLARED_REQUEST,
-                            total_request_count: 0u64
-                        },
+                    true -> RequestTotalsResult { status: REF_STAGE_ERR_UNDECLARED_REQUEST, .. },
                     false -> check_no_undeclared_requests(buffers, index + 1u64)
                 }
             }
@@ -444,17 +441,11 @@ public machine accumulate_structural_buffer_requests(
                     true -> RequestTotalsResult { status: found.status, total_request_count: 0u64 },
                     false ->
                         match found.buffer_index < buffers.length {
-                            false -> RequestTotalsResult {
-                                    status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE,
-                                    total_request_count: 0u64
-                                },
+                            false -> RequestTotalsResult { status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE, .. },
                             true -> {
                                 let req_count: u64 = buffers[found.buffer_index].reference_request_count;
                                 match total > MAX_U64_VALUE - req_count {
-                                    true -> RequestTotalsResult {
-                                            status: REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW,
-                                            total_request_count: 0u64
-                                        },
+                                    true -> RequestTotalsResult { status: REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW, .. },
                                     false -> sum_binding_requests(buffers, bindings, index + 1u64, total +| req_count)
                                 }
                             }
@@ -487,20 +478,14 @@ public machine find_unique_reference_request_for_path(
             false ->
                 match has_match {
                     true -> RequestLookupResult { status: REF_STAGE_OK, request_index: matched_index },
-                    false -> RequestLookupResult {
-                            status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE,
-                            request_index: 0u64
-                        }
+                    false -> RequestLookupResult { status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE, .. }
                 },
             true ->
                 match requests[index].path_hash == output_path_hash {
                     false -> scan(requests, output_path_hash, index + 1u64, has_match, matched_index),
                     true ->
                         match has_match {
-                            true -> RequestLookupResult {
-                                    status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE,
-                                    request_index: 0u64
-                                },
+                            true -> RequestLookupResult { status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE, .. },
                             false -> scan(requests, output_path_hash, index + 1u64, true, index)
                         }
                 }
@@ -718,10 +703,7 @@ public machine match_reference_output_dependencies(
             false ->
                 match has_match {
                     true -> ReferenceSourceLookupResult { status: REF_STAGE_OK, capture_index: matched_access as u64 },
-                    false -> ReferenceSourceLookupResult {
-                            status: REF_STAGE_ERR_INVALID_DEPENDENCY,
-                            capture_index: 0u64
-                        }
+                    false -> ReferenceSourceLookupResult { status: REF_STAGE_ERR_INVALID_DEPENDENCY, .. }
                 },
             true -> {
                 let entry: CapturedReferenceEntry = captures[index];
@@ -729,10 +711,7 @@ public machine match_reference_output_dependencies(
                     false -> find_unique_capture_by_argument(captures, argument_index, index + 1u64, has_match, matched_access),
                     true ->
                         match has_match {
-                            true -> ReferenceSourceLookupResult {
-                                    status: REF_STAGE_ERR_INVALID_DEPENDENCY,
-                                    capture_index: 0u64
-                                },
+                            true -> ReferenceSourceLookupResult { status: REF_STAGE_ERR_INVALID_DEPENDENCY, .. },
                             false -> find_unique_capture_by_argument(captures, argument_index, index + 1u64, true, entry.access)
                         }
                 }
@@ -945,10 +924,7 @@ public machine find_unique_opaque_reference_destination(
             false ->
                 match has_match {
                     true -> DestinationLeafLookupResult { status: REF_STAGE_OK, destination_id: matched_destination },
-                    false -> DestinationLeafLookupResult {
-                            status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE,
-                            destination_id: 0u64
-                        }
+                    false -> DestinationLeafLookupResult { status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE, .. }
                 },
             true -> {
                 let leaf: OpaqueLeafDescriptor = leaves[index];
@@ -957,10 +933,7 @@ public machine find_unique_opaque_reference_destination(
                     false -> scan(leaves, declaration_id, output_path_hash, index + 1u64, has_match, matched_destination),
                     true ->
                         match has_match {
-                            true -> DestinationLeafLookupResult {
-                                    status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE,
-                                    destination_id: 0u64
-                                },
+                            true -> DestinationLeafLookupResult { status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE, .. },
                             false -> scan(leaves, declaration_id, output_path_hash, index + 1u64, true, leaf.destination_id)
                         }
                 }

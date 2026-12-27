@@ -50,25 +50,13 @@ machine outcome_ok(
     live_count: u64
 ) -> SerialProjectionOutcome
     reaches none {
-    SerialProjectionOutcome {
-        status: SYNC_OK,
-        offending_machine: 0u64,
-        offending_tag: 0u8,
-        offending_fact: 0u8,
-        live_body_count: live_count
-    }
+    SerialProjectionOutcome { status: SYNC_OK, live_body_count: live_count, .. }
 }
 
 machine outcome_invalid(
 ) -> SerialProjectionOutcome
     reaches none {
-    SerialProjectionOutcome {
-        status: SYNC_ERR_INVALID_PROVISION,
-        offending_machine: 0u64,
-        offending_tag: 0u8,
-        offending_fact: 0u8,
-        live_body_count: 0u64
-    }
+    SerialProjectionOutcome { status: SYNC_ERR_INVALID_PROVISION, .. }
 }
 
 machine outcome_unsupported(
@@ -82,7 +70,7 @@ machine outcome_unsupported(
         offending_machine: machine_id,
         offending_tag: tag,
         offending_fact: fact,
-        live_body_count: 0u64
+        ..
     }
 }
 
@@ -578,21 +566,16 @@ machine verify_body_rows(
     terminates by byte_length - offset
     reaches none {
     match offset == byte_length {
-        true -> BodyRowsCheck {
-                ok: true,
-                provider_edges: provider_edges,
-                offending_tag: 0u8,
-                offending_fact: 0u8
-            },
+        true -> BodyRowsCheck { ok: true, provider_edges: provider_edges, .. },
         false -> {
             let row: SerialSyncRow = rows_pool[start + offset];
             let dormant_crossing_ok: bool8 = dormant_portable_crossings && !is_live && row.tag == 121u8 && row.fact == 255u8;
             match !dormant_crossing_ok && !row_allowed(row.tag, row.fact, is_live) {
                 true -> BodyRowsCheck {
-                        ok: false,
                         provider_edges: provider_edges,
                         offending_tag: row.tag,
-                        offending_fact: row.fact
+                        offending_fact: row.fact,
+                        ..
                     },
                 false -> {
                     let is_provider_edge: bool8 = row.tag == 38u8 && (row.fact == 2u8 || row.fact == 3u8);

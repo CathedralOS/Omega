@@ -180,16 +180,10 @@ public machine validate_scalar_field_read_coercion(
 ) -> ScalarFieldReadCoercionResult
     reaches none {
     match !stored_value_present {
-        true -> ScalarFieldReadCoercionResult {
-                status: PSO_ERR_SCALAR_FIELD_MISSING,
-                needs_reference_observation: false
-            },
+        true -> ScalarFieldReadCoercionResult { status: PSO_ERR_SCALAR_FIELD_MISSING, .. },
         false ->
             match !value_matches_observed_stored_type && !callable_structural_widens {
-                true -> ScalarFieldReadCoercionResult {
-                        status: PSO_ERR_MALFORMED,
-                        needs_reference_observation: false
-                    },
+                true -> ScalarFieldReadCoercionResult { status: PSO_ERR_MALFORMED, .. },
                 false -> ScalarFieldReadCoercionResult {
                         status: PSO_OK,
                         needs_reference_observation: !observed_stored_matches_requested
@@ -534,11 +528,7 @@ machine collect_reentered_retirements_loop(
     terminates by entry_count - index
     reaches none {
     match index < entry_count {
-        false -> ReenteredRetirementOutcome {
-                status: PSO_OK,
-                retired_count: written,
-                offending_place: 0u64
-            },
+        false -> ReenteredRetirementOutcome { status: PSO_OK, retired_count: written, .. },
         true -> {
             let entry: BlockPlaceEntry = entries[index];
             let should_retire: bool8 = (entry.block_id == target_block_id && !entry.is_block_parameter) || (entry.block_id != target_block_id
@@ -581,11 +571,7 @@ public machine collect_and_check_reentered_retirements(
     requires entry_count <= entries.length
     reaches none {
     match !target_block_exists {
-        true -> ReenteredRetirementOutcome {
-                status: PSO_ERR_MALFORMED,
-                retired_count: 0u64,
-                offending_place: 0u64
-            },
+        true -> ReenteredRetirementOutcome { status: PSO_ERR_MALFORMED, .. },
         false -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, 0u64, out_retired_places, 0u64)
     }
 }

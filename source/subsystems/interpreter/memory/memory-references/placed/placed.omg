@@ -126,78 +126,31 @@ public data AccessBoundaryDispatchResult [copy] {
 public machine empty_access_reference(
 ) -> AccessReference {
     AccessReference {
-        carrier: 0u64,
-        byte_offset: 0u64,
-        source_byte_length: 0u64,
         required_base_modulus: 1u64,
-        home_depth: 0u64,
-        home_machine_id: 0u64,
-        home_place_id: 0u64,
-        allocation_identity: 0u64,
-        recipe_id: 0u64,
-        owner_identity: 0u64,
-        binding_handle: 0u64,
-        presentation_type: 0u64,
-        presentation_identity: 0u64,
-        source_type: 0u64,
-        source_identity: 0u64,
-        projection_length: 0u64,
-        projection_0: 0u64,
-        projection_1: 0u64,
-        projection_2: 0u64,
-        projection_3: 0u64,
-        selected_field: 0u32,
         storage_kind: ACCESS_STORAGE_RAM,
         ram_home_kind: RAM_HOME_FRAME,
         access: |origin_backings|::ACCESS_SHARED_BORROW,
-        has_selected_field: false,
-        source_has_qualifications: false,
-        source_has_projected_qualifications: false
+        ..
     }
 }
 
 public machine empty_plan_slot(
 ) -> AccessViewPlanSlot {
     AccessViewPlanSlot {
-        carrier: 0u64,
-        view_field: 0u64,
-        schema_field: 0u64,
-        accessor_type: 0u64,
-        boundary_id: 0u64,
-        field_byte_offset: 0u64,
-        region_byte_offset: 0u64,
-        region_byte_length: 0u64,
-        region_byte_alignment: 0u64,
-        access_slot: 0u32,
-        expected_width_bits: 0u16,
         accessor_kind: ACCESSOR_READ,
         observation: OBSERVATION_STABLE,
-        has_field_region: false
+        ..
     }
 }
 
 public machine empty_ram_field_row(
 ) -> AccessRamFieldRow {
-    AccessRamFieldRow {
-        source_field: 0u64,
-        byte_offset: 0u64,
-        logical_scalar: 0u64,
-        stored_scalar: 0u64,
-        structural_value_type: 0u64,
-        access_slot: 0u32,
-        transfer_width_bits: 0u16,
-        codec_is_structural: false
-    }
+    AccessRamFieldRow { .. }
 }
 
 public machine empty_private_entry_record(
 ) -> PrivateEntryRecord {
-    PrivateEntryRecord {
-        recipe_id: 0u64,
-        allocation_identity: 0u64,
-        input_position: 0u32,
-        contents_byte_length: 0u64
-    }
+    PrivateEntryRecord { .. }
 }
 
 // Mirrors `AccessReference::carrier`.
@@ -584,11 +537,7 @@ public machine project_access_presentation_slice(
     requires slot_count <= slots.length
     requires prefix_length <= prefix.length {
     transition (!backing_valid) {
-        true -> ProjectPresentationResult {
-                ok: false,
-                error_code: PLACED_ERR_MALFORMED,
-                updated: captured
-            },
+        true -> ProjectPresentationResult { error_code: PLACED_ERR_MALFORMED, updated: captured, .. },
         false -> {
             transition (prefix_length == 0u64) {
                 true -> {
@@ -611,19 +560,11 @@ public machine project_access_presentation_slice(
                         false -> 1u64
                     };
                     transition (slot_index >= slot_count || !resolved_tip_matches_presentation) {
-                        true -> ProjectPresentationResult {
-                                ok: false,
-                                error_code: PLACED_ERR_MALFORMED,
-                                updated: captured
-                            },
+                        true -> ProjectPresentationResult { error_code: PLACED_ERR_MALFORMED, updated: captured, .. },
                         false -> {
                             let relative_count: u64 = prefix_length - relative_start;
                             transition (relative_count > PLACED_MAX_PROJECTION || captured.projection_length > PLACED_MAX_PROJECTION - relative_count) {
-                                true -> ProjectPresentationResult {
-                                        ok: false,
-                                        error_code: PLACED_ERR_MALFORMED,
-                                        updated: captured
-                                    },
+                                true -> ProjectPresentationResult { error_code: PLACED_ERR_MALFORMED, updated: captured, .. },
                                 false -> {
                                     let matched_slot: AccessViewPlanSlot = slots[slot_index];
                                     mutable extended: AccessReference = append_projection_segments_slice_loop(captured, prefix, relative_start, prefix_length);
@@ -723,40 +664,30 @@ public machine dispatch_access_boundary_slice(
     requires ram_field_count <= ram_fields.length {
     let match_count: u64 = count_boundary_slot_matches_slice_loop(slots, slot_count, 0u64, boundary_id, 0u64);
     transition (match_count == 0u64) {
-        true ->
-            AccessBoundaryDispatchResult {
+        true -> AccessBoundaryDispatchResult {
                 ok: true,
                 error_code: PLACED_ERR_OK,
                 route: DISPATCH_NOT_ACCESS_BOUNDARY,
-                matched_slot_index: 0u64,
-                matched_ram_field_index: 0u64,
                 accessor_kind: ACCESSOR_READ,
-                structural_value_type: 0u64
+                ..
             },
         false -> {
             transition (match_count > 1u64 || structural_argument_count == 0u64) {
-                true ->
-                    AccessBoundaryDispatchResult {
-                        ok: false,
+                true -> AccessBoundaryDispatchResult {
                         error_code: PLACED_ERR_MALFORMED,
                         route: DISPATCH_NOT_ACCESS_BOUNDARY,
-                        matched_slot_index: 0u64,
-                        matched_ram_field_index: 0u64,
                         accessor_kind: ACCESSOR_READ,
-                        structural_value_type: 0u64
+                        ..
                     },
                 false -> {
                     let slot_index: u64 = first_boundary_slot_match_slice_loop(slots, slot_count, 0u64, boundary_id);
                     transition (slot_index >= slot_count) {
                         true ->
                             AccessBoundaryDispatchResult {
-                                ok: false,
                                 error_code: PLACED_ERR_MALFORMED,
                                 route: DISPATCH_NOT_ACCESS_BOUNDARY,
-                                matched_slot_index: 0u64,
-                                matched_ram_field_index: 0u64,
                                 accessor_kind: ACCESSOR_READ,
-                                structural_value_type: 0u64
+                                ..
                             },
                         false -> {
                             let slot: AccessViewPlanSlot = slots[slot_index];
@@ -765,13 +696,11 @@ public machine dispatch_access_boundary_slice(
                             transition (structural_transfer && !retains_resident_value) {
                                 true ->
                                     AccessBoundaryDispatchResult {
-                                        ok: false,
                                         error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
                                         route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                         matched_slot_index: slot_index,
-                                        matched_ram_field_index: 0u64,
                                         accessor_kind: slot.accessor_kind,
-                                        structural_value_type: 0u64
+                                        ..
                                     },
                                 false -> {
                                     transition (!has_captured_reference) {
@@ -781,9 +710,8 @@ public machine dispatch_access_boundary_slice(
                                                 error_code: PLACED_ERR_OK,
                                                 route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                                 matched_slot_index: slot_index,
-                                                matched_ram_field_index: 0u64,
                                                 accessor_kind: slot.accessor_kind,
-                                                structural_value_type: 0u64
+                                                ..
                                             },
                                         false -> {
                                             let valid_accessor_kind: bool8 = slot.accessor_kind <= ACCESSOR_SWAP;
@@ -795,13 +723,11 @@ public machine dispatch_access_boundary_slice(
                                             transition (!contract_ok) {
                                                 true ->
                                                     AccessBoundaryDispatchResult {
-                                                        ok: false,
                                                         error_code: PLACED_ERR_MALFORMED,
                                                         route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                                         matched_slot_index: slot_index,
-                                                        matched_ram_field_index: 0u64,
                                                         accessor_kind: slot.accessor_kind,
-                                                        structural_value_type: 0u64
+                                                        ..
                                                     },
                                                 false -> {
                                                     transition (structural_transfer && captured.storage_kind == ACCESS_STORAGE_RESIDENT) {
@@ -809,13 +735,11 @@ public machine dispatch_access_boundary_slice(
                                                             transition (scalar_argument_count > 0u64) {
                                                                 true ->
                                                                     AccessBoundaryDispatchResult {
-                                                                        ok: false,
                                                                         error_code: PLACED_ERR_MALFORMED,
                                                                         route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                                                         matched_slot_index: slot_index,
-                                                                        matched_ram_field_index: 0u64,
                                                                         accessor_kind: slot.accessor_kind,
-                                                                        structural_value_type: 0u64
+                                                                        ..
                                                                     },
                                                                 false ->
                                                                     AccessBoundaryDispatchResult {
@@ -823,9 +747,8 @@ public machine dispatch_access_boundary_slice(
                                                                         error_code: PLACED_ERR_OK,
                                                                         route: DISPATCH_RESIDENT_STRUCTURAL,
                                                                         matched_slot_index: slot_index,
-                                                                        matched_ram_field_index: 0u64,
                                                                         accessor_kind: slot.accessor_kind,
-                                                                        structural_value_type: 0u64
+                                                                        ..
                                                                     }
                                                             }
                                                         },
@@ -847,13 +770,12 @@ public machine dispatch_access_boundary_slice(
                                                                     transition (scalar_argument_count > 0u64) {
                                                                         true ->
                                                                             AccessBoundaryDispatchResult {
-                                                                                ok: false,
                                                                                 error_code: PLACED_ERR_MALFORMED,
                                                                                 route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                                                                 matched_slot_index: slot_index,
                                                                                 matched_ram_field_index: ram_field_index,
                                                                                 accessor_kind: slot.accessor_kind,
-                                                                                structural_value_type: 0u64
+                                                                                ..
                                                                             },
                                                                         false ->
                                                                             AccessBoundaryDispatchResult {
@@ -871,13 +793,12 @@ public machine dispatch_access_boundary_slice(
                                                                     transition (structural_transfer || completion_receipt_count > 0u64) {
                                                                         true ->
                                                                             AccessBoundaryDispatchResult {
-                                                                                ok: false,
                                                                                 error_code: PLACED_ERR_MALFORMED,
                                                                                 route: DISPATCH_NOT_ACCESS_BOUNDARY,
                                                                                 matched_slot_index: slot_index,
                                                                                 matched_ram_field_index: ram_field_index,
                                                                                 accessor_kind: slot.accessor_kind,
-                                                                                structural_value_type: 0u64
+                                                                                ..
                                                                             },
                                                                         false ->
                                                                             AccessBoundaryDispatchResult {
@@ -887,7 +808,7 @@ public machine dispatch_access_boundary_slice(
                                                                                 matched_slot_index: slot_index,
                                                                                 matched_ram_field_index: ram_field_index,
                                                                                 accessor_kind: slot.accessor_kind,
-                                                                                structural_value_type: 0u64
+                                                                                ..
                                                                             }
                                                                     }
                                                                 }

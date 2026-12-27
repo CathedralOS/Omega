@@ -696,11 +696,7 @@ machine check_u64_indices_in_range_loop(
         true -> {
             let arg_index: u64 = indices[index];
             match arg_index < argument_count {
-                false -> InputIndexValidationResult {
-                        status: error_status,
-                        argument_index: arg_index,
-                        field_id: 0u64
-                    },
+                false -> InputIndexValidationResult { status: error_status, argument_index: arg_index, .. },
                 true -> check_u64_indices_in_range_loop(argument_count, indices, index + 1u64, error_status)
             }
         }

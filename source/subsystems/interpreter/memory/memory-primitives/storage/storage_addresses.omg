@@ -370,34 +370,18 @@ public machine encode_storage_address(
 
 machine empty_byte_range(
 ) -> ByteAddressRange {
-    ByteAddressRange {
-        namespace: 0u64,
-        root: 0u64,
-        path_start: 0u64,
-        path_len: 0u64,
-        start: 0u64,
-        end: 0u64
-    }
+    ByteAddressRange { .. }
 }
 
 machine empty_scalar_address(
 ) -> ScalarStorageAddress {
-    ScalarStorageAddress {
-        namespace: 0u64,
-        root: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    }
+    ScalarStorageAddress { .. }
 }
 
 machine addr_build_err(
     status: u8
 ) -> AddressBuildResult {
-    AddressBuildResult {
-        status: status,
-        has_namespace: false,
-        address: empty_scalar_address()
-    }
+    AddressBuildResult { status: status, address: empty_scalar_address(), .. }
 }
 
 // Mirrors `ScalarStorageAddress::byte_range`.
@@ -756,10 +740,10 @@ machine resolve_array_element_identity(
                                 status: ADDR_STATUS_OK,
                                 has_namespace: false,
                                 address: ScalarStorageAddress {
-                                    namespace: 0u64,
                                     root: input.opaque_identity,
                                     path_start: out_start,
-                                    path_len: total_len
+                                    path_len: total_len,
+                                    ..
                                 }
                             }
                         }
@@ -781,10 +765,10 @@ machine resolve_array_element_identity(
                         status: ADDR_STATUS_OK,
                         has_namespace: false,
                         address: ScalarStorageAddress {
-                            namespace: 0u64,
                             root: input.array_storage_identity,
                             path_start: out_start,
-                            path_len: 1u64
+                            path_len: 1u64,
+                            ..
                         }
                     }
                 }
@@ -921,10 +905,10 @@ public machine resolve_endpoint_identity(
                         status: ADDR_STATUS_OK,
                         has_namespace: false,
                         address: ScalarStorageAddress {
-                            namespace: 0u64,
                             root: input.array_storage_identity,
                             path_start: out_start,
-                            path_len: 1u64
+                            path_len: 1u64,
+                            ..
                         }
                     }
                 }
@@ -944,9 +928,9 @@ public machine resolve_endpoint_identity(
                         has_namespace: true,
                         address: ScalarStorageAddress {
                             namespace: input.view_coord_namespace,
-                            root: 0u64,
                             path_start: out_start,
-                            path_len: 1u64
+                            path_len: 1u64,
+                            ..
                         }
                     }
                 }
@@ -958,11 +942,7 @@ public machine resolve_endpoint_identity(
 machine lent_array_window_empty(
     status: u8
 ) -> LentArrayWindowResult {
-    LentArrayWindowResult {
-        status: status,
-        has_address: false,
-        address: empty_scalar_address()
-    }
+    LentArrayWindowResult { status: status, address: empty_scalar_address(), .. }
 }
 
 // Mirrors `TerminalExecution::lent_array_window_address`.
@@ -1002,12 +982,7 @@ public machine resolve_lent_array_window_address(
                 component_first_addr: input.endpoint.component_first_addr,
                 frame_window_start: input.endpoint.frame_window_start,
                 frame_window_end: input.endpoint.frame_window_end,
-                has_view_component_address: false,
-                view_component_offset: 0u64,
-                view_has_original_array: false,
-                has_view_storage_coord: false,
-                view_coord_namespace: 0u64,
-                view_coord_index: 0u64
+                ..
             };
             let id_res: AddressBuildResult = resolve_array_element_identity(ep, home_segments, component_coords, out_coords, out_start);
             match {

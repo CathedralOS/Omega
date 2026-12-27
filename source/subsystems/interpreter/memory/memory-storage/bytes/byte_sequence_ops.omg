@@ -480,11 +480,7 @@ public machine plan_cow_replace_byte(
     window_len: u64
 ) -> CowReplaceOutcome {
     transition {
-        shared_refcount == 0u64 -> CowReplaceOutcome {
-                status: BSO_ERR_MALFORMED,
-                allocated_new_backing: false,
-                budget: budget
-            },
+        shared_refcount == 0u64 -> CowReplaceOutcome { status: BSO_ERR_MALFORMED, budget: budget, .. },
         shared_refcount == 1u64 -> CowReplaceOutcome { status: BSO_OK, allocated_new_backing: false, budget: budget },
         _ -> {
             let grown: StorageBudgetOutcome = reserve_storage_bytes(budget, window_len);
@@ -494,11 +490,7 @@ public machine plan_cow_replace_byte(
                         allocated_new_backing: true,
                         budget: grown.budget
                     },
-                false -> CowReplaceOutcome {
-                        status: BSO_ERR_STORAGE_LIMIT,
-                        allocated_new_backing: false,
-                        budget: budget
-                    }
+                false -> CowReplaceOutcome { status: BSO_ERR_STORAGE_LIMIT, budget: budget, .. }
             }
         }
     }
@@ -565,12 +557,7 @@ public machine admit_byte_sequence_subslice(
 public machine plan_narrow_byte_sequence_binding(
     spec: NarrowBindingSpec
 ) -> NarrowBindingOutcome {
-    let fail: NarrowBindingOutcome = NarrowBindingOutcome {
-        status: BSO_ERR_MALFORMED,
-        action_kind: BSO_NARROW_NONE,
-        new_offset: 0u64,
-        new_length: 0u64
-    };
+    let fail: NarrowBindingOutcome = NarrowBindingOutcome { status: BSO_ERR_MALFORMED, action_kind: BSO_NARROW_NONE, .. };
     let reading_borrow: bool8 = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
     let meta_ok: bool8 = reading_borrow && spec.descriptor_reborrow_matches && (spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.source_qualifications_empty)
         && spec.dest_qualifications_empty && spec.dest_is_borrowed_byte_view;
@@ -623,8 +610,8 @@ public machine plan_narrow_byte_sequence_binding(
                         true -> NarrowBindingOutcome {
                                 status: BSO_OK,
                                 action_kind: BSO_NARROW_WHOLE_MUTABLE_OWNER,
-                                new_offset: 0u64,
-                                new_length: size
+                                new_length: size,
+                                ..
                             },
                         false -> fail
                     },
@@ -643,9 +630,7 @@ machine invalid_storage(
     MutableStorageOutcome {
         status: BSO_ERR_MALFORMED,
         storage_kind: BSO_MUT_STORAGE_NONE,
-        offset: 0u64,
-        length: 0u64,
-        capacity: 0u64
+        ..
     }
 }
 
@@ -674,25 +659,25 @@ machine bound_storage(
                     MutableStorageOutcome {
                         status: BSO_OK,
                         storage_kind: BSO_MUT_STORAGE_REPRESENTATION,
-                        offset: 0u64,
                         length: length,
-                        capacity: length
+                        capacity: length,
+                        ..
                     },
                 |bsb|::ByteSequenceBinding::MutableField { field } ->
                     MutableStorageOutcome {
                         status: BSO_OK,
                         storage_kind: BSO_MUT_STORAGE_FIELD,
-                        offset: 0u64,
                         length: field.length,
-                        capacity: field.capacity
+                        capacity: field.capacity,
+                        ..
                     },
                 |bsb|::ByteSequenceBinding::MutableOwner { owner } ->
                     MutableStorageOutcome {
                         status: BSO_OK,
                         storage_kind: BSO_MUT_STORAGE_OWNED,
-                        offset: 0u64,
                         length: owner.length,
-                        capacity: owner.capacity
+                        capacity: owner.capacity,
+                        ..
                     }
             }
     }
@@ -714,9 +699,9 @@ machine owned_storage(
                 true -> MutableStorageOutcome {
                         status: BSO_OK,
                         storage_kind: BSO_MUT_STORAGE_OWNED,
-                        offset: 0u64,
                         length: length,
-                        capacity: spec.capacity
+                        capacity: spec.capacity,
+                        ..
                     },
                 false -> invalid_storage()
             },
@@ -815,8 +800,7 @@ public machine admit_write_retained_byte(
         false -> WriteRetainedOutcome {
                 status: BSO_ERR_MALFORMED,
                 storage_kind: BSO_MUT_STORAGE_NONE,
-                resolved_index: 0u64,
-                invalidates_provenance: false
+                ..
             }
     }
 }
@@ -844,7 +828,7 @@ public machine admit_byte_sequence_store(
     let fail: ByteStoreOutcome = ByteStoreOutcome {
         status: BSO_ERR_MALFORMED,
         target_storage_kind: BSO_MUT_STORAGE_NONE,
-        invalidates_provenance: false
+        ..
     };
     match spec.result_is_unit && !spec.source_equals_destination {
         false -> fail,
@@ -935,11 +919,7 @@ public machine resolve_byte_field_carrier_admit(
     field_identities: @[u32],
     live_claims: @[LiveClaimSummary]
 ) -> ByteFieldCarrierOutcome {
-    let fail: ByteFieldCarrierOutcome = ByteFieldCarrierOutcome {
-        status: BSO_ERR_MALFORMED,
-        has_capacity: false,
-        capacity: 0u64
-    };
+    let fail: ByteFieldCarrierOutcome = ByteFieldCarrierOutcome { status: BSO_ERR_MALFORMED, .. };
     let requires_mutation: bool8 = spec.purpose == BSO_FIELD_ACCESS_WRITE;
     let length_metadata: bool8 = spec.purpose == BSO_FIELD_ACCESS_LENGTH;
     let claimed_pre_ok: bool8 = !spec.root_is_claimed || (spec.purpose == BSO_FIELD_ACCESS_RELEASE && spec.segment_empty);

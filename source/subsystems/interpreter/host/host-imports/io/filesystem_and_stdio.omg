@@ -112,10 +112,7 @@ public machine resolve_windows_standard_handle(
                                 sentinel_handle: SENTINEL_HANDLE_STDERR,
                                 last_error: WINDOWS_ERROR_NONE
                             },
-                        false -> WindowsStandardHandleResult {
-                                sentinel_handle: 0i64,
-                                last_error: WINDOWS_ERROR_INVALID_PARAMETER
-                            }
+                        false -> WindowsStandardHandleResult { last_error: WINDOWS_ERROR_INVALID_PARAMETER, .. }
                     }
             }
     }
@@ -379,12 +376,10 @@ public machine admit_windows_stdio_import(
 ) -> WindowsStdIoAdmitResult {
     let op_entry: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
     match op_entry == WINDOWS_STDIO_OP_NONE {
-        true ->
-            WindowsStdIoAdmitResult {
+        true -> WindowsStdIoAdmitResult {
                 status: WINDOWS_STDIO_ADMIT_UNMATCHED,
                 operation: WINDOWS_STDIO_OP_NONE,
-                needs_storage_arg1: false,
-                serves_contained_execution: false
+                ..
             },
         false -> {
             let reach_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
@@ -400,12 +395,10 @@ public machine admit_windows_stdio_import(
                     }
             };
             match !reach_ok {
-                true ->
-                    WindowsStdIoAdmitResult {
+                true -> WindowsStdIoAdmitResult {
                         status: WINDOWS_STDIO_ADMIT_UNMATCHED,
                         operation: op_entry,
-                        needs_storage_arg1: false,
-                        serves_contained_execution: false
+                        ..
                     },
                 false -> {
                     let sig_ok: bool8 = match op_entry == WINDOWS_STDIO_OP_GET_STD_HANDLE {
@@ -430,12 +423,10 @@ public machine admit_windows_stdio_import(
                             }
                     };
                     match !sig_ok || !input.exact_foreign_call_valid {
-                        true ->
-                            WindowsStdIoAdmitResult {
+                        true -> WindowsStdIoAdmitResult {
                                 status: WINDOWS_STDIO_ADMIT_ERR_CONTRACT,
                                 operation: op_entry,
-                                needs_storage_arg1: false,
-                                serves_contained_execution: false
+                                ..
                             },
                         false ->
                             WindowsStdIoAdmitResult {

@@ -149,12 +149,7 @@ machine windows_contract_shape(
 
 machine invalid_windows_contract_shape(
 ) -> WindowsContractShape {
-    WindowsContractShape {
-        is_valid: false,
-        scalar_parameter_count: 0u64,
-        structural_parameter_count: 0u64,
-        result_scalar_kind: 0u8
-    }
+    WindowsContractShape { .. }
 }
 
 public machine windows_network_contract_shape(
@@ -490,21 +485,21 @@ public machine admit_windows_network_import(
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_NET_OP_NONE,
-                storage_argument_count: 0u64
+                ..
             },
         false ->
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
                         operation: op_entry,
-                        storage_argument_count: 0u64
+                        ..
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
                                 operation: op_entry,
-                                storage_argument_count: 0u64
+                                ..
                             },
                         false -> {
                             let shape: WindowsContractShape = windows_network_contract_shape(op_entry);
@@ -521,11 +516,7 @@ public machine admit_windows_network_import(
                                         operation: op_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
-                                false -> WindowsImportAdmitResult {
-                                        status: WINDOWS_ADMIT_ERR_CONTRACT,
-                                        operation: op_entry,
-                                        storage_argument_count: 0u64
-                                    }
+                                false -> WindowsImportAdmitResult { status: WINDOWS_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
                             }
                         }
                     }
@@ -550,21 +541,21 @@ public machine admit_windows_gui_import(
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_GUI_OP_NONE,
-                storage_argument_count: 0u64
+                ..
             },
         false ->
             match input.target_profile != input.host_profile {
                 true -> WindowsImportAdmitResult {
                         status: WINDOWS_ADMIT_ERR_NON_MATCHING_HOST,
                         operation: op_entry,
-                        storage_argument_count: 0u64
+                        ..
                     },
                 false ->
                     match !input.is_normal_return || input.has_root_introductions || !input.has_valid_entry_mechanism {
                         true -> WindowsImportAdmitResult {
                                 status: WINDOWS_ADMIT_ERR_COMPLETION_OR_ROOTS,
                                 operation: op_entry,
-                                storage_argument_count: 0u64
+                                ..
                             },
                         false -> {
                             let shape: WindowsContractShape = windows_gui_contract_shape(op_entry);
@@ -581,11 +572,7 @@ public machine admit_windows_gui_import(
                                         operation: op_entry,
                                         storage_argument_count: shape.structural_parameter_count
                                     },
-                                false -> WindowsImportAdmitResult {
-                                        status: WINDOWS_ADMIT_ERR_CONTRACT,
-                                        operation: op_entry,
-                                        storage_argument_count: 0u64
-                                    }
+                                false -> WindowsImportAdmitResult { status: WINDOWS_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
                             }
                         }
                     }

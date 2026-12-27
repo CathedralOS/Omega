@@ -534,10 +534,7 @@ public machine verify_byte_loan_window(
             match byte_count == 0u64 {
                 true ->
                     match is_typed_root {
-                        true -> ByteLoanWindowResult {
-                                status: BYTE_LOAN_EMPTY_TYPED_REQUIRES_ANCHOR,
-                                base_offset: 0u64
-                            },
+                        true -> ByteLoanWindowResult { status: BYTE_LOAN_EMPTY_TYPED_REQUIRES_ANCHOR, .. },
                         false ->
                             match captured_offset > home_extent {
                                 true -> ByteLoanWindowResult { status: BYTE_LOAN_OUT_OF_BOUNDS, base_offset: 0u64 },

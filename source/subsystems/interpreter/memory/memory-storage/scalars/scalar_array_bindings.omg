@@ -77,13 +77,7 @@ public data ScalarArrayLoanSpec [copy] {
 public machine new_binding_header(
     cell_budget_limit: u64
 ) -> ScalarArrayBindingHeader {
-    ScalarArrayBindingHeader {
-        row_count: 0u64,
-        live_count: 0u64,
-        cell_budget_limit: cell_budget_limit,
-        live_cells: 0u64,
-        peak_live_cells: 0u64
-    }
+    ScalarArrayBindingHeader { cell_budget_limit: cell_budget_limit, .. }
 }
 
 // Only the dense prefix belongs to the store. A retired row still owns
@@ -139,12 +133,7 @@ machine binding_scan(
 
 machine missing_binding(
 ) -> BindingLookupOutcome {
-    BindingLookupOutcome {
-        found: false,
-        live: false,
-        payload_token: 0u64,
-        cell_count: 0u64
-    }
+    BindingLookupOutcome { .. }
 }
 
 public machine sab_get_backing(
@@ -444,11 +433,10 @@ machine prune_init_rows_step(
             match row.alive && |sstor|::subtree_contains_home(root, row.home) {
                 true -> {
                     rows[index] = ArrayInitRow {
-                        alive: false,
                         home: row.home,
                         structural_type: row.structural_type,
-                        initialized: false,
-                        init_kind: row.init_kind
+                        init_kind: row.init_kind,
+                        ..
                     };
                     prune_init_rows_step(rows, root, index + 1u64)
                 },
@@ -531,8 +519,8 @@ public machine array_init_retire(
                         alive: true,
                         home: root,
                         structural_type: vacancy_structural_type,
-                        initialized: false,
-                        init_kind: anc_kind
+                        init_kind: anc_kind,
+                        ..
                     };
                     SAB_OK
                 }

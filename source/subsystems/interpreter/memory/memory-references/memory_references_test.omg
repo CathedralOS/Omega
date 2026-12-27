@@ -45,26 +45,25 @@ public machine test_aggregate_view_translation_and_fragments()
     let f_direct: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 77u64,
         bit_offset: 96u64,
-        source_bit_offset: 0u64,
         bit_length: 32u64,
         addressable_cell: true,
-        stored_byte_width: 4u64
+        stored_byte_width: 4u64,
+        ..
     };
     let f_lo: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 88u64,
         bit_offset: 96u64,
-        source_bit_offset: 0u64,
         bit_length: 16u64,
-        addressable_cell: false,
-        stored_byte_width: 2u64
+        stored_byte_width: 2u64,
+        ..
     };
     let f_hi: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 89u64,
         bit_offset: 112u64,
         source_bit_offset: 16u64,
         bit_length: 16u64,
-        addressable_cell: false,
-        stored_byte_width: 2u64
+        stored_byte_width: 2u64,
+        ..
     };
     let single_frags: [|av|::ScalarFragment; 1] = [f_direct];
     let split_frags: [|av|::ScalarFragment; 2] = [f_lo, f_hi];
@@ -354,10 +353,10 @@ machine populate_16_bit_fragments(
             fragments[fragment_index] = |av|::ScalarFragment {
                 path_tag: 100u64 + fragment_index,
                 bit_offset: 32u64 + fragment_index * 8u64,
-                source_bit_offset: 0u64,
                 bit_length: 8u64,
                 addressable_cell: true,
-                stored_byte_width: 1u64
+                stored_byte_width: 1u64,
+                ..
             };
             populate_16_bit_fragments(fragments, fragment_index + 1u64, fragment_count)
         }
@@ -469,24 +468,23 @@ machine fill_placed_slice_fixtures_loop(
                 accessor_type: 10u64,
                 boundary_id: 5000u64 + index,
                 field_byte_offset: index * 4u64,
-                region_byte_offset: 0u64,
                 region_byte_length: 4u64,
                 region_byte_alignment: 4u64,
                 access_slot: index as u32,
                 expected_width_bits: 32u16,
                 accessor_kind: |pl|::ACCESSOR_READ,
                 observation: |pl|::OBSERVATION_STABLE,
-                has_field_region: true
+                has_field_region: true,
+                ..
             };
             ram_fields[index] = |pl|::AccessRamFieldRow {
                 source_field: 2000u64 + index,
                 byte_offset: index * 4u64,
-                logical_scalar: 0u64,
-                stored_scalar: 0u64,
                 structural_value_type: 9000u64 + index,
                 access_slot: index as u32,
                 transfer_width_bits: 32u16,
-                codec_is_structural: index == 20u64
+                codec_is_structural: index == 20u64,
+                ..
             };
             owners[index] = |proj|::CapturedByteOwnerRow {
                 opaque_identity: 800u64 + index,
@@ -569,11 +567,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     cell11[7u64] = path12[7u64];
     cell11[8u64] = path12[8u64];
     cell11[9u64] = path12[9u64];
-    cell11[10u64] = |cap|::PathSegmentEntry {
-        kind: |cap|::PATH_SEGMENT_FIXED_INDEX,
-        value: 42u64,
-        detail: 0u64
-    };
+    cell11[10u64] = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIXED_INDEX, value: 42u64, .. };
     assert_true(|cap|::resident_array_cell_matches(99u64, @path12[0u64..10u64], 42u64, 99u64, @cell11[..], 99u64, @cell11[..]));
     assert_true(!|cap|::resident_array_cell_matches(99u64, @path12[0u64..10u64], 43u64, 99u64, @cell11[..], 99u64, @cell11[..]));
 
@@ -732,17 +726,8 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     scalar_ref.source_byte_length = 128u64;
     mutable slot22: |pl|::AccessViewPlanSlot = slots[22u64];
     slot22.region_byte_offset = 88u64;
-    let read_boundary: |psc|::ScalarBoundary = |psc|::ScalarBoundary {
-        preflight_ok: true,
-        declaration_result_is_unit: false,
-        operation_result_is_unit: false,
-        accessor_kind: |pl|::ACCESSOR_READ
-    };
-    let no_arguments: |psc|::ScalarArguments = |psc|::ScalarArguments {
-        count: 0u64,
-        incoming_scalar_type: 0u64,
-        incoming_satisfies_field: false
-    };
+    let read_boundary: |psc|::ScalarBoundary = |psc|::ScalarBoundary { preflight_ok: true, accessor_kind: |pl|::ACCESSOR_READ, .. };
+    let no_arguments: |psc|::ScalarArguments = |psc|::ScalarArguments { .. };
     let scalar_plan_ok: |psc|::PlacedScalarExecutionPlan = |psc|::plan_placed_scalar_execution_slice(
         read_boundary,
         scalar_ref,
@@ -886,50 +871,45 @@ public machine test_fragment_coverage_rejects_overlaps_and_trailing_fragments()
     let wide_initial: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 1u64,
         bit_offset: 88u64,
-        source_bit_offset: 0u64,
         bit_length: 24u64,
-        addressable_cell: false,
-        stored_byte_width: 3u64
+        stored_byte_width: 3u64,
+        ..
     };
     let lower_half: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 2u64,
         bit_offset: 96u64,
-        source_bit_offset: 0u64,
         bit_length: 16u64,
-        addressable_cell: false,
-        stored_byte_width: 2u64
+        stored_byte_width: 2u64,
+        ..
     };
     let upper_half: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 3u64,
         bit_offset: 112u64,
-        source_bit_offset: 0u64,
         bit_length: 16u64,
-        addressable_cell: false,
-        stored_byte_width: 2u64
+        stored_byte_width: 2u64,
+        ..
     };
     let overlapping_first: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 4u64,
         bit_offset: 96u64,
-        source_bit_offset: 0u64,
         bit_length: 20u64,
-        addressable_cell: false,
-        stored_byte_width: 3u64
+        stored_byte_width: 3u64,
+        ..
     };
     let full_window: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 5u64,
         bit_offset: 96u64,
-        source_bit_offset: 0u64,
         bit_length: 32u64,
         addressable_cell: true,
-        stored_byte_width: 4u64
+        stored_byte_width: 4u64,
+        ..
     };
     let trailing_extra: |av|::ScalarFragment = |av|::ScalarFragment {
         path_tag: 6u64,
         bit_offset: 128u64,
-        source_bit_offset: 0u64,
         bit_length: 16u64,
-        addressable_cell: false,
-        stored_byte_width: 2u64
+        stored_byte_width: 2u64,
+        ..
     };
 
     // Valid sub-slice starting inside a wider initial backing scalar ([88..112] + [112..128] for [96..128]).

@@ -182,20 +182,7 @@ public machine empty_transfer_rule(
 
 public machine empty_atomic_permissions(
 ) -> AtomicPermissions {
-    AtomicPermissions {
-        load: false,
-        store: false,
-        fetch_add: false,
-        fetch_sub: false,
-        fetch_xor: false,
-        fetch_or: false,
-        fetch_and: false,
-        swap: false,
-        compare_exchange: false,
-        compare_exchange_once: false,
-        try_exchange: false,
-        try_exchange_once: false
-    }
+    AtomicPermissions { .. }
 }
 
 public machine empty_completed_profile(
@@ -259,12 +246,7 @@ machine decode_external_transfers_step(
 public machine empty_external_capability_header(
 ) -> ExternalCapabilityHeader
     ensures result.transfer_count == 0u64 {
-    ExternalCapabilityHeader {
-        enabled: false,
-        read_behavior: EXTERNAL_READ_NONE,
-        write: false,
-        transfer_count: 0u64
-    }
+    ExternalCapabilityHeader { read_behavior: EXTERNAL_READ_NONE, .. }
 }
 
 public machine empty_atomic_capability_header(
@@ -734,8 +716,8 @@ public machine capture_resource_profile_call(
     match status != PROFILE_OK || !request.plan_matched {
         true -> CaptureProfileOutcome {
                 status: status,
-                matched: false,
-                pending: zero_value::<PendingResourceProfile>()
+                pending: zero_value::<PendingResourceProfile>(),
+                ..
             },
         false ->
             CaptureProfileOutcome {
@@ -774,12 +756,7 @@ machine scan_completed_profiles(
     requires cursor <= limit
     terminates by limit - cursor {
     transition cursor == limit {
-        true -> LookupProfileOutcome {
-                found: false,
-                slot_index: 0u64,
-                has_vacant: has_vacant,
-                vacant_slot: vacant_slot
-            },
+        true -> LookupProfileOutcome { has_vacant: has_vacant, vacant_slot: vacant_slot, .. },
         false -> {
             let row: CompletedResourceProfile = table[cursor];
             transition !row.live {

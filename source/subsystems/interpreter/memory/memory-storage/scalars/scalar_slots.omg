@@ -76,10 +76,9 @@ public machine scalar_slot_set_dense(
     transition (index >= slots.length) {
         true -> SlotInsertResult {
                 status: SLOT_INVALID_KEY,
-                replaced: false,
-                previous: 0u64,
                 live_count: live_count,
-                leased_cells: leased_cells
+                leased_cells: leased_cells,
+                ..
             },
         false -> {
             let current: SlotEntry = slots[index];
@@ -96,22 +95,19 @@ public machine scalar_slot_set_dense(
                 },
                 false -> {
                     transition (leased_cells >= cell_limit || live_count == 18446744073709551615u64) {
-                        true ->
-                            SlotInsertResult {
+                        true -> SlotInsertResult {
                                 status: SLOT_STORAGE_EXHAUSTED,
-                                replaced: false,
-                                previous: 0u64,
                                 live_count: live_count,
-                                leased_cells: leased_cells
+                                leased_cells: leased_cells,
+                                ..
                             },
                         false -> {
                             slots[index] = SlotEntry { occupied: true, value: value };
                             SlotInsertResult {
                                 status: SLOT_OK,
-                                replaced: false,
-                                previous: 0u64,
                                 live_count: live_count + 1u64,
-                                leased_cells: leased_cells + 1u64
+                                leased_cells: leased_cells + 1u64,
+                                ..
                             }
                         }
                     }
@@ -133,19 +129,17 @@ public machine scalar_slot_insert_vacant_dense(
     transition (index >= slots.length) {
         true -> SlotInsertResult {
                 status: SLOT_INVALID_KEY,
-                replaced: false,
-                previous: 0u64,
                 live_count: live_count,
-                leased_cells: leased_cells
+                leased_cells: leased_cells,
+                ..
             },
         false -> {
             transition (slots[index].occupied) {
                 true -> SlotInsertResult {
                         status: SLOT_OCCUPIED,
-                        replaced: false,
-                        previous: 0u64,
                         live_count: live_count,
-                        leased_cells: leased_cells
+                        leased_cells: leased_cells,
+                        ..
                     },
                 false -> scalar_slot_set_dense(slots, index, value, live_count, leased_cells, cell_limit)
             }
@@ -171,12 +165,7 @@ public machine scalar_slot_remove_dense(
     leased_cells: u64
 ) -> SlotRemoveResult {
     transition (index >= slots.length || !slots[index].occupied || live_count == 0u64) {
-        true -> SlotRemoveResult {
-                removed: false,
-                previous: 0u64,
-                live_count: live_count,
-                leased_cells: leased_cells
-            },
+        true -> SlotRemoveResult { live_count: live_count, leased_cells: leased_cells, .. },
         false -> {
             let prev: u64 = slots[index].value;
             slots[index] = SlotEntry { occupied: false, value: 0u64 };

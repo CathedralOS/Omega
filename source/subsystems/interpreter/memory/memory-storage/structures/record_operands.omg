@@ -52,10 +52,7 @@ public data BindingResult [copy] {
 
 machine mismatch(
 ) -> BindingResult {
-    BindingResult {
-        status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH,
-        bound_count: 0u64
-    }
+    BindingResult { status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH, .. }
 }
 
 machine valid_path(
@@ -523,14 +520,8 @@ public machine stage_constructor_operand(
 ) -> |record|::StageOperandOutcome {
     let place: u64 = argument.place;
     let path: ClaimPath = argument.path;
-    let invalid: |record|::StageOperandOutcome = |record|::StageOperandOutcome {
-        status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH,
-        transfers_custody: false
-    };
-    let missing: |record|::StageOperandOutcome = |record|::StageOperandOutcome {
-        status: |record|::RC_ERR_AFFINE_FRONTIER_MISMATCH,
-        transfers_custody: false
-    };
+    let invalid: |record|::StageOperandOutcome = |record|::StageOperandOutcome { status: |record|::RC_ERR_CLAIM_TRANSFER_MISMATCH, .. };
+    let missing: |record|::StageOperandOutcome = |record|::StageOperandOutcome { status: |record|::RC_ERR_AFFINE_FRONTIER_MISMATCH, .. };
     let transfer: |record|::StageOperandOutcome = |record|::StageOperandOutcome { status: |record|::RC_OK, transfers_custody: true };
     transition (path.start <= path.end && path.end <= steps.length && owned_claims_ok && place != 0u64) {
         false -> invalid,

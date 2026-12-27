@@ -54,28 +54,16 @@ public machine test_provider_storage_liveness_and_prepare_view()
 
     let first_value: |ps|::ResidentSlotMeta = |ps|::ResidentSlotMeta {
         live: true,
-        window_alloc_slot: 0u64,
         window_offset: 16u64,
         window_length: 64u64,
-        cell_count: 1u64
+        cell_count: 1u64,
+        ..
     };
     let er: |ps|::ResidentSlotMeta = |ps|::empty_resident_slot();
     let residents: [|ps|::ResidentSlotMeta; 8] = [first_value, er, er, er, er, er, er, er];
 
-    let good_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 16u64,
-        length: 64u64,
-        has_resident: true,
-        resident_slot: 0u64
-    };
-    let bad_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 32u64,
-        length: 64u64,
-        has_resident: true,
-        resident_slot: 0u64
-    };
+    let good_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 16u64, length: 64u64, has_resident: true, .. };
+    let bad_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 32u64, length: 64u64, has_resident: true, .. };
 
     let ok_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
     let too_small: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 128u64, true, 16u64, 0u64, true, 8u64, 0u64);
@@ -95,13 +83,7 @@ public machine test_provider_storage_liveness_and_prepare_view()
         extent_length: 100u64
     };
     let wrap_allocs: [|ps|::AllocationSlotMeta; 8] = [wrap_alloc, ea, ea, ea, ea, ea, ea, ea];
-    let wrap_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 4u64,
-        length: 20u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let wrap_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 4u64, length: 20u64, .. };
     let wrap_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@wrap_allocs[..], @residents[..], wrap_binding);
     assert_true(!wrap_check.live && wrap_check.base_address == 0u64);
     let wrap_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(
@@ -125,13 +107,7 @@ public machine test_provider_storage_liveness_and_prepare_view()
         extent_length: 63u64
     };
     let max_allocs: [|ps|::AllocationSlotMeta; 8] = [max_alloc, ea, ea, ea, ea, ea, ea, ea];
-    let max_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 8u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let max_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 8u64, length: 16u64, .. };
     let max_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@max_allocs[..], @residents[..], max_binding);
     assert_true(max_check.live && max_check.base_address == |ps|::U64_MAX_PS - 55u64);
 }
@@ -219,20 +195,8 @@ public machine test_provider_ranges_bindings_and_empty_tables()
     assert_true(|supply|::ranges_overlap(0u64, 8u64, 4u64, 12u64));
     assert_true(!|supply|::ranges_overlap(0u64, 4u64, 4u64, 8u64));
 
-    let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 1u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
-    let b2: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
-        allocation_slot: 1u64,
-        offset: 0u64,
-        length: 32u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
+    let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { allocation_slot: 1u64, length: 16u64, .. };
+    let b2: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { allocation_slot: 1u64, length: 32u64, .. };
     assert_true(|prof|::bindings_equal(b1, b1));
     assert_true(!|prof|::bindings_equal(b1, b2));
 
@@ -330,9 +294,9 @@ machine fill_profile_decode_inputs_loop(
         true -> {
             let rule_in: |prof|::RawTransferInput = |prof|::RawTransferInput {
                 field_count: 2u64,
-                has_erased_field: false,
                 width_bits: 8u64 + index * 8u64,
-                alignment_bytes: 1u64 + index
+                alignment_bytes: 1u64 + index,
+                ..
             };
             raw_ext[index] = rule_in;
             mutable perms: |prof|::AtomicPermissions = |prof|::empty_atomic_permissions();
@@ -341,9 +305,9 @@ machine fill_profile_decode_inputs_loop(
             raw_atom[index] = |prof|::RawAtomicEntryInput {
                 entry_field_count: 2u64,
                 ops_field_count: 12u64,
-                has_erased_field: false,
                 transfer: rule_in,
-                operations: perms
+                operations: perms,
+                ..
             };
             fill_profile_decode_inputs_loop(raw_ext, raw_atom, index + 1u64)
         }

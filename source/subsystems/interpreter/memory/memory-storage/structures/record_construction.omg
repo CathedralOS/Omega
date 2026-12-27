@@ -136,22 +136,13 @@ public machine admit_stage_owned_value_move(
     let type_ok: bool8 = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
     let transfers: bool8 = spec.has_claims || spec.frontier_hits_source;
     transition {
-        spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome {
-                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
-                transfers_custody: false
-            },
+        spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, .. },
         !type_ok -> StageOperandOutcome { status: RC_ERR_MALFORMED, transfers_custody: false },
-        spec.has_live_loan -> StageOperandOutcome {
-                status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
-                transfers_custody: false
-            },
+        spec.has_live_loan -> StageOperandOutcome { status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH, .. },
         _ -> {
             transition (spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || transfers) {
                 true -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers },
-                false -> StageOperandOutcome {
-                        status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
-                        transfers_custody: false
-                    }
+                false -> StageOperandOutcome { status: RC_ERR_AFFINE_FRONTIER_MISMATCH, .. }
             }
         }
     }

@@ -163,19 +163,11 @@ public machine compute_frame_byte_array_window(
         transition step_index < window_steps.length {
             false ->
                 match leaf_length > U64_MAXIMUM - running_offset {
-                    true -> FrameWindowResult {
-                            status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                            start_offset: 0u64,
-                            end_offset: 0u64
-                        },
+                    true -> FrameWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
                     false -> {
                         let end_offset: u64 = running_offset + leaf_length;
                         match end_offset > total_length {
-                            true -> FrameWindowResult {
-                                    status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                                    start_offset: 0u64,
-                                    end_offset: 0u64
-                                },
+                            true -> FrameWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
                             false -> FrameWindowResult {
                                     status: BYTE_ARRAY_OK,
                                     start_offset: running_offset,
@@ -188,19 +180,11 @@ public machine compute_frame_byte_array_window(
                 let step: FrameWindowStep = window_steps[step_index];
                 let stride: u128 = (step.element_index as u128) * (step.child_leaf_count as u128);
                 match stride >(U64_MAXIMUM as u128) {
-                    true -> FrameWindowResult {
-                            status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                            start_offset: 0u64,
-                            end_offset: 0u64
-                        },
+                    true -> FrameWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
                     false -> {
                         let stride_u64: u64 = stride as u64;
                         match stride_u64 > U64_MAXIMUM - running_offset {
-                            true -> FrameWindowResult {
-                                    status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                                    start_offset: 0u64,
-                                    end_offset: 0u64
-                                },
+                            true -> FrameWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
                             false -> accumulate_offset(window_steps, leaf_length, total_length, step_index + 1u64, running_offset + stride_u64)
                         }
                     }
@@ -259,34 +243,18 @@ public machine resolve_runtime_byte_array_read_window(
 ) -> RuntimeByteArrayReadWindowResult
     reaches none {
     match start_offset > end_offset {
-        true -> RuntimeByteArrayReadWindowResult {
-                status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                is_zeroed_view: false,
-                window_length: 0u64
-            },
+        true -> RuntimeByteArrayReadWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
         false -> {
             let requested_length: u64 = end_offset - start_offset;
             match has_materialized_storage {
                 true ->
                     match end_offset > materialized_length {
-                        true -> RuntimeByteArrayReadWindowResult {
-                                status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                                is_zeroed_view: false,
-                                window_length: 0u64
-                            },
-                        false -> RuntimeByteArrayReadWindowResult {
-                                status: BYTE_ARRAY_OK,
-                                is_zeroed_view: false,
-                                window_length: requested_length
-                            }
+                        true -> RuntimeByteArrayReadWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. },
+                        false -> RuntimeByteArrayReadWindowResult { status: BYTE_ARRAY_OK, window_length: requested_length, .. }
                     },
                 false ->
                     match start_offset == 0u64 && end_offset == 0u64 && is_initialized_empty {
-                        true -> RuntimeByteArrayReadWindowResult {
-                                status: BYTE_ARRAY_OK,
-                                is_zeroed_view: false,
-                                window_length: 0u64
-                            },
+                        true -> RuntimeByteArrayReadWindowResult { status: BYTE_ARRAY_OK, .. },
                         false ->
                             match has_zeroed_byte_array && zeroed_length > 0u64 && end_offset <= zeroed_length {
                                 true -> RuntimeByteArrayReadWindowResult {
@@ -294,12 +262,7 @@ public machine resolve_runtime_byte_array_read_window(
                                         is_zeroed_view: true,
                                         window_length: requested_length
                                     },
-                                false ->
-                                    RuntimeByteArrayReadWindowResult {
-                                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                                        is_zeroed_view: false,
-                                        window_length: 0u64
-                                    }
+                                false -> RuntimeByteArrayReadWindowResult { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. }
                             }
                     }
             }
@@ -319,17 +282,8 @@ public machine classify_runtime_byte_array_write_materialization(
     match has_materialized_storage {
         true ->
             match write_index < materialized_length {
-                true -> RuntimeByteArrayWritePlan {
-                        status: BYTE_ARRAY_OK,
-                        needs_lazy_materialization: false,
-                        materialize_byte_length: 0u64
-                    },
-                false ->
-                    RuntimeByteArrayWritePlan {
-                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                        needs_lazy_materialization: false,
-                        materialize_byte_length: 0u64
-                    }
+                true -> RuntimeByteArrayWritePlan { status: BYTE_ARRAY_OK, .. },
+                false -> RuntimeByteArrayWritePlan { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. }
             },
         false ->
             match has_zeroed_byte_array && zeroed_length > 0u64 && write_index < zeroed_length {
@@ -338,12 +292,7 @@ public machine classify_runtime_byte_array_write_materialization(
                         needs_lazy_materialization: true,
                         materialize_byte_length: zeroed_length
                     },
-                false ->
-                    RuntimeByteArrayWritePlan {
-                        status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
-                        needs_lazy_materialization: false,
-                        materialize_byte_length: 0u64
-                    }
+                false -> RuntimeByteArrayWritePlan { status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS, .. }
             }
     }
 }
@@ -694,42 +643,22 @@ public machine classify_fixed_array_argument(
 ) -> FixedArrayArgumentResult
     reaches none {
     match !spec.is_byte_array {
-        true -> FixedArrayArgumentResult {
-                status: FIXED_ARRAY_ARG_NOT_APPLICABLE,
-                start_offset: 0u64,
-                end_offset: 0u64
-            },
+        true -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_NOT_APPLICABLE, .. },
         false -> {
             let producing_nonlinear: bool8 = spec.producing_result_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.producing_result_multiplicity == BYTE_MULTIPLICITY_AFFINE;
             let producing_blocked: bool8 = spec.has_producing_operation && spec.producing_result_is_structural && (!producing_nonlinear || !spec.producing_result_claims_empty);
             match producing_blocked || !spec.source_found || !spec.source_type_matches_root || !spec.loan_window_valid {
-                true -> FixedArrayArgumentResult {
-                        status: FIXED_ARRAY_ARG_ERR_INVALID,
-                        start_offset: 0u64,
-                        end_offset: 0u64
-                    },
+                true -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_ERR_INVALID, .. },
                 false ->
                     match spec.stored_byte_length != spec.array_length {
-                        true -> FixedArrayArgumentResult {
-                                status: FIXED_ARRAY_ARG_ERR_LENGTH_MISMATCH,
-                                start_offset: 0u64,
-                                end_offset: 0u64
-                            },
+                        true -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_ERR_LENGTH_MISMATCH, .. },
                         false ->
                             match spec.window_length > U64_MAXIMUM - spec.window_offset {
-                                true -> FixedArrayArgumentResult {
-                                        status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW,
-                                        start_offset: 0u64,
-                                        end_offset: 0u64
-                                    },
+                                true -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW, .. },
                                 false -> {
                                     let end_offset: u64 = spec.window_offset + spec.window_length;
                                     match end_offset > spec.stored_byte_length {
-                                        true -> FixedArrayArgumentResult {
-                                                status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW,
-                                                start_offset: 0u64,
-                                                end_offset: 0u64
-                                            },
+                                        true -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW, .. },
                                         false ->
                                             match spec.parameter_access == BYTE_ACCESS_SHARED_BORROW {
                                                 true ->
@@ -746,12 +675,7 @@ public machine classify_fixed_array_argument(
                                                                 start_offset: spec.window_offset,
                                                                 end_offset: end_offset
                                                             },
-                                                        false ->
-                                                            FixedArrayArgumentResult {
-                                                                status: FIXED_ARRAY_ARG_ERR_INVALID,
-                                                                start_offset: 0u64,
-                                                                end_offset: 0u64
-                                                            }
+                                                        false -> FixedArrayArgumentResult { status: FIXED_ARRAY_ARG_ERR_INVALID, .. }
                                                     }
                                             }
                                     }

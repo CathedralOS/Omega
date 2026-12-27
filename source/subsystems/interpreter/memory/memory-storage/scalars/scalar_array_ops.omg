@@ -94,19 +94,11 @@ public machine admit_packed_set_element(
     shared_refcount: u64,
     remaining_cell_budget: u64
 ) -> CowWriteOutcome {
-    let mal: CowWriteOutcome = CowWriteOutcome {
-        status: SAO_ERR_MALFORMED,
-        copied_backing: false,
-        cells_reserved: 0u64
-    };
+    let mal: CowWriteOutcome = CowWriteOutcome { status: SAO_ERR_MALFORMED, .. };
     transition {
         index >= array_len || !elem_type_matches || !scalar_belongs_to_type || shared_refcount == 0u64 -> mal,
         shared_refcount == 1u64 -> CowWriteOutcome { status: SAO_OK, copied_backing: false, cells_reserved: 0u64 },
-        array_len > remaining_cell_budget -> CowWriteOutcome {
-                status: SAO_ERR_STORAGE_LIMIT,
-                copied_backing: false,
-                cells_reserved: 0u64
-            },
+        array_len > remaining_cell_budget -> CowWriteOutcome { status: SAO_ERR_STORAGE_LIMIT, .. },
         _ -> CowWriteOutcome {
                 status: SAO_OK,
                 copied_backing: true,

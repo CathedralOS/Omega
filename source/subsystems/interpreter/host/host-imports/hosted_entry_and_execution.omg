@@ -194,16 +194,10 @@ public machine match_private_entry_ram_recipes(
 ) -> PrivateEntryRamMatchResult
     reaches none {
     match scalar_parameter_count != 0u64 || access_view_input_count != recipes.length {
-        true -> PrivateEntryRamMatchResult {
-                status: ENTRY_STATUS_ERR_UNSUPPORTED_ARRIVAL_PARAMS,
-                matched_count: 0u64
-            },
+        true -> PrivateEntryRamMatchResult { status: ENTRY_STATUS_ERR_UNSUPPORTED_ARRIVAL_PARAMS, .. },
         false ->
             match recipe_index_by_ordinal.length < parameter_carrier_type_ids.length {
-                true -> PrivateEntryRamMatchResult {
-                        status: ENTRY_STATUS_ERR_TABLE_TOO_SMALL,
-                        matched_count: 0u64
-                    },
+                true -> PrivateEntryRamMatchResult { status: ENTRY_STATUS_ERR_TABLE_TOO_SMALL, .. },
                 false -> {
                     clear_ordinal_table(recipe_index_by_ordinal, parameter_carrier_type_ids.length, 0u64);
                     index_recipes_by_ordinal(recipes, parameter_carrier_type_ids.length, recipe_index_by_ordinal, 0u64);

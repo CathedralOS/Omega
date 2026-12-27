@@ -600,10 +600,10 @@ public machine classify_launch_outcome(
                 true ->
                     LaunchOutcomeSummary {
                         outcome: LAUNCH_OUTCOME_ABNORMAL_EXIT,
-                        exit_code: 0u32,
                         stdout_truncated: input.stdout_truncated,
                         stderr_truncated: input.stderr_truncated,
-                        elapsed_ns: input.observed_elapsed_ns
+                        elapsed_ns: input.observed_elapsed_ns,
+                        ..
                     },
                 false ->
                     LaunchOutcomeSummary {
@@ -621,32 +621,17 @@ public machine classify_launch_outcome(
                         true -> U64_MAX_VALUE,
                         false -> input.effective_timeout_ms * 1000000u64
                     };
-                    LaunchOutcomeSummary {
-                        outcome: LAUNCH_OUTCOME_TIMED_OUT,
-                        exit_code: 0u32,
-                        stdout_truncated: false,
-                        stderr_truncated: false,
-                        elapsed_ns: ns
-                    }
+                    LaunchOutcomeSummary { outcome: LAUNCH_OUTCOME_TIMED_OUT, elapsed_ns: ns, .. }
                 },
                 false ->
                     match input.run_status == RUN_STATUS_OUTPUT_OVERFLOW {
-                        true ->
-                            LaunchOutcomeSummary {
+                        true -> LaunchOutcomeSummary {
                                 outcome: LAUNCH_OUTCOME_ABNORMAL_EXIT,
-                                exit_code: 0u32,
                                 stdout_truncated: true,
                                 stderr_truncated: true,
-                                elapsed_ns: 0u64
+                                ..
                             },
-                        false ->
-                            LaunchOutcomeSummary {
-                                outcome: LAUNCH_OUTCOME_START_FAILED,
-                                exit_code: 0u32,
-                                stdout_truncated: false,
-                                stderr_truncated: false,
-                                elapsed_ns: 0u64
-                            }
+                        false -> LaunchOutcomeSummary { outcome: LAUNCH_OUTCOME_START_FAILED, .. }
                     }
             }
     }
@@ -852,44 +837,21 @@ public machine build_flat_byte_paths(
     reaches none {
     let count: u64 = raw_ranges.length;
     transition count == 0u64 {
-        true -> FlatBytePathsSummary {
-                status: FLAT_PATHS_OK,
-                path_count: 0u64,
-                offset_count: 0u64,
-                byte_len: 0u64,
-                offending_index: 0u64
-            },
+        true -> FlatBytePathsSummary { status: FLAT_PATHS_OK, .. },
         false ->
             match sorted_scratch.length < count || count == U64_MAX_VALUE || out_offsets.length < count + 1u64 {
-                true ->
-                    FlatBytePathsSummary {
-                        status: FLAT_PATHS_ERR_OUT_CAPACITY,
-                        path_count: 0u64,
-                        offset_count: 0u64,
-                        byte_len: 0u64,
-                        offending_index: 0u64
-                    },
+                true -> FlatBytePathsSummary { status: FLAT_PATHS_ERR_OUT_CAPACITY, .. },
                 false -> {
                     let value: FlatValidateOutcome = validate_and_stage(raw_bytes, raw_ranges, reject_colon, sorted_scratch, 0u64, 0u64, true);
                     match value.status != FLAT_PATHS_OK {
-                        true ->
-                            FlatBytePathsSummary {
+                        true -> FlatBytePathsSummary {
                                 status: value.status,
-                                path_count: 0u64,
-                                offset_count: 0u64,
-                                byte_len: 0u64,
-                                offending_index: value.offending_index
+                                offending_index: value.offending_index,
+                                ..
                             },
                         false ->
                             match out_bytes.length < value.total_bytes {
-                                true ->
-                                    FlatBytePathsSummary {
-                                        status: FLAT_PATHS_ERR_OUT_CAPACITY,
-                                        path_count: 0u64,
-                                        offset_count: 0u64,
-                                        byte_len: 0u64,
-                                        offending_index: 0u64
-                                    },
+                                true -> FlatBytePathsSummary { status: FLAT_PATHS_ERR_OUT_CAPACITY, .. },
                                 false -> {
                                     match !value.already_sorted && count > 1u64 {
                                         true -> {
@@ -900,13 +862,10 @@ public machine build_flat_byte_paths(
                                     };
                                     let dup_idx: u64 = find_adjacent_duplicate(raw_bytes, @sorted_scratch[0u64..count], 1u64);
                                     match dup_idx < count {
-                                        true ->
-                                            FlatBytePathsSummary {
+                                        true -> FlatBytePathsSummary {
                                                 status: FLAT_PATHS_ERR_DUPLICATE_PATH,
-                                                path_count: 0u64,
-                                                offset_count: 0u64,
-                                                byte_len: 0u64,
-                                                offending_index: dup_idx
+                                                offending_index: dup_idx,
+                                                ..
                                             },
                                         false -> {
                                             out_offsets[0u64] = 0u64;
@@ -916,7 +875,7 @@ public machine build_flat_byte_paths(
                                                 path_count: count,
                                                 offset_count: count + 1u64,
                                                 byte_len: written,
-                                                offending_index: 0u64
+                                                ..
                                             }
                                         }
                                     }
@@ -944,7 +903,7 @@ public machine build_flat_byte_paths(
                     status: FLAT_PATHS_OK,
                     total_bytes: total,
                     already_sorted: sorted_so_far,
-                    offending_index: 0u64
+                    ..
                 },
             true -> {
                 let range_value: GrantPathSlice = ranges[index];
@@ -952,26 +911,24 @@ public machine build_flat_byte_paths(
                     false -> FlatValidateOutcome {
                             status: FLAT_PATHS_ERR_BAD_INPUT,
                             total_bytes: total,
-                            already_sorted: false,
-                            offending_index: index
+                            offending_index: index,
+                            ..
                         },
                     true ->
                         match validate_relative_resource_path(@bytes[range_value.start..range_value.start + range_value.len], reject_col) {
-                            false ->
-                                FlatValidateOutcome {
+                            false -> FlatValidateOutcome {
                                     status: FLAT_PATHS_ERR_INVALID_PATH,
                                     total_bytes: total,
-                                    already_sorted: false,
-                                    offending_index: index
+                                    offending_index: index,
+                                    ..
                                 },
                             true ->
                                 match range_value.len > U64_MAX_VALUE - total {
-                                    true ->
-                                        FlatValidateOutcome {
+                                    true -> FlatValidateOutcome {
                                             status: FLAT_PATHS_ERR_OUT_CAPACITY,
                                             total_bytes: total,
-                                            already_sorted: false,
-                                            offending_index: index
+                                            offending_index: index,
+                                            ..
                                         },
                                     false -> {
                                         scratch[index] = range_value;

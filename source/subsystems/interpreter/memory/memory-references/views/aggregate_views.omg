@@ -34,25 +34,12 @@ public data TranslatedViewTip [copy] {
 
 public machine empty_fragment(
 ) -> ScalarFragment {
-    ScalarFragment {
-        path_tag: 0u64,
-        bit_offset: 0u64,
-        source_bit_offset: 0u64,
-        bit_length: 0u64,
-        addressable_cell: false,
-        stored_byte_width: 0u64
-    }
+    ScalarFragment { .. }
 }
 
 machine no_tip(
 ) -> TranslatedViewTip {
-    TranslatedViewTip {
-        kind: TIP_NONE,
-        path_tag: 0u64,
-        structural_type: 0u64,
-        byte_offset: 0u64,
-        byte_length: 0u64
-    }
+    TranslatedViewTip { kind: TIP_NONE, .. }
 }
 
 // Mirrors `AggregateViewRegion::fits`.
@@ -171,20 +158,20 @@ public machine translate_aggregate_view_path_slice(
                         true ->
                             TranslatedViewTip {
                                 kind: TIP_AGGREGATE,
-                                path_tag: 0u64,
                                 structural_type: selected_structural_type,
                                 byte_offset: absolute_offset,
-                                byte_length: selected_length
+                                byte_length: selected_length,
+                                ..
                             },
                         false -> {
                             transition (needs_case) {
                                 true ->
                                     TranslatedViewTip {
                                         kind: TIP_SCALAR_REGION,
-                                        path_tag: 0u64,
                                         structural_type: selected_structural_type,
                                         byte_offset: absolute_offset,
-                                        byte_length: selected_length
+                                        byte_length: selected_length,
+                                        ..
                                     },
                                 false -> {
                                     transition (!verify_fragment_coverage_slice(fragments, fragment_count, absolute_offset, selected_length)) {
@@ -209,20 +196,20 @@ public machine translate_aggregate_view_path_slice(
                                                         false ->
                                                             TranslatedViewTip {
                                                                 kind: TIP_SCALAR_REGION,
-                                                                path_tag: 0u64,
                                                                 structural_type: selected_structural_type,
                                                                 byte_offset: absolute_offset,
-                                                                byte_length: selected_length
+                                                                byte_length: selected_length,
+                                                                ..
                                                             }
                                                     }
                                                 },
                                                 false ->
                                                     TranslatedViewTip {
                                                         kind: TIP_SCALAR_REGION,
-                                                        path_tag: 0u64,
                                                         structural_type: selected_structural_type,
                                                         byte_offset: absolute_offset,
-                                                        byte_length: selected_length
+                                                        byte_length: selected_length,
+                                                        ..
                                                     }
                                             }
                                         }

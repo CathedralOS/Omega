@@ -1098,51 +1098,30 @@ public machine resolve_normal_qualification_subject(
         transition index < steps.length {
             false ->
                 match !final_projection_resolved {
-                    true ->
-                        SubjectResolutionOutcome {
-                            status: NQ_ERR_MALFORMED,
-                            subject_kind: NQ_SUBJECT_ACTIVE,
-                            place_identity: 0u64,
-                            place_path_hash: 0u64,
-                            guard_carrier_id: 0u64,
-                            suffix_hash: 0u64
-                        },
+                    true -> SubjectResolutionOutcome { status: NQ_ERR_MALFORMED, subject_kind: NQ_SUBJECT_ACTIVE, .. },
                     false ->
                         SubjectResolutionOutcome {
                             status: NQ_OK,
                             subject_kind: NQ_SUBJECT_ACTIVE,
                             place_identity: final_place_identity,
                             place_path_hash: final_place_path_hash,
-                            guard_carrier_id: 0u64,
-                            suffix_hash: 0u64
+                            ..
                         }
                 },
             true -> {
                 let step: NormalQualificationSubjectStep = steps[index];
                 match step.is_all_elements {
-                    true ->
-                        SubjectResolutionOutcome {
+                    true -> SubjectResolutionOutcome {
                             status: NQ_ERR_ALL_ELEMENTS_REQUIRES_EXACT,
                             subject_kind: NQ_SUBJECT_ACTIVE,
-                            place_identity: 0u64,
-                            place_path_hash: 0u64,
-                            guard_carrier_id: 0u64,
-                            suffix_hash: 0u64
+                            ..
                         },
                     false ->
                         match !step.is_case_segment {
                             true -> scan_steps(steps, index + 1u64, final_projection_resolved, final_place_identity, final_place_path_hash),
                             false ->
                                 match !step.projection_resolved || !step.actual_case_present || !step.actual_case_type_matches {
-                                    true ->
-                                        SubjectResolutionOutcome {
-                                            status: NQ_ERR_MALFORMED,
-                                            subject_kind: NQ_SUBJECT_ACTIVE,
-                                            place_identity: 0u64,
-                                            place_path_hash: 0u64,
-                                            guard_carrier_id: 0u64,
-                                            suffix_hash: 0u64
-                                        },
+                                    true -> SubjectResolutionOutcome { status: NQ_ERR_MALFORMED, subject_kind: NQ_SUBJECT_ACTIVE, .. },
                                     false ->
                                         match step.actual_case_id != step.expected_case_id {
                                             true ->

@@ -188,40 +188,17 @@ public data RelocateRunResult [copy] {
 
 public machine empty_binding(
 ) -> |storage|::ProviderStorageBinding {
-    |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 0u64,
-        has_resident: false,
-        resident_slot: 0u64
-    }
+    |storage|::ProviderStorageBinding { .. }
 }
 
 public machine empty_run_descriptor(
 ) -> RunDescriptor {
-    RunDescriptor {
-        base: 0u64,
-        length: 0u64,
-        count: 0u64,
-        has_binding: false,
-        binding: empty_binding()
-    }
+    RunDescriptor { binding: empty_binding(), .. }
 }
 
 public machine empty_resident_run_slot(
 ) -> ResidentRunSlot {
-    ResidentRunSlot {
-        kind: RUN_RESIDENT_EMPTY,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
-        window_length: 0u64,
-        element_count: 0u64,
-        has_vacancies: false,
-        has_claims: false,
-        has_affine: false,
-        initialized_by: 0u64,
-        compatibility_tag: 0u64
-    }
+    ResidentRunSlot { kind: RUN_RESIDENT_EMPTY, .. }
 }
 
 data FreeSlotLookup [copy] {
@@ -439,8 +416,7 @@ machine window_binding(
         allocation_slot: allocation_slot,
         offset: offset,
         length: length,
-        has_resident: false,
-        resident_slot: 0u64
+        ..
     }
 }
 
@@ -508,11 +484,11 @@ machine split_interior_resident_slot(
                                         window_offset: left_window.offset,
                                         window_length: left_window.length,
                                         element_count: cut,
-                                        has_vacancies: false,
                                         has_claims: old_slot.has_claims,
                                         has_affine: old_slot.has_affine,
                                         initialized_by: old_slot.initialized_by,
-                                        compatibility_tag: old_slot.compatibility_tag
+                                        compatibility_tag: old_slot.compatibility_tag,
+                                        ..
                                     };
                                     let right_slot_value: ResidentRunSlot = ResidentRunSlot {
                                         kind: old_slot.kind,
@@ -520,11 +496,11 @@ machine split_interior_resident_slot(
                                         window_offset: right_window.offset,
                                         window_length: right_window.length,
                                         element_count: right_count,
-                                        has_vacancies: false,
                                         has_claims: old_slot.has_claims,
                                         has_affine: old_slot.has_affine,
                                         initialized_by: old_slot.initialized_by,
-                                        compatibility_tag: old_slot.compatibility_tag
+                                        compatibility_tag: old_slot.compatibility_tag,
+                                        ..
                                     };
                                     residents[binding.resident_slot] = empty_resident_run_slot();
                                     residents[left_lookup.slot_index] = left_slot_value;
@@ -704,11 +680,11 @@ machine merge_resident_slots(
                                 window_offset: merged_window.offset,
                                 window_length: merged_window.length,
                                 element_count: left_slot.element_count + right_slot.element_count,
-                                has_vacancies: false,
                                 has_claims: left_slot.has_claims || right_slot.has_claims,
                                 has_affine: left_slot.has_affine || right_slot.has_affine,
                                 initialized_by: left_slot.initialized_by,
-                                compatibility_tag: left_slot.compatibility_tag
+                                compatibility_tag: left_slot.compatibility_tag,
+                                ..
                             };
                             residents[left_binding.resident_slot] = empty_resident_run_slot();
                             residents[right_binding.resident_slot] = empty_resident_run_slot();
@@ -838,22 +814,12 @@ public machine merge_run_plan(
 machine fail_run_view(
     status: u8
 ) -> RunSliceResult {
-    RunSliceResult {
-        status: status,
-        is_empty_view: false,
-        byte_offset: 0u64,
-        byte_length: 0u64
-    }
+    RunSliceResult { status: status, .. }
 }
 
 machine ok_empty_run_view(
 ) -> RunSliceResult {
-    RunSliceResult {
-        status: RUN_OK,
-        is_empty_view: true,
-        byte_offset: 0u64,
-        byte_length: 0u64
-    }
+    RunSliceResult { status: RUN_OK, is_empty_view: true, .. }
 }
 
 // Mirrors `empty_run.rs::slice_run` over unbounded allocation and resident slices.
@@ -886,9 +852,9 @@ public machine validate_run_slice_plan(
                 descriptor.count == 0u64 -> ok_empty_run_view(),
                 _ -> RunSliceResult {
                         status: RUN_OK,
-                        is_empty_view: false,
                         byte_offset: binding.offset,
-                        byte_length: expected_mul.value
+                        byte_length: expected_mul.value,
+                        ..
                     }
             }
         }
@@ -968,11 +934,7 @@ public machine initialize_zeroed_run_plan(
                                 window_offset: binding.offset,
                                 window_length: binding.length,
                                 element_count: 1u64,
-                                has_vacancies: false,
-                                has_claims: false,
-                                has_affine: false,
-                                initialized_by: 0u64,
-                                compatibility_tag: 0u64
+                                ..
                             };
                             let final_binding: |storage|::ProviderStorageBinding = resident_binding(binding, free_slot.slot_index);
                             ZeroedRunInitResult {
@@ -1032,11 +994,7 @@ public machine initialize_byte_run_plan(
 machine fail_retire_byte_run(
     status: u8
 ) -> RetireByteRunResult {
-    RetireByteRunResult {
-        status: status,
-        has_binding: false,
-        cleaned_binding: empty_binding()
-    }
+    RetireByteRunResult { status: status, cleaned_binding: empty_binding(), .. }
 }
 
 // Mirrors `empty_run.rs::retire_byte_run` over unbounded allocation, resident, and domain slices.
@@ -1058,11 +1016,7 @@ public machine retire_byte_run_plan(
         request.has_live_loan || !request.requirements_satisfied -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER),
         request.retire_op == RETIRE_BYTE_RUN && descriptor.count != descriptor.length -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH),
         !claims_ok -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER),
-        !descriptor.has_binding -> RetireByteRunResult {
-                status: RUN_OK,
-                has_binding: false,
-                cleaned_binding: empty_binding()
-            },
+        !descriptor.has_binding -> RetireByteRunResult { status: RUN_OK, cleaned_binding: empty_binding(), .. },
         _ -> {
             let binding: |storage|::ProviderStorageBinding = descriptor.binding;
             let cleaned: |storage|::ProviderStorageBinding = window_binding(binding.allocation_slot, binding.offset, binding.length);
@@ -1146,10 +1100,10 @@ machine complete_relocation_transfer(
                         false ->
                             RelocateRunResult {
                                 status: RUN_OK,
-                                rejection_kind: 0u8,
                                 vacated_source_binding: vacated_source,
                                 relocated_destination_binding: relocated_destination,
-                                destination_backing_header: copy_outcome.header
+                                destination_backing_header: copy_outcome.header,
+                                ..
                             },
                         true -> {
                             let old_slot: ResidentRunSlot = residents[source_binding.resident_slot];
@@ -1167,10 +1121,10 @@ machine complete_relocation_transfer(
                             };
                             RelocateRunResult {
                                 status: RUN_OK,
-                                rejection_kind: 0u8,
                                 vacated_source_binding: vacated_source,
                                 relocated_destination_binding: relocated_destination,
-                                destination_backing_header: copy_outcome.header
+                                destination_backing_header: copy_outcome.header,
+                                ..
                             }
                         }
                     }

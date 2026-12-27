@@ -105,11 +105,7 @@ machine acquire_windows_handle_scan(
                                 }
                             }
                         },
-                        false -> WindowsHandleAcquireResult {
-                                succeeded: false,
-                                guest_handle: -1i64,
-                                table_state: table_state
-                            }
+                        false -> WindowsHandleAcquireResult { guest_handle: -1i64, table_state: table_state, .. }
                     },
                 false -> acquire_windows_handle_scan(slots, table_state, native_handle, scan_index + 1u64)
             },
@@ -125,11 +121,7 @@ machine acquire_windows_handle_scan(
                         table_state: WindowsHandleTableState { active_length: next_length, first_free_slot: next_length }
                     }
                 },
-                false -> WindowsHandleAcquireResult {
-                        succeeded: false,
-                        guest_handle: -1i64,
-                        table_state: table_state
-                    }
+                false -> WindowsHandleAcquireResult { guest_handle: -1i64, table_state: table_state, .. }
             }
     }
 }

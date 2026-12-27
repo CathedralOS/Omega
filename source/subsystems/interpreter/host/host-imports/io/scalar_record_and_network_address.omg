@@ -205,11 +205,7 @@ public machine mint_opaque_address_occurrence(
                 next_length: active_length + 1u64
             }
         },
-        false -> MintOccurrenceResult {
-                succeeded: false,
-                opaque_identity: 0u64,
-                next_length: active_length
-            }
+        false -> MintOccurrenceResult { next_length: active_length, .. }
     }
 }
 
@@ -239,12 +235,7 @@ public machine resolve_opaque_address_occurrence(
                     match expected_multiplicity == MULTIPLICITY_UNRESTRICTED {
                         true -> AddressLookupResult { succeeded: true, host_number: slot.host_number },
                         false -> {
-                            slots[decoded.ordinal] = AddressOccurrenceSlot {
-                                is_occupied: false,
-                                application_commitment: 0u64,
-                                multiplicity: 0u8,
-                                host_number: 0u32
-                            };
+                            slots[decoded.ordinal] = AddressOccurrenceSlot { .. };
                             AddressLookupResult { succeeded: true, host_number: slot.host_number }
                         }
                     }

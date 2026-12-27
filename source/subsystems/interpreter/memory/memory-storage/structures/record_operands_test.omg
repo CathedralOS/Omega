@@ -30,11 +30,7 @@ machine claim(
 machine active(
     row: |op|::Claim
 ) -> |op|::RequestedClaim {
-    |op|::RequestedClaim {
-        claim: row,
-        membership: |op|::CaseMembership::Active,
-        already_live: false
-    }
+    |op|::RequestedClaim { claim: row, membership: |op|::CaseMembership::Active, .. }
 }
 
 public machine test_typed_paths_and_atomic_binding()

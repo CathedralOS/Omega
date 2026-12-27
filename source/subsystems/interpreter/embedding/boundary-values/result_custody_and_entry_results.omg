@@ -39,14 +39,7 @@ public data CustodyTotals [copy] {
 
 public machine new_custody_totals(
 ) -> CustodyTotals {
-    CustodyTotals {
-        cell_count: 1u64,
-        payload_byte_count: 0u64,
-        backing_count: 0u64,
-        allocation_count: 0u64,
-        resident_count: 0u64,
-        status: CUSTODY_STATUS_OK
-    }
+    CustodyTotals { cell_count: 1u64, status: CUSTODY_STATUS_OK, .. }
 }
 
 public machine add_custody_cells(
@@ -1161,8 +1154,7 @@ machine insert_requested_entries_indexed_loop(
                             sorted_slots[slot_count] = EntryResultSlot {
                                 value_id: request.value_id,
                                 expected_carrier_tag: request.scalar_carrier_tag,
-                                is_observed: false,
-                                observed_value_word: 0u64
+                                ..
                             };
                             seen_slots[probe.slot_index] = (slot_count + 1u64) as u16;
                             insert_requested_entries_indexed_loop(
@@ -1268,8 +1260,7 @@ machine insert_requested_entries_loop(
                             let slot: EntryResultSlot = EntryResultSlot {
                                 value_id: request.value_id,
                                 expected_carrier_tag: request.scalar_carrier_tag,
-                                is_observed: false,
-                                observed_value_word: 0u64
+                                ..
                             };
                             _ = shift_and_insert_entry_slot_loop(sorted_slots, slot_count, probe.slot_index, slot);
                             insert_requested_entries_loop(
@@ -1392,16 +1383,10 @@ public machine build_entry_result_table_single_pass(
     requires operation_count <= machine_scalar_operations.length
     requires sorted_slots.length == matched_flags.length {
     match !entry_storage_open || already_installed {
-        true -> EntryTableBuildResult {
-                slot_count: 0u64,
-                status: ENTRY_RESULT_MUST_FIX_BEFORE_EXECUTION
-            },
+        true -> EntryTableBuildResult { status: ENTRY_RESULT_MUST_FIX_BEFORE_EXECUTION, .. },
         false ->
             match requested_machine_id != current_machine_id || call_stack_depth != 0u64 {
-                true -> EntryTableBuildResult {
-                        slot_count: 0u64,
-                        status: ENTRY_RESULT_DIFFERENT_ROOT_ACTIVATION
-                    },
+                true -> EntryTableBuildResult { status: ENTRY_RESULT_DIFFERENT_ROOT_ACTIVATION, .. },
                 false -> {
                     let explicit_build: EntryTableBuildResult = insert_requested_entries_dispatch(
                         explicit_requests,
@@ -1441,10 +1426,7 @@ public machine build_entry_result_table_single_pass(
                                                     );
                                                     match matched_count == merged_build.slot_count {
                                                         true -> merged_build,
-                                                        false -> EntryTableBuildResult {
-                                                                slot_count: 0u64,
-                                                                status: ENTRY_RESULT_MISSING_OPERATION_OR_CARRIER
-                                                            }
+                                                        false -> EntryTableBuildResult { status: ENTRY_RESULT_MISSING_OPERATION_OR_CARRIER, .. }
                                                     }
                                                 }
                                             }
@@ -1540,23 +1522,14 @@ public machine query_observed_entry_result(
 ) -> ObservedEntryResultQuery
     requires slot_count <= sorted_slots.length {
     match !has_normal_result || has_failure {
-        true -> ObservedEntryResultQuery {
-                status: ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION,
-                observed_value_word: 0u64
-            },
+        true -> ObservedEntryResultQuery { status: ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION, .. },
         false ->
             match observed_machine_id != requested_machine_id {
-                true -> ObservedEntryResultQuery {
-                        status: ENTRY_RESULT_UNREQUESTED_RESULT,
-                        observed_value_word: 0u64
-                    },
+                true -> ObservedEntryResultQuery { status: ENTRY_RESULT_UNREQUESTED_RESULT, .. },
                 false -> {
                     let probe: EntrySlotProbe = lookup_entry_slot(sorted_slots, slot_count, target_value_id);
                     match probe.found {
-                        false -> ObservedEntryResultQuery {
-                                status: ENTRY_RESULT_UNREQUESTED_RESULT,
-                                observed_value_word: 0u64
-                            },
+                        false -> ObservedEntryResultQuery { status: ENTRY_RESULT_UNREQUESTED_RESULT, .. },
                         true -> {
                             let slot: EntryResultSlot = sorted_slots[probe.slot_index];
                             match slot.is_observed {
@@ -1564,10 +1537,7 @@ public machine query_observed_entry_result(
                                         status: ENTRY_RESULT_OK,
                                         observed_value_word: slot.observed_value_word
                                     },
-                                false -> ObservedEntryResultQuery {
-                                        status: ENTRY_RESULT_UNREQUESTED_RESULT,
-                                        observed_value_word: 0u64
-                                    }
+                                false -> ObservedEntryResultQuery { status: ENTRY_RESULT_UNREQUESTED_RESULT, .. }
                             }
                         }
                     }

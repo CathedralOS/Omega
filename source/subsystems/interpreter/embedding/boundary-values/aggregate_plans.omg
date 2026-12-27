@@ -160,31 +160,17 @@ machine checked_add_leaf_count(
     right_count: u64
 ) -> AggregateSummaryResult {
     match left_has_count && right_has_count {
-        false -> AggregateSummaryResult {
-                is_valid: true,
-                has_count: false,
-                leaf_count: 0u64,
-                requires_erased_establishment: false,
-                is_scalar_only: true
-            },
+        false -> AggregateSummaryResult { is_valid: true, is_scalar_only: true, .. },
         true -> {
             let remaining: u64 = 18446744073709551615u64 - left_count;
             match right_count > remaining {
-                true ->
-                    AggregateSummaryResult {
-                        is_valid: true,
-                        has_count: false,
-                        leaf_count: 0u64,
-                        requires_erased_establishment: false,
-                        is_scalar_only: true
-                    },
-                false ->
-                    AggregateSummaryResult {
+                true -> AggregateSummaryResult { is_valid: true, is_scalar_only: true, .. },
+                false -> AggregateSummaryResult {
                         is_valid: true,
                         has_count: true,
                         leaf_count: left_count + right_count,
-                        requires_erased_establishment: false,
-                        is_scalar_only: true
+                        is_scalar_only: true,
+                        ..
                     }
             }
         }
@@ -235,14 +221,7 @@ machine summarize_record_fields_single_pass_loop(
                         true -> {
                             let lookup: NodeLookup = lookup_node_summary(sorted_nodes, node_count, field.child_structural_type_id);
                             match lookup.found {
-                                false ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                false -> AggregateSummaryResult { .. },
                                 true -> {
                                     let child: IndexedNodeSummary = sorted_nodes[lookup.node_index];
                                     let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, child.has_count, child.leaf_count);
@@ -262,14 +241,7 @@ machine summarize_record_fields_single_pass_loop(
                         },
                         false ->
                             match field.field_kind > AGGREGATE_FIELD_OTHER {
-                                true ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                true -> AggregateSummaryResult { .. },
                                 false -> {
                                     let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
                                     let field_is_scalar: bool8 = field.field_kind == AGGREGATE_FIELD_SCALAR;
@@ -348,23 +320,20 @@ public machine summarize_fixed_array_aggregate(
     array_length: u64
 ) -> AggregateSummaryResult {
     match array_length == 0u64 {
-        true ->
-            AggregateSummaryResult {
+        true -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
-                leaf_count: 0u64,
-                requires_erased_establishment: false,
-                is_scalar_only: element_summary.is_scalar_only
+                is_scalar_only: element_summary.is_scalar_only,
+                ..
             },
         false ->
             match element_summary.has_count {
                 false ->
                     AggregateSummaryResult {
                         is_valid: true,
-                        has_count: false,
-                        leaf_count: 0u64,
                         requires_erased_establishment: element_summary.requires_erased_establishment,
-                        is_scalar_only: element_summary.is_scalar_only
+                        is_scalar_only: element_summary.is_scalar_only,
+                        ..
                     },
                 true -> {
                     let multiplied: CheckedMulResult = checked_mul_u64_loop(element_summary.leaf_count, array_length, 0u64);
@@ -372,10 +341,9 @@ public machine summarize_fixed_array_aggregate(
                         true ->
                             AggregateSummaryResult {
                                 is_valid: true,
-                                has_count: false,
-                                leaf_count: 0u64,
                                 requires_erased_establishment: element_summary.requires_erased_establishment,
-                                is_scalar_only: element_summary.is_scalar_only
+                                is_scalar_only: element_summary.is_scalar_only,
+                                ..
                             },
                         false ->
                             AggregateSummaryResult {
@@ -411,36 +379,21 @@ machine summarize_sum_cases_loop(
     requires node_count <= sorted_nodes.length
     terminates by case_count - case_index {
     match case_index < case_count {
-        false ->
-            AggregateSummaryResult {
+        false -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
                 leaf_count: max_case_leaves,
                 requires_erased_establishment: requires_erased,
-                is_scalar_only: false
+                ..
             },
         true -> {
             let case_range: SumCaseRange = cases[case_index];
             match case_range.field_start_index > case_fields.length {
-                true ->
-                    AggregateSummaryResult {
-                        is_valid: false,
-                        has_count: false,
-                        leaf_count: 0u64,
-                        requires_erased_establishment: false,
-                        is_scalar_only: false
-                    },
+                true -> AggregateSummaryResult { .. },
                 false -> {
                     let available_fields: u64 = case_fields.length - case_range.field_start_index;
                     match case_range.field_count > available_fields {
-                        true ->
-                            AggregateSummaryResult {
-                                is_valid: false,
-                                has_count: false,
-                                leaf_count: 0u64,
-                                requires_erased_establishment: false,
-                                is_scalar_only: false
-                            },
+                        true -> AggregateSummaryResult { .. },
                         false -> {
                             let case_end_index: u64 = case_range.field_start_index + case_range.field_count;
                             let case_summary: AggregateSummaryResult = summarize_record_fields_single_pass_loop(
@@ -455,14 +408,7 @@ machine summarize_sum_cases_loop(
                                 true
                             );
                             match case_summary.is_valid && case_summary.has_count {
-                                false ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                false -> AggregateSummaryResult { .. },
                                 true -> {
                                     let next_max: u64 = match case_summary.leaf_count > max_case_leaves {
                                         true -> case_summary.leaf_count,
@@ -534,9 +480,9 @@ public machine identity_node_table_empty(
         |dyn|::CreateOutcome::Ok { buffer } ->
             IdentityTableAllocation::Ready {
                 table: IdentityNodeTable {
-                    entry_count: 0,
                     small: zero_value::<[IdentityNodeEntry; 16]>(),
-                    slots: move buffer
+                    slots: move buffer,
+                    ..
                 }
             }
     }
@@ -1237,14 +1183,7 @@ machine finish_record_fields_loop(
                         true -> {
                             let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, field.child_structural_type_id);
                             match child_lookup.found && child_lookup.node_index < node_count {
-                                false ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                false -> AggregateSummaryResult { .. },
                                 true -> {
                                     let child: AggregatePlanNode = nodes[child_lookup.node_index];
                                     let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, child.has_count, child.leaf_count);
@@ -1304,50 +1243,28 @@ machine finish_sum_case_fields_loop(
     requires node_count <= nodes.length
     terminates by field_count - field_offset {
     match field_offset < field_count {
-        false ->
-            AggregateSummaryResult {
+        false -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
                 leaf_count: leaf_count,
                 requires_erased_establishment: requires_erased,
-                is_scalar_only: false
+                ..
             },
         true -> {
             let field: AggregateFieldDecl = fields[field_start + field_offset];
             match field.is_erased {
-                true ->
-                    AggregateSummaryResult {
-                        is_valid: false,
-                        has_count: false,
-                        leaf_count: 0u64,
-                        requires_erased_establishment: false,
-                        is_scalar_only: false
-                    },
+                true -> AggregateSummaryResult { .. },
                 false ->
                     match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
                         true -> {
                             let child_lookup: IdentityNodeLookup = identity_node_table_get(identity_table, field.child_structural_type_id);
                             match child_lookup.found && child_lookup.node_index < node_count {
-                                false ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                false -> AggregateSummaryResult { .. },
                                 true -> {
                                     let child: AggregatePlanNode = nodes[child_lookup.node_index];
                                     let summed: AggregateSummaryResult = checked_add_leaf_count(true, leaf_count, child.has_count, child.leaf_count);
                                     match summed.has_count {
-                                        false ->
-                                            AggregateSummaryResult {
-                                                is_valid: false,
-                                                has_count: false,
-                                                leaf_count: 0u64,
-                                                requires_erased_establishment: false,
-                                                is_scalar_only: false
-                                            },
+                                        false -> AggregateSummaryResult { .. },
                                         true ->
                                             finish_sum_case_fields_loop(
                                                 fields,
@@ -1367,14 +1284,7 @@ machine finish_sum_case_fields_loop(
                         false -> {
                             let summed: AggregateSummaryResult = checked_add_leaf_count(true, leaf_count, true, 1u64);
                             match summed.has_count {
-                                false ->
-                                    AggregateSummaryResult {
-                                        is_valid: false,
-                                        has_count: false,
-                                        leaf_count: 0u64,
-                                        requires_erased_establishment: false,
-                                        is_scalar_only: false
-                                    },
+                                false -> AggregateSummaryResult { .. },
                                 true ->
                                     finish_sum_case_fields_loop(
                                         fields,
@@ -1413,25 +1323,17 @@ machine finish_sum_cases_loop(
     requires node_count <= nodes.length
     terminates by case_count - case_offset {
     match case_offset < case_count {
-        false ->
-            AggregateSummaryResult {
+        false -> AggregateSummaryResult {
                 is_valid: true,
                 has_count: true,
                 leaf_count: max_leaves,
                 requires_erased_establishment: requires_erased,
-                is_scalar_only: false
+                ..
             },
         true -> {
             let case_decl: AggregateCaseDecl = cases[case_start + case_offset];
             match case_decl.field_start <= fields.length && case_decl.field_count <= fields.length - case_decl.field_start {
-                false ->
-                    AggregateSummaryResult {
-                        is_valid: false,
-                        has_count: false,
-                        leaf_count: 0u64,
-                        requires_erased_establishment: false,
-                        is_scalar_only: false
-                    },
+                false -> AggregateSummaryResult { .. },
                 true -> {
                     let case_summary: AggregateSummaryResult = finish_sum_case_fields_loop(
                         fields,
@@ -1445,14 +1347,7 @@ machine finish_sum_cases_loop(
                         false
                     );
                     match case_summary.is_valid && case_summary.has_count {
-                        false ->
-                            AggregateSummaryResult {
-                                is_valid: false,
-                                has_count: false,
-                                leaf_count: 0u64,
-                                requires_erased_establishment: false,
-                                is_scalar_only: false
-                            },
+                        false -> AggregateSummaryResult { .. },
                         true -> {
                             let next_max: u64 = match case_summary.leaf_count > max_leaves {
                                 true -> case_summary.leaf_count,
@@ -1481,14 +1376,7 @@ machine finish_sum_cases_loop(
 machine invalid_aggregate_plan_result(
 ) -> AggregatePlanResult
     ensures !result.is_valid {
-    AggregatePlanResult {
-        is_valid: false,
-        node_count: 0u64,
-        root_index: 0u64,
-        leaf_count: 0u64,
-        requires_erased_establishment: false,
-        is_scalar_only: false
-    }
+    AggregatePlanResult { .. }
 }
 
 data AggregatePlanStepState [copy] {
@@ -1521,12 +1409,7 @@ machine expand_pending_aggregate_decl(
     ensures !result.ok || (result.pending_len <= pending_decl.length && result.active_len <= active_ids.length && result.node_count == node_count) {
     match decl.has_quotient_carrier || active_stack_contains(active_ids, active_len, decl.structural_type_id, 0u64) || active_len >= active_ids.length
             || popped_pending >= pending_decl.length {
-        true -> AggregatePlanStepState {
-                ok: false,
-                pending_len: 0u64,
-                active_len: 0u64,
-                node_count: 0u64
-            },
+        true -> AggregatePlanStepState { .. },
         false -> {
             active_ids[active_len] = decl.structural_type_id;
             let next_active_len: u64 = active_len + 1u64;
@@ -1614,21 +1497,11 @@ machine finish_pending_aggregate_decl(
     requires node_count <= out_nodes.length
     ensures !result.ok || (result.pending_len == popped_pending && result.active_len <= active_ids.length && result.node_count <= out_nodes.length) {
     match active_len == 0u64 || node_count >= out_nodes.length {
-        true -> AggregatePlanStepState {
-                ok: false,
-                pending_len: 0u64,
-                active_len: 0u64,
-                node_count: 0u64
-            },
+        true -> AggregatePlanStepState { .. },
         false -> {
             let popped_active: u64 = active_len - 1u64;
             match active_ids[popped_active] == decl.structural_type_id {
-                false -> AggregatePlanStepState {
-                        ok: false,
-                        pending_len: 0u64,
-                        active_len: 0u64,
-                        node_count: 0u64
-                    },
+                false -> AggregatePlanStepState { .. },
                 true -> {
                     let built: AggregatePlanNodeResult = build_finished_node(
                         decl,
@@ -1641,12 +1514,7 @@ machine finish_pending_aggregate_decl(
                         out_identity_table
                     );
                     match built.is_valid {
-                        false -> AggregatePlanStepState {
-                                ok: false,
-                                pending_len: 0u64,
-                                active_len: 0u64,
-                                node_count: 0u64
-                            },
+                        false -> AggregatePlanStepState { .. },
                         true -> {
                             out_nodes[node_count] = built.node;
                             let inserted: bool8 = identity_node_table_insert(out_identity_table, decl.structural_type_id, node_count);
@@ -1803,10 +1671,8 @@ machine build_finished_leaf_node(
             node_kind: node_kind,
             has_count: true,
             leaf_count: 1u64,
-            requires_erased_establishment: false,
             is_scalar_only: is_scalar_only,
-            element_node_index: 0u64,
-            array_length: 0u64
+            ..
         }
     }
 }
@@ -1848,8 +1714,7 @@ machine build_finished_record_node(
                             leaf_count: summary.leaf_count,
                             requires_erased_establishment: summary.requires_erased_establishment,
                             is_scalar_only: summary.is_scalar_only,
-                            element_node_index: 0u64,
-                            array_length: 0u64
+                            ..
                         }
                     }
             }
@@ -1930,9 +1795,7 @@ machine build_finished_sum_node(
                     has_count: true,
                     leaf_count: summary.leaf_count,
                     requires_erased_establishment: summary.requires_erased_establishment,
-                    is_scalar_only: false,
-                    element_node_index: 0u64,
-                    array_length: 0u64
+                    ..
                 }
             }
     }
@@ -2037,19 +1900,16 @@ public machine build_aggregate_plan_with_scratch(
                                 node_kind: AGGREGATE_NODE_SCALAR,
                                 has_count: true,
                                 leaf_count: 1u64,
-                                requires_erased_establishment: false,
                                 is_scalar_only: true,
-                                element_node_index: 0u64,
-                                array_length: 0u64
+                                ..
                             };
                             let inserted: bool8 = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
                             AggregatePlanResult {
                                 is_valid: inserted,
                                 node_count: 1u64,
-                                root_index: 0u64,
                                 leaf_count: 1u64,
-                                requires_erased_establishment: false,
-                                is_scalar_only: true
+                                is_scalar_only: true,
+                                ..
                             }
                         }
                     },
@@ -2061,20 +1921,10 @@ public machine build_aggregate_plan_with_scratch(
                                 node_kind: AGGREGATE_NODE_BYTE_LEAF,
                                 has_count: true,
                                 leaf_count: 1u64,
-                                requires_erased_establishment: false,
-                                is_scalar_only: false,
-                                element_node_index: 0u64,
-                                array_length: 0u64
+                                ..
                             };
                             let inserted: bool8 = identity_node_table_insert(out_identity_table, root_decl.structural_type_id, 0u64);
-                            AggregatePlanResult {
-                                is_valid: inserted,
-                                node_count: 1u64,
-                                root_index: 0u64,
-                                leaf_count: 1u64,
-                                requires_erased_establishment: false,
-                                is_scalar_only: false
-                            }
+                            AggregatePlanResult { is_valid: inserted, node_count: 1u64, leaf_count: 1u64, .. }
                         },
                         false ->
                             match pending_decl.length == 0u64 || pending_decl.length != pending_finish.length || active_ids.length == 0u64 {
@@ -2168,12 +2018,7 @@ machine push_record_fields_to_visit_reverse(
                     match visit_len < visit_stack.length {
                         false -> VisitPushResult { ok: false, visit_len: visit_len },
                         true -> {
-                            visit_stack[visit_len] = ScalarVisitFrame {
-                                kind: VISIT_FIELD,
-                                primary: field_index,
-                                secondary: 0u64,
-                                length: 0u64
-                            };
+                            visit_stack[visit_len] = ScalarVisitFrame { kind: VISIT_FIELD, primary: field_index, .. };
                             push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len + 1u64)
                         }
                     }
@@ -2199,13 +2044,7 @@ data ExpandScalarStepState [copy] {
 machine invalid_expand_step(
 ) -> ExpandScalarStepState
     ensures !result.ok {
-    ExpandScalarStepState {
-        ok: false,
-        visit_len: 0u64,
-        path_len: 0u64,
-        leaf_count: 0u64,
-        segment_count: 0u64
-    }
+    ExpandScalarStepState { .. }
 }
 
 machine expand_scalar_visit_node(
@@ -2295,8 +2134,8 @@ machine expand_scalar_visit_node(
                     visit_stack[next_visit_len] = ScalarVisitFrame {
                         kind: VISIT_ELEMENT,
                         primary: node.element_node_index,
-                        secondary: 0u64,
-                        length: node.array_length
+                        length: node.array_length,
+                        ..
                     };
                     ExpandScalarStepState {
                         ok: true,
@@ -2337,12 +2176,7 @@ machine expand_scalar_visit_field(
             let field: AggregateFieldDecl = fields[field_index];
             path_stack[path_len] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIELD, value: field.field_id };
             let next_path_len: u64 = path_len + 1u64;
-            visit_stack[next_visit_len] = ScalarVisitFrame {
-                kind: VISIT_POP,
-                primary: 0u64,
-                secondary: 0u64,
-                length: 0u64
-            };
+            visit_stack[next_visit_len] = ScalarVisitFrame { kind: VISIT_POP, .. };
             let after_pop_push: u64 = next_visit_len + 1u64;
             match {
                 field.field_kind == AGGREGATE_FIELD_STRUCTURAL -> {
@@ -2350,12 +2184,7 @@ machine expand_scalar_visit_field(
                     match child_lookup.found && after_pop_push < visit_stack.length {
                         false -> invalid_expand_step(),
                         true -> {
-                            visit_stack[after_pop_push] = ScalarVisitFrame {
-                                kind: VISIT_NODE,
-                                primary: child_lookup.node_index,
-                                secondary: 0u64,
-                                length: 0u64
-                            };
+                            visit_stack[after_pop_push] = ScalarVisitFrame { kind: VISIT_NODE, primary: child_lookup.node_index, .. };
                             ExpandScalarStepState {
                                 ok: true,
                                 visit_len: after_pop_push + 1u64,
@@ -2427,18 +2256,8 @@ machine expand_scalar_visit_element(
                 length: frame.length
             };
             path_stack[path_len] = CanonicalPathSegment { kind: AGGREGATE_PATH_FIXED_INDEX, value: frame.secondary };
-            visit_stack[next_visit_len + 1u64] = ScalarVisitFrame {
-                kind: VISIT_POP,
-                primary: 0u64,
-                secondary: 0u64,
-                length: 0u64
-            };
-            visit_stack[next_visit_len + 2u64] = ScalarVisitFrame {
-                kind: VISIT_NODE,
-                primary: frame.primary,
-                secondary: 0u64,
-                length: 0u64
-            };
+            visit_stack[next_visit_len + 1u64] = ScalarVisitFrame { kind: VISIT_POP, .. };
+            visit_stack[next_visit_len + 2u64] = ScalarVisitFrame { kind: VISIT_NODE, primary: frame.primary, .. };
             ExpandScalarStepState {
                 ok: true,
                 visit_len: next_visit_len + 3u64,
@@ -2613,12 +2432,7 @@ public machine expand_aggregate_scalar_fields_with_scratch(
     match visit_stack.length == 0u64 {
         true -> invalid_expand_result(),
         false -> {
-            visit_stack[0u64] = ScalarVisitFrame {
-                kind: VISIT_NODE,
-                primary: root_index,
-                secondary: 0u64,
-                length: 0u64
-            };
+            visit_stack[0u64] = ScalarVisitFrame { kind: VISIT_NODE, primary: root_index, .. };
             expand_scalar_fields_loop(
                 declarations,
                 fields,

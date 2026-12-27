@@ -48,13 +48,7 @@ public machine empty_alloc_slot(
 
 public machine empty_resident_slot(
 ) -> ResidentSlotMeta {
-    ResidentSlotMeta {
-        live: false,
-        window_alloc_slot: 0u64,
-        window_offset: 0u64,
-        window_length: 0u64,
-        cell_count: 0u64
-    }
+    ResidentSlotMeta { .. }
 }
 
 // Single-lookup combined check over unbounded caller-owned allocation and resident slices,

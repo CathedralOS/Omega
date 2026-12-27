@@ -72,30 +72,14 @@ machine unwrap_native_word_envelope_loop(
 ) -> NativeWordEnvelopeResult
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
-        true -> NativeWordEnvelopeResult {
-                status: ENVELOPE_STATUS_CYCLIC,
-                byte_size: 0u16,
-                alignment: 0u16,
-                contains_record: false
-            },
+        true -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_CYCLIC, .. },
         false ->
             match current_shape_index < shapes.length {
-                false -> NativeWordEnvelopeResult {
-                        status: ENVELOPE_STATUS_MISSING_TYPE,
-                        byte_size: 0u16,
-                        alignment: 0u16,
-                        contains_record: false
-                    },
+                false -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_MISSING_TYPE, .. },
                 true -> {
                     let shape: BoundaryShapeNode = shapes[current_shape_index];
                     match shape.byte_size != expected_byte_size || shape.alignment != expected_alignment {
-                        true ->
-                            NativeWordEnvelopeResult {
-                                status: ENVELOPE_STATUS_SIZE_OR_ALIGN_MISMATCH,
-                                byte_size: 0u16,
-                                alignment: 0u16,
-                                contains_record: false
-                            },
+                        true -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_SIZE_OR_ALIGN_MISMATCH, .. },
                         false ->
                             match shape.value_class == VALUE_CLASS_INTEGER {
                                 true ->
@@ -107,32 +91,14 @@ machine unwrap_native_word_envelope_loop(
                                     },
                                 false ->
                                     match shape.value_class == VALUE_CLASS_RECORD && shape.field_count == 1u64 {
-                                        false ->
-                                            NativeWordEnvelopeResult {
-                                                status: ENVELOPE_STATUS_UNSUPPORTED_SHAPE,
-                                                byte_size: 0u16,
-                                                alignment: 0u16,
-                                                contains_record: false
-                                            },
+                                        false -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_UNSUPPORTED_SHAPE, .. },
                                         true ->
                                             match shape.first_field_index < fields.length {
-                                                false ->
-                                                    NativeWordEnvelopeResult {
-                                                        status: ENVELOPE_STATUS_MISSING_TYPE,
-                                                        byte_size: 0u16,
-                                                        alignment: 0u16,
-                                                        contains_record: false
-                                                    },
+                                                false -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_MISSING_TYPE, .. },
                                                 true -> {
                                                     let field: BoundaryFieldNode = fields[shape.first_field_index];
                                                     match field.byte_offset != 0u16 {
-                                                        true ->
-                                                            NativeWordEnvelopeResult {
-                                                                status: ENVELOPE_STATUS_NONZERO_FIELD_OFFSET,
-                                                                byte_size: 0u16,
-                                                                alignment: 0u16,
-                                                                contains_record: false
-                                                            },
+                                                        true -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_NONZERO_FIELD_OFFSET, .. },
                                                         false ->
                                                             unwrap_native_word_envelope_loop(
                                                                 shapes,
@@ -160,12 +126,7 @@ public machine validate_native_word_envelope(
     root_shape_index: u64
 ) -> NativeWordEnvelopeResult {
     match root_shape_index < shapes.length {
-        false -> NativeWordEnvelopeResult {
-                status: ENVELOPE_STATUS_MISSING_TYPE,
-                byte_size: 0u16,
-                alignment: 0u16,
-                contains_record: false
-            },
+        false -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_MISSING_TYPE, .. },
         true -> {
             let initial: BoundaryShapeNode = shapes[root_shape_index];
             unwrap_native_word_envelope_loop(shapes, fields, root_shape_index, shapes.length, initial.byte_size, initial.alignment, false)

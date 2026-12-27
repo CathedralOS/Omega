@@ -603,12 +603,7 @@ public machine validate_reference_contract(
     access: u8
 ) -> ReferenceContractResult {
     transition (!is_reference_shape || !referent_exists || access == |origin_backings|::ACCESS_OWNED || access > |origin_backings|::ACCESS_WRITE_ONLY_BORROW) {
-        true -> ReferenceContractResult {
-                ok: false,
-                referent_type: 0u64,
-                access: 0u8,
-                error_code: CAPTURE_ERR_MALFORMED
-            },
+        true -> ReferenceContractResult { error_code: CAPTURE_ERR_MALFORMED, .. },
         false -> ReferenceContractResult {
                 ok: true,
                 referent_type: referent_type,
@@ -649,18 +644,13 @@ public machine normalize_fixed_range_scalar_view(
     transition (has_window_end) {
         true -> ScalarRangeNormalizationResult {
                 ok: true,
-                first_index: 0u64,
                 set_stored_scalar: true,
-                error_code: CAPTURE_ERR_OK
+                error_code: CAPTURE_ERR_OK,
+                ..
             },
         false -> {
             transition (!window_accepts_range || !byte_offset_is_zero) {
-                true -> ScalarRangeNormalizationResult {
-                        ok: false,
-                        first_index: 0u64,
-                        set_stored_scalar: false,
-                        error_code: CAPTURE_ERR_MALFORMED
-                    },
+                true -> ScalarRangeNormalizationResult { error_code: CAPTURE_ERR_MALFORMED, .. },
                 false -> ScalarRangeNormalizationResult {
                         ok: true,
                         first_index: range_start,
@@ -694,46 +684,26 @@ public machine validate_aggregate_storage_view(
     original_layout_matches_view: bool8
 ) -> AggregateStorageViewCheck {
     transition (has_stored_scalar) {
-        true -> AggregateStorageViewCheck {
-                ok: false,
-                effective_byte_offset: 0u64,
-                error_code: CAPTURE_ERR_MALFORMED
-            },
+        true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
         false -> {
             transition (!offset_is_unsigned || offset_is_address || !view_source_compatible) {
-                true -> AggregateStorageViewCheck {
-                        ok: false,
-                        effective_byte_offset: 0u64,
-                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
-                    },
+                true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_REFERENCE_FORMATION, .. },
                 false -> {
                     transition (!has_closed_geometry) {
-                        true -> AggregateStorageViewCheck {
-                                ok: false,
-                                effective_byte_offset: 0u64,
-                                error_code: CAPTURE_ERR_UNSUPPORTED_VARIANT
-                            },
+                        true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_UNSUPPORTED_VARIANT, .. },
                         false -> {
                             let relative_offset: u64 = match has_window_end {
                                 true -> 0u64,
                                 false -> raw_byte_offset
                             };
                             transition (relative_offset > CAPTURE_U64_MAX - array_window_offset) {
-                                true -> AggregateStorageViewCheck {
-                                        ok: false,
-                                        effective_byte_offset: 0u64,
-                                        error_code: CAPTURE_ERR_MALFORMED
-                                    },
+                                true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
                                 false -> {
                                     let combined_offset: u64 = relative_offset + array_window_offset;
                                     transition (has_captured_byte_region) {
                                         true -> {
                                             transition (combined_offset > CAPTURE_U64_MAX - referent_byte_length || combined_offset + referent_byte_length > captured_region_byte_length) {
-                                                true -> AggregateStorageViewCheck {
-                                                        ok: false,
-                                                        effective_byte_offset: 0u64,
-                                                        error_code: CAPTURE_ERR_MALFORMED
-                                                    },
+                                                true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
                                                 false ->
                                                     AggregateStorageViewCheck {
                                                         ok: true,
@@ -752,12 +722,7 @@ public machine validate_aggregate_storage_view(
                                                     },
                                                 false -> {
                                                     transition (relative_offset != 0u64 || !source_length_matches_referent) {
-                                                        true ->
-                                                            AggregateStorageViewCheck {
-                                                                ok: false,
-                                                                effective_byte_offset: 0u64,
-                                                                error_code: CAPTURE_ERR_MALFORMED
-                                                            },
+                                                        true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
                                                         false -> {
                                                             transition (!has_projected_aggregate_view) {
                                                                 true ->
@@ -771,12 +736,7 @@ public machine validate_aggregate_storage_view(
                                                                             || combined_offset + referent_byte_length > projected_view_length
                                                                             || projected_view_offset > CAPTURE_U64_MAX - projected_view_length
                                                                             || projected_view_offset > CAPTURE_U64_MAX - combined_offset) {
-                                                                        true ->
-                                                                            AggregateStorageViewCheck {
-                                                                                ok: false,
-                                                                                effective_byte_offset: 0u64,
-                                                                                error_code: CAPTURE_ERR_MALFORMED
-                                                                            },
+                                                                        true -> AggregateStorageViewCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
                                                                         false ->
                                                                             AggregateStorageViewCheck {
                                                                                 ok: true,
@@ -837,36 +797,20 @@ public machine validate_resident_array_region(
     backing_has_prior_byte_region: bool8
 ) -> ResidentArrayRegionCheck {
     transition (!element_matches_u8) {
-        true -> ResidentArrayRegionCheck {
-                ok: false,
-                effective_byte_offset: 0u64,
-                error_code: CAPTURE_ERR_MALFORMED
-            },
+        true -> ResidentArrayRegionCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
         false -> {
             transition (!selected_cell_matches_loan) {
-                true -> ResidentArrayRegionCheck {
-                        ok: false,
-                        effective_byte_offset: 0u64,
-                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
-                    },
+                true -> ResidentArrayRegionCheck { error_code: CAPTURE_ERR_REFERENCE_FORMATION, .. },
                 false -> {
                     transition (element_index > CAPTURE_U64_MAX - byte_offset) {
-                        true -> ResidentArrayRegionCheck {
-                                ok: false,
-                                effective_byte_offset: 0u64,
-                                error_code: CAPTURE_ERR_MALFORMED
-                            },
+                        true -> ResidentArrayRegionCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
                         false -> {
                             let effective_offset: u64 = element_index + byte_offset;
                             let out_of_bounds: bool8 = element_index >= array_literal_length || loan_length != array_literal_length || region_byte_length != byte_length
                                 || effective_offset > CAPTURE_U64_MAX - region_byte_length || effective_offset + region_byte_length > array_literal_length
                                 || backing_has_prior_byte_region;
                             transition (out_of_bounds) {
-                                true -> ResidentArrayRegionCheck {
-                                        ok: false,
-                                        effective_byte_offset: 0u64,
-                                        error_code: CAPTURE_ERR_REFERENCE_FORMATION
-                                    },
+                                true -> ResidentArrayRegionCheck { error_code: CAPTURE_ERR_REFERENCE_FORMATION, .. },
                                 false -> ResidentArrayRegionCheck {
                                         ok: true,
                                         effective_byte_offset: effective_offset,
@@ -1062,11 +1006,7 @@ public machine validate_install_formed_reference(
     let valid_install: bool8 = reference_contract_ok && result_multiplicity == declared_multiplicity && !result_has_qualifications && !result_has_claims
         && !result_place_occupied && !result_has_affine_discard;
     transition (!valid_install) {
-        true -> InstallFormedReferenceCheck {
-                ok: false,
-                track_affine_frontier: false,
-                error_code: CAPTURE_ERR_MALFORMED
-            },
+        true -> InstallFormedReferenceCheck { error_code: CAPTURE_ERR_MALFORMED, .. },
         false -> InstallFormedReferenceCheck {
                 ok: true,
                 track_affine_frontier: declared_multiplicity == MULTIPLICITY_AFFINE,
@@ -1097,30 +1037,12 @@ public machine plan_release_reference(
     has_structural_value_at_source: bool8
 ) -> ReleaseReferencePlan {
     transition (!operation_result_is_unit || !carrier_backing_present || (has_placed && !placed_backing_valid)) {
-        true ->
-            ReleaseReferencePlan {
-                ok: false,
-                error_code: CAPTURE_ERR_MALFORMED,
-                prune_view_subtree: false,
-                remove_inline_byte_cell: false,
-                retire_home_companions: false,
-                record_retired_home: false,
-                mark_retired_storage_dirty: false
-            },
+        true -> ReleaseReferencePlan { error_code: CAPTURE_ERR_MALFORMED, .. },
         false -> {
             let owned_shared_field: bool8 = has_released_byte_cell && path_is_single_field && is_shared_readable_byte_view && !owns_linear_claim
                 && is_copyable_carrier && has_live_linear_claim_on_source && producer_is_linear_owner;
             transition (!consumed_affine_projection && !owned_shared_field && !owns_unrestricted) {
-                true ->
-                    ReleaseReferencePlan {
-                        ok: false,
-                        error_code: CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH,
-                        prune_view_subtree: false,
-                        remove_inline_byte_cell: false,
-                        retire_home_companions: false,
-                        record_retired_home: false,
-                        mark_retired_storage_dirty: false
-                    },
+                true -> ReleaseReferencePlan { error_code: CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH, .. },
                 false ->
                     ReleaseReferencePlan {
                         ok: true,

@@ -290,14 +290,7 @@ public machine classify_boundary_scalar_observation(
 machine fail_view_resolve(
 ) -> ViewStorageResolveOutcome
     reaches none {
-    ViewStorageResolveOutcome {
-        status: PSA_ERR_MALFORMED,
-        endpoint_kind: 0u8,
-        field_namespace: 0u8,
-        field_id: 0u64,
-        element_index: 0u64,
-        shared_view: false
-    }
+    ViewStorageResolveOutcome { status: PSA_ERR_MALFORMED, .. }
 }
 
 machine walk_scalar_view_steps_loop(
@@ -338,9 +331,8 @@ machine walk_scalar_view_steps_loop(
                                 status: PSA_OK,
                                 endpoint_kind: |ps|::ENDPOINT_PROJECTION,
                                 field_namespace: FIELD_NS_MEMBER,
-                                field_id: 0u64,
-                                element_index: 0u64,
-                                shared_view: shared_view
+                                shared_view: shared_view,
+                                ..
                             }
                     },
                 false ->
@@ -353,9 +345,9 @@ machine walk_scalar_view_steps_loop(
                                         status: PSA_OK,
                                         endpoint_kind: |ps|::ENDPOINT_ARRAY_ELEMENT,
                                         field_namespace: FIELD_NS_MEMBER,
-                                        field_id: 0u64,
                                         element_index: tail_byte_array_index,
-                                        shared_view: shared_view
+                                        shared_view: shared_view,
+                                        ..
                                     }
                             },
                         false ->
@@ -369,17 +361,16 @@ machine walk_scalar_view_steps_loop(
                                                 endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
                                                 field_namespace: tail_field_namespace,
                                                 field_id: tail_field_id,
-                                                element_index: 0u64,
-                                                shared_view: shared_view
+                                                shared_view: shared_view,
+                                                ..
                                             },
                                         false ->
                                             ViewStorageResolveOutcome {
                                                 status: PSA_OK,
                                                 endpoint_kind: |ps|::ENDPOINT_SCALAR,
                                                 field_namespace: FIELD_NS_MEMBER,
-                                                field_id: 0u64,
-                                                element_index: 0u64,
-                                                shared_view: shared_view
+                                                shared_view: shared_view,
+                                                ..
                                             }
                                     }
                             }
@@ -440,8 +431,8 @@ machine walk_scalar_view_steps_loop(
                                                                         endpoint_kind: |ps|::ENDPOINT_PROJECTION,
                                                                         field_namespace: FIELD_NS_MEMBER,
                                                                         field_id: st.field_id,
-                                                                        element_index: 0u64,
-                                                                        shared_view: shared_view
+                                                                        shared_view: shared_view,
+                                                                        ..
                                                                     }
                                                             },
                                                         false -> {
@@ -454,8 +445,8 @@ machine walk_scalar_view_steps_loop(
                                                                 endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
                                                                 field_namespace: ns,
                                                                 field_id: st.field_id,
-                                                                element_index: 0u64,
-                                                                shared_view: shared_view
+                                                                shared_view: shared_view,
+                                                                ..
                                                             }
                                                         }
                                                     }
@@ -633,11 +624,7 @@ public machine resolve_scalar_leaf_field(
 ) -> ScalarLeafFieldOutcome
     reaches none {
     match member_found == payload_found {
-        true -> ScalarLeafFieldOutcome {
-                status: PSA_ERR_MALFORMED,
-                field_namespace: 0u8,
-                field_id: 0u64
-            },
+        true -> ScalarLeafFieldOutcome { status: PSA_ERR_MALFORMED, .. },
         false -> {
             let ns: u8 = match member_found {
                 true -> FIELD_NS_MEMBER,
@@ -650,21 +637,13 @@ public machine resolve_scalar_leaf_field(
             match observation_kind == OBS_ATOMIC_EVENT {
                 true ->
                     match !atomic_cell_matches_scalar || !view_shape_is_atomic_cell {
-                        true -> ScalarLeafFieldOutcome {
-                                status: PSA_ERR_MALFORMED,
-                                field_namespace: 0u8,
-                                field_id: 0u64
-                            },
+                        true -> ScalarLeafFieldOutcome { status: PSA_ERR_MALFORMED, .. },
                         false -> ScalarLeafFieldOutcome { status: PSA_OK, field_namespace: ns, field_id: fid }
                     },
                 false -> {
                     let shared: bool8 = observation_kind == OBS_ORDINARY_SHARED;
                     match (!shared && !mutable_presentation_matches) || !has_primitive_stored_type || !reference_view_admits {
-                        true -> ScalarLeafFieldOutcome {
-                                status: PSA_ERR_MALFORMED,
-                                field_namespace: 0u8,
-                                field_id: 0u64
-                            },
+                        true -> ScalarLeafFieldOutcome { status: PSA_ERR_MALFORMED, .. },
                         false -> ScalarLeafFieldOutcome { status: PSA_OK, field_namespace: ns, field_id: fid }
                     }
                 }
@@ -688,11 +667,7 @@ public machine resolve_array_cell_window(
     match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match !frame_array_type_matches || index >= frame_array_len {
-                true -> ArrayCellOutcome {
-                        status: PSA_ERR_MALFORMED,
-                        cell_kind: ARRAY_CELL_NONE,
-                        resolved_index: 0u64
-                    },
+                true -> ArrayCellOutcome { status: PSA_ERR_MALFORMED, cell_kind: ARRAY_CELL_NONE, .. },
                 false -> ArrayCellOutcome {
                         status: PSA_OK,
                         cell_kind: ARRAY_CELL_FRAME,
@@ -701,27 +676,15 @@ public machine resolve_array_cell_window(
             },
         false ->
             match endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT {
-                false -> ArrayCellOutcome {
-                        status: PSA_OK,
-                        cell_kind: ARRAY_CELL_NONE,
-                        resolved_index: 0u64
-                    },
+                false -> ArrayCellOutcome { status: PSA_OK, cell_kind: ARRAY_CELL_NONE, .. },
                 true ->
                     match array_home_kind == ARRAY_HOME_COMPONENT {
-                        true -> ArrayCellOutcome {
-                                status: PSA_OK,
-                                cell_kind: ARRAY_CELL_NONE,
-                                resolved_index: 0u64
-                            },
+                        true -> ArrayCellOutcome { status: PSA_OK, cell_kind: ARRAY_CELL_NONE, .. },
                         false ->
                             match array_home_kind == ARRAY_HOME_RUNTIME {
                                 true ->
                                     match index >= runtime_payload_len {
-                                        true -> ArrayCellOutcome {
-                                                status: PSA_ERR_MALFORMED,
-                                                cell_kind: ARRAY_CELL_NONE,
-                                                resolved_index: 0u64
-                                            },
+                                        true -> ArrayCellOutcome { status: PSA_ERR_MALFORMED, cell_kind: ARRAY_CELL_NONE, .. },
                                         false -> ArrayCellOutcome {
                                                 status: PSA_OK,
                                                 cell_kind: ARRAY_CELL_STRUCTURAL,
@@ -730,19 +693,11 @@ public machine resolve_array_cell_window(
                                     },
                                 false ->
                                     match window_start > U64_MAX_VALUE - index {
-                                        true -> ArrayCellOutcome {
-                                                status: PSA_ERR_MALFORMED,
-                                                cell_kind: ARRAY_CELL_NONE,
-                                                resolved_index: 0u64
-                                            },
+                                        true -> ArrayCellOutcome { status: PSA_ERR_MALFORMED, cell_kind: ARRAY_CELL_NONE, .. },
                                         false -> {
                                             let resolved: u64 = window_start + index;
                                             match resolved >= window_end || !frame_array_type_matches || resolved >= frame_array_len {
-                                                true -> ArrayCellOutcome {
-                                                        status: PSA_ERR_MALFORMED,
-                                                        cell_kind: ARRAY_CELL_NONE,
-                                                        resolved_index: 0u64
-                                                    },
+                                                true -> ArrayCellOutcome { status: PSA_ERR_MALFORMED, cell_kind: ARRAY_CELL_NONE, .. },
                                                 false -> ArrayCellOutcome {
                                                         status: PSA_OK,
                                                         cell_kind: ARRAY_CELL_FRAME,
@@ -841,20 +796,12 @@ public machine resolve_bound_byte_element_storage(
 ) -> ByteElementStorageOutcome
     reaches none {
     match index >= descriptor_len {
-        true -> ByteElementStorageOutcome {
-                status: PSA_ERR_MALFORMED,
-                endpoint_kind: 0u8,
-                resolved_index: 0u64
-            },
+        true -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
         false ->
             match binding_kind == BYTE_BINDING_REPRESENTATION {
                 true ->
                     match representation_access_covers {
-                        false -> ByteElementStorageOutcome {
-                                status: PSA_ERR_MALFORMED,
-                                endpoint_kind: 0u8,
-                                resolved_index: 0u64
-                            },
+                        false -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
                         true -> ByteElementStorageOutcome {
                                 status: PSA_OK,
                                 endpoint_kind: |ps|::ENDPOINT_REPRESENTATION_BYTE,
@@ -865,11 +812,7 @@ public machine resolve_bound_byte_element_storage(
                     match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_MUTABLE_FIELD || binding_kind == BYTE_BINDING_MUTABLE_OWNER {
                         true ->
                             match requested_access == ACCESS_SHARED_BORROW {
-                                false -> ByteElementStorageOutcome {
-                                        status: PSA_ERR_MALFORMED,
-                                        endpoint_kind: 0u8,
-                                        resolved_index: 0u64
-                                    },
+                                false -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
                                 true -> ByteElementStorageOutcome {
                                         status: PSA_OK,
                                         endpoint_kind: |ps|::ENDPOINT_VIEW_BYTE,
@@ -878,11 +821,7 @@ public machine resolve_bound_byte_element_storage(
                             },
                         false ->
                             match binding_kind == BYTE_BINDING_MUTABLE_ARRAY && mutable_array_extent_matches && mutable_array_offset <= U64_MAX_VALUE - index {
-                                false -> ByteElementStorageOutcome {
-                                        status: PSA_ERR_MALFORMED,
-                                        endpoint_kind: 0u8,
-                                        resolved_index: 0u64
-                                    },
+                                false -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
                                 true ->
                                     ByteElementStorageOutcome {
                                         status: PSA_OK,
@@ -922,11 +861,7 @@ public machine evaluate_primitive_home_contract(
     input: PrimitiveHomeContractInput
 ) -> PrimitiveHomeContractOutcome
     reaches none {
-    let fail: PrimitiveHomeContractOutcome = PrimitiveHomeContractOutcome {
-        status: PSA_ERR_MALFORMED,
-        structural_type: 0u64,
-        shared_view: false
-    };
+    let fail: PrimitiveHomeContractOutcome = PrimitiveHomeContractOutcome { status: PSA_ERR_MALFORMED, .. };
     match input.candidate_structural_type != input.home_structural_type {
         true -> fail,
         false ->
@@ -934,7 +869,7 @@ public machine evaluate_primitive_home_contract(
                 true -> PrimitiveHomeContractOutcome {
                         status: PSA_OK,
                         structural_type: input.candidate_structural_type,
-                        shared_view: false
+                        ..
                     },
                 false ->
                     match input.home_kind == HOME_KIND_BYTE_LITERAL {
@@ -980,7 +915,7 @@ public machine evaluate_primitive_home_contract(
                                                             PrimitiveHomeContractOutcome {
                                                                 status: PSA_OK,
                                                                 structural_type: input.candidate_structural_type,
-                                                                shared_view: false
+                                                                ..
                                                             }
                                                     }
                                                 }

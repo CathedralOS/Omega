@@ -243,11 +243,7 @@ public machine select_shortest_enclosing_original_root(
 ) -> RootSelectionResult {
     let source_in_bounds: bool8 = source_path_start_index <= segments.length && source_path_length <= segments.length - source_path_start_index;
     match root_count <= roots.length && source_in_bounds {
-        false -> RootSelectionResult {
-                found: false,
-                selected_entry_index: 0u64,
-                selected_path_length: 0u64
-            },
+        false -> RootSelectionResult { .. },
         true ->
             scan_enclosing_original_roots(
                 segments,
@@ -389,38 +385,18 @@ public machine validate_runtime_byte_cell_capture(
     encoding_matches_u8: bool8
 ) -> ZeroedByteCellCaptureOutcome {
     match !selected_type_matches || !encoding_matches_u8 {
-        true -> ZeroedByteCellCaptureOutcome {
-                status: RESIDENCE_ERR_MALFORMED,
-                from_zeroed_array: false,
-                captured_byte: 0u8
-            },
+        true -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_ERR_MALFORMED, .. },
         false ->
             match has_materialized_storage {
                 true ->
                     match cell_index < materialized_length {
-                        true -> ZeroedByteCellCaptureOutcome {
-                                status: RESIDENCE_OK,
-                                from_zeroed_array: false,
-                                captured_byte: materialized_byte
-                            },
-                        false -> ZeroedByteCellCaptureOutcome {
-                                status: RESIDENCE_ERR_MALFORMED,
-                                from_zeroed_array: false,
-                                captured_byte: 0u8
-                            }
+                        true -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_OK, captured_byte: materialized_byte, .. },
+                        false -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_ERR_MALFORMED, .. }
                     },
                 false ->
                     match has_zeroed_byte_array && cell_index < zeroed_length {
-                        true -> ZeroedByteCellCaptureOutcome {
-                                status: RESIDENCE_OK,
-                                from_zeroed_array: true,
-                                captured_byte: 0u8
-                            },
-                        false -> ZeroedByteCellCaptureOutcome {
-                                status: RESIDENCE_ERR_MALFORMED,
-                                from_zeroed_array: false,
-                                captured_byte: 0u8
-                            }
+                        true -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_OK, from_zeroed_array: true, .. },
+                        false -> ZeroedByteCellCaptureOutcome { status: RESIDENCE_ERR_MALFORMED, .. }
                     }
             }
     }
@@ -561,11 +537,7 @@ public machine resolve_original_storage_request_root(
     original_opaque_identity: u64
 ) -> OriginalRequestRootResult {
     transition {
-        is_component_borrowed_address -> OriginalRequestRootResult {
-                status: RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
-                namespace_id: 0u64,
-                allocation_id: 0u64
-            },
+        is_component_borrowed_address -> OriginalRequestRootResult { status: RESIDENCE_ERR_COMPONENT_LOAN_DENIED, .. },
         has_existing_root -> OriginalRequestRootResult {
                 status: RESIDENCE_OK,
                 namespace_id: existing_namespace_id,
@@ -577,11 +549,7 @@ public machine resolve_original_storage_request_root(
                 namespace_id: exposure_namespace_id,
                 allocation_id: original_opaque_identity
             },
-        _ -> OriginalRequestRootResult {
-                status: RESIDENCE_ERR_IDENTITY_EXHAUSTED,
-                namespace_id: 0u64,
-                allocation_id: 0u64
-            }
+        _ -> OriginalRequestRootResult { status: RESIDENCE_ERR_IDENTITY_EXHAUSTED, .. }
     }
 }
 
@@ -637,28 +605,15 @@ public machine validate_original_storage_response_entry(
 ) -> OriginalResponseValidationResult {
     transition {
         !requests_count_matches || backings_count != values_count || access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW ->
-            OriginalResponseValidationResult {
-                status: RESIDENCE_ERR_MALFORMED,
-                is_raw_byte_extent: false,
-                attach_top_level_loan: false
-            },
+            OriginalResponseValidationResult { status: RESIDENCE_ERR_MALFORMED, .. },
         has_byte_extent && (endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW) ->
-            OriginalResponseValidationResult {
-                status: RESIDENCE_ERR_MALFORMED,
-                is_raw_byte_extent: true,
-                attach_top_level_loan: false
-            },
-        !has_byte_extent && endpoints_count != backings_count ->
-            OriginalResponseValidationResult {
-                status: RESIDENCE_ERR_MALFORMED,
-                is_raw_byte_extent: false,
-                attach_top_level_loan: false
-            },
+            OriginalResponseValidationResult { status: RESIDENCE_ERR_MALFORMED, is_raw_byte_extent: true, .. },
+        !has_byte_extent && endpoints_count != backings_count -> OriginalResponseValidationResult { status: RESIDENCE_ERR_MALFORMED, .. },
         argument_path_empty && !matching_buffer_found ->
             OriginalResponseValidationResult {
                 status: RESIDENCE_ERR_MALFORMED,
                 is_raw_byte_extent: has_byte_extent,
-                attach_top_level_loan: false
+                ..
             },
         _ -> OriginalResponseValidationResult {
                 status: RESIDENCE_OK,
