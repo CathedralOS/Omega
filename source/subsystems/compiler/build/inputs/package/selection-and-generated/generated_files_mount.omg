@@ -55,23 +55,15 @@ public machine compare_spans(
 ) -> u8 {
     let outcome: u8 = match left.offset <= pool.length && right.offset <= pool.length {
         false -> 3u8,
-        true -> {
-            let a_avail: u64 = pool.length - left.offset;
-            let b_avail: u64 = pool.length - right.offset;
-            match left.len <= a_avail && right.len <= b_avail {
+        true ->
+            match left.len <= pool.length - left.offset && right.len <= pool.length - right.offset {
                 false -> 3u8,
-                true -> {
-                    let limit: u64 = match left.len < right.len {
-                        true -> left.len,
-                        _ -> right.len
-                    };
-                    match limit <= a_avail && limit <= b_avail {
-                        true -> compare_spans_loop(pool, left.offset, right.offset, left.len, right.len, limit, 0u64),
-                        false -> 3u8
+                true ->
+                    match left.len < right.len {
+                        true -> compare_spans_loop(pool, left.offset, right.offset, left.len, right.len, left.len, 0u64),
+                        _ -> compare_spans_loop(pool, left.offset, right.offset, left.len, right.len, right.len, 0u64)
                     }
-                }
             }
-        }
     };
     outcome
 }
@@ -86,9 +78,10 @@ machine compare_spans_loop(
     index: u64
 ) -> u8
     requires a_off <= pool.length
-    requires min_len <= pool.length - a_off
+    requires a_len <= pool.length - a_off
     requires b_off <= pool.length
-    requires min_len <= pool.length - b_off
+    requires b_len <= pool.length - b_off
+    requires min_len <= a_len && min_len <= b_len
     requires index <= min_len
     terminates by min_len - index
 {
