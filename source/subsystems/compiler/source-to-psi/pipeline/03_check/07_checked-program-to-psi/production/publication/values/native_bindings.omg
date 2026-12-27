@@ -1,5 +1,8 @@
+use production/providers/native_services.omg;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {compiler_build_model}/native_bindings.omg as build_bindings;
-use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {compiler_build_model}/native_bindings/fields.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -8,6 +11,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 public machine collect_published_native_bindings(
     program: @|lowered_ir|::LoweredProgram,
     typed: @|typed_table|::LoweredTypes,
+    resolved: @|symbols|::Publication,
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
     applications: @[u32],
     output_rows: @mutable [|build_bindings|::Published],
     output_count: @mutable u64,
@@ -24,6 +30,7 @@ public machine collect_published_native_bindings(
         program.native_binding_count > nb_s.length || length > nb_bytes_s.length || length > bytes.length -> false,
         !collect(@nb_s[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
         count == 0 -> true,
+        count > output_rows.length || !|native_services|::attach(resolved, typed, applications, @output_rows[..count], input, text) -> false,
         _ -> {
             copy_names(@nb_bytes_s[..length], bytes, 0);
             $used = length;
@@ -38,7 +45,8 @@ public machine collect_published_native_bindings(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
             true -> {
                 destination[index] = source[index];
@@ -58,7 +66,8 @@ public machine collect_published_native_bindings(
         index: u64
     ) -> bool8
         requires index <= applications.length
-        terminates by applications.length - index {
+        terminates by applications.length - index
+    {
         transition index == applications.length {
             true -> true,
             false -> {
@@ -94,7 +103,8 @@ public machine collect_published_native_bindings(
         index: u64
     ) -> u64
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition index == rows.length || rows[index].requirement_member == member {
             true -> index,
             false -> find_member(rows, member, index + 1)
@@ -124,7 +134,9 @@ machine publish_binding(
             let provider: |build_bindings|::Provider = match binding.binding_kind {
                 |lowered_ir|::NATIVE_BINDING_INTRINSIC -> |build_bindings|::Provider::Intrinsic,
                 |lowered_ir|::NATIVE_BINDING_SYSCALL ->
-                    |build_bindings|::Provider::Native { locator: |build_bindings|::Locator::Syscall { number: binding.syscall_number } },
+                    |build_bindings|::Provider::Native {
+                        locator: |build_bindings|::Locator::Syscall { number: binding.syscall_number }
+                    },
                 _ ->
                     |build_bindings|::Provider::Native {
                         locator: |build_bindings|::imported(
@@ -151,7 +163,10 @@ machine publish_binding(
     }
 }
 
-machine span(start: u32, length: u32) -> |fields|::Span {
+machine span(
+    start: u32,
+    length: u32
+) -> |fields|::Span {
     |fields|::Span { start: start as u64, end: (start as u64) + (length as u64) }
 }
 
@@ -183,7 +198,8 @@ machine parameter_kinds(
         index: u64
     ) -> u64
         requires index <= parameters.length && parameters.length <= kinds.length
-        terminates by parameters.length - index {
+        terminates by parameters.length - index
+    {
         transition index == parameters.length {
             true -> index,
             false -> {

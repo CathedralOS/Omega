@@ -4,6 +4,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use service_schema_wire.omg as schema_wire;
+use {psi_service_surface}/commitment.omg;
 use methods/service_method.omg as method;
 
 public data ListView [copy] {
@@ -168,7 +169,8 @@ machine skip_text_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
+    terminates by remaining_entries
+{
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -223,7 +225,8 @@ machine decode_entry_claims(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims {
+    terminates by remaining_claims
+{
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -277,7 +280,8 @@ machine decode_result_claims(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims {
+    terminates by remaining_claims
+{
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -310,7 +314,8 @@ machine decode_domain_memberships(
     bytes: @[u8],
     remaining_memberships: u64
 ) -> u8
-    terminates by remaining_memberships {
+    terminates by remaining_memberships
+{
     match remaining_memberships == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -361,7 +366,8 @@ machine decode_membership_projections(
     bytes: @[u8],
     remaining_steps: u64
 ) -> u8
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     match remaining_steps == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -402,7 +408,8 @@ machine decode_synchronous_invocations(
     bytes: @[u8],
     remaining_invocations: u64
 ) -> u8
-    terminates by remaining_invocations {
+    terminates by remaining_invocations
+{
     match remaining_invocations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -451,7 +458,8 @@ machine decode_invocation_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -496,7 +504,8 @@ machine decode_progress_premises(
     bytes: @[u8],
     remaining_premises: u64
 ) -> u8
-    terminates by remaining_premises {
+    terminates by remaining_premises
+{
     match remaining_premises == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -544,7 +553,8 @@ machine decode_progress_routes(
     bytes: @[u8],
     remaining_routes: u64
 ) -> u8
-    terminates by remaining_routes {
+    terminates by remaining_routes
+{
     match remaining_routes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -601,7 +611,8 @@ public machine reencode(
                         true -> {
                             mutable writer: |wire|::WireWriter = |wire|::writer_new();
                             writer.offset = header.offset;
-                            let body: u8 = write_fields(@mutable writer, output, input, @row);
+                            let none: [|commitment|::TextSpan; 0] = [];
+                            let body: u8 = write_fields(@mutable writer, output, input, @row, "", @none[..]);
                             match body == |codec|::CODEC_OK {
                                 true -> Written { status: body, offset: writer.offset, source_end: row.offset },
                                 false -> Written { status: body, offset: destination, .. }
@@ -677,7 +688,9 @@ machine write_fields(
     writer: @mutable |wire|::WireWriter,
     output: @mutable [u8],
     input: @[u8],
-    row: @Decoded
+    row: @Decoded,
+    text: @[u8],
+    reach: @[|commitment|::TextSpan]
 ) -> u8 {
     transition {
         write_list(writer, output, input, row.entry_claims) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -685,13 +698,41 @@ machine write_fields(
         |wire|::write_u32(writer, output, row.result_type) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         write_list(writer, output, input, row.result_claims) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         write_list(writer, output, input, row.memberships) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        write_list(writer, output, input, row.service_reach) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        reach.length == 0 && write_list(writer, output, input, row.service_reach) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        reach.length > 4294967295u64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        reach.length != 0 && |wire|::write_u32(writer, output, reach.length as u32) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        !write_reach(writer, output, text, reach, 0) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         write_list(writer, output, input, row.synchronous_invocations) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         |wire|::write_bool(writer, output, row.may_suspend) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         |wire|::write_bool(writer, output, row.may_block) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         |wire|::write_u64(writer, output, row.admitted_same_stack_bytes) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         |wire|::write_bool(writer, output, row.terminates_guarantee) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> write_list(writer, output, input, row.progress)
+    }
+}
+
+machine write_reach(
+    writer: @mutable |wire|::WireWriter,
+    output: @mutable [u8],
+    text: @[u8],
+    reach: @[|commitment|::TextSpan],
+    index: u64
+) -> bool8
+    requires index <= reach.length
+    terminates by reach.length - index
+{
+    transition index == reach.length {
+        true -> true,
+        false -> {
+            let start: u64 = reach[index].start;
+            let length: u64 = reach[index].len;
+            let end: u64 = start +| length;
+            transition {
+                end <= start || end > text.length || end - start != length -> false,
+                |wire|::write_string(writer, output, @text[start..end]) != |codec|::CODEC_OK -> false,
+                _ -> write_reach(writer, output, text, reach, index + 1)
+            }
+        }
     }
 }
 
@@ -706,6 +747,21 @@ public machine encode_closed_fields(
     may_block: bool8,
     admitted_same_stack_bytes: u64,
     terminates_guarantee: bool8
+) -> |schema_wire|::WireCursor {
+    let none: [|commitment|::TextSpan; 0] = [];
+    encode_declared_fields(output, offset, result_type, may_suspend, may_block, admitted_same_stack_bytes, terminates_guarantee, "", @none[..])
+}
+
+public machine encode_declared_fields(
+    output: @mutable [u8],
+    offset: u64,
+    result_type: u32,
+    may_suspend: bool8,
+    may_block: bool8,
+    admitted_same_stack_bytes: u64,
+    terminates_guarantee: bool8,
+    text: @[u8],
+    reach: @[|commitment|::TextSpan]
 ) -> |schema_wire|::WireCursor {
     let count: [u8; 4] = [0, 0, 0, 0];
     let empty: ListView = ListView { start: 0, end: count.length };
@@ -726,7 +782,7 @@ public machine encode_closed_fields(
     };
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = offset;
-    transition write_fields(@mutable writer, output, @count[..], @fields) == |codec|::CODEC_OK {
+    transition write_fields(@mutable writer, output, @count[..], @fields, text, reach) == |codec|::CODEC_OK {
         true -> |schema_wire|::WireCursor { code: |schema_wire|::OK, offset: writer.offset },
         false -> |schema_wire|::WireCursor { code: |schema_wire|::ERR_BUFFER_TOO_SMALL, offset: offset }
     }

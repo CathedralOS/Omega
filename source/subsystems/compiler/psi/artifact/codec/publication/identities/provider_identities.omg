@@ -99,6 +99,8 @@ machine intern_boundary(
         spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || (spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT && spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE) || (spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && spec.completion != |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT) || spec.require_count != 0 ->
             false,
         |machine_decl|::is_zero_digest(@row.package_key) -> false,
+        match row.service { |canon|::ServiceDeclaration::Standalone -> false, |canon|::ServiceDeclaration::Native { commitment } -> row.toolchain || !spec.has_owning_service || spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT || spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || |machine_decl|::is_zero_digest(@commitment) } ->
+            false,
         input.name_len > input.name_pool.length || size == 0 || start > input.name_len || size > input.name_len - start -> false,
         length == 0 || result > input.name_len || length > input.name_len - result -> false,
         first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first -> false,
@@ -138,6 +140,10 @@ machine intern_boundary(
                         row.may_block,
                         spec.unconditional_termination
                     );
+                    scratch.boundary_sources[slot].service_declaration = match row.service {
+                        |canon|::ServiceDeclaration::Standalone -> scratch.boundary_sources[slot].source.contract,
+                        |canon|::ServiceDeclaration::Native { commitment } -> commitment
+                    };
                     scratch.boundary_sources[slot].source.published_may_suspend = row.may_suspend;
                     scratch.boundary_sources[slot].source.published_may_block = row.may_block;
                     scratch.boundary_sources[slot].source.has_specialization = false;

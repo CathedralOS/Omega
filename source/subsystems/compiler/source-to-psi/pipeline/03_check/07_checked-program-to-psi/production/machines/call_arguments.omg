@@ -65,7 +65,8 @@ public machine append(
     index: u64
 ) -> bool8
     requires index <= rows.count
-    terminates by rows.count - index {
+    terminates by rows.count - index
+{
     let source: u64 = rows.start +| index;
     let declare: bool8 = match rows.formals {
         Formals::Requirement { first as _, declare as fresh } -> fresh,
@@ -186,7 +187,7 @@ machine structural_argument(
                                 place_id: position +| 1,
                                 position: position as u32,
                                 structural_type: id,
-                                multiplicity: input.structural_types[id - 1].multiplicity,
+                                multiplicity: |codec|::parameter_multiplicity(access, input.structural_types[id - 1].multiplicity),
                                 access: access
                             };
                             input.boundary_struct_param_count = param + 1;
@@ -397,7 +398,8 @@ machine bind_requirements_inner(
         index: u64
     ) -> u64
         requires index <= selections.length
-        terminates by selections.length - index {
+        terminates by selections.length - index
+    {
         transition {
             index == selections.length -> 0u64,
             selections[index].requirement_member == member && selections[index].receiver == receiver -> selections[index].provider_machine as u64,
@@ -446,7 +448,8 @@ machine bind_requirements_inner(
         index: u64
     ) -> bool8
         requires index <= callers.length
-        terminates by callers.length - index {
+        terminates by callers.length - index
+    {
         transition index == callers.length {
             true -> true,
             false -> {
@@ -473,7 +476,8 @@ machine bind_requirements_inner(
         next: u64
     ) -> bool8
         requires slot <= end && end <= input.ops.length
-        terminates by end - slot {
+        terminates by end - slot
+    {
         transition slot == end {
             true -> true,
             false -> {
@@ -538,7 +542,8 @@ machine bind_requirements_inner(
         next: u64,
         count: u64
     ) -> bool8
-        requires slot < input.ops.length, count <= 18446744073709551615u64 - next {
+        requires slot < input.ops.length, count <= 18446744073709551615u64 - next
+    {
         let row: u64 = operation.constant;
         let first: u64 = input.struct_id_count;
         transition {
@@ -569,7 +574,8 @@ machine bind_requirements_inner(
         index: u64
     ) -> bool8
         requires index <= output.length
-        terminates by output.length - index {
+        terminates by output.length - index
+    {
         transition {
             index == output.length -> true,
             first == 0 || index > 18446744073709551615u64 - first -> false,

@@ -2187,6 +2187,8 @@ machine local_receiver(
         false -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver - 1u64);
             match node {
+                |values|::ExpressionNode::Indexed { expression } ->
+                    writable_indexed_store(workspace, expression.collection.arena_index as u64, |tside|::expr_types_get(@workspace.typed, receiver - 1u64)),
                 |values|::ExpressionNode::Member { slot as member_slot } ->
                     match (member_slot as u64) < roots.tables.expressions.member_expressions.length {
                         true ->

@@ -1,3 +1,4 @@
+use production/stored_views.omg as views;
 use production/values/collection_views.omg;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use publish_canonical_psiart.omg as publisher;
@@ -471,24 +472,6 @@ machine emit_measured_write(
     }
 }
 
-const INVALID_VIEW_ACCESS: u8 = 0u8;
-
-machine byte_word_view_access(
-    pool: @|typed_table|::TypePool,
-    type_id: u32
-) -> u8 {
-    let slice_type: u32 = |typed_table|::type_data_a(pool, type_id);
-    let ref_access: u32 = |typed_table|::type_data_b(pool, type_id);
-    transition {
-        |typed_table|::type_kind(pool, type_id) != |typed_table|::TY_KIND_REFERENCE -> INVALID_VIEW_ACCESS,
-        |typed_table|::type_kind(pool, slice_type) != |typed_table|::TY_KIND_SLICE -> INVALID_VIEW_ACCESS,
-        |typed_table|::type_data_a(pool, slice_type) != |typed_table|::TYPE_U8 -> INVALID_VIEW_ACCESS,
-        ref_access == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
-        ref_access == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
-        _ -> INVALID_VIEW_ACCESS
-    }
-}
-
 machine emit_byte_word_read_row(
     slot: u64,
     argument: u64,
@@ -530,12 +513,13 @@ machine emit_byte_word_read_row(
     }
 }
 
-machine emit_byte_word_write_row(
+machine emit_measured_byte_write(
     source: |projection|::Place,
     argument: u64,
     index_val: u64,
     write_val: u64,
-    word_bytes: u64,
+    width: u64,
+    guarded_length: u64,
     measured_id: u64,
     min_len: u64,
     bound: |facts|::OperandFact,
@@ -549,7 +533,7 @@ machine emit_byte_word_write_row(
     transition {
         argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, word_bytes, 0u64) ->
+        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, width, guarded_length) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
@@ -625,7 +609,7 @@ machine emit_byte_word_after_measure(
     transition {
         min_len < word_bytes -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         !is_write -> emit_byte_word_read_row(slot, argument, index_val, word_bytes, word_scalar, measured_id, min_len, bound, after_measure, workspace, arenas),
-        _ -> emit_byte_word_write_row(source, argument, index_val, write_val, word_bytes, measured_id, min_len, bound, after_measure, workspace, arenas)
+        _ -> emit_measured_byte_write(source, argument, index_val, write_val, word_bytes, 0, measured_id, min_len, bound, after_measure, workspace, arenas)
     }
 }
 
@@ -652,7 +636,7 @@ public machine emit_byte_word_access(
         is_write && (inst.type_id != |typed_table|::TYPE_UNIT || inst.imm_u64 == 0u64 || inst.imm_u64 > slot) -> invalid,
         _ -> {
             let view_ty: u32 = |lowered_ir|::insts_at(program, view_ref - 1u64).type_id as u32;
-            let expected_access: u8 = byte_word_view_access(@typed.pool, view_ty);
+            let expected_access: u8 = |views|::byte_view_access(@typed.pool, view_ty);
             let source: |projection|::Place = |arenas_mod|::value_places_at(arenas, view_ref - 1u64);
             let word_type_id: u32 = match is_write {
                 true -> |lowered_ir|::insts_at(program, inst.imm_u64 - 1u64).type_id as u32,

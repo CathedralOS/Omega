@@ -24,7 +24,8 @@ machine read_goal(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
     |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
     |measured|::read_value(reader, bytes, 4294967301);
@@ -43,7 +44,8 @@ machine read_proof(
     hypotheses: u64,
     definitions: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_ok(input.evidence_seal_count == 1);
     let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
     |fixtures|::require_ok(seal.machine_id == 5 && seal.obligation_id == 11 && seal.payload_offset == 0);
@@ -74,7 +76,8 @@ public machine test_suffix_may_be_empty(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 18446744073709551615, .. };
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 1, .. };
@@ -90,7 +93,8 @@ public machine test_suffix_needs_a_distinct_measurement_and_consistent_facts(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
     mutable extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 13, .. };
@@ -110,7 +114,8 @@ public machine test_suffix_keeps_the_measured_descriptor(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     let shared: u8 = |access|::ACCESS_SHARED_BORROW;
     buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
@@ -196,7 +201,8 @@ public machine test_subslice_goal_uses_the_end_on_both_comparisons(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
         value: 4294967301,
         end: 4294967303,
@@ -228,7 +234,8 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let start_bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 0, hi_mag: 2, .. };
@@ -274,6 +281,8 @@ public machine test_bounded_range_and_byte_subslice_evidence(
         id: 1,
         multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
         shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |access|::ACCESS_SHARED_BORROW,
         ..
     };
     buffers.input.structural_type_count = 1;
@@ -336,12 +345,76 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     |fixtures|::require_ok(sub_op.op_tag == |operations|::OP_BYTE_SEQUENCE_SUBSLICE && sub_op.id_a == 4294967301 && sub_op.id_b == 4294967303
         && sub_op.id_c == 4294967302 && sub_op.id_d == 11);
 
+    // A mutable descriptor is affine. Neither a shared parameter nor a
+    // shared length measurement can supply its exclusive borrow.
+    buffers.input.op_count = 1;
+    buffers.input.struct_op_count = 1;
+    buffers.input.structural_type_count = 2;
+    buffers.input.structural_types[1] = buffers.input.structural_types[0];
+    buffers.input.structural_types[1].id = 2;
+    buffers.input.structural_types[1].target_access = |access|::ACCESS_MUTABLE_BORROW;
+    buffers.input.structural_types[0].has_target_access = false;
+    buffers.input.structural_types[0].target_access = 0;
+    buffers.input.structural_types[1].multiplicity = |access|::MULTIPLICITY_AFFINE;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        5,
+        10,
+        true,
+        1,
+        1,
+        2,
+        12,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        end_const,
+        extent_4
+    ) == 0);
+    buffers.input.structural_params[0].access = |access|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        5,
+        10,
+        true,
+        1,
+        1,
+        2,
+        12,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        end_const,
+        extent_4
+    ) == 0);
+    buffers.input.struct_args[0].access = |access|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        5,
+        10,
+        true,
+        1,
+        1,
+        2,
+        12,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        end_const,
+        extent_4
+    ) == 3);
+    |fixtures|::require_ok(buffers.input.struct_op_results[1].multiplicity == |access|::MULTIPLICITY_AFFINE);
+
     machine verify_envelope(
         input: @|publish|::CanonicalPublishInput,
         hypotheses: u64,
         definitions: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |fixtures|::require_ok(input.evidence_seal_count == 1);
         let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
         let size: u64 = input.evidence_payload_len;

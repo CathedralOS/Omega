@@ -195,7 +195,8 @@ public machine explicit_bounds(
         budget: u64,
         missing: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition {
             slot_one_based == 0u64 || budget == 0u64 -> missing == 0,
             slot_one_based > program.field_bounds.length -> false,
@@ -220,7 +221,8 @@ public machine explicit_bounds(
         remaining: u64,
         missing: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> missing == 0,
             remaining > program.field_bounds.length -> false,
@@ -292,7 +294,8 @@ machine zero_satisfies_bounds(
         found_active: bool8
     ) -> bool8
         requires index <= end && end <= program.field_bounds.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition index == end {
             true -> group_end == end && found_active,
             false -> {
@@ -336,7 +339,8 @@ machine zero_satisfies_bounds(
         end: u64
     ) -> bool8
         requires index <= end && end <= program.field_bounds.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition index < end {
             false -> true,
             true -> {
@@ -369,7 +373,8 @@ machine empty_product(
     index: u64,
     left: u64
 ) -> bool8
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 || index >= program.field_count || index >= program.fields.length -> false,
         _ -> {
@@ -392,7 +397,8 @@ machine empty_cases(
     index: u64,
     left: u64
 ) -> bool8
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 -> true,
         index >= program.case_count || index >= program.cases.length -> false,
@@ -426,7 +432,8 @@ public machine close_records(
         count: u64
     )
         requires count <= program.record_candidates.length
-        terminates by count {
+        terminates by count
+    {
         let remaining: u64 = sweep(typed, program, count, 0, 0);
         transition remaining > 0 && remaining < count && remaining <= program.record_candidates.length {
             true -> close(typed, program, remaining),
@@ -442,7 +449,8 @@ public machine close_records(
         waiting: u64
     ) -> u64
         requires waiting <= index && index <= count && count <= program.record_candidates.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> waiting,
             true -> {
@@ -488,7 +496,8 @@ public machine close_records(
         index: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         transition {
             left == 0 -> true,
             index >= program.field_count || index >= program.fields.length || |ir|::fields_at(program, index).erased -> false,
@@ -531,7 +540,8 @@ public machine can_default_payload(
         index: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         transition {
             left == 0 || index >= program.field_count || index >= program.fields.length -> false,
             _ -> {
@@ -551,7 +561,8 @@ machine zero_available(
     value: u32,
     depth: u32
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let kind: u8 = |types|::type_kind(pool, value);
     transition {
         kind == |types|::TY_KIND_ARRAY && depth > 0 -> {
@@ -621,7 +632,8 @@ public machine plain_storage(
         count: u64,
         defaulting: bool8
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
@@ -640,7 +652,8 @@ public machine plain_storage(
         defaulting: bool8
     ) -> bool8
         requires slot <= end && end <= tables.data_members.length
-        terminates by end - slot {
+        terminates by end - slot
+    {
         transition slot < end {
             false -> true,
             true -> {
@@ -726,7 +739,8 @@ machine direct_field(
         context: FieldUse,
         depth: u32
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         transition {
             ref == 0 || ref > tables.type_references.count || ref > tables.type_references.nodes.length || ref > typed.type_ref_types.length || ty == 0 || |types|::type_ref_types_get(typed, ref - 1) != ty ->
                 false,
@@ -742,14 +756,8 @@ machine direct_field(
                     |references|::TypeReferenceNode::Constrained { .. } -> policy_field(tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         let resolved_len: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
-                        let elem_kind: u8 = |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, ty));
-                        let array_ok: bool8 = context in FieldUse::Default || elem_kind == |types|::TY_KIND_ARRAY || elem_kind == |types|::TY_KIND_GENERIC_PARAM
-                            || elem_kind == |types|::TY_KIND_GENERIC_INSTANCE || resolved_len in |types|::FixedArrayLength::ConstParameter || |types|::scalar_array_extent(
-                            @typed.pool,
-                            ty
-                        ) in |types|::FixedArrayLength::Literal;
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
-                                && same_extent(length, resolved_len, context) && array_ok {
+                                && same_extent(length, resolved_len, context) {
                             false -> false,
                             true ->
                                 supported(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context, depth - 1)
@@ -851,6 +859,19 @@ machine direct_field(
             && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(@typed.pool, instance) == 0
     }
 
+    // A selected file owns its top-level declarations through its module.
+    // Nested declarations are not available as application storage.
+    machine declaration_scope(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> bool8 {
+        let id: u64 = owner as u64;
+        owner == |symbols|::ROOT_SYMBOL || (id > 0 && id <= resolved.symbol_count && id <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(
+            resolved,
+            id - 1
+        ) == |symbols|::KIND_MODULE)
+    }
+
     machine named(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -880,7 +901,7 @@ machine direct_field(
                             _ -> {
                                 let target: u64 = |symbols|::named_declaration(resolved, symbol as u32) as u64;
                                 target > 0 && target <= resolved.symbol_kind.length && target <= resolved.symbol_parent.length && (context in FieldUse::Default
-                                    || |symbols|::symbol_parent_get(resolved, target -1) == |symbols|::ROOT_SYMBOL) && |symbols|::symbol_kind_get(
+                                    || declaration_scope(resolved, |symbols|::symbol_parent_get(resolved, target -1))) && |symbols|::symbol_kind_get(
                                     resolved,
                                     target -1
                                 ) == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(
@@ -979,7 +1000,8 @@ machine constraint_has_backed(
     count: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     let c_idx: u64 = start +| offset;
     transition offset >= count || backed_name == 0u32 || c_idx >= tables.type_references.constraints.length {
         true -> false,
@@ -1024,7 +1046,8 @@ machine find_owner_field_ordinal(
         name_id: u32
     ) -> u32
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let f_idx: u64 = first +| offset;
         transition offset >= count || f_idx >= program.fields.length || offset >= 4294967295u64 {
             true -> 0u32,
@@ -1065,7 +1088,8 @@ machine has_attached_domain(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= domains.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -1241,7 +1265,8 @@ machine retain_backed_region_field_no_wrap(
     program: @mutable |ir|::LoweredProgram
 )
     requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset >= count || !|ir|::is_ok(program) {
         true -> {},
         false -> {
@@ -1267,7 +1292,8 @@ machine cases(
     program: @mutable |ir|::LoweredProgram
 )
     requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
-    terminates by count - offset {
+    terminates by count - offset
+{
     let slot: u64 = program.case_count;
     transition {
         offset == count || !|ir|::is_ok(program) -> {},
@@ -1362,7 +1388,8 @@ machine fields(
     output: @mutable [|ir|::SourceField]
 ) -> bool8
     requires offset <= output.length
-    terminates by output.length - offset {
+    terminates by output.length - offset
+{
     let at: u64 = base +| offset;
     transition {
         offset == output.length -> true,

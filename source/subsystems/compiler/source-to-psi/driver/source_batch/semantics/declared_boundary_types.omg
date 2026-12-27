@@ -23,18 +23,26 @@ public machine retain(
     let slot: u64 = (member as u64) -| 1;
     let first: u64 = pool.count;
     let count: u64 = declaration.parameters.count as u64;
+    let reach_count: u64 = declaration.service_reaches.count as u64;
     let at: u64 = declaration.parameters.start.arena_index as u64;
     let start: u64 = pool.used;
     // The signature table is sparse by symbol. Its length only covers
     // previously visited symbols, including on the first header pass.
     transition {
-        member == 0 || first > 4294967295u64 || count > 4294967295u64 - first -> false,
+        member == 0 || first > 4294967294u64 || count + reach_count > 4294967294u64 - first -> false,
         !|dyn|::ensure_len_zeroed_in_place::<|types|::DeclaredBoundary>(@mutable pool.methods, member as u64) -> false,
-        !|dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable pool.parameters, first + count) -> false,
+        !|dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable pool.spellings, first + count + reach_count) -> false,
         _ -> {
             let result: bool8 = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
             let end: u64 = pool.used;
-            match !result || start > 4294967295u64 || end > 4294967295u64 || !parameters(source, roots, pool, at, count) {
+            match !result || start > 4294967295u64 || end > 4294967295u64 || !spellings(source, roots, pool, at, count, false) || !spellings(
+                    source,
+                    roots,
+                    pool,
+                    declaration.service_reaches.start.arena_index as u64,
+                    reach_count,
+                    true
+                ) {
                 true -> {
                     // An unsupported declaration only matters when selected.
                     pool.count = first;
@@ -48,6 +56,8 @@ public machine retain(
                         |types|::DeclaredBoundary::Method {
                             first: first as u32,
                             count: declaration.parameters.count,
+                            reach_count: declaration.service_reaches.count,
+                            admitted_same_stack_bytes: declaration.admitted_same_stack_bytes,
                             terminates_guarantee: declaration.terminates_guarantee,
                             result: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
                         }
@@ -65,28 +75,36 @@ public machine retain(
     }
 }
 
-machine parameters(
+machine spellings(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     pool: @mutable |types|::BoundaryTypes,
     at: u64,
-    remaining: u64
+    remaining: u64,
+    service: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = pool.count;
     let start: u64 = pool.used;
     transition {
         remaining == 0 -> true,
-        at == 0 || at >(roots.parameters.used as u64) || at > roots.parameters.items.length || index >= pool.parameters.length -> false,
-        !render(source, roots, |machines|::param_items_get(@roots.parameters, at - 1).type_reference, pool) -> false,
+        at == 0 || index >= pool.spellings.length -> false,
+        service && (at > roots.tables.type_references.argument_count || at > roots.tables.type_references.arguments.length) -> false,
+        !service && (at >(roots.parameters.used as u64) || at > roots.parameters.items.length) -> false,
         _ -> {
+            let reference: |rel|::PageHandle = match service {
+                true -> |refs|::tref_arguments_get(@roots.tables.type_references, at - 1),
+                false -> |machines|::param_items_get(@roots.parameters, at - 1).type_reference
+            };
+            let ok: bool8 = render(source, roots, reference, pool);
             let used_end: u64 = pool.used;
-            transition start <= 4294967295u64 && used_end <= 4294967295u64 {
+            transition ok && start < used_end && used_end <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    |types|::bnd_parameters_set(pool, index, |rel|::SyntaxSpan { start: start as u32, end: used_end as u32 });
+                    |types|::bnd_spellings_set(pool, index, |rel|::SyntaxSpan { start: start as u32, end: used_end as u32 });
                     pool.count = index + 1;
-                    parameters(source, roots, pool, at + 1, remaining - 1)
+                    spellings(source, roots, pool, at + 1, remaining - 1, service)
                 }
             }
         }
@@ -106,7 +124,8 @@ machine append(
         index: u64
     ) -> bool8
         requires index <= text.length
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         let at: u64 = pool.used;
         transition {
             index == text.length -> true,
@@ -153,7 +172,8 @@ machine name(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             index >= page.names.length || !identifier(source, |refs|::tref_names_get(page, index), pool) -> false,
             remaining <= 1 -> true,
@@ -222,7 +242,8 @@ machine render(
         node: |rel|::PageHandle,
         pool: @mutable |types|::BoundaryTypes
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let initial_cap: u64 = match roots.tables.type_references.count >= 256u64 {
             true -> roots.tables.type_references.count,
             false -> 256u64
@@ -253,7 +274,8 @@ machine render(
         attempts_left: u64
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by attempts_left {
+        terminates by attempts_left
+    {
         let saved_used: u64 = pool.used;
         let stack_mut: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(stack);
         transition stack_mut.length == 0u64 {
@@ -289,7 +311,8 @@ machine render(
         depth: u64,
         remaining: u64
     ) -> RenderAttempt
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             depth == 0 -> RenderAttempt::Ok,
             depth > stack.length || remaining == 0 -> RenderAttempt::Failed,

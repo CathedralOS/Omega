@@ -1,0 +1,417 @@
+// Rust's native_services::attach_native_services. A selected member names
+// one closed receiver. Every declaration contributes to its identity,
+// including siblings that have no executable call in this program.
+use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
+use {psi_application_identity}/encoding.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
+use {psi_service_surface}/closed_service.omg as service;
+use {psi_service_surface}/commitment.omg as contract;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {wire}/hashes/digest_encoder.omg as digest;
+use production/storage_types.omg as storage;
+use production/providers/selected_providers.omg as selected;
+
+data Roster [linear] {
+    methods: |dyn|::DynamicBuffer<|service|::Method>;
+    spans: |dyn|::DynamicBuffer<|contract|::TextSpan>;
+    writer: |encoding|::Writer;
+    receiver: |service|::Receiver;
+}
+
+machine attach(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    applications: @[u32],
+    bindings: @[|native|::Published],
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8]
+) -> bool8 {
+    transition |dyn|::allocate::<|service|::Method>(0) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as rows } ->
+            match |dyn|::allocate::<|contract|::TextSpan>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|service|::Method>(move rows);
+                    false
+                },
+                |dyn|::CreateOutcome::Ok { buffer as ranges } -> {
+                    mutable roster: Roster = Roster { methods: move rows, spans: move ranges, .. };
+                    let ok: bool8 = publish(resolved, typed, applications, bindings, input, text, @mutable roster, 0);
+                    let { methods, spans, .. } = move roster;
+                    |dyn|::release::<|contract|::TextSpan>(move spans);
+                    |dyn|::release::<|service|::Method>(move methods);
+                    ok
+                }
+            }
+    }
+}
+
+machine publish(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    applications: @[u32],
+    bindings: @[|native|::Published],
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
+    roster: @mutable Roster,
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition index == bindings.length {
+        true -> true,
+        false -> {
+            let binding: |native|::Published = bindings[index];
+            let id: u64 = binding.boundary_id;
+            let slot: u64 = id -| 1;
+            transition {
+                id == 0 || id > applications.length || id > input.boundary_machine_count || id > input.boundary_machines.length -> false,
+                binding.provider in |native|::Provider::Intrinsic -> publish(resolved, typed, applications, bindings, input, text, roster, index + 1),
+                _ -> {
+                    let boundary: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                    let app: u64 = applications[slot] as u64;
+                    let service_id: u64 = boundary.owning_service;
+                    transition {
+                        app == 0 || app > typed.boundary_count || app > typed.boundary_applications.length -> false,
+                        boundary.id != id || !boundary.has_owning_service || service_id == 0 || service_id > input.service_count || service_id > input.services.length ->
+                            false,
+                        boundary.source.service in |codec|::ServiceDeclaration::Native ->
+                            publish(resolved, typed, applications, bindings, input, text, roster, index + 1),
+                        _ -> {
+                            let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
+                            let owner: u32 = |types|::boundary_owner_at(typed, (call.symbol as u64) -| 1);
+                            transition {
+                                call.symbol == 0 || owner == 0 || call.receiver != 0 || call.member_arguments != |types|::TYPE_NONE -> false,
+                                !begin(resolved, owner, boundary.source.package_key, input, text, roster) -> false,
+                                !members(resolved, typed, owner, applications, @bindings[index..], service_id, input, text, roster, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) ->
+                                    false,
+                                !seal(input, @text[..], roster, id, service_id, @bindings[index..]) -> false,
+                                _ -> publish(resolved, typed, applications, bindings, input, text, roster, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine begin(
+    resolved: @|symbols|::Publication,
+    owner: u32,
+    package: [u8; 32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
+    roster: @mutable Roster
+) -> bool8 {
+    |dyn|::clear::<|service|::Method>(@mutable roster.methods);
+    |dyn|::clear::<|contract|::TextSpan>(@mutable roster.spans);
+    let saved: u64 = input.name_len;
+    let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
+    transition {
+        !path.product_path || path.len == 0 || path.start > input.name_pool.length || path.len > input.name_pool.length - path.start -> false,
+        _ -> {
+            roster.writer = |encoding|::start();
+            |encoding|::append(text, @mutable roster.writer, "package:");
+            |encoding|::hex(text, @mutable roster.writer, @package[..]);
+            |encoding|::append(text, @mutable roster.writer, "::");
+            |encoding|::append(text, @mutable roster.writer, @input.name_pool[path.start..path.start + path.len]);
+            input.name_len = saved;
+            let name: |contract|::TextSpan = |contract|::TextSpan { start: 0, len: roster.writer.length };
+            // The qualified declaration already contains its package.
+            roster.receiver = |service|::Receiver { owner: name, application: name, .. };
+            roster.writer.ok
+        }
+    }
+}
+
+machine members(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    owner: u32,
+    applications: @[u32],
+    bindings: @[|native|::Published],
+    service_id: u64,
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
+    roster: @mutable Roster,
+    member: u32,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let slot: u64 = (member as u64) -| 1;
+    transition {
+        member == 0 -> true,
+        remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
+        |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_STATE && (|types|::boundary_owner_at(typed, slot) != owner || !method(resolved, typed, member, applications, bindings, service_id, input, text, roster)) ->
+            false,
+        _ ->
+            members(
+                resolved,
+                typed,
+                owner,
+                applications,
+                bindings,
+                service_id,
+                input,
+                text,
+                roster,
+                |symbols|::next_sibling_symbol(resolved, member),
+                remaining - 1
+            )
+    }
+}
+
+machine append(
+    text: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    value: @[u8]
+) -> |contract|::TextSpan {
+    let start: u64 = writer.length;
+    |encoding|::append(text, writer, value);
+    |contract|::TextSpan { start: start, len: value.length }
+}
+
+machine method(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    member: u32,
+    applications: @[u32],
+    bindings: @[|native|::Published],
+    service_id: u64,
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @mutable [u8],
+    roster: @mutable Roster
+) -> bool8 {
+    let slot: u64 = (member as u64) -| 1;
+    let names: @[|symbols|::Range] = |types|::boundary_spellings_slice(@typed.boundary_types);
+    let width: u64 = roster.receiver.owner.len;
+    let start: u64 = roster.writer.length;
+    transition |types|::boundary_method_at(@typed.boundary_types, slot) {
+        |types|::DeclaredBoundary::Absent -> false,
+        |types|::DeclaredBoundary::Unsupported -> false,
+        |types|::DeclaredBoundary::Method { first, count, result, reach_count, terminates_guarantee, admitted_same_stack_bytes } -> {
+            let pos: u64 = first as u64;
+            let end: u64 = pos + (count as u64);
+            let limit: u64 = end + (reach_count as u64);
+            transition {
+                limit > names.length || limit > typed.boundary_types.count || width > start || start > text.length || width > text.length - start -> false,
+                _ -> {
+                    // The receiver is the prefix of every requirement.
+                    let tail: u64 = start + width;
+                    copy(text, start, width, 0);
+                    roster.writer.length = tail;
+                    |encoding|::append(text, @mutable roster.writer, "::");
+                    let name: |contract|::TextSpan = append(text, @mutable roster.writer, |selected|::name(resolved, member));
+                    let req: |contract|::TextSpan = |contract|::TextSpan { start: start, len: roster.writer.length -| start };
+                    let output: |contract|::TextSpan = append(text, @mutable roster.writer, |selected|::declared(@typed.boundary_types, result));
+                    let offset: u64 = roster.spans.length;
+                    let reach: u64 = offset +| (count as u64);
+                    transition {
+                        !roster.writer.ok || name.len == 0 || (result.start != result.end && output.len == 0) -> false,
+                        !operands(@typed.boundary_types, names, text, roster, reach, pos, limit) -> false,
+                        _ -> {
+                            let spans: @[|contract|::TextSpan] = |dyn|::as_slice::<|contract|::TextSpan>(@roster.spans);
+                            let waiting: |types|::WaitingContract = |types|::waiting_at(typed, slot);
+                            let result_name: @[u8] = match output.len == 0 {
+                                true -> "unit",
+                                false -> |service|::text(@text[..], output)
+                            };
+                            mutable encoder: |digest|::DomainDigestEncoder;
+                            transition offset <= reach && reach <= spans.length && reach - offset == (count as u64) {
+                                false -> false,
+                                true -> {
+                                    let row: |service|::Method = |service|::Method {
+                                        name: name,
+                                        requirement: req,
+                                        first_parameter: offset,
+                                        parameter_count: count as u64,
+                                        result: output,
+                                        first_reach: reach,
+                                        reach_count: spans.length - reach,
+                                        may_suspend: |semantics|::modality_is_possible(waiting.suspend_modality),
+                                        may_block: |semantics|::modality_is_possible(waiting.block_modality),
+                                        admitted_same_stack_bytes: admitted_same_stack_bytes,
+                                        terminates_guarantee: terminates_guarantee,
+                                        signature: |contract|::declared_type_signature(@mutable encoder, @spans[offset..reach], @text[..], result_name)
+                                    };
+                                    row.signature.ok && retain(typed, member, applications, bindings, service_id, input, @text[..], spans, row, 0)
+                                        && |dyn|::push_in_place::<|service|::Method>(@mutable roster.methods, row)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy(
+        bytes: @mutable [u8],
+        at: u64,
+        width: u64,
+        index: u64
+    )
+        requires at <= bytes.length && width <= at && width <= bytes.length - at && index <= width
+        terminates by width - index
+    {
+        transition index < width {
+            true -> {
+                bytes[at + index] = bytes[index];
+                copy(bytes, at, width, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine operands(
+    pool: @|types|::BoundaryTypes,
+    names: @[|symbols|::Range],
+    text: @mutable [u8],
+    roster: @mutable Roster,
+    reach: u64,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit
+    terminates by limit - index
+{
+    transition {
+        limit > names.length -> false,
+        index == limit -> {
+            let length: u64 = |service|::canonical_reach(@text[..], |dyn|::as_mut_slice::<|contract|::TextSpan>(@mutable roster.spans), reach);
+            |dyn|::truncate::<|contract|::TextSpan>(@mutable roster.spans, length);
+            length <= roster.spans.length
+        },
+        _ -> {
+            let value: @[u8] = |selected|::declared(pool, names[index]);
+            let span: |contract|::TextSpan = append(text, @mutable roster.writer, value);
+            transition value.length != 0 && roster.writer.ok && |dyn|::push_in_place::<|contract|::TextSpan>(@mutable roster.spans, span) {
+                false -> false,
+                true -> operands(pool, names, text, roster, reach, index + 1, limit)
+            }
+        }
+    }
+}
+
+machine retain(
+    typed: @|types|::LoweredTypes,
+    member: u32,
+    applications: @[u32],
+    bindings: @[|native|::Published],
+    service_id: u64,
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @[u8],
+    spans: @[|contract|::TextSpan],
+    row: |service|::Method,
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition index == bindings.length {
+        true -> true,
+        false -> {
+            let binding: |native|::Published = bindings[index];
+            let id: u64 = binding.boundary_id;
+            let slot: u64 = id -| 1;
+            transition {
+                id == 0 || id > applications.length || id > input.boundary_machine_count || id > input.boundary_machines.length -> false,
+                !(binding.provider in |native|::Provider::Intrinsic) && input.boundary_machines[slot].owning_service == service_id && !join(typed, member, applications[slot] as u64, input, text, spans, row, slot) ->
+                    false,
+                _ -> retain(typed, member, applications, bindings, service_id, input, text, spans, row, index + 1)
+            }
+        }
+    }
+
+    machine join(
+        typed: @|types|::LoweredTypes,
+        member: u32,
+        app: u64,
+        input: @mutable |codec|::CanonicalPublishInput,
+        text: @[u8],
+        spans: @[|contract|::TextSpan],
+        row: |service|::Method,
+        slot: u64
+    ) -> bool8
+        requires slot < input.boundary_machines.length
+    {
+        transition app > 0 && app <= typed.boundary_count && app <= typed.boundary_applications.length {
+            false -> false,
+            true -> {
+                let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
+                transition {
+                    call.symbol != member -> true,
+                    call.receiver != 0 || call.member_arguments != |types|::TYPE_NONE || input.boundary_machines[slot].source.present -> false,
+                    _ -> |surface|::retain_native_source(input, text, spans, row, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+machine seal(
+    input: @mutable |codec|::CanonicalPublishInput,
+    text: @[u8],
+    roster: @mutable Roster,
+    boundary: u64,
+    service_id: u64,
+    bindings: @[|native|::Published]
+) -> bool8 {
+    let spans: @[|contract|::TextSpan] = |dyn|::as_slice::<|contract|::TextSpan>(@roster.spans);
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let result: |contract|::DeclaredTypeSignatureResult = |service|::declaration_commitment(
+        roster.receiver,
+        |dyn|::as_mut_slice::<|service|::Method>(@mutable roster.methods),
+        spans,
+        spans,
+        text,
+        @mutable encoder
+    );
+    result.ok && |surface|::publish_native(
+        input,
+        boundary,
+        service_id,
+        |service|::text(text, roster.receiver.owner),
+        text,
+        spans,
+        |dyn|::as_slice::<|service|::Method>(@roster.methods)
+    ) && commit(input, result.digest, service_id, bindings, 0)
+
+    machine commit(
+        input: @mutable |codec|::CanonicalPublishInput,
+        commitment: [u8; 32],
+        service_id: u64,
+        bindings: @[|native|::Published],
+        index: u64
+    ) -> bool8
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        transition index < bindings.length {
+            false -> true,
+            true -> {
+                let id: u64 = bindings[index].boundary_id;
+                let slot: u64 = id -| 1;
+                transition {
+                    id == 0 || slot >= input.boundary_machines.length -> false,
+                    bindings[index].provider in |native|::Provider::Intrinsic || input.boundary_machines[slot].owning_service != service_id ->
+                        commit(input, commitment, service_id, bindings, index + 1),
+                    !input.boundary_machines[slot].source.present || input.boundary_machines[slot].source.service in |codec|::ServiceDeclaration::Native ->
+                        false,
+                    _ -> {
+                        input.boundary_machines[slot].source.service = |codec|::ServiceDeclaration::Native { commitment: commitment };
+                        commit(input, commitment, service_id, bindings, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}

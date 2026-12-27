@@ -70,7 +70,8 @@ public machine bytes_range_all_zero(
     byte_index: u64
 ) -> bool8
     requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
-    terminates by byte_count - byte_index {
+    terminates by byte_count - byte_index
+{
     let view: @[u8] = @bytes[start..start + byte_count];
     range_zero_words(view, byte_index)
 
@@ -79,7 +80,8 @@ public machine bytes_range_all_zero(
         position: u64
     ) -> bool8
         requires position <= view.length
-        terminates by view.length - position {
+        terminates by view.length - position
+    {
         transition position < view.length {
             false -> true,
             true ->
@@ -109,7 +111,8 @@ public machine bytes_ranges_equal(
     requires left_start <= bytes.length && byte_count <= bytes.length - left_start
     requires right_start <= bytes.length && byte_count <= bytes.length - right_start
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
+    terminates by byte_count - byte_index
+{
     let left: @[u8] = @bytes[left_start..left_start + byte_count];
     let right: @[u8] = @bytes[right_start..right_start + byte_count];
     ranges_eq_words(left, right, byte_index)
@@ -120,7 +123,8 @@ public machine bytes_ranges_equal(
         position: u64
     ) -> bool8
         requires left.length == right.length && position <= left.length
-        terminates by left.length - position {
+        terminates by left.length - position
+    {
         transition position < left.length {
             false -> true,
             true ->
@@ -145,7 +149,8 @@ public machine skip_booleans(
     bytes: @[u8],
     remaining_booleans: u64
 ) -> u8
-    terminates by remaining_booleans {
+    terminates by remaining_booleans
+{
     match remaining_booleans == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -174,7 +179,8 @@ machine skip_u64_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
+    terminates by remaining_entries
+{
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -192,7 +198,8 @@ public machine skip_non_zero_ids(
     bytes: @[u8],
     remaining_ids: u64
 ) -> u8
-    terminates by remaining_ids {
+    terminates by remaining_ids
+{
     match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -226,7 +233,8 @@ machine skip_strictly_increasing_id_entries(
     has_previous: bool8,
     previous_id: u64
 ) -> u8
-    terminates by remaining_ids {
+    terminates by remaining_ids
+{
     match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -256,7 +264,8 @@ public machine skip_text_entries(
     bytes: @[u8],
     remaining_texts: u64
 ) -> u8
-    terminates by remaining_texts {
+    terminates by remaining_texts
+{
     match remaining_texts == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -291,7 +300,8 @@ machine skip_canonical_structural_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -322,7 +332,8 @@ machine skip_structural_path_segments(
     remaining_segments: u64,
     path_mode: |cat_root|::PathKindMode
 ) -> u8
-    terminates by remaining_segments {
+    terminates by remaining_segments
+{
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -458,9 +469,7 @@ machine encode_boundary_declaration(
         _ -> {
             let marker: u8 = |wire|::write_bool(writer, buffer, true);
             let service: u8 = match marker == |codec|::CODEC_OK {
-                // Standalone provider requirements own their checked contract
-                // (declare/boundaries.rs). The module ID has no custody.
-                true -> |wire|::write_bytes(writer, buffer, @declaration.source.contract[..]),
+                true -> |wire|::write_bytes(writer, buffer, @declaration.service_declaration[..]),
                 false -> marker
             };
             transition service == |codec|::CODEC_OK {
@@ -645,7 +654,8 @@ machine write_zero_u32_count(
     buffer: @mutable [u8],
     remaining: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -676,7 +686,8 @@ machine write_parameter_kinds(
         index: u64
     ) -> u8
         requires index <= kinds.length
-        terminates by kinds.length - index {
+        terminates by kinds.length - index
+    {
         transition {
             index == kinds.length -> |codec|::CODEC_OK,
             kinds[index] > |cat_root|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -709,7 +720,8 @@ machine write_scalar_type_list(
         index: u64
     ) -> u8
         requires index <= scalars.length
-        terminates by scalars.length - index {
+        terminates by scalars.length - index
+    {
         match index == scalars.length {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -743,7 +755,8 @@ public machine write_structural_param_list(
         index: u64
     ) -> u8
         requires index <= params.length
-        terminates by params.length - index {
+        terminates by params.length - index
+    {
         match index == params.length {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -867,7 +880,8 @@ public machine write_domain_req_list(
         requires index <=
         requires.length
         terminates by
-        requires.length - index {
+        requires.length - index
+    {
         match index == requires.length {
             true -> |codec|::CODEC_OK,
             false -> {

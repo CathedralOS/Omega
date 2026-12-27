@@ -16,7 +16,8 @@ public machine freeze(
     output: @mutable |frozen|::LoweredTypes,
     symbols: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let type_count: u64 = input.pool.count as u64;
     let length_count: u64 = input.pool.length_count as u64;
     let args_count: u64 = input.pool.args_count as u64;
@@ -72,7 +73,8 @@ machine erased_data_into(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count && count <= input.erased_data.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
         true ->
@@ -90,7 +92,8 @@ machine copy_u8_column(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count && index < destination.length {
         false -> {},
         true -> {
@@ -110,7 +113,8 @@ machine copy_u32_column(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count && index < destination.length {
         false -> {},
         true -> {
@@ -133,7 +137,8 @@ machine symbols_into(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires start_index <= count
-    requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS {
+    requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS
+{
     let res_kind: @[u8] = |declarations|::symbol_kind_slice(resolved);
     let res_name: @[u32] = |declarations|::symbol_name_slice(resolved);
     let res_parent: @[u32] = |declarations|::symbol_parent_slice(resolved);
@@ -206,7 +211,8 @@ machine symbols_sparse_into(
     reaches |vm|::OsPageMemory
     requires index <= count
     requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
         true -> {
@@ -396,13 +402,15 @@ machine symbols_sparse_into(
                 |tside|::DeclaredBoundary::Unsupported -> {
                     _ = |frozen|::set_boundary_method(@mutable output.boundary_types, index, |frozen|::DeclaredBoundary::Unsupported);
                 },
-                |tside|::DeclaredBoundary::Method { first, count as parameters, result, terminates_guarantee } -> {
+                |tside|::DeclaredBoundary::Method { first, count as parameters, reach_count, admitted_same_stack_bytes, result, terminates_guarantee } -> {
                     _ = |frozen|::set_boundary_method(
                         @mutable output.boundary_types,
                         index,
                         |frozen|::DeclaredBoundary::Method {
                             first: first,
                             count: parameters,
+                            reach_count: reach_count,
+                            admitted_same_stack_bytes: admitted_same_stack_bytes,
                             result: extent(result),
                             terminates_guarantee: terminates_guarantee
                         }
@@ -505,7 +513,8 @@ machine types_into_hoisted(
     output: @mutable |frozen|::LoweredTypes,
     count: u64
 )
-    requires count <= 4294967295u64 {
+    requires count <= 4294967295u64
+{
     let in_kind: @[u8] = |tside|::pool_kind_slice(@input.pool);
     let in_data_a: @[u32] = |tside|::pool_data_a_slice(@input.pool);
     copy_u8_column(in_kind, |frozen|::pool_kind_mut_slice(@mutable output.pool), 0u64, count);
@@ -525,7 +534,8 @@ machine copy_pool_data_a(
     count: u64
 )
     requires index <= count && count <= 4294967295u64
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count && index < out_data_a.length {
         false -> {},
         true -> {
@@ -554,7 +564,8 @@ machine copy_pool_geometry(
     count: u64
 )
     requires index <= count && count <= 4294967295u64
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count && index < out_geom.length {
         false -> {},
         true -> {
@@ -579,7 +590,8 @@ machine arguments_into(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> {},
         true -> {
@@ -612,7 +624,8 @@ machine lengths_into(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> {},
         true -> {
@@ -644,7 +657,8 @@ machine fields_into(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
         true -> {
@@ -669,7 +683,8 @@ machine boundaries_into(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
         true -> {
@@ -697,7 +712,8 @@ machine selections_into(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count && count <= input.selections.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
         true -> {
@@ -887,7 +903,8 @@ machine freeze_publication(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     output.publication.build_plan = resolved.build_plan;
     output.publication.selection_protocol = resolved.selection_protocol;
     output.publication.request_protocol = resolved.request_protocol;
@@ -929,7 +946,7 @@ machine freeze_publication(
                 @mutable output.publication,
                 0u64,
                 resolved.imported_file_count
-            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_parameters(
+            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_boundary_spellings(
                 @input.boundary_types,
                 @mutable output.boundary_types,
                 0u64,
@@ -960,7 +977,8 @@ machine freeze_sealed_primitives(
         remaining: u64
     )
         requires remaining <= source.length && remaining <= destination.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -976,7 +994,8 @@ public machine freeze_names(
     source: @|declarations|::NamePool,
     destination: @mutable |publication|::NamePool
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let byte_len: u64 = source.byte_len as u64;
     let name_count: u64 = source.count as u64;
     transition !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, byte_len) || !|dyn|::ensure_len_zeroed_in_place::<u32>(
@@ -1019,7 +1038,8 @@ machine copy_bytes(
         requires offset <= count
         requires count <= source.length
         requires count <= destination.length
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition count >= 32u64 && offset <= count - 32u64 {
             true -> {
                 let word0: u64 = |byte_obs|::load_u64_le(source, offset);
@@ -1045,7 +1065,8 @@ machine copy_bytes(
         requires offset <= count
         requires count <= source.length
         requires count <= destination.length
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition count >= 8u64 && offset <= count - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
@@ -1076,7 +1097,8 @@ machine offsets(
     dest_lengths: @mutable [u16],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         remaining > dest_starts.length || remaining > dest_lengths.length || remaining > |declarations|::MAX_NAMES -> false,
@@ -1088,7 +1110,7 @@ machine offsets(
     }
 }
 
-machine freeze_parameters(
+machine freeze_boundary_spellings(
     source: @|tside|::BoundaryTypes,
     destination: @mutable |frozen|::BoundaryTypes,
     index: u64,
@@ -1096,12 +1118,13 @@ machine freeze_parameters(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> true,
-        index >= source.parameters.length -> false,
-        !|frozen|::push_boundary_parameter(destination, extent(|tside|::bnd_parameters_get(source, index))) -> false,
-        _ -> freeze_parameters(source, destination, index + 1u64, count)
+        index >= source.spellings.length -> false,
+        !|frozen|::push_boundary_spelling(destination, extent(|tside|::bnd_spellings_get(source, index))) -> false,
+        _ -> freeze_boundary_spellings(source, destination, index + 1u64, count)
     }
 }
 
@@ -1113,7 +1136,8 @@ machine freeze_files(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> true,
         index >= source.imported_files.length -> false,
@@ -1138,7 +1162,8 @@ machine freeze_prefixes(
     remaining: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0u64 -> true,
         remaining > |declarations|::MAX_SYMBOLS -> false,

@@ -102,7 +102,8 @@ machine translate_program(
         used: u64,
         capacity: u64
     ) -> u64
-        ensures result <= capacity {
+        ensures result <= capacity
+    {
         match used <= capacity {
             true -> used,
             false -> capacity
@@ -181,7 +182,8 @@ machine translate_machines(
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8
     requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
-    terminates by limit - ordinal {
+    terminates by limit - ordinal
+{
     let destination: u64 = workspace.input.machine_count;
     let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
     transition {
@@ -488,7 +490,8 @@ machine emit_params(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8
     requires offset <= count && base <= 2147483647u64 && count <= 2147483647u64 - base
-    terminates by count - offset {
+    terminates by count - offset
+{
     let slot: u64 = base + offset;
     let at: u64 = workspace.input.param_count;
     transition {
@@ -536,7 +539,8 @@ machine emit_order(
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> u8
     requires offset <= count && base <= 2147483647u64 && count <= 2147483647u64 - base
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition {
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
@@ -577,8 +581,8 @@ machine storage_parameter(
         true -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
         false -> {
             let selected: |storage|::Declaration = match {
-                |views|::shared_bytes(@typed.pool, local.type_id as u32) || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
-                    let id: u64 = |views|::declare(
+                |views|::byte_view_access(@typed.pool, local.type_id as u32) != 0 || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
+                    let id: u64 = |views|::parameter(
                         @typed.pool,
                         local.type_id as u32,
                         |storage|::ids_mut_slice(@mutable arenas.storage_types),

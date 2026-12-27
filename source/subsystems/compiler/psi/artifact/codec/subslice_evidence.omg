@@ -32,7 +32,7 @@ public machine element_suffix(
     view_subslice(input, machine_id, producer, false, source, storage, descriptor, obligation, start, length, length, offset, extent, extent)
 }
 
-// Publish a shared byte-sequence or element-view subslice `[start..end]`,
+// Publish a borrowed byte-sequence or element-view subslice `[start..end]`,
 // including suffixes where `end == length`. The immediately preceding
 // measurement supplies `length` and the exact source argument row.
 public machine view_subslice(
@@ -81,8 +81,8 @@ public machine view_subslice_guarded(
         true -> |operations|::OP_BYTE_SEQUENCE_SUBSLICE,
         false -> |operations|::OP_ELEMENT_VIEW_SUBSLICE
     };
-    let mutable_view: bool8 = !byte_view && descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length
-        && input.structural_types[descriptor - 1].has_target_access && input.structural_types[descriptor - 1].target_access == |access|::ACCESS_MUTABLE_BORROW;
+    let mutable_view: bool8 = descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length && input.structural_types[descriptor - 1].has_target_access
+        && input.structural_types[descriptor - 1].target_access == |access|::ACCESS_MUTABLE_BORROW;
     let expected_access: u8 = match mutable_view {
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
@@ -92,7 +92,13 @@ public machine view_subslice_guarded(
         false -> |access|::MULTIPLICITY_UNRESTRICTED
     };
     let shape_ok: bool8 = match byte_view {
-        true -> storage == descriptor && compatible_byte(input, storage),
+        true ->
+            compatible_byte(input, descriptor, expected_access, result_multiplicity) && (storage == descriptor || (mutable_view && compatible_byte(
+                input,
+                storage,
+                0,
+                |access|::MULTIPLICITY_UNRESTRICTED
+            ))),
         false -> compatible(input, storage, descriptor, mutable_view)
     };
     transition {
@@ -180,7 +186,8 @@ machine source_type(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> false,
             rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == expected_access,
@@ -191,13 +198,16 @@ machine source_type(
 
 machine compatible_byte(
     input: @|publish|::CanonicalPublishInput,
-    storage: u64
+    storage: u64,
+    expected_access: u8,
+    expected_multiplicity: u8
 ) -> bool8 {
     transition storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
         true -> false,
         false -> {
             let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.multiplicity == |access|::MULTIPLICITY_UNRESTRICTED && !view.owns_linear_claim
+            view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.has_target_access == (expected_access != 0) && view.target_access == expected_access
+                && view.multiplicity == expected_multiplicity && !view.owns_linear_claim
         }
     }
 }

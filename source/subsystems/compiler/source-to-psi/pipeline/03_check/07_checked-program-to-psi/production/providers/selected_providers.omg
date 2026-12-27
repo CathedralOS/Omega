@@ -87,7 +87,8 @@ machine append_bytes_buf(
         index: u64
     )
         requires dst_slice.length == text.length && index <= text.length
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         transition (text.length - index >= 8u64) {
             true -> {
                 |byte_obs|::store_u64_le(dst_slice, index, |byte_obs|::load_u64_le(text, index));
@@ -134,7 +135,8 @@ machine push_fmt_args_rev(
     index_from_end: u64
 ) -> u64
     requires index_from_end <= count
-    terminates by count - index_from_end {
+    terminates by count - index_from_end
+{
     transition index_from_end == count {
         true -> top,
         false -> {
@@ -237,7 +239,8 @@ public machine format_receiver_name(
         top: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             top == 0u64 -> position,
             remaining == 0u64 || top > actions.length -> 0u64,
@@ -341,7 +344,8 @@ machine arguments(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
+    terminates by args.length - index
+{
     transition {
         index == args.length -> true,
         _ -> {
@@ -389,7 +393,7 @@ machine method(
                 |types|::DeclaredBoundary::Unsupported -> false,
                 |types|::DeclaredBoundary::Absent -> {
                     let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
-                    let bt_params_s: @[|syntax|::Range] = |types|::boundary_parameters_slice(@typed.boundary_types);
+                    let bt_params_s: @[|syntax|::Range] = |types|::boundary_spellings_slice(@typed.boundary_types);
                     let text: @[u8] = spelling(result);
                     (result == |types|::TYPE_UNIT || text.length > 0) && |surface|::begin_method(
                         @mutable work.declaration,
@@ -410,19 +414,19 @@ machine method(
                         0
                     )
                 },
-                |types|::DeclaredBoundary::Method { first, count as total_count, result as span, terminates_guarantee } -> {
+                |types|::DeclaredBoundary::Method { first, count as total_count, result as span, terminates_guarantee,.. } -> {
                     contract.terminates_guarantee = terminates_guarantee;
                     let start: u64 = first as u64;
                     let text: @[u8] = declared(@typed.boundary_types, span);
                     transition {
                         (total_count as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
-                        start > typed.boundary_types.parameters.length || count > typed.boundary_types.parameters.length - start || start + count > typed.boundary_types.count ->
+                        start > typed.boundary_types.spellings.length || count > typed.boundary_types.spellings.length - start || start + count > typed.boundary_types.count ->
                             false,
                         !|surface|::begin_method(@mutable work.declaration, decl_text, decl_methods, service_name, name(resolved, member), contract, text) ->
                             false,
                         _ -> {
                             let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
-                            let bt_params_s: @[|syntax|::Range] = |types|::boundary_parameters_slice(@typed.boundary_types);
+                            let bt_params_s: @[|syntax|::Range] = |types|::boundary_spellings_slice(@typed.boundary_types);
                             arguments(
                                 @typed.boundary_types,
                                 @pool_args_s[offset..offset + count],
@@ -488,7 +492,8 @@ machine members(
     member: u32,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 -> true,
@@ -834,7 +839,8 @@ public machine publish(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             _ -> {

@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_wire_service_schema_wire" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../interfaces/service-surface" }));
     _ = builder.tests.group::<|sswtest|::ServiceSchemaWireTests::run>();
 }

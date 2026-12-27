@@ -3,6 +3,8 @@
 // The method list stays in declaration order. The receiver's requirement
 // list is a separate ordering of the very same surface-local identities.
 use {psi_service_surface}/commitment.omg;
+use {psi_service_surface}/closed_service.omg as closed;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_service_surface}/identities.omg as ids;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -21,6 +23,9 @@ public data Method [copy] {
     requirement: |commitment|::TextSpan;
     first: u64;
     count: u64;
+    first_reach: u64;
+    reach_count: u64;
+    admitted_same_stack_bytes: u64;
     result: |commitment|::TextSpan;
     may_suspend: bool8;
     may_block: bool8;
@@ -219,6 +224,7 @@ machine retain_sources(
                 input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
                     toolchain: false,
                     present: true,
+                    service: source.service,
                     execution: source.execution,
                     package_key: source.package_key,
                     path: source.path,
@@ -475,6 +481,7 @@ machine write_method(
         !|lists|::bytes_equal(@requirement[..split.owner_end], identity(starts, lens, pool, cursors, root.trait_name), 0) -> 0,
         start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
         start > parameter_ids.length || count > parameter_ids.length - start -> 0,
+        row.first_reach > parameters.length || row.reach_count > parameters.length - row.first_reach -> 0,
         _ -> {
             let value: @[u8] = view(text, row.result);
             let result: u32 = match value.length == 0 {
@@ -511,14 +518,16 @@ machine write_method(
             transition {
                 !signature.ok || head.code != |wire|::OK -> 0,
                 _ -> {
-                    let next: |wire|::WireCursor = |body|::encode_closed_fields(
+                    let next: |wire|::WireCursor = |body|::encode_declared_fields(
                         output,
                         head.offset,
                         result,
                         row.may_suspend,
                         row.may_block,
-                        0,
-                        row.terminates_guarantee
+                        row.admitted_same_stack_bytes,
+                        row.terminates_guarantee,
+                        text,
+                        @parameters[row.first_reach..row.first_reach + row.reach_count]
                     );
                     transition next.code == |wire|::OK {
                         false -> 0,
@@ -620,6 +629,127 @@ machine fill(
         _ -> {
             spans[index] = |wire|::ByteSpan { start: starts[index], len: lens[index] };
             fill(starts, lens, spans, index + 1)
+        }
+    }
+}
+
+// A direct native binding requires a schema, but no fused provider selection.
+// The boundary names the nominal declaration. Its qualified application
+// carries the package in the name itself.
+public machine publish_native(
+    input: @mutable |canon|::CanonicalPublishInput,
+    boundary: u64,
+    service: u64,
+    owner: @[u8],
+    text: @[u8],
+    spans: @[TextSpan],
+    roster: @[|closed|::Method]
+) -> bool8 {
+    let index: u64 = input.interfaces.schema_count;
+    let start: u64 = input.name_len;
+    let slot: u64 = boundary -| 1;
+    let receiver: u64 = service -| 1;
+    mutable methods: [Method; MAX_METHODS];
+    transition {
+        boundary == 0 || slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+        service == 0 || receiver >= input.service_count || receiver >= input.services.length -> false,
+        index >= input.interfaces.schemas.length || start > input.name_pool.length || roster.length > methods.length -> false,
+        _ -> {
+            let member: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+            let instance: |canon|::PublishedServiceSpec = input.services[receiver];
+            transition {
+                member.id != boundary || !member.has_owning_service || member.owning_service != service || instance.id != service -> false,
+                member.owner_len == 0 || member.owner_start > start || member.owner_len > start - member.owner_start -> false,
+                instance.parent_count != 0 || owner.length == 0 || owner.length > input.name_pool.length - start -> false,
+                _ -> {
+                    let application: |bytes|::WriteResult = |bytes|::write_bytes(@mutable input.name_pool[..], start, owner);
+                    collect_native(roster, @mutable methods[..], 0);
+                    let embedded: [u8; 32];
+                    mutable indices: [u32; MAX_TEXT_BYTES];
+                    let body: u64 = application.next_pos;
+                    let used: u64 = match application.ok && body <= input.name_pool.length {
+                        true -> encode(@mutable input.name_pool[body..], owner, embedded, text, spans, @mutable indices[..], @methods[..roster.length]),
+                        false -> 0
+                    };
+                    transition used > 0 && body <= input.name_pool.length && used <= input.name_pool.length - body {
+                        false -> false,
+                        true -> {
+                            input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
+                                declaration: |wire|::ByteSpan { start: member.owner_start, len: member.owner_len },
+                                application: |wire|::ByteSpan { start: start, len: owner.length },
+                                surface: |wire|::ByteSpan { start: body, len: used },
+                                custody: |owners|::custody_package(member.source.package_key),
+                                ..
+                            };
+                            input.services[receiver].name_start = start;
+                            input.services[receiver].name_len = owner.length;
+                            input.name_len = body + used;
+                            input.interfaces.schema_count = index + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_native(
+        rows: @[|closed|::Method],
+        methods: @mutable [Method],
+        index: u64
+    )
+        requires index <= rows.length && rows.length <= methods.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            true -> {
+                methods[index] = native_method(rows[index], 0);
+                collect_native(rows, methods, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine native_method(
+    row: |closed|::Method,
+    boundary: u64
+) -> Method {
+    Method {
+        boundary: boundary,
+        requirement: row.requirement,
+        first: row.first_parameter,
+        count: row.parameter_count,
+        first_reach: row.first_reach,
+        reach_count: row.reach_count,
+        result: row.result,
+        may_block: row.may_block,
+        may_suspend: row.may_suspend,
+        admitted_same_stack_bytes: row.admitted_same_stack_bytes,
+        terminates_guarantee: row.terminates_guarantee
+    }
+}
+
+// A native binding implements the declaration directly. Its callable
+// path and requirement refer to the same qualified name in the pool.
+public machine retain_native_source(
+    input: @mutable |canon|::CanonicalPublishInput,
+    text: @[u8],
+    parameters: @[TextSpan],
+    method: |closed|::Method,
+    boundary: u64
+) -> bool8 {
+    let method_row: Method = native_method(method, boundary);
+    let methods: [Method; 1] = [method_row];
+    let slot: u64 = method_row.boundary -| 1;
+    transition method_row.boundary > 0 && slot < input.boundary_machines.length && retain_sources(input, text, parameters, @methods[..], 0) {
+        false -> false,
+        true -> {
+            let path: |wire|::ByteSpan = input.boundary_machines[slot].source.requirement;
+            input.boundary_machines[slot].source.path = path;
+            input.boundary_machines[slot].name_start = path.start;
+            input.boundary_machines[slot].name_len = path.len;
+            true
         }
     }
 }

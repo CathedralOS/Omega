@@ -60,7 +60,8 @@ machine emit_element_view(
     output: u64,
     path: @|projection|::Projection
 ) -> |block_state|::MachineBlockState
-    requires slot <= 2147483647u64 {
+    requires slot <= 2147483647u64
+{
     let slot_one_based: u32 = (slot + 1u64) as u32;
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let bounded_end_id: u32 = match inst.imm_u64 <= 4294967295u64 {
@@ -183,7 +184,7 @@ machine emit_element_view(
                                         _ -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
                                     };
                                     let storage: u64 = source.storage;
-                                    let byte: bool8 = (predicate || read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+                                    let byte: bool8 = (predicate || read || subslice) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
                                     let projected: bool8 = output != slot;
                                     let argument: u64 = workspace.input.struct_arg_count;
                                     let element: u64 = match (read || subslice) && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH
@@ -329,7 +330,13 @@ machine emit_element_view(
                                                         false -> extent
                                                     };
                                                     let descriptor: u64 = match {
-                                                        byte -> source.storage,
+                                                        byte ->
+                                                            |views|::declare(
+                                                                @typed.pool,
+                                                                inst.type_id as u32,
+                                                                |storage|::ids_mut_slice(@mutable arenas.storage_types),
+                                                                @mutable workspace.input
+                                                            ),
                                                         mutable_subslice ->
                                                             |collection_views|::mutable_descriptor(
                                                                 inst.type_id as u32,
@@ -463,7 +470,8 @@ machine emit_byte_prefix(
     state: |block_state|::MachineBlockState,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires slot <= 2147483647u64 {
+    requires slot <= 2147483647u64
+{
     let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let source: u64 = instruction.arg_a as u64;
     let start: u64 = instruction.arg_b as u64;

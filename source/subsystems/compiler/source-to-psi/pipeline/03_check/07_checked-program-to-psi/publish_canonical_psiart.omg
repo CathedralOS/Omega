@@ -1097,7 +1097,7 @@ machine stage_selected_with_names(
                     workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
                     failed_publish_result(workspace.diagnostic_code, 0, 0)
                 },
-                boundary_count != 0 && !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
+                boundary_count != 0 && !|native_bindings|::collect_published_native_bindings(program, typed, resolved, @mutable workspace.input, @mutable workspace.providers.encoded[..], @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
                     workspace.diagnostic_step = 5u8;
                     workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
                     failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
