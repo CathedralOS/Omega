@@ -133,7 +133,7 @@ fn observe(
     for register in &ranges.virtual_registers {
         fixed += register.fixed_constraints.len();
         let mut length = 0u64;
-        for fragment in &register.fragments {
+        for fragment in ranges.fragments(register) {
             events.push((fragment.block, fragment.start, 1i64));
             events.push((fragment.block, fragment.end, -1));
             length += u64::from(fragment.end.0 - fragment.start.0);
@@ -483,9 +483,7 @@ fn witness(
 mod tests {
     use super::*;
     use register_environment::baseline_target_register_environment;
-    use register_homes::{
-        VirtualLegalitySpan, VirtualRegisterAllocationLegality, VirtualRegisterHome,
-    };
+    use register_homes::VirtualRegisterHome;
     use selected_instructions::{
         CopyAffinity, DistinctUseDefTie, EdgeRegisterTransfer, LiveRangePoint, LivenessPosition,
         SelectedBlockId, SelectedInstructionId, VirtualInterference,
@@ -569,6 +567,13 @@ mod tests {
         }
         let ranges = FunctionLiveRanges {
             machine,
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             block_domains: Vec::new(),
             virtual_registers: Vec::new(),
             tied_pairs,

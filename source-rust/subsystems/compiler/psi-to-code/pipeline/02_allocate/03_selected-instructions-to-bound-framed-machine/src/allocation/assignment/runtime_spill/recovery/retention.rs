@@ -109,10 +109,11 @@ mod tests {
                 operand(0, position, RegisterOperandAccess::Use),
                 operand(1, 5, RegisterOperandAccess::Use),
                 operand(2, position + 1, RegisterOperandAccess::Def),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: Default::default(),
         }
     }

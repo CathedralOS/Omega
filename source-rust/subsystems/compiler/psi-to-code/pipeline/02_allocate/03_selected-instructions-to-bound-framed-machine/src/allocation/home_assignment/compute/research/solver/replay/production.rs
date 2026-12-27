@@ -70,6 +70,13 @@ fn run(
     let instruction = SelectedInstructionId(0);
     let ranges = FunctionLiveRanges {
         machine: MachineId::new(1).unwrap(),
+        virtual_occurrences: Box::new([]),
+        virtual_fixed_constraints: Box::new([]),
+        virtual_fragments: Box::new([]),
+        virtual_edge_connectors: Box::new([]),
+        arch_actions: Box::new([]),
+        arch_fragments: Box::new([]),
+        arch_edge_connectors: Box::new([]),
         block_domains: vec![],
         virtual_registers: vec![],
         architectural_units: vec![],
