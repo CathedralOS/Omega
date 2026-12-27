@@ -133,12 +133,18 @@ machine pack(
     // Machine and block rows shrink when split. The compact operation
     // header fits within twice the digest row's width, including varints.
     transition nested.length <= 524288 {
-        true -> pack_rows::<1048576>(text, slots, declarations, proofs, nested, output),
-        false -> pack_rows::<134217728>(text, slots, declarations, proofs, nested, output)
+        true -> {
+            mutable machines: [u8; 1048576];
+            mutable blocks: [u8; 1048576];
+            mutable operations: [u8; 1048576];
+            pack_rows(text, slots, declarations, proofs, nested, output, @mutable machines[..], @mutable blocks[..], @mutable operations[..])
+        },
+        false -> pack_large_module(text, slots, declarations, proofs, nested, output)
     }
 }
 
-machine pack_rows<const Capacity: u64>(
+// Keep the full column buffers out of the small module's frame.
+machine pack_large_module(
     text: @[u8],
     slots: @[|prefix|::IdentitySlot],
     declarations: @[u8],
@@ -146,10 +152,24 @@ machine pack_rows<const Capacity: u64>(
     nested: @[u8],
     output: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
+    mutable machines: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
+    mutable blocks: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
+    mutable operations: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES];
+    pack_rows(text, slots, declarations, proofs, nested, output, @mutable machines[..], @mutable blocks[..], @mutable operations[..])
+}
+
+machine pack_rows(
+    text: @[u8],
+    slots: @[|prefix|::IdentitySlot],
+    declarations: @[u8],
+    proofs: @[u8],
+    nested: @[u8],
+    output: @mutable [u8],
+    machines: @mutable [u8],
+    blocks: @mutable [u8],
+    operations: @mutable [u8]
+) -> |codec_bytes|::WriteResult {
     mutable names: [u8; |canon|::CANONICAL_MAX_ID_TEXT + |canon|::CANONICAL_MAX_IDENTITIES * 4 + 8];
-    mutable machines: [u8; Capacity];
-    mutable blocks: [u8; Capacity];
-    mutable operations: [u8; Capacity];
     mutable page: |prefix|::PageScratch;
     let identities: |codec_bytes|::WriteResult = |prefix|::write_identity_table(@mutable names[..], text, slots);
     transition !identities.ok || identities.next_pos > names.length {
@@ -160,9 +180,9 @@ machine pack_rows<const Capacity: u64>(
                 declarations,
                 proofs,
                 nested,
-                @mutable machines[..],
-                @mutable blocks[..],
-                @mutable operations[..],
+                machines,
+                blocks,
+                operations,
                 output,
                 @mutable page.dictionary[..],
                 @mutable page.model[..],
