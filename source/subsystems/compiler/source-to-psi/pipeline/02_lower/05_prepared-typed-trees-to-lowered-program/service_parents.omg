@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_types.omg as frozen;
 // publication/reach.rs::source_closure and read/supply/services/bindings.rs.
 // Preserve closed subject declarations and the services referenced by
 // calls and contracts. A declaration alone does not imply reach.
@@ -166,6 +167,7 @@ machine add_rows(
 machine add_calls(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
+    applications: @|frozen|::LoweredTypes,
     insts: @[|ir|::LoweredInst],
     n: u64
 ) -> bool8
@@ -174,10 +176,10 @@ machine add_calls(
     transition {
         n == 0 -> true,
         n > insts.length -> false,
-        insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, n - 1),
+        insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, applications, insts, n - 1),
         !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
-        !add_call_owner(graph, typed, insts[n - 1].arg_a as u64) -> false,
-        _ -> add_calls(graph, typed, insts, n - 1)
+        !add_call_owner(graph, typed, applications, insts[n - 1].arg_a as u64) -> false,
+        _ -> add_calls(graph, typed, applications, insts, n - 1)
     }
 }
 
@@ -205,19 +207,20 @@ machine add_requirement(
 machine add_call_owner(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
+    applications: @|frozen|::LoweredTypes,
     application_id: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let index: u64 = application_id -| 1;
     transition {
-        application_id == 0 || application_id > typed.boundary_count as u64 || index >= typed.boundary_applications.length -> false,
+        application_id == 0 || application_id > applications.boundary_count as u64 || index >= applications.boundary_applications.length -> false,
         _ -> {
-            let member: u32 = |types|::boundary_applications_get(typed, index).symbol;
+            let member: u32 = |frozen|::boundary_application_at(applications, index).symbol;
             let slot: u64 = (member as u64) -| 1;
             transition {
                 member == 0u32 || slot >= typed.boundary_owner.length -> false,
-                |types|::boundary_owner_get(typed, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
-                _ -> add(graph, |types|::boundary_owner_get(typed, slot) as u64)
+                |frozen|::boundary_owner_at(applications, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
+                _ -> add(graph, |frozen|::boundary_owner_at(applications, slot) as u64)
             }
         }
     }
@@ -434,7 +437,7 @@ machine close_with_graph(
         (roots in ServiceRoots::Module) && !add_subjects(graph, resolved, resolved.symbol_count as u64) -> false,
         !add_rows(graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
-        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, |ir|::insts_slice(program), program.inst_count as u64) ->
+        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |ir|::insts_slice(program), program.inst_count as u64) ->
             false,
         !expand(graph, resolved, 0u64, budget) -> false,
         !|ir|::ensure_service_closures_len(program, graph.count) -> false,

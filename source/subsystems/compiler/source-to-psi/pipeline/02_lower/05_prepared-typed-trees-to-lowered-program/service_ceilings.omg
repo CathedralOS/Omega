@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_types.omg as frozen;
 use private_progress.omg;
 use service_parents.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -150,7 +151,16 @@ public machine retain_requirements(
                     match service_reaches.count != 0 {
                         true -> {
                             let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
-                            retain_one_requirement(types, resolved, typed, service_reaches, owner, member, program);
+                            retain_one_requirement(
+                                types,
+                                resolved,
+                                typed,
+                                service_reaches,
+                                owner,
+                                member,
+                                |machines|::mach_items_get(signatures, index).native_callback_parameters.count != 0,
+                                program
+                            );
                         },
                         false -> {}
                     };
@@ -168,6 +178,7 @@ machine retain_one_requirement(
     service_reaches: |rel|::PageHandleSpan,
     owner: u32,
     member: u32,
+    native_callbacks: bool8,
     program: @mutable |ir|::LoweredProgram
 )
     reaches |vm|::OsPageMemory {
@@ -176,7 +187,9 @@ machine retain_one_requirement(
     transition member == 0 || slot >= typed.boundary_owner.length {
         true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
         false ->
-            match |types|::boundary_owner_get(typed, slot) != owner {
+            // Native registrars acquire their application at the prepared call.
+            // Retain the declared ceiling here, while its page is available.
+            match |types|::boundary_owner_get(typed, slot) != owner && !(native_callbacks && |types|::boundary_owner_get(typed, slot) == 0 && owner != 0) {
                 true -> {},
                 false ->
                     match row >= 4294967294u64 {
@@ -968,7 +981,7 @@ machine instructions(
                 false -> |ir|::MACHINE_NONE
             };
             transition {
-                inst.op == |ir|::OP_BOUNDARY_CALL && !record_boundary(program, typed, inst.arg_a as u64, boundary_calls, meta) -> false,
+                inst.op == |ir|::OP_BOUNDARY_CALL && !record_boundary(program, inst.arg_a as u64, boundary_calls, meta) -> false,
                 inst.op != |ir|::OP_CALL && stored == |ir|::MACHINE_NONE ->
                     instructions(program, typed, targets, boundary_calls, meta, start, at + 1, remaining - 1),
                 _ -> {
@@ -1027,7 +1040,6 @@ machine index_requirements(
 
 machine record_boundary(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
     application: u64,
     boundary_calls: @mutable [u64],
     meta: @mutable CallsMeta
@@ -1035,14 +1047,14 @@ machine record_boundary(
     let index: u64 = application -| 1;
     let at: u64 = meta.boundary_used;
     transition {
-        application == 0 || index >= typed.boundary_applications.length || application > typed.boundary_count as u64 -> false,
+        application == 0 || index >= program.types.boundary_applications.length || application > program.types.boundary_count as u64 -> false,
         _ -> {
-            let id: u64 = |ir|::requirement_id(program, |types|::boundary_applications_get(typed, index).symbol);
+            let id: u64 = |ir|::requirement_id(program, |frozen|::boundary_application_at(@program.types, index).symbol);
             transition {
                 id == 0 -> true,
                 id > program.requirement_count || at >= boundary_calls.length -> {
                     meta.failed_kind = |ir|::LOWER_REFUSAL_CAPACITY;
-                    meta.failed_symbol = |types|::boundary_applications_get(typed, index).symbol;
+                    meta.failed_symbol = |frozen|::boundary_application_at(@program.types, index).symbol;
                     false
                 },
                 _ -> {

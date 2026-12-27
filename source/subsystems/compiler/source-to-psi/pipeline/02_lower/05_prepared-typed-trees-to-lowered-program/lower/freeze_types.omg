@@ -17,14 +17,31 @@ public machine freeze(
     symbols: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
+    let pending: bool8 = output.boundary_applications.length != 0 && output.symbol_count == 0;
     let type_count: u64 = input.pool.count as u64;
     let length_count: u64 = input.pool.length_count as u64;
     let args_count: u64 = input.pool.args_count as u64;
     transition {
+        pending && (output.boundary_count != input.boundary_count || output.pool.count != input.pool.count || output.pool.args_count != input.pool.args_count || output.pool.kind.length > |tside|::MAX_TYPES || output.pool.args.length > |tside|::MAX_TYPE_ARGS) ->
+            false,
         symbols > |tside|::MAX_TYPED_SYMBOLS || symbols > |declarations|::MAX_SYMBOLS || type_count > input.pool.kind.length || type_count > input.pool.data_a.length || type_count > input.pool.data_b.length || type_count > input.pool.data_c.length || length_count > input.pool.lengths.length || args_count > input.pool.args.length || input.boundary_count > input.boundary_applications.length || input.field_application_count > input.field_applications.length || input.selection_count > input.selections.length || input.erased_data_count > input.erased_data.length ->
             false,
         _ -> {
-            |frozen|::lowered_types_clear(output);
+            // Complete the retained typed prefix without clearing the static
+            // tuples and applications appended during call lowering.
+            match pending {
+                true -> {
+                    output.pool.count = output.pool.kind.length as u32;
+                    output.pool.args_count = output.pool.args.length as u32;
+                    output.boundary_count = output.boundary_applications.length;
+                },
+                false -> {
+                    |frozen|::lowered_types_clear(output);
+                    output.pool.count = input.pool.count;
+                    output.pool.args_count = input.pool.args_count;
+                    output.boundary_count = input.boundary_count;
+                }
+            };
             transition !|publication|::ensure_publication_symbol_capacity(@mutable output.publication, symbols) || !|frozen|::ensure_sym_types_capacity(
                     output,
                     symbols
@@ -40,9 +57,7 @@ public machine freeze(
                 true -> false,
                 false -> {
                     output.publication.symbol_count = symbols as u32;
-                    output.pool.count = input.pool.count;
                     output.pool.length_count = input.pool.length_count;
-                    output.pool.args_count = input.pool.args_count;
                     output.symbol_count = symbols;
                     let sym_types_ok: bool8 = symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
                     types_into_hoisted(input, output, type_count);
@@ -681,7 +696,7 @@ machine boundaries_into(
                 receiver: |tside|::boundary_applications_get(input, index).receiver,
                 signature: |tside|::boundary_applications_get(input, index).signature
             };
-            match |frozen|::push_boundary_application(output, row) {
+            match |frozen|::set_boundary_application_at(output, index, row) {
                 false -> false,
                 true -> boundaries_into(input, output, index + 1, count)
             }

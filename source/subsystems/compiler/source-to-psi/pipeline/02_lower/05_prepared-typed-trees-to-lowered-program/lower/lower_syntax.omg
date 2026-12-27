@@ -2,6 +2,8 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use lower/freeze_types.omg;
+use lower/boundary_contracts.omg;
+use {lowered_program_names}/lowered_types.omg as frozen;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
@@ -666,6 +668,7 @@ public machine init_lowered_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     |lpir|::init_lowered_program(program);
+    |frozen|::lowered_types_clear(@mutable program.types);
 }
 
 public machine init_lowered_program_for_symbols(
@@ -673,6 +676,7 @@ public machine init_lowered_program_for_symbols(
     symbol_count: u64
 ) {
     |lpir|::init_lowered_program_for_symbols(program, symbol_count);
+    |frozen|::lowered_types_clear(@mutable program.types);
 }
 
 // Direct call targets are complete only after all declaration pages
@@ -699,11 +703,11 @@ machine finish(
     typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    |service_ceilings|::finish(roots, resolved, typed, program);
     match |lpir|::is_ok(program) && !|freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) {
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         false -> {}
-    }
+    };
+    |service_ceilings|::finish(roots, resolved, typed, program);
 }
 
 public machine get_expr_val(
@@ -3402,10 +3406,17 @@ machine boundary_guarantees_termination(
     transition {
         index == 0 || index > typed.boundary_count || index > typed.boundary_applications.length -> false,
         _ -> {
-            let member: u64 = |tside|::boundary_applications_get(typed, index - 1).symbol as u64;
-            member > 0 && member <= typed.callable_contracts.length && !|tside|::callable_contracts_get(typed, member - 1).may_diverge
+            member_guarantees_termination(typed, |tside|::boundary_applications_get(typed, index - 1).symbol)
         }
     }
+}
+
+machine member_guarantees_termination(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let member: u64 = symbol as u64;
+    member > 0 && member <= typed.callable_contracts.length && !|tside|::callable_contracts_get(typed, member - 1).may_diverge
 }
 
 // As in build_selections.rs, lower the checked value helper and prepare
@@ -4274,6 +4285,48 @@ machine finish_lower_expr(
                                     let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     let installed: |sealed|::SealedIntrinsicResult = installed_target(resolved, prepared, target);
                                     match target {
+                                        |pside|::CallTarget::BoundaryContract { symbol, signature, first, count } -> {
+                                            let application: u32 = |boundary_contracts|::lower(
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                symbol,
+                                                signature,
+                                                first,
+                                                count,
+                                                value.arguments.count,
+                                                expr_ty,
+                                                program
+                                            );
+                                            match application == 0 {
+                                                true -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, symbol);
+                                                    |lpir|::VALUE_NONE
+                                                },
+                                                false -> {
+                                                    val_map.calls_open_callable = val_map.calls_open_callable || !member_guarantees_termination(typed, symbol);
+                                                    let start: u32 = append_call_args_from_span(
+                                                        tables,
+                                                        typed,
+                                                        prepared,
+                                                        signature,
+                                                        0,
+                                                        value.arguments,
+                                                        val_map,
+                                                        program
+                                                    );
+                                                    |lpir|::append_inst(
+                                                        program,
+                                                        block_id,
+                                                        |lpir|::OP_BOUNDARY_CALL,
+                                                        expr_ty,
+                                                        application,
+                                                        start,
+                                                        value.arguments.count as u64
+                                                    )
+                                                }
+                                            }
+                                        },
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_WORD_ACCESS ->
                                             emit_byte_word(
                                                 tables,
