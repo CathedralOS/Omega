@@ -1,37 +1,7 @@
-// One fixed worker budget per compiler invocation.
-//
-// `ExecutionBudget` spawns a fixed pool of OS worker threads (`omega-worker-N`),
-// each with an 8 MiB stack (`WORKER_STACK_BYTES`), capped by default at
-// `DEFAULT_MAX_WORKERS` (16) unless `RAYON_NUM_THREADS` overrides it. The CLI
-// creates one budget and enters it via `ExecutionBudget::run`; stages use
-// `join`, `scope`, `spawn`, or `worker_budget::prelude::*`, sharing the same
-// workers through thread-local `CURRENT_POOL` and `CURRENT_LINEAGE`.
-//
-// Every parallel barrier (`join`, `scope`, `execute_indexed`) pushes child tasks
-// tagged with a `TaskLineage` node pointing to the caller's lineage. While
-// waiting for a barrier to finish, the waiting thread cooperatively helps by
-// popping LIFO from the shared queue (`try_pop_descendant_of`), checking
-// `push_epoch` against `last_missed_epoch` first to skip redundant mutex locks
-// when no new tasks were pushed. Pool-scoped `Experiment` and `EventReport`
-// guards ride on `PoolState` so diagnostic trials buffer events off the hot path.
-
-// Why we restrict cooperative helping to strict lineage descendants instead of
-// stealing arbitrary queued tasks: a worker waiting inside `join`, `scope`, or
-// `execute_indexed` may hold a non-reentrant `OnceLock` or `Mutex` higher on its
-// call stack (for example, parallel initialization inside `OnceLock::get_or_init`).
-// Stealing an ancestor, sibling, or detached task onto that same thread could
-// re-enter the lock and deadlock. Restricting stealing to `is_descendant_of`
-// keeps nested parallelism deadlock-free while still preventing thread starvation
-// across nested stages.
-
-// This crate is a single-invocation fixed-pool scheduler and narrow Rayon-like
-// iterator layer, not a general async runtime or cross-process scheduler. Work
-// outside an `ExecutionBudget` runs inline (or on a temporary single-worker
-// budget via `within_budget`).
-
-// Indexed parallel iterator combinators live in `parallel.rs`; concurrency,
-// stack-depth, lineage-reentrancy, and experiment-event tests sit at the bottom
-// of this file.
+//! Fixed invocation workers. Indexed work uses disjoint ranges and direct
+//! worker mailboxes. Only dynamically spawned tasks use the queue. A scope
+//! may help its own descendants while waiting, never unrelated tasks that
+//! could re-enter locks held higher on the caller's stack.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -46,12 +16,14 @@ pub mod prelude {
 }
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::{OnceLock, atomic::AtomicPtr};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -68,57 +40,53 @@ fn default_host_workers(available: usize) -> usize {
     available.clamp(1, DEFAULT_MAX_WORKERS)
 }
 
-/// Run `work` over `units` with one grow-only recycled arena `A` per thread.
-/// Runs inline on the calling thread when `workers <= 1 || units.len() < 4`;
-/// otherwise splits into contiguous disjoint chunks across `std::thread::scope`.
-/// Returns results in exact deterministic index order with zero locks or nesting.
+/// Recycle one arena per range and merge results in input order.
 pub fn run_units<T: Sync, A, R: Send>(
     units: &[T],
     workers: usize,
     init: impl Fn() -> A + Sync,
     work: impl Fn(&mut A, usize, &T) -> R + Sync,
 ) -> Vec<R> {
+    let run = |range: std::ops::Range<usize>| {
+        let mut arena = init();
+        range
+            .map(|index| work(&mut arena, index, &units[index]))
+            .collect::<Vec<_>>()
+    };
     if units.is_empty() {
         return Vec::new();
     }
-    // Honor OMEGA_WORKERS first, falling back to RAYON_NUM_THREADS (via configured_host_workers).
-    let workers = workers.min(configured_host_workers());
     if workers <= 1 || units.len() < 4 {
-        let mut arena = init();
-        return units
-            .iter()
-            .enumerate()
-            .map(|(index, unit)| work(&mut arena, index, unit))
-            .collect();
+        return run(0..units.len());
     }
-    let chunk_size = units.len().div_ceil(workers.min(units.len()));
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = units
-            .chunks(chunk_size)
-            .enumerate()
-            .map(|(chunk_index, chunk)| {
-                let start = chunk_index * chunk_size;
-                let init = &init;
-                let work = &work;
-                scope.spawn(move || {
-                    let mut arena = init();
-                    chunk
-                        .iter()
-                        .enumerate()
-                        .map(|(offset, unit)| work(&mut arena, start + offset, unit))
-                        .collect::<Vec<R>>()
+    let workers = workers.min(configured_host_workers());
+    if workers == 1 {
+        return run(0..units.len());
+    }
+    let mut output = Vec::with_capacity(units.len());
+    if on_budget_worker() {
+        dispatch(units.len(), 1, workers, run, |part| output.extend(part));
+    } else {
+        let width = units.len().div_ceil(workers);
+        thread::scope(|scope| {
+            let handles: Vec<_> = (width..units.len())
+                .step_by(width)
+                .map(|start| {
+                    let run = &run;
+                    scope.spawn(move || run(start..(start + width).min(units.len())))
                 })
-            })
-            .collect();
-        let mut out = Vec::with_capacity(units.len());
-        for handle in handles {
-            match handle.join() {
-                Ok(part) => out.extend(part),
-                Err(payload) => std::panic::resume_unwind(payload),
+                .collect();
+            output.extend(run(0..width));
+            for handle in handles {
+                output.extend(
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                );
             }
-        }
-        out
-    })
+        });
+    }
+    output
 }
 
 fn configured_host_workers() -> usize {
@@ -136,23 +104,14 @@ fn configured_host_workers() -> usize {
     default_host_workers(available)
 }
 
-static NEXT_LINEAGE_ID: AtomicU64 = AtomicU64::new(1);
-
 struct TaskLineage {
-    id: u64,                          // Globally unique monotonic ID from `NEXT_LINEAGE_ID`.
-    parent: Option<Arc<TaskLineage>>, // Enclosing barrier's lineage for `is_descendant_of` walks.
+    helper: Mailbox,
+    parent: Option<Arc<TaskLineage>>,
 }
-
 impl TaskLineage {
-    fn is_descendant_of(&self, ancestor_id: u64) -> bool {
-        let mut cursor = Some(self);
-        while let Some(node) = cursor {
-            if node.id == ancestor_id {
-                return true;
-            }
-            cursor = node.parent.as_deref();
-        }
-        false
+    fn is_descendant_of(&self, ancestor: &Self) -> bool {
+        std::iter::successors(Some(self), |node| node.parent.as_deref())
+            .any(|node| std::ptr::eq(node, ancestor))
     }
 }
 
@@ -167,7 +126,7 @@ fn current_lineage() -> Option<Arc<TaskLineage>> {
 
 fn next_child_lineage() -> Arc<TaskLineage> {
     Arc::new(TaskLineage {
-        id: NEXT_LINEAGE_ID.fetch_add(1, Ordering::Relaxed),
+        helper: Mailbox::new(thread::current()),
         parent: current_lineage(),
     })
 }
@@ -223,6 +182,22 @@ pub(crate) struct Task {
 unsafe impl Send for Task {}
 
 impl Task {
+    // SAFETY: The caller must join the task before any borrowed data expires.
+    unsafe fn borrowed<F: FnOnce() + Send>(
+        lineage: Option<Arc<TaskLineage>>,
+        operation: F,
+    ) -> Self {
+        unsafe fn run<F: FnOnce()>(data: *mut ()) {
+            // SAFETY: Each queued task is removed and consumed exactly once.
+            let operation = unsafe { Box::from_raw(data.cast::<F>()) };
+            operation();
+        }
+        Self {
+            run: run::<F>,
+            data: Box::into_raw(Box::new(operation)).cast(),
+            lineage,
+        }
+    }
     #[inline]
     fn execute(self) {
         let _lineage_guard = LineageGuard::enter(self.lineage);
@@ -314,6 +289,14 @@ pub struct Experiment(Arc<PoolState>);
 
 type SharedState = Arc<dyn std::any::Any + Send + Sync>;
 
+#[derive(Default)]
+struct Diagnostics {
+    context: Option<ExperimentState>,
+    events: EventCounts,
+    trial: Option<EventCounts>,
+    probing: bool,
+}
+
 struct ExperimentState {
     primary: SharedState,
     companion: Option<SharedState>,
@@ -321,22 +304,22 @@ struct ExperimentState {
 
 pub fn begin_experiment<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Option<Experiment> {
     let pool = current_pool()?;
-    let mut slot = pool.context.lock().ok()?;
-    if slot.is_some() {
+    let mut slot = pool.diagnostics();
+    if slot.context.is_some() {
         return None;
     }
-    *slot = Some(ExperimentState {
+    slot.context = Some(ExperimentState {
         primary: state,
         companion: None,
     });
-    pool.probing.store(true, Ordering::Release);
+    slot.probing = true;
     drop(slot);
     Some(Experiment(pool))
 }
 pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
     let pool = current_pool()?;
-    let slot = pool.context.lock().ok()?;
-    let state = slot.as_ref()?;
+    let slot = pool.diagnostics();
+    let state = slot.context.as_ref()?;
     if state.primary.is::<T>() {
         state.primary.clone().downcast().ok()
     } else {
@@ -346,8 +329,8 @@ pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
 impl Experiment {
     /// Bind a second stage to this same trial. Both states expire together.
     pub fn attach<T: std::any::Any + Send + Sync>(&self, state: Arc<T>) -> Option<()> {
-        let mut slot = self.0.context.lock().ok()?;
-        let context = slot.as_mut()?;
+        let mut slot = self.0.diagnostics();
+        let context = slot.context.as_mut()?;
         if context.primary.is::<T>() || context.companion.is_some() {
             return None;
         }
@@ -361,34 +344,28 @@ impl Experiment {
         if !self.0.reporting.load(Ordering::Acquire) {
             return (run(), EventCounts::new());
         }
-        *self.0.trial_events.lock().unwrap() = Some(EventCounts::new());
+        self.0.diagnostics().trial = Some(EventCounts::new());
         let result = run();
-        let events = self.0.trial_events.lock().unwrap().take().unwrap();
+        let events = self.0.diagnostics().trial.take().unwrap();
         (result, events)
     }
 
     pub fn publish_events(&self, captured: EventCounts) {
-        self.0.events.lock().unwrap().merge(captured);
+        self.0.diagnostics().events.merge(captured);
     }
 
     pub fn publish(&self) {
-        self.0.probing.store(false, Ordering::Release);
+        self.0.diagnostics().probing = false;
     }
 }
 impl Drop for Experiment {
     fn drop(&mut self) {
-        let mut slot = self
-            .0
-            .context
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        self.0
-            .trial_events
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
-        self.publish();
-        *slot = None;
+        let mut state = self.0.diagnostics();
+        state.trial = None;
+        state.probing = false;
+        let context = state.context.take();
+        drop(state);
+        drop(context);
     }
 }
 
@@ -413,23 +390,13 @@ pub fn begin_event_report() -> Option<EventReport> {
 
 impl EventReport {
     pub fn counts(&self) -> EventCounts {
-        std::mem::take(
-            &mut *self
-                .0
-                .events
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()),
-        )
+        std::mem::take(&mut self.0.diagnostics().events)
     }
 }
 
 impl Drop for EventReport {
     fn drop(&mut self) {
-        self.0
-            .events
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
+        self.0.diagnostics().events.clear();
         self.0.reporting.store(false, Ordering::Release);
     }
 }
@@ -445,147 +412,95 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
                 Some(literal) => Arc::from(literal),
                 None => Arc::from(event.to_string()),
             };
-            if pool.probing.load(Ordering::Acquire) {
-                let mut trial = pool
-                    .trial_events
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                if let Some(events) = trial.as_mut() {
-                    events.add((id, message), 1);
-                }
-                return;
+            let mut state = pool.diagnostics();
+            if !state.probing {
+                state.events.add((id, message), 1);
+            } else if let Some(trial) = &mut state.trial {
+                trial.add((id, message), 1);
             }
-            let mut events = pool
-                .events
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            events.add((id, message), 1);
         }
     });
 }
 
 pub(crate) struct PoolState {
-    context: Mutex<Option<ExperimentState>>, // Active pool-scoped `Experiment` primary/companion state.
-    probing: AtomicBool, // `true` while an `Experiment` is active and unpublished; routes events to `trial_events`.
-    reporting: AtomicBool, // `true` while an `EventReport` guard is live; fast-path gate for `record_event`.
-    events: Mutex<EventCounts>, // Published diagnostic event counts for the active `EventReport`.
-    trial_events: Mutex<Option<EventCounts>>, // Buffered events for an active `Experiment::capture_events` trial.
-    workers: usize,                           // Fixed worker thread count (`>= 1`).
-    queued: AtomicUsize, // Approximate queued task count for fast empty-queue check.
-    push_epoch: AtomicU64, // Monotonic counter bumped on every push so waiting helpers skip redundant locks.
-    state: Mutex<QueueState>, // Shared FIFO/LIFO task queue and shutdown flag.
-    cv: Condvar,           // Wakes sleeping worker threads on task push or shutdown.
+    diagnostics: Mutex<Diagnostics>,
+    reporting: AtomicBool,
+    workers: usize,
+    mailboxes: OnceLock<Box<[Mailbox]>>,
+    state: Mutex<QueueState>,
 }
 
 impl PoolState {
     fn new(workers: usize) -> Self {
         Self {
             workers,
-            context: Mutex::default(),
-            probing: AtomicBool::new(false),
+            diagnostics: Mutex::default(),
             reporting: AtomicBool::new(false),
-            events: Mutex::default(),
-            trial_events: Mutex::default(),
-            queued: AtomicUsize::new(0),
-            push_epoch: AtomicU64::new(1),
+            mailboxes: OnceLock::new(),
             state: Mutex::new(QueueState {
-                queue: VecDeque::with_capacity(workers * 4),
+                queue: VecDeque::new(),
                 shutdown: false,
             }),
-            cv: Condvar::new(),
+        }
+    }
+
+    fn diagnostics(&self) -> std::sync::MutexGuard<'_, Diagnostics> {
+        self.diagnostics
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn wake(&self) {
+        if let Some(workers) = self.mailboxes.get() {
+            for mailbox in workers {
+                mailbox.worker.unpark();
+            }
         }
     }
 
     fn push_one(&self, task: Task) {
-        let mut queue_guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned_queue| poisoned_queue.into_inner());
-        queue_guard.queue.push_back(task);
-        self.queued
-            .store(queue_guard.queue.len(), Ordering::Release);
-        self.push_epoch.fetch_add(1, Ordering::Release);
-        drop(queue_guard);
-        self.cv.notify_one();
+        self.state.lock().unwrap().queue.push_back(task);
+        self.wake();
     }
 
-    pub(crate) fn push_many(&self, task_count: usize, mut make_task: impl FnMut() -> Task) {
-        if task_count == 0 {
-            return;
-        }
-        let mut queue_guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned_queue| poisoned_queue.into_inner());
-        queue_guard.queue.reserve(task_count);
-        for _ in 0..task_count {
-            queue_guard.queue.push_back(make_task());
-        }
-        self.queued
-            .store(queue_guard.queue.len(), Ordering::Release);
-        self.push_epoch.fetch_add(1, Ordering::Release);
-        drop(queue_guard);
-        if task_count == 1 {
-            self.cv.notify_one();
-        } else {
-            self.cv.notify_all();
-        }
-    }
-
-    pub(crate) fn try_pop_descendant_of(
-        &self,
-        ancestor_id: u64,
-        last_missed_epoch: &mut u64,
-    ) -> Option<Task> {
-        if self.queued.load(Ordering::Acquire) == 0 {
-            return None;
-        }
-        if self.push_epoch.load(Ordering::Acquire) == *last_missed_epoch {
-            return None;
-        }
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let current_epoch = self.push_epoch.load(Ordering::Acquire);
-        // LIFO search keeps hot nested work cache-local while refusing to steal
-        // ancestor, sibling, or detached tasks that could re-enter a
-        // non-reentrant `OnceLock` or `Mutex` held on the waiting thread's stack.
-        let Some(task_index) = guard.queue.iter().rposition(|task| {
-            task.lineage
-                .as_deref()
-                .is_some_and(|lineage| lineage.is_descendant_of(ancestor_id))
-        }) else {
-            *last_missed_epoch = current_epoch;
-            return None;
-        };
-        let task = guard.queue.remove(task_index);
-        self.queued.store(guard.queue.len(), Ordering::Release);
-        task
-    }
-
-    fn pop_or_wait(&self) -> Option<Task> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+    fn serve(&self, index: usize) {
         loop {
-            if let Some(task) = guard.queue.pop_front() {
-                self.queued.store(guard.queue.len(), Ordering::Release);
-                return Some(task);
+            if self
+                .mailboxes
+                .get()
+                .is_some_and(|workers| workers[index].help())
+            {
+                continue;
             }
-            if guard.shutdown {
-                return None;
+            let mut state = self.state.lock().unwrap();
+            if let Some(task) = state.queue.pop_front() {
+                drop(state);
+                task.execute();
+            } else if state.shutdown {
+                return;
+            } else {
+                drop(state);
+                thread::park();
             }
-            guard = self
-                .cv
-                .wait(guard)
-                .unwrap_or_else(|poison| poison.into_inner());
         }
     }
 
-    pub(crate) fn worker_count(&self) -> usize {
-        self.workers
+    fn help(&self, ancestor: &TaskLineage) -> bool {
+        if ancestor.helper.help() {
+            return true;
+        }
+        let mut state = self.state.lock().unwrap();
+        let Some(index) = state.queue.iter().rposition(|task| {
+            task.lineage
+                .as_ref()
+                .is_some_and(|node| node.is_descendant_of(ancestor))
+        }) else {
+            return false;
+        };
+        let task = state.queue.remove(index).unwrap();
+        drop(state);
+        task.execute();
+        true
     }
 }
 
@@ -618,34 +533,24 @@ impl ExecutionBudget {
                 .name(format!("omega-worker-{index}"))
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || {
-                    CURRENT_POOL.with(|cell| {
-                        *cell.borrow_mut() = Some(Arc::clone(&worker_pool));
-                    });
-                    while let Some(task) = worker_pool.pop_or_wait() {
-                        task.execute();
-                    }
-                    CURRENT_POOL.with(|cell| {
-                        *cell.borrow_mut() = None;
-                    });
-                    CURRENT_LINEAGE.with(|cell| {
-                        *cell.borrow_mut() = None;
-                    });
+                    PoolHandle(Some(worker_pool.clone())).enter(|| worker_pool.serve(index));
                 })
-                .map_err(|spawn_error| {
-                    let mut guard = pool
-                        .state
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    guard.shutdown = true;
-                    drop(guard);
-                    pool.cv.notify_all();
-                    for worker_handle in handles.drain(..) {
-                        let _ = worker_handle.join();
+                .map_err(|error| {
+                    pool.state.lock().unwrap().shutdown = true;
+                    for handle in handles.drain(..) {
+                        handle.thread().unpark();
+                        let _ = handle.join();
                     }
-                    WorkerPoolBuildError(spawn_error)
+                    WorkerPoolBuildError(error)
                 })?;
             handles.push(handle);
         }
+        pool.mailboxes.get_or_init(|| {
+            handles
+                .iter()
+                .map(|handle| Mailbox::new(handle.thread().clone()))
+                .collect()
+        });
         Ok(Self { pool, handles })
     }
 
@@ -668,71 +573,24 @@ impl ExecutionBudget {
         if on_this_pool {
             return operation();
         }
-
-        struct RunLatch<F, Output> {
-            operation: Mutex<Option<F>>,
-            result: Mutex<Option<thread::Result<Output>>>,
-            cv: Condvar,
-        }
-
-        unsafe fn run_trampoline<F: FnOnce() -> Output + Send, Output: Send>(pointer: *mut ()) {
-            // SAFETY: Caller waits on `latch.cv` until `result` is stored and lock released.
-            let latch = unsafe { &*pointer.cast::<RunLatch<F, Output>>() };
-            let operation = latch
-                .operation
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .take()
-                .expect("run latch executed once");
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
-            let mut result = latch
-                .result
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            *result = Some(outcome);
-            latch.cv.notify_one();
-        }
-
-        let latch = RunLatch {
-            operation: Mutex::new(Some(operation)),
-            result: Mutex::new(None),
-            cv: Condvar::new(),
-        };
-        let latch_pointer = (&raw const latch).cast_mut().cast::<()>();
-        self.pool.push_one(Task {
-            run: run_trampoline::<F, Output>,
-            data: latch_pointer,
-            lineage: None,
+        let (sender, receiver) = std::sync::mpsc::sync_channel(0);
+        // SAFETY: The rendezvous happens after the closure has been consumed.
+        self.pool.push_one(unsafe {
+            Task::borrowed(None, move || {
+                let _ = sender.send(catch_unwind(AssertUnwindSafe(operation)));
+            })
         });
-
-        let mut result = latch
-            .result
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        while result.is_none() {
-            result = latch
-                .cv
-                .wait(result)
-                .unwrap_or_else(|poison| poison.into_inner());
-        }
-        match result.take().expect("run latch populated") {
-            Ok(value) => value,
-            Err(payload) => std::panic::resume_unwind(payload),
-        }
+        receiver
+            .recv()
+            .unwrap()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 
 impl Drop for ExecutionBudget {
     fn drop(&mut self) {
-        {
-            let mut guard = self
-                .pool
-                .state
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            guard.shutdown = true;
-        }
-        self.pool.cv.notify_all();
+        self.pool.state.lock().unwrap().shutdown = true;
+        self.pool.wake();
         for handle in self.handles.drain(..) {
             let _ = handle.join();
         }
@@ -801,22 +659,18 @@ where
     F: FnOnce() + Send + 'static,
 {
     if let Some(pool) = current_pool() {
-        unsafe fn run_boxed<F: FnOnce() + Send + 'static>(pointer: *mut ()) {
-            // SAFETY: Allocated via `Box::into_raw` below and executed once.
-            let func = unsafe { Box::from_raw(pointer.cast::<F>()) };
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(func));
-        }
-        let data = Box::into_raw(Box::new(operation)).cast::<()>();
-        pool.push_one(Task {
-            run: run_boxed::<F>,
-            data,
-            lineage: None,
+        // SAFETY: Detached work owns all its inputs.
+        pool.push_one(unsafe {
+            Task::borrowed(None, move || {
+                let _ = catch_unwind(AssertUnwindSafe(operation));
+            })
         });
     } else {
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("omega-detached-worker".to_owned())
             .stack_size(WORKER_STACK_BYTES)
-            .spawn(operation);
+            .spawn(operation)
+            .expect("spawn detached worker");
     }
 }
 
@@ -828,158 +682,29 @@ where
     RA: Send,
     RB: Send,
 {
-    let Some(pool) = current_pool().filter(|pool| pool.workers > 1) else {
+    if current_workers() == 1 {
         return (oper_a(), oper_b());
-    };
-
-    // Heap-owned handle so if the caller reclaims `oper_b` before any worker
-    // pops the queued task, the stale queued task sees `None` and never touches
-    // caller stack memory.
-    struct JoinSlot {
-        job_ptr: Mutex<Option<*mut ()>>,
-        done: AtomicBool,
-        done_mu: Mutex<()>,
-        done_cv: Condvar,
     }
-    // SAFETY: The raw pointer points to a `JoinJob<B, RB>` whose fields are `Send`/`Sync`
-    // and is only dereferenced while `done` has not yet been signaled.
-    unsafe impl Send for JoinSlot {}
-    unsafe impl Sync for JoinSlot {}
-
-    struct JoinJob<B, RB> {
-        oper_b: Option<B>,
-        result_b: Option<thread::Result<RB>>,
-    }
-
-    unsafe fn run_b_task<B: FnOnce() -> RB + Send, RB: Send>(slot_ptr: *mut ()) {
-        // SAFETY: Allocated via `Arc::into_raw` below; consumed once here.
-        let slot = unsafe { Arc::from_raw(slot_ptr.cast::<JoinSlot>()) };
-        let Some(job_ptr) = slot
-            .job_ptr
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        else {
-            return;
-        };
-        // SAFETY: We exclusively claimed `job_ptr`; caller will block on `slot.done`
-        // and acquire `slot.done_mu` before returning or dropping `job`.
-        let job = unsafe { &mut *job_ptr.cast::<JoinJob<B, RB>>() };
-        let right_operation = job.oper_b.take().expect("join right closure available");
-        job.result_b = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            right_operation,
-        )));
-        slot.done.store(true, Ordering::Release);
-        let _guard = slot
-            .done_mu
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        slot.done_cv.notify_one();
-    }
-
-    let mut job = JoinJob {
-        oper_b: Some(oper_b),
-        result_b: None,
-    };
-    let slot = Arc::new(JoinSlot {
-        job_ptr: Mutex::new(Some((&raw mut job).cast::<()>())),
-        done: AtomicBool::new(false),
-        done_mu: Mutex::new(()),
-        done_cv: Condvar::new(),
+    let mut right = None;
+    let left = scope(|tasks| {
+        tasks.spawn(|_| right = Some(oper_b()));
+        oper_a()
     });
-    let lineage = next_child_lineage();
-    let _lineage_guard = LineageGuard::enter(Some(Arc::clone(&lineage)));
-    let worker_slot = Arc::into_raw(Arc::clone(&slot)).cast_mut().cast::<()>();
-    pool.push_one(Task {
-        run: run_b_task::<B, RB>,
-        data: worker_slot,
-        lineage: Some(Arc::clone(&lineage)),
-    });
-
-    let res_a = std::panic::catch_unwind(std::panic::AssertUnwindSafe(oper_a));
-
-    let reclaimed = slot
-        .job_ptr
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .take();
-    let res_b = if reclaimed.is_some() {
-        // Reclaimed before any worker touched `job`; run `oper_b` directly.
-        let right_operation = job.oper_b.take().expect("join right closure available");
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(right_operation))
-    } else {
-        // Another worker claimed `job`; cooperatively help only descendants of
-        // this `join` until it completes.
-        let mut last_missed_epoch = 0u64;
-        while !slot.done.load(Ordering::Acquire) {
-            if let Some(task) = pool.try_pop_descendant_of(lineage.id, &mut last_missed_epoch) {
-                task.execute();
-            } else {
-                let guard = slot
-                    .done_mu
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                if !slot.done.load(Ordering::Acquire) {
-                    let _ = slot.done_cv.wait_timeout(guard, Duration::from_micros(50));
-                }
-            }
-        }
-        let _guard = slot
-            .done_mu
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        job.result_b.take().expect("join right result populated")
-    };
-
-    match (res_a, res_b) {
-        (Ok(left), Ok(right)) => (left, right),
-        (Err(left_panic), _) => std::panic::resume_unwind(left_panic),
-        (_, Err(right_panic)) => std::panic::resume_unwind(right_panic),
-    }
+    (left, right.expect("joined right task"))
 }
 
 /// Scoped task spawner for DAG-shaped parallel work on the current budget.
 pub struct Scope<'scope> {
-    state: *const ScopeState,
-    _marker: PhantomData<fn(&'scope ()) -> &'scope ()>,
+    state: Arc<ScopeState>,
+    marker: PhantomData<fn(&'scope ()) -> &'scope ()>,
 }
-
-// SAFETY: `Scope` holds an immutable pointer to a `Sync` `ScopeState` whose
-// lifetime covers the entire `scope()` call.
-unsafe impl Sync for Scope<'_> {}
-unsafe impl Send for Scope<'_> {}
 
 struct ScopeState {
-    pool: Option<Arc<PoolState>>, // `None` when running single-threaded/outside a multi-worker pool (uses `local_queue`).
-    lineage: Option<Arc<TaskLineage>>, // Lineage shared by all tasks spawned into this scope.
-    pending: AtomicUsize,         // Starts at 1 for the root `op` body plus 1 per spawned task.
-    panic: Mutex<Option<Box<dyn Any + Send>>>, // First child panic captured for re-throw on `scope()` exit.
-    done_mu: Mutex<bool>, // Synchronizes final task completion before stack-allocated `ScopeState` drops.
-    done_cv: Condvar,     // Signaled by the single task that decrements `pending` from 1 to 0.
-    local_queue: Mutex<VecDeque<Task>>, // Fallback queue drained inline when `pool` is `None`.
-}
-
-impl ScopeState {
-    fn record_panic(&self, payload: Box<dyn Any + Send>) {
-        let mut slot = self
-            .panic
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if slot.is_none() {
-            *slot = Some(payload);
-        }
-    }
-
-    fn finish_one(&self) {
-        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let mut done = self
-                .done_mu
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            *done = true;
-            self.done_cv.notify_one();
-        }
-    }
+    pool: Option<Arc<PoolState>>,
+    lineage: Arc<TaskLineage>,
+    pending: AtomicUsize,
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
+    local_queue: Mutex<VecDeque<Task>>,
 }
 
 impl<'scope> Scope<'scope> {
@@ -988,51 +713,27 @@ impl<'scope> Scope<'scope> {
     where
         F: FnOnce(&Scope<'scope>) + Send + 'scope,
     {
-        struct ScopeJob<F> {
-            state: *const ScopeState,
-            body: F,
-        }
-
-        unsafe fn run_scope_job<'scope, F: FnOnce(&Scope<'scope>) + Send + 'scope>(
-            pointer: *mut (),
-        ) {
-            // SAFETY: Allocated with `Box::into_raw` below and executed once before `scope()` returns.
-            let job = unsafe { Box::from_raw(pointer.cast::<ScopeJob<F>>()) };
-            let state = unsafe { &*job.state };
-            let scope = Scope {
-                state: job.state,
-                _marker: PhantomData,
-            };
-            let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                (job.body)(&scope);
-            }));
-            if let Err(payload) = panic_result {
-                state.record_panic(payload);
-            }
-            state.finish_one();
-        }
-
-        // SAFETY: `self.state` lives until `scope()` waits for `pending == 0`.
-        let state = unsafe { &*self.state };
-        state.pending.fetch_add(1, Ordering::AcqRel);
-        let data = Box::into_raw(Box::new(ScopeJob {
-            state: self.state,
-            body,
-        }))
-        .cast::<()>();
-        let task = Task {
-            run: run_scope_job::<'scope, F>,
-            data,
-            lineage: state.lineage.clone(),
+        let child = Scope {
+            state: self.state.clone(),
+            marker: PhantomData,
         };
-        if let Some(pool) = state.pool.as_ref() {
+        self.state.pending.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: scope waits for all children, including recursive spawns.
+        let task = unsafe {
+            Task::borrowed(Some(self.state.lineage.clone()), move || {
+                let result = catch_unwind(AssertUnwindSafe(|| body(&child)));
+                if let Err(panic) = result {
+                    child.state.panic.lock().unwrap().get_or_insert(panic);
+                }
+                if child.state.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    child.state.lineage.helper.worker.unpark();
+                }
+            })
+        };
+        if let Some(pool) = &self.state.pool {
             pool.push_one(task);
         } else {
-            state
-                .local_queue
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .push_back(task);
+            self.state.local_queue.lock().unwrap().push_back(task);
         }
     }
 }
@@ -1044,224 +745,191 @@ where
     OP: FnOnce(&Scope<'scope>) -> R + Send,
     R: Send,
 {
-    let pool = current_pool().filter(|pool| pool.workers > 1);
-    let lineage = pool.as_ref().map(|_| next_child_lineage());
-    let _lineage_guard = LineageGuard::enter(lineage.clone());
-    // Start `pending` at 1 for the root `operation` call so spawned tasks cannot drive
-    // `pending` to 0 (and touch `done_mu`) before `operation` finishes spawning.
-    let state = ScopeState {
-        pool,
-        lineage,
-        pending: AtomicUsize::new(1),
-        panic: Mutex::new(None),
-        done_mu: Mutex::new(false),
-        done_cv: Condvar::new(),
-        local_queue: Mutex::new(VecDeque::new()),
-    };
-    let scope_handle = Scope {
-        state: &raw const state,
-        _marker: PhantomData,
-    };
-
-    let body_res =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(&scope_handle)));
-
-    if let Some(pool) = state.pool.as_ref() {
-        let ancestor_id = state
-            .lineage
-            .as_ref()
-            .expect("pooled scope always carries a task lineage")
-            .id;
-        if state.pending.fetch_sub(1, Ordering::AcqRel) > 1 {
-            let mut last_missed_epoch = 0u64;
-            while state.pending.load(Ordering::Acquire) > 0 {
-                if let Some(task) = pool.try_pop_descendant_of(ancestor_id, &mut last_missed_epoch)
-                {
-                    task.execute();
-                } else {
-                    let guard = state
-                        .done_mu
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    if !*guard {
-                        let _ = state.done_cv.wait_timeout(guard, Duration::from_micros(50));
-                    }
-                }
-            }
-            // :StackBarrierUnlock — wait until the final worker sets `*done = true` and
-            // releases `done_mu` so no worker can still touch stack-allocated state after return.
-            let mut done = state
-                .done_mu
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            while !*done {
-                done = state
-                    .done_cv
-                    .wait(done)
-                    .unwrap_or_else(|poison| poison.into_inner());
-            }
-        }
-    } else {
-        loop {
-            let next = state
-                .local_queue
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .pop_front();
-            match next {
-                Some(task) => task.execute(),
-                None => break,
-            }
-        }
-    }
-
-    if let Err(payload) = body_res {
-        std::panic::resume_unwind(payload);
-    }
-    if let Some(payload) = state
-        .panic
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .take()
-    {
-        std::panic::resume_unwind(payload);
-    }
-    body_res.expect("body succeeded")
-}
-
-/// Execute `item_count` indexed work items in chunks of `items_per_claim` across the current
-/// budget's workers using dynamic work claiming and cooperative helping.
-pub(crate) fn execute_indexed<W>(item_count: usize, items_per_claim: usize, run_worker: W)
-where
-    W: Fn(&AtomicUsize, usize, usize) + Sync,
-{
-    if item_count == 0 {
-        return;
-    }
-    let items_per_claim = items_per_claim.max(1);
-    let Some(pool) = current_pool().filter(|pool| pool.workers > 1) else {
-        let next_item_index = AtomicUsize::new(0);
-        run_worker(&next_item_index, item_count, items_per_claim);
-        return;
-    };
-    let claim_count = item_count.div_ceil(items_per_claim);
-    if claim_count <= 1 {
-        let next_item_index = AtomicUsize::new(0);
-        run_worker(&next_item_index, item_count, items_per_claim);
-        return;
-    }
-
-    struct BatchShared<'a, W> {
-        next_item_index: AtomicUsize,
-        item_count: usize,
-        items_per_claim: usize,
-        remaining_helpers: AtomicUsize,
-        panic: Mutex<Option<Box<dyn Any + Send>>>,
-        done_mu: Mutex<bool>,
-        done_cv: Condvar,
-        run_worker: &'a W,
-    }
-
-    unsafe fn run_helper<W: Fn(&AtomicUsize, usize, usize) + Sync>(pointer: *mut ()) {
-        // SAFETY: Caller waits until `*done == true` under `done_mu` before returning.
-        let shared = unsafe { &*pointer.cast::<BatchShared<'_, W>>() };
-        let helper_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (shared.run_worker)(
-                &shared.next_item_index,
-                shared.item_count,
-                shared.items_per_claim,
-            );
-        }));
-        if let Err(payload) = helper_result {
-            let mut slot = shared
-                .panic
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if slot.is_none() {
-                *slot = Some(payload);
-            }
-            shared
-                .next_item_index
-                .store(shared.item_count, Ordering::Relaxed);
-        }
-        if shared.remaining_helpers.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let mut done = shared
-                .done_mu
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            *done = true;
-            shared.done_cv.notify_one();
-        }
-    }
-
-    let helpers = claim_count.min(pool.worker_count()) - 1;
-    let shared = BatchShared {
-        next_item_index: AtomicUsize::new(0),
-        item_count,
-        items_per_claim,
-        remaining_helpers: AtomicUsize::new(helpers),
-        panic: Mutex::new(None),
-        done_mu: Mutex::new(false),
-        done_cv: Condvar::new(),
-        run_worker: &run_worker,
-    };
     let lineage = next_child_lineage();
-    let _lineage_guard = LineageGuard::enter(Some(Arc::clone(&lineage)));
-    let shared_pointer = (&raw const shared).cast_mut().cast::<()>();
-    pool.push_many(helpers, || Task {
-        run: run_helper::<W>,
-        data: shared_pointer,
-        lineage: Some(Arc::clone(&lineage)),
+    let _guard = LineageGuard::enter(Some(lineage.clone()));
+    let state = Arc::new(ScopeState {
+        pool: current_pool().filter(|pool| pool.workers > 1),
+        lineage,
+        pending: AtomicUsize::new(0),
+        panic: Mutex::default(),
+        local_queue: Mutex::default(),
     });
-
-    let caller_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_worker(&shared.next_item_index, item_count, items_per_claim);
-    }));
-    if caller_result.is_err() {
-        shared.next_item_index.store(item_count, Ordering::Relaxed);
-    }
-
-    let mut last_missed_epoch = 0u64;
-    while shared.remaining_helpers.load(Ordering::Acquire) > 0 {
-        if let Some(task) = pool.try_pop_descendant_of(lineage.id, &mut last_missed_epoch) {
-            task.execute();
-        } else {
-            let guard = shared
-                .done_mu
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if !*guard {
-                let _ = shared
-                    .done_cv
-                    .wait_timeout(guard, Duration::from_micros(50));
+    let tasks = Scope {
+        state: state.clone(),
+        marker: PhantomData,
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| operation(&tasks)));
+    while state.pending.load(Ordering::Acquire) != 0 {
+        if let Some(pool) = &state.pool {
+            if !pool.help(&state.lineage) {
+                thread::park_timeout(Duration::from_micros(50));
             }
+        } else {
+            let task = state.local_queue.lock().unwrap().pop_front().unwrap();
+            task.execute();
         }
     }
-    // :StackBarrierUnlock
-    let mut done = shared
-        .done_mu
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    while !*done {
-        done = shared
-            .done_cv
-            .wait(done)
-            .unwrap_or_else(|poison| poison.into_inner());
+    let output = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    if let Some(panic) = state.panic.lock().unwrap().take() {
+        std::panic::resume_unwind(panic);
+    }
+    output
+}
+
+// Each offer has one consumer. A worker takes the pointer by swapping it out,
+// or the publisher retracts that exact pointer and runs the range itself.
+// Busy workers never have to accept work to let another batch complete.
+#[repr(align(128))]
+struct Mailbox {
+    worker: thread::Thread,
+    offer: AtomicPtr<Run>,
+}
+
+type Run = unsafe fn(*mut ());
+
+impl Mailbox {
+    fn new(worker: thread::Thread) -> Self {
+        Self {
+            worker,
+            offer: AtomicPtr::default(),
+        }
     }
 
-    if let Err(payload) = caller_result {
-        std::panic::resume_unwind(payload);
-    }
-    if let Some(payload) = shared
-        .panic
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .take()
-    {
-        std::panic::resume_unwind(payload);
+    fn help(&self) -> bool {
+        let job = self.offer.swap(std::ptr::null_mut(), Ordering::Acquire);
+        if job.is_null() {
+            return false;
+        }
+        // SAFETY: Only the winner owns this job. The publisher joins it before
+        // dropping the backing array, including when the range panics.
+        unsafe { (*job)(job.cast()) };
+        true
     }
 }
 
+// The first field is the type-erased entry point. Keep independent writers
+// on separate cache lines even on hosts with 128-byte cache lines.
+#[repr(C, align(128))]
+struct Lane<'a, Work, Output> {
+    run: Run,
+    work: &'a Work,
+    range: std::ops::Range<usize>,
+    result: UnsafeCell<Option<thread::Result<Output>>>,
+    done: AtomicBool,
+}
+
+impl<Work: Fn(std::ops::Range<usize>) -> Output + Sync, Output: Send> Lane<'_, Work, Output> {
+    unsafe fn execute(pointer: *mut ()) {
+        // SAFETY: repr(C) puts run at offset zero. Only this consumer writes
+        // result. Publishing done is its last access to the lane.
+        let lane = unsafe { &*pointer.cast::<Self>() };
+        let result = catch_unwind(AssertUnwindSafe(|| (lane.work)(lane.range.clone())));
+        unsafe { lane.result.get().write(Some(result)) };
+        lane.done.store(true, Ordering::Release);
+    }
+}
+
+fn dispatch<Output: Send, Work: Fn(std::ops::Range<usize>) -> Output + Sync>(
+    len: usize,
+    step: usize,
+    limit: usize,
+    work: Work,
+    mut merge: impl FnMut(Output),
+) {
+    if len == 0 {
+        return;
+    }
+    let count = (len / step.max(1)).min(limit);
+    if count <= 1 || current_workers() == 1 {
+        merge(work(0..len));
+        return;
+    }
+    let pool = current_pool().expect("multiple workers require a pool");
+    let count = count.min(pool.workers);
+    let boundary = |index: usize| index * (len / count) + index.min(len % count);
+    let lanes: Vec<_> = (1..count)
+        .map(|index| {
+            (
+                Lane {
+                    run: Lane::<Work, Output>::execute,
+                    work: &work,
+                    range: boundary(index)..boundary(index + 1),
+                    result: UnsafeCell::new(None),
+                    done: AtomicBool::new(false),
+                },
+                std::cell::Cell::new(None),
+            )
+        })
+        .collect();
+    let owner = thread::current().id();
+    let lineage = current_lineage();
+    let ancestor = lineage.as_ref().map(|node| &node.helper);
+    let workers = pool.mailboxes.get().expect("pool initialized");
+    let mut helpers = ancestor
+        .into_iter()
+        .chain(workers.iter().filter(|worker| {
+            ancestor.is_none_or(|parent| parent.worker.id() != worker.worker.id())
+        }))
+        .filter(|mailbox| mailbox.worker.id() != owner);
+    for (lane, target) in &lanes {
+        let pointer = std::ptr::from_ref(lane).cast_mut().cast::<Run>();
+        for mailbox in helpers.by_ref() {
+            if mailbox
+                .offer
+                .compare_exchange(
+                    std::ptr::null_mut(),
+                    pointer,
+                    Ordering::Release,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+            {
+                target.set(Some(mailbox));
+                mailbox.worker.unpark();
+                break;
+            }
+        }
+    }
+    let first = catch_unwind(AssertUnwindSafe(|| work(0..boundary(1))));
+    // Retract outstanding offers before waiting on anyone. This matters
+    // when a nested batch runs under a caller's OnceLock initializer.
+    for (lane, target) in &lanes {
+        let pointer = std::ptr::from_ref(lane).cast_mut().cast::<Run>();
+        if target.get().is_none_or(|mailbox: &Mailbox| {
+            mailbox
+                .offer
+                .compare_exchange(
+                    pointer,
+                    std::ptr::null_mut(),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+        }) {
+            // SAFETY: The offer was never accepted and can no longer be taken.
+            unsafe { (lane.run)(pointer.cast()) };
+        }
+    }
+    for (lane, _) in &lanes {
+        while !lane.done.load(Ordering::Acquire) {
+            thread::yield_now();
+        }
+    }
+    // All borrows have ended before a panic or a user-defined drop can escape.
+    merge(first.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+    for (lane, _) in lanes {
+        merge(
+            lane.result
+                .into_inner()
+                .unwrap()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        );
+    }
+}
+
+fn execute_indexed(len: usize, step: usize, work: impl Fn(std::ops::Range<usize>) + Sync) {
+    dispatch(len, step, usize::MAX, work, |()| {});
+}
 #[cfg(test)]
 mod tests {
     use super::prelude::*;

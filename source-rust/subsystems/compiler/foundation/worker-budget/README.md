@@ -1,20 +1,22 @@
-# Execution admission
+# Worker budget
 
-One `omega` invocation owns one `ExecutionBudget`: a fixed set of
-large-stack worker threads that every parallel compiler stage shares.
-Source parsing (Psi 01) and native completion (Omega) both run on it, so the
-invocation's active workers and their 256 MiB stack reservations are bounded
-once, not once per stage. The crate is target-neutral, so `psi/` can use it
-without importing `omega/` orchestration.
+The CLI enters one `ExecutionBudget` per invocation. Source and native
+stages share its fixed 8 MiB-stack workers through `within_budget` and
+`current_workers`. Outside a pool, `within_budget` creates a single worker.
+`for_host` honors `OMEGA_WORKERS`, then `RAYON_NUM_THREADS`, then available
+parallelism capped at 16. Stages remain responsible for their memory limits.
 
-The CLI creates the budget at its entry point and runs the whole invocation
-inside it with `ExecutionBudget::run`. Stages reach it through
-`within_budget` and `current_workers`. A caller outside any budget (a unit
-test, a library embedding) gets a temporary single-worker budget, so its work
-runs in sequence on a large stack instead of Rayon's small-stack global pool.
+Indexed iterators in [parallel.rs](parallel.rs) use the range dispatcher in
+[worker_budget.rs](worker_budget.rs). It divides the input into contiguous
+ranges, assigns the remainder to the first ranges, and runs the first range
+on the caller. Workers accept offers through separate cache-line-aligned
+mailboxes. The caller executes unclaimed ranges and joins every accepted
+range before returning or propagating a panic. Collectors merge in index
+order. Iterator state belongs to a range, so it never needs to be shared.
 
-The worker count follows Rayon's default (`RAYON_NUM_THREADS`, otherwise the
-logical CPUs the process may use, which honors affinity masks and cgroup CPU
-quotas). This crate does not bound memory: stages that hold large intermediates per
-job, such as native completion, keep their own in-flight cap below this
-worker bound.
+Dynamic tasks from `spawn`, `scope` and `join` use a separate queue. A waiting
+scope helps only descendants to avoid re-entering a caller's lock.
+Diagnostic experiments and event counts share a pool-local guard.
+
+Run the four-worker dispatch benchmark with
+`mbx test --release -p worker-budget --test dispatch -- --exact dispatch --nocapture`.
