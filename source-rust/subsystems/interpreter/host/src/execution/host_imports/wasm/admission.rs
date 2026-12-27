@@ -40,6 +40,85 @@ impl DescriptorAccess {
     }
 }
 
+// The bundled adapters keep Clock (waits) distinct from TimeHost (reads
+// and waits). Each raw import and its portable service must resolve to
+// canonical declarations from the same package.
+fn clock_service(
+    module: &TerminalModule,
+    id: semantic_vocabulary::ServiceId,
+) -> Option<(semantic_vocabulary::PackageKeyIdentity, &str)> {
+    let service = module.service(id)?;
+    let mut canonical = module
+        .interfaces
+        .service_schemas
+        .iter()
+        .filter(|schema| schema.application == service.identity)
+        .filter_map(|schema| {
+            let package = terminal_semantics::closed_conformances::declaration_package(
+                module,
+                schema.declaration,
+            )
+            .ok()??;
+            Some((schema, package))
+        });
+    let (Some((schema, package)), None) = (canonical.next(), canonical.next()) else {
+        return None;
+    };
+    let surface = &module
+        .service_schema(schema.declaration, service.identity)
+        .ok()?
+        .surface;
+    let name = surface.identity_text(surface.trait_name);
+    (surface.trait_package_identity == Some(package)).then_some((package, name))
+}
+
+fn admits_clock_reach(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+    target: TargetProfile,
+    wait: bool,
+) -> bool {
+    let mut reach = declaration.reach_beyond_owning_supply();
+    let Some(service) = reach.next() else {
+        // Direct imports have no additional service beyond their owner.
+        return true;
+    };
+    if reach.any(|other| other != service)
+        || !module
+            .service(service)
+            .is_some_and(|row| row.parents.is_empty())
+    {
+        return false;
+    }
+    let Some((package, adapter)) = declaration
+        .owning_service
+        .and_then(|id| clock_service(module, id))
+    else {
+        return false;
+    };
+    let Some((owner, name)) = clock_service(module, service) else {
+        return false;
+    };
+    if package != owner || !(name == "TimeHost" || (wait && name == "Clock")) {
+        return false;
+    }
+    let adapter_name = if target == TargetProfile::Wasm32Wasi {
+        "Wasm32WasiClockIo"
+    } else if target == TargetProfile::Wasm64Wasi {
+        "Wasm64WasiClockIo"
+    } else if target == TargetProfile::Wasm32WasiP2 {
+        "Wasm32WasiP2ClockIo"
+    } else {
+        return false;
+    };
+    adapter
+        == format!(
+            "package:{}::time/platforms/wasm/{}/clock_io.omg::{adapter_name}",
+            wire::digest_encoder::hex(&package.digest()),
+            target.target_name(),
+        )
+}
+
 impl WasmImportKind {
     pub(super) fn admit_services(
         &self,
@@ -121,14 +200,15 @@ impl WasmImportKind {
             WasiP2(Preview2::CabiReadU32 | Preview2::CabiCopyBytes) => {
                 empty() || admits(ProcessArgumentsService) || input()
             }
-            WasiP1(Preview1::ClockTimeGet | Preview1::PollOneoff)
+            WasiP1(Preview1::ClockTimeGet) | WasiP2(Preview2::MonotonicNow | Preview2::WallNow) => {
+                state.clock.is_some() && admits_clock_reach(module, declaration, target, false)
+            }
+            WasiP1(Preview1::PollOneoff)
             | WasiP2(
-                Preview2::MonotonicNow
-                | Preview2::MonotonicSubscribeDuration
-                | Preview2::WallNow
+                Preview2::MonotonicSubscribeDuration
                 | Preview2::PollableBlock
                 | Preview2::PollableDrop,
-            ) => state.clock.is_some() && empty(),
+            ) => state.clock.is_some() && admits_clock_reach(module, declaration, target, true),
             WasiP1(Preview1::FdClose | Preview1::FdSync | Preview1::FdDatasync)
             | WasiP2(
                 Preview2::FsGetDirectories

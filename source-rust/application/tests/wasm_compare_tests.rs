@@ -585,7 +585,7 @@ fn wasi_preview1_reads_indexed_arguments() {
 }
 
 #[test]
-fn wasm32_wasi_console_args_clock_and_private_filesystem_agree() {
+fn wasm32_wasi_console_args_and_private_filesystem_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
 use fs_tests.omg;
@@ -718,42 +718,58 @@ blocks? crashes? Trap terminates?
         &output,
         &["run_io_and_fs"],
     );
+}
 
+#[test]
+fn wasi_clock_waits_and_time_host_reads_agree_with_psi() {
     let clock_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/time/clock.omg as sys_clock;
+use {system}/time/time_host.omg as time_host;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_wasi_clock" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 2] = [
+    let allowed: [BoundaryServiceReference; 3] = [
         Build::service::<|proc_auth|::StandardOutput>(builder),
-        Build::service::<|sys_clock|::Clock>(builder)
+        Build::service::<|sys_clock|::Clock>(builder),
+        Build::service::<|time_host|::TimeHost>(builder)
     ];
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::entry);
+    Build::bind(builder, wasm32_wasi_p2::ProgramEntry, |app|::entry);
 }
 "#;
     let clock_main = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/time/clock.omg as clock;
+use {system}/time/time_host.omg as time_host;
 use {system}/console/console.omg as con;
 
 public machine entry()
-reaches |proc_auth|::StandardOutput, |clock|::Clock
-blocks?
+reaches |proc_auth|::StandardOutput, |clock|::Clock, |time_host|::TimeHost
+blocks? terminates?
 {
+    let before: u64 = |time_host|::TimeHost::monotonic_ticks();
     blocks? |clock|::Clock::sleep(1u32);
-    |con|::Console::write("clock-ok");
+    blocks? |time_host|::TimeHost::sleep(1u32);
+    let after: u64 = |time_host|::TimeHost::monotonic_ticks();
+    match after >= before {
+        true -> |con|::Console::write("clock-ok"),
+        false -> |con|::Console::write("clock-went-backwards")
+    };
 }
 "#;
-    assert_omega_run_agrees_with_wasmtime(
-        "wasm32-wasi-clock",
-        clock_build,
-        clock_main,
-        "wasm32_wasi",
-        "clock-ok",
-    );
+    for target in ["wasm32_wasi", "wasm64_wasi", "wasm32_wasi_p2"] {
+        assert_omega_run_agrees_with_wasmtime(
+            "wasi-clock",
+            clock_build,
+            clock_main,
+            target,
+            "clock-ok",
+        );
+    }
 }
 
 #[test]

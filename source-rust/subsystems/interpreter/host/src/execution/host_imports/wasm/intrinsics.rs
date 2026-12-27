@@ -563,6 +563,65 @@ mod tests {
     }
 
     #[test]
+    fn wasi_clock_imports_require_host_time_and_reject_unresolved_reach() {
+        use super::super::{WasmImportKind, wasi_p1::WasiP1Op, wasi_p2::WasiP2Op};
+        use target::TargetProfile;
+        let module = TerminalModule::declarations();
+        for (operation, target) in [
+            (
+                WasmImportKind::WasiP1(WasiP1Op::ClockTimeGet),
+                TargetProfile::Wasm32Wasi,
+            ),
+            (
+                WasmImportKind::WasiP1(WasiP1Op::PollOneoff),
+                TargetProfile::Wasm64Wasi,
+            ),
+            (
+                WasmImportKind::WasiP2(WasiP2Op::PollableBlock),
+                TargetProfile::Wasm32WasiP2,
+            ),
+        ] {
+            let mut import = declaration(
+                1,
+                "Clock",
+                Vec::new(),
+                Vec::new(),
+                BoundaryMachineResult::Unit,
+            );
+            let state = test_state();
+            let mut state = state.borrow_mut();
+            assert!(
+                operation
+                    .admit_services(&module, &import, target, &state)
+                    .is_err()
+            );
+            state.clock = Some(Arc::new(Mutex::new(
+                crate::execution::TerminalClockEnvironment::Host,
+            )));
+            assert!(
+                operation
+                    .admit_services(&module, &import, target, &state)
+                    .is_ok()
+            );
+            import.owning_service = semantic_vocabulary::ServiceId::new(1);
+            let other = semantic_vocabulary::ServiceId::new(2).unwrap();
+            import.fixed_service_reach.push(other);
+            assert!(
+                operation
+                    .admit_services(&module, &import, target, &state)
+                    .is_err()
+            );
+            import.fixed_service_reach.clear();
+            import.published_service_ceiling.push(other);
+            assert!(
+                operation
+                    .admit_services(&module, &import, target, &state)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn user_traits_cannot_claim_atomic_operations_by_spelling() {
         let unsigned =
             |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
