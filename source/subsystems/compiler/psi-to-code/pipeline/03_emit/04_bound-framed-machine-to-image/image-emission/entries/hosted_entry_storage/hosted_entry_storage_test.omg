@@ -134,6 +134,10 @@ public machine test_checked_storage_boundaries()
     extents[1].alignment = 1;
     assert_true(|hes|::place_private_ram(|hes|::MAX_U64 - 32, @extents[..], |hes|::Placement::RequireEnd { end: |hes|::MAX_U64 }, @mutable placed[..]).ok);
     assert_true(placed[1].end == |hes|::MAX_U64);
+    placed[1].end = 42u64;
+    assert_true(!|hes|::place_private_ram(|hes|::MAX_U64 - 32, @extents[..], |hes|::Placement::RequireEnd { end: |hes|::MAX_U64 - 1u64 }, @mutable placed[..]).ok);
+    assert_true(placed[1].end == 42u64);
+    placed[1].end = |hes|::MAX_U64;
     assert_true(|hes|::place_hosted_entry_partitions(16, |hes|::MAX_U64 - 15, @extents[..], |hes|::Placement::Write, @mutable placed[..]).status == |hes|::ERR_INVALID_BACKING);
     assert_true(placed[1].end == |hes|::MAX_U64);
 }

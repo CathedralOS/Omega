@@ -694,6 +694,11 @@ public machine test_descriptor_input_guard_validation()
     let block_dup: [|di|::DescriptorBlockInst; 4] = [inst_mat, inst_guard, inst_guard, inst_call];
     assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_dup[..], @vregs[..]) == |di|::DI_ERR_GUARD_NOT_UNIQUE);
 
+    // Negative: mismatched scratch operand origin fails closed.
+    mutable bad_scratch_vregs: [|di|::DescriptorVreg; 4] = vregs;
+    bad_scratch_vregs[3u64].scratch_operand = 1u16;
+    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_ok[..], @bad_scratch_vregs[..]) == |di|::DI_ERR_BAD_SCRATCH_ORIGINS);
+
     // No guard requested -> immediately OK.
     let no_guard: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
         has_guard: false,

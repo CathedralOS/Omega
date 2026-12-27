@@ -91,7 +91,8 @@ public machine place_private_ram(
         _ -> {
             let end_ok: bool8 = match placement {
                 Placement::RequireEnd { end } -> end == measured.value,
-                _ -> true
+                Placement::Write -> true,
+                Placement::Measure -> false
             };
             transition end_ok {
                 false -> AlignResult { ok: false, value: 0 },

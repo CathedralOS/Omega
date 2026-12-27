@@ -910,8 +910,11 @@ machine validate_physical_adapter_row(
         row.canonical_realization_count != 1u32 -> VERDICT_ADAPTER_NON_UNIQUE_REALIZATION,
         !row.candidate_machine_present -> VERDICT_ADAPTER_ABSENT,
         !row.has_nominal_declaration -> VERDICT_ADAPTER_LOST_DECLARATION,
-        already_found -> VERDICT_ADAPTER_COMPETING,
-        _ -> VERDICT_OK
+        _ ->
+            match already_found {
+                true -> VERDICT_ADAPTER_COMPETING,
+                false -> VERDICT_OK
+            }
     }
 }
 

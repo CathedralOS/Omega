@@ -1163,6 +1163,21 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
     ];
     require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_machines_two_ops[..], @cb_dup_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_ERR_LOST_REGISTRAR);
 
+    let cb_bad_span: [|cb|::CallbackMachineRecord; 2] = [
+        |cb|::CallbackMachineRecord {
+            machine_id: 1u32,
+            has_declaration: false,
+            declaration: cb_id,
+            ops_start: 2u64,
+            ops_len: 1u64
+        },
+        cb_two_machines_ok[1u64]
+    ];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_bad_span[..], @cb_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_ERR_LOST_REGISTRAR);
+
+    let cb_drifted_occ: [|cb|::TerminalCallbackOccurrenceProposal; 1] = [|cb|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |cb|::expected_callback_thunk_identity(cb_caller, 0u64) ^ 1u64, thunk_artifact: |cb|::TerminalCallbackThunkArtifact { artifact_identity: cb_caller, entry_machine_id: 10u32 } }];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_two_machines_ok[..], @cb_ops[..], @cb_drifted_occ[..]) == |cb|::CALLBACK_ERR_DRIFTED_IDENTITY);
+
     // 9. installed_helper_roots rejects zero machine_id bodies and zero registration IDs.
     let cb_id_2: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
         callable_id: 11u32,
