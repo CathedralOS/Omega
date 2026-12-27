@@ -13,18 +13,11 @@ fn place(index: u64) -> DescriptorLocation {
 }
 fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
     DescriptorMachine {
-        id: MachineId::new(id).unwrap(),
-        returns: None,
-        places: vec![DescriptorPlace {
-            producer: None,
-            place: place(root).root,
-            definition: DescriptorDefinition::Local,
-        }],
+        places: vec![DescriptorPlace::local(place(root).root)],
         place_types: crate::descriptors::descriptor_results::FlatIdMap::from([(
             place(root).root,
             StructuralTypeId::new(1).unwrap(),
         )]),
-        entry: position(0),
         flow: successors
             .iter()
             .enumerate()
@@ -49,30 +42,8 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
                 )
             })
             .collect(),
-        case_constructors: Default::default(),
-        zeroed_case_roots: Default::default(),
-        case_successors: Default::default(),
-        originations: Default::default(),
-        projections: Default::default(),
-        contents_queries: Default::default(),
-        contents_transfers: Default::default(),
-        payload_producers: Default::default(),
-        payload_entry_predicates: None,
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: Default::default(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        indexed_call_storage: Default::default(),
-        storage_derivations: Default::default(),
-        calls: Default::default(),
         normal_exits: vec![position((successors.len() - 1) as u32)],
+        ..DescriptorMachine::empty(MachineId::new(id).unwrap(), position(0))
     }
 }
 
@@ -83,20 +54,10 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
 
     let selected = StructuralTypeId::new(1).unwrap();
     let array = StructuralTypeId::new(2).unwrap();
-    let declaration = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: vec![],
-        id: selected,
-        identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape: StructuralTypeShape::Sum {
+    let declaration = crate::fixtures::structural_type(
+        selected,
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::Sum {
             cases: (1..=2)
                 .map(|id| StructuralCaseDeclaration {
                     declaration_identity: Default::default(),
@@ -106,7 +67,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
                 })
                 .collect(),
         },
-    };
+    );
     let mut collection = declaration.clone();
     collection.id = array;
     collection.identity = TerminalIdentityIndex(2);
@@ -196,20 +157,10 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
 
 #[test]
 fn completed_return_tags_union_all_exits_and_unknown_or_public_returns_grant_nothing() {
-    let types = vec![StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        id: StructuralTypeId::new(1).unwrap(),
-        identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape: StructuralTypeShape::Sum {
+    let types = vec![crate::fixtures::structural_type(
+        StructuralTypeId::new(1).unwrap(),
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::Sum {
             cases: (1..=3)
                 .map(|id| StructuralCaseDeclaration {
                     declaration_identity: Default::default(),
@@ -219,7 +170,7 @@ fn completed_return_tags_union_all_exits_and_unknown_or_public_returns_grant_not
                 })
                 .collect(),
         },
-    }];
+    )];
     let mut caller = machine(1, 1, &[vec![1], vec![]]);
     caller
         .flow
@@ -376,29 +327,21 @@ fn private_tags_require_typed_writes_through_the_entire_call_chain() {
 fn established_case_handles_exact_single_successor_without_copy_classes() {
     use semantic_vocabulary::EdgeId;
 
-    let make_sum = |id: u64, case_count: u64| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        id: StructuralTypeId::new(id).unwrap(),
-        identity: TerminalIdentityIndex(id as u32),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape: StructuralTypeShape::Sum {
-            cases: (1..=case_count)
-                .map(|case_id| StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(case_id).unwrap(),
-                    identity: TerminalIdentityIndex(case_id as u32),
-                    fields: Vec::new(),
-                })
-                .collect(),
-        },
+    let make_sum = |id: u64, case_count: u64| {
+        crate::fixtures::structural_type(
+            StructuralTypeId::new(id).unwrap(),
+            TerminalIdentityIndex(id as u32),
+            StructuralTypeShape::Sum {
+                cases: (1..=case_count)
+                    .map(|case_id| StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(case_id).unwrap(),
+                        identity: TerminalIdentityIndex(case_id as u32),
+                        fields: Vec::new(),
+                    })
+                    .collect(),
+            },
+        )
     };
     let two_case = StructuralTypeId::new(1).unwrap();
     let three_case = StructuralTypeId::new(2).unwrap();
@@ -410,11 +353,7 @@ fn established_case_handles_exact_single_successor_without_copy_classes() {
 
     let build_body = |predicate: DescriptorCasePredicate| {
         let mut body = machine(1, 1, &[vec![1, 2], vec![], vec![]]);
-        body.places.push(DescriptorPlace {
-            producer: None,
-            place: place(2).root,
-            definition: DescriptorDefinition::Local,
-        });
+        body.places.push(DescriptorPlace::local(place(2).root));
         body.place_types.insert(place(1).root, two_case);
         body.place_types.insert(place(2).root, three_case);
         let step = body.flow.get_mut(&position(0)).unwrap();
@@ -523,25 +462,15 @@ fn established_case_handles_exact_single_successor_without_copy_classes() {
 }
 
 fn array_case_types() -> [StructuralTypeDeclaration; 2] {
-    use terminal_psi::{ArrayExtent, StructuralMultiplicity};
+    use terminal_psi::ArrayExtent;
 
     let sum_type = StructuralTypeId::new(1).unwrap();
     let array_type = StructuralTypeId::new(2).unwrap();
     [
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            id: sum_type,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::Sum {
+        crate::fixtures::structural_type(
+            sum_type,
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::Sum {
                 cases: (1..=3)
                     .map(|id| StructuralCaseDeclaration {
                         declaration_identity: Default::default(),
@@ -551,25 +480,15 @@ fn array_case_types() -> [StructuralTypeDeclaration; 2] {
                     })
                     .collect(),
             },
-        },
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            id: array_type,
-            identity: TerminalIdentityIndex(2),
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::FixedArray {
+        ),
+        crate::fixtures::structural_type(
+            array_type,
+            TerminalIdentityIndex(2),
+            StructuralTypeShape::FixedArray {
                 element: sum_type,
                 length: ArrayExtent::Literal(64),
             },
-        },
+        ),
     ]
 }
 
@@ -907,20 +826,10 @@ fn merge_sorted_by_path_covers_fast_paths_and_interleaved_order() {
 fn result_cases_join_keeps_interleaved_facts_and_zeroed_subtrees_sorted() {
     let sum_type = StructuralTypeId::new(1).unwrap();
     let array_type = StructuralTypeId::new(2).unwrap();
-    let sum_decl = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: vec![],
-        id: sum_type,
-        identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape: StructuralTypeShape::Sum {
+    let sum_decl = crate::fixtures::structural_type(
+        sum_type,
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::Sum {
             cases: (1..=3)
                 .map(|id| StructuralCaseDeclaration {
                     declaration_identity: Default::default(),
@@ -930,7 +839,7 @@ fn result_cases_join_keeps_interleaved_facts_and_zeroed_subtrees_sorted() {
                 })
                 .collect(),
         },
-    };
+    );
     let mut array_decl = sum_decl.clone();
     array_decl.id = array_type;
     array_decl.identity = TerminalIdentityIndex(2);

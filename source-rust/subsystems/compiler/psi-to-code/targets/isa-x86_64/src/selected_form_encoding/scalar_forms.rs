@@ -1269,74 +1269,16 @@ fn canonical_scalar_footprint_units() -> &'static CanonicalScalarFootprintUnits 
     })
 }
 
-pub(crate) fn fill_footprint(
+// Both encoding paths use these operand positions. The scratch path
+// reuses its vectors, while the owned path retains the positions as effects.
+#[inline]
+fn scalar_operands(
     kind: Kind,
     alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-    scratch: &mut super::X86_64SelectedFormScratch,
-) {
-    let static_units = canonical_scalar_footprint_units();
-    if let Some((operation, carrier)) = sat_op(kind) {
-        let form = SaturatingForm::of(operation, carrier);
-        let (reads, writes) = form.operand_reads_and_writes();
-        scratch.clear_effects();
-        let footprint = &mut scratch.encoding.footprint;
-        footprint
-            .encoded
-            .external_operand_reads
-            .extend_from_slice(&reads);
-        footprint
-            .encoded
-            .external_operand_writes
-            .extend_from_slice(&writes);
-        footprint.register_reads.extend(
-            reads
-                .iter()
-                .map(|&operand_index| operands[usize::from(operand_index)]),
-        );
-        footprint.register_writes.extend(
-            writes
-                .iter()
-                .map(|&operand_index| operands[usize::from(operand_index)]),
-        );
-        footprint.writes_rflags = true;
-        if form.is_division() {
-            let clobbers = if matches!(
-                form,
-                SaturatingForm::RemainderUnsigned | SaturatingForm::RemainderSigned
-            ) {
-                &static_units.condition_flags
-            } else {
-                &static_units.rdx_and_condition_flags
-            };
-            footprint
-                .encoded
-                .implicit_unit_clobbers
-                .extend_from_slice(clobbers);
-            footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-        } else {
-            footprint
-                .encoded
-                .implicit_unit_clobbers
-                .extend_from_slice(&static_units.condition_flags);
-        }
-        return;
-    }
-    if matches!(
-        kind,
-        Kind::TrappingInteger { .. }
-            | Kind::NearestIeeeFloatArithmetic { .. }
-            | Kind::AtomicAccess { .. }
-            | Kind::RegisterAccess { .. }
-            | Kind::FloatResultPolicy { .. }
-    ) || super::installed_interrupt::Form::from_kind(kind).is_some()
-    {
-        scratch.assign_footprint(footprint(kind, alternative, operands));
-        return;
-    }
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+) -> (&'static [u16], &'static [u16], bool) {
+    // Register, trapping and saturating forms have their own footprint builders.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let (reads, writes, writes_rflags): (&[u16], &[u16], bool) = match kind {
+    match kind {
         Kind::AccessorScalarAccess { form, .. } => {
             if form.write {
                 (&[0, 1], &[], false)
@@ -1420,8 +1362,80 @@ pub(crate) fn fill_footprint(
         | Kind::BitwiseAndI64
         | Kind::BitwiseOrI64
         | Kind::BitwiseXorI64 => (&[0, 1], &[2], true),
-        _ => (&[], &[], false),
-    };
+        Kind::ReturnScalar
+        | Kind::ReturnAggregate { .. }
+        | Kind::ReturnUnit
+        | layout_dependent_selected_transfers!() => (&[], &[], false),
+        _ => unreachable!("only validated scalar and branch forms use scalar operands"),
+    }
+}
+
+pub(crate) fn fill_footprint(
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    scratch: &mut super::X86_64SelectedFormScratch,
+) {
+    let static_units = canonical_scalar_footprint_units();
+    if let Some((operation, carrier)) = sat_op(kind) {
+        let form = SaturatingForm::of(operation, carrier);
+        let (reads, writes) = form.operand_reads_and_writes();
+        scratch.clear_effects();
+        let footprint = &mut scratch.encoding.footprint;
+        footprint
+            .encoded
+            .external_operand_reads
+            .extend_from_slice(&reads);
+        footprint
+            .encoded
+            .external_operand_writes
+            .extend_from_slice(&writes);
+        footprint.register_reads.extend(
+            reads
+                .iter()
+                .map(|&operand_index| operands[usize::from(operand_index)]),
+        );
+        footprint.register_writes.extend(
+            writes
+                .iter()
+                .map(|&operand_index| operands[usize::from(operand_index)]),
+        );
+        footprint.writes_rflags = true;
+        if form.is_division() {
+            let clobbers = if matches!(
+                form,
+                SaturatingForm::RemainderUnsigned | SaturatingForm::RemainderSigned
+            ) {
+                &static_units.condition_flags
+            } else {
+                &static_units.rdx_and_condition_flags
+            };
+            footprint
+                .encoded
+                .implicit_unit_clobbers
+                .extend_from_slice(clobbers);
+            footprint.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        } else {
+            footprint
+                .encoded
+                .implicit_unit_clobbers
+                .extend_from_slice(&static_units.condition_flags);
+        }
+        return;
+    }
+    if matches!(
+        kind,
+        Kind::TrappingInteger { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::FloatResultPolicy { .. }
+    ) || super::installed_interrupt::Form::from_kind(kind).is_some()
+    {
+        scratch.assign_footprint(footprint(kind, alternative, operands));
+        return;
+    }
+    let (reads, writes, writes_rflags) = scalar_operands(kind, alternative);
     scratch.clear_effects();
     let footprint = &mut scratch.encoding.footprint;
     footprint.register_reads.extend(
@@ -1610,96 +1624,9 @@ pub(crate) fn footprint(
         return super::installed_interrupt::footprint(form, operands);
     }
 
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let (reads, writes, writes_rflags): (Vec<u16>, Vec<u16>, bool) = match kind {
-        Kind::AccessorScalarAccess { form, .. } => {
-            if form.write {
-                (vec![0, 1], vec![], false)
-            } else {
-                (vec![0], vec![1], false)
-            }
-        }
-        Kind::PortWrite { .. } | Kind::AtomicFence | Kind::Crash => (vec![], vec![], false),
-        Kind::PrivilegedCrash => (vec![], vec![], true),
-        Kind::MaterializeBooleanEqual
-        | Kind::MaterializeBooleanNotEqual
-        | Kind::MaterializeBooleanU64LessThan
-        | Kind::MaterializeBooleanI64LessThan
-        | Kind::MaterializeBooleanU64LessOrEqual
-        | Kind::MaterializeBooleanI64LessOrEqual
-        | Kind::ImageAddress { .. } => (vec![], vec![0], false),
-        Kind::MaterializeI64 { .. } => (vec![], vec![0], alternative.variant == 1),
-        Kind::CopyI64
-        | Kind::ZeroExtendU8
-        | Kind::ZeroExtendU16
-        | Kind::SignExtendI8
-        | Kind::SignExtendI16
-        | Kind::SignExtendI32
-        | Kind::ZeroExtendU32
-        | Kind::BitwiseNotI64
-        | Kind::SwapBytesU64
-        | Kind::SwapBytesU32
-        | exact_add_or_sub_pair_pattern!(..)
-        | Kind::WrappingAddI64Immediate { .. }
-        | Kind::WrappingSubtractI64Immediate { .. } => (vec![0], vec![1], false),
-        Kind::ExtendIntegerWord(_)
-        | Kind::Bmi1TrailingZerosU64
-        | Kind::Bmi1TrailingZerosU32
-        | Kind::Bmi1BlsrI64
-        | Kind::CountOnesU64
-        | Kind::CountOnesU32
-        | Kind::Sse42CountOnesU64
-        | Kind::Sse42CountOnesU32
-        | Kind::TrailingZerosU64
-        | Kind::TrailingZerosU32
-        | Kind::LeadingZerosU64
-        | Kind::LeadingZerosU32
-        | Kind::ShiftLeftI64Immediate { .. }
-        | Kind::ShiftRightU64Immediate { .. }
-        | Kind::ShiftRightI64Immediate { .. }
-        | Kind::RotateRightI64Immediate { .. }
-        | Kind::RotateRightI32Immediate { .. }
-        | Kind::BitwiseAndI64Mask { .. }
-        | Kind::ExactMultiplyI64Immediate { .. }
-        | Kind::WrappingMultiplyI64Immediate { .. }
-        | Kind::BitwiseAndI64Immediate { .. }
-        | Kind::BitwiseOrI64Immediate { .. }
-        | Kind::BitwiseXorI64Immediate { .. } => (vec![0], vec![1], true),
-        Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
-        Kind::CompareI64 => (vec![0, 1], vec![], true),
-        Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
-        Kind::MultiplyHighU64 | Kind::MultiplyHighI64 | exact_wrapping_divrem_set_pattern!(..) => {
-            (vec![0, 1], vec![2, 3], true)
-        }
-        Kind::ByteViewAddress
-        | Kind::AddShiftedLeftI64 { .. }
-        | Kind::WrappingAddI64
-        | Kind::ExactAddI64 { .. }
-        | Kind::Bmi2WrappingShiftI64 { .. }
-        | Kind::Bmi2ExactShiftI64 { .. }
-        | Kind::SelectI64 { .. } => (vec![0, 1], vec![2], false),
-        Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
-            (vec![], vec![2], true)
-        }
-        Kind::WrappingShiftLeftI64
-        | Kind::WrappingShiftRightI64
-        | Kind::WrappingShiftRightU64
-        | exact_shift_i64_pair_pattern!()
-        | Kind::ExactShiftRightU64 { .. }
-        | Kind::ExactSubtractI64 { .. }
-        | Kind::WrappingSubtractI64
-        | Kind::ExactMultiplyI64 { .. }
-        | Kind::WrappingMultiplyI64
-        | Kind::Bmi1AndnI64
-        | Kind::Bmi2BzhiU64
-        | Kind::BitwiseAndI64
-        | Kind::BitwiseOrI64
-        | Kind::BitwiseXorI64 => (vec![0, 1], vec![2], true),
-        _ => (vec![], vec![], false),
-    };
-    let register_reads = views(&reads, operands);
-    let register_writes = views(&writes, operands);
+    let (reads, writes, writes_rflags) = scalar_operands(kind, alternative);
+    let register_reads = views(reads, operands);
+    let register_writes = views(writes, operands);
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let encoded = match kind {
@@ -1751,7 +1678,8 @@ pub(crate) fn footprint(
             control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
         },
         _ => {
-            let mut effects = MachineEncodedEffects::fallthrough_v1(reads, writes);
+            let mut effects =
+                MachineEncodedEffects::fallthrough_v1(reads.to_vec(), writes.to_vec());
             if matches!(
                 kind,
                 Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }

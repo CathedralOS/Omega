@@ -64,19 +64,8 @@ fn sequence_capture_module() -> TerminalModule {
     let bytes = StructuralTypeId::new(1).unwrap();
     let sequence = StructuralTypeId::new(2).unwrap();
     let declaration = |id, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex::ABSENT,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(id, TerminalIdentityIndex::ABSENT, shape)
     };
     let mut module = TerminalModule::declarations();
     module.types.structural_types = vec![
@@ -198,23 +187,13 @@ fn reference_flow_module(record: bool) -> TerminalModule {
     let reference = StructuralTypeId::new(2).unwrap();
     let pair = StructuralTypeId::new(3).unwrap();
     let declaration = |id, copyable, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex::ABSENT,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
         multiplicity: if copyable {
             terminal_psi::StructuralMultiplicity::Unrestricted
         } else {
             terminal_psi::StructuralMultiplicity::Affine
         },
         descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(id, TerminalIdentityIndex::ABSENT, shape)
     };
     let field = |number: u32| terminal_psi::StructuralFieldDeclaration {
         declaration_identity: Default::default(),
@@ -2183,19 +2162,10 @@ fn decomposition_observes_contained_descriptors_without_consuming_them() {
         },
     ));
     let declaration = |id, shape| StructuralTypeDeclaration {
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex(1),
         declaration_identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(id, TerminalIdentityIndex(1), shape)
     };
     let mut nominal = declaration(
         carrier,
@@ -2254,21 +2224,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
     let source = PlaceId::new(1).unwrap();
     let destination = PlaceId::new(2).unwrap();
     let operation = OperationId::new(1).unwrap();
-    let declaration = |id, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id,
-        identity: TerminalIdentityIndex::ABSENT,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
-    };
+    let declaration =
+        |id, shape| crate::fixtures::structural_type(id, TerminalIdentityIndex::ABSENT, shape);
     for shape in [
         StructuralTypeShape::ElementView {
             element,
@@ -2663,19 +2620,12 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
         .types
         .structural_types
         .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            id: carrier,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
-            scalar_restriction: None,
+            ..crate::fixtures::structural_type(
+                carrier,
+                TerminalIdentityIndex(1),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            )
         });
     let scalar = |id| ValueDeclaration {
         id: ValueId::new(id).unwrap(),
@@ -2815,22 +2765,15 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                id: unit_type,
-                identity: TerminalIdentityIndex::ABSENT,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: true,
-                multiplicity: StructuralMultiplicity::Unrestricted,
                 descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: terminal_psi::StructuralRecordStorage::Packed,
-                },
-                scalar_restriction: None,
+                ..crate::fixtures::structural_type(
+                    unit_type,
+                    TerminalIdentityIndex::ABSENT,
+                    StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: terminal_psi::StructuralRecordStorage::Packed,
+                    },
+                )
             });
         module
             .interfaces

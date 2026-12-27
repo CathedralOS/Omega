@@ -48,14 +48,14 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
     ];
 
     let mk_mat = |id: u32, dst: VirtualRegisterId, val: i64| {
-        row_inst(
-            SelectedInstructionId(id),
+        register_instruction(
+            id,
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::for_sign(IntegerSign::Signed, val as i128).unwrap(),
             },
             mat_key,
-            (vec![op_from(mat_row, 0, dst)]).into(),
             mat_row,
+            &[dst],
         )
     };
     let mk_jump =
@@ -663,15 +663,15 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                             ..Default::default()
                         },
                     ),
-                    ..row_inst(
-                        SelectedInstructionId(0),
+                    ..register_instruction(
+                        0,
                         SelectedInstructionKind::FrameAddress {
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
                         fa_key,
-                        (vec![op_from(fa_row, 0, dead_fa_ptr)]).into(),
                         fa_row,
+                        &[dead_fa_ptr],
                     )
                 },
                 // Dead CopyI64 carrying edge provenance (as emitted by EdgeTransfer folding).
@@ -682,52 +682,35 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                             ..Default::default()
                         },
                     ),
-                    ..row_inst(
-                        SelectedInstructionId(1),
+                    ..register_instruction(
+                        1,
                         SelectedInstructionKind::CopyI64,
                         copy_key,
-                        (vec![
-                            op_from(copy_row, 0, dead_fa_ptr),
-                            op_from(copy_row, 1, dead_edge_copy),
-                        ])
-                        .into(),
                         copy_row,
+                        &[dead_fa_ptr, dead_edge_copy],
                     )
                 },
                 // Live promoted NEON instructions that serve as the block provenance host.
-                row_inst(
-                    SelectedInstructionId(2),
+                register_instruction(
+                    2,
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     load128_key,
-                    (vec![
-                        op_from(load128_row, 0, ext_in),
-                        op_from(load128_row, 1, v_in),
-                    ])
-                    .into(),
                     load128_row,
+                    &[ext_in, v_in],
                 ),
-                row_inst(
-                    SelectedInstructionId(3),
+                register_instruction(
+                    3,
                     SelectedInstructionKind::PackedAddI16x8Reg,
                     add_reg_key,
-                    (vec![
-                        op_from(add_reg_row, 0, v_in),
-                        op_from(add_reg_row, 1, v_in),
-                        op_from(add_reg_row, 2, v_sum),
-                    ])
-                    .into(),
                     add_reg_row,
+                    &[v_in, v_in, v_sum],
                 ),
-                row_inst(
-                    SelectedInstructionId(4),
+                register_instruction(
+                    4,
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     store128_key,
-                    (vec![
-                        op_from(store128_row, 0, ext_out),
-                        op_from(store128_row, 1, v_sum),
-                    ])
-                    .into(),
                     store128_row,
+                    &[ext_out, v_sum],
                 ),
             ],
             // OperationContinuation terminator forbids attaching work/edges to the terminator.
@@ -1670,27 +1653,23 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         // Narrowing exact-cast CopyI64 pinned as a NormalizedForeignCall scalar home.
         SelectedInstruction {
             provenance: prov(pinned_op, 9),
-            ..row_inst(
-                SelectedInstructionId(0),
+            ..register_instruction(
+                0,
                 SelectedInstructionKind::CopyI64,
                 copy_key,
-                (vec![op_from(copy_row, 0, v_src), op_from(copy_row, 1, v_pinned)]).into(),
                 copy_row,
+                &[v_src, v_pinned],
             )
         },
         // Foreign-call argument transport CopyI64 reading `v_pinned`.
         SelectedInstruction {
             provenance: prov(foreign_op, 9),
-            ..row_inst(
-                SelectedInstructionId(1),
+            ..register_instruction(
+                1,
                 SelectedInstructionKind::CopyI64,
                 copy_key,
-                (vec![
-                    op_from(copy_row, 0, v_pinned),
-                    op_from(copy_row, 1, v_foreign_arg),
-                ])
-                .into(),
                 copy_row,
+                &[v_pinned, v_foreign_arg],
             )
         },
         inst_prov(
@@ -1712,31 +1691,22 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         // Unrelated CopyI64 that should still copy-propagate into the add below.
         SelectedInstruction {
             provenance: prov(unpinned_op, 10),
-            ..row_inst(
-                SelectedInstructionId(3),
+            ..register_instruction(
+                3,
                 SelectedInstructionKind::CopyI64,
                 copy_key,
-                (vec![
-                    op_from(copy_row, 0, v_src),
-                    op_from(copy_row, 1, v_unpinned),
-                ])
-                .into(),
                 copy_row,
+                &[v_src, v_unpinned],
             )
         },
         SelectedInstruction {
             provenance: prov(add_op, 11),
-            ..row_inst(
-                SelectedInstructionId(4),
+            ..register_instruction(
+                4,
                 SelectedInstructionKind::WrappingAddI64,
                 add_key,
-                (vec![
-                    op_from(add_row, 0, v_unpinned),
-                    op_from(add_row, 1, v_src),
-                    op_from(add_row, 2, v_sum),
-                ])
-                .into(),
                 add_row,
+                &[v_unpinned, v_src, v_sum],
             )
         },
     ];
@@ -2126,14 +2096,14 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
                     ..Default::default()
                 },
             ),
-            ..row_inst(
-                SelectedInstructionId(0),
+            ..register_instruction(
+                0,
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Signed(3),
                 },
                 mat_key,
-                (vec![op_from(mat_row, 0, v_dead)]).into(),
                 mat_row,
+                &[v_dead],
             )
         },
         inst_prov(
@@ -2160,16 +2130,12 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
                     ..Default::default()
                 },
             ),
-            ..row_inst(
-                SelectedInstructionId(2),
+            ..register_instruction(
+                2,
                 SelectedInstructionKind::CopyI64,
                 copy_key,
-                (vec![
-                    op_from(copy_row, 0, v_raw_ret),
-                    op_from(copy_row, 1, v_norm_ret),
-                ])
-                .into(),
                 copy_row,
+                &[v_raw_ret, v_norm_ret],
             )
         },
     ];

@@ -29,23 +29,13 @@ fn point(index: u32) -> DescriptorPosition {
 
 fn types() -> Vec<StructuralTypeDeclaration> {
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
-    let scalar = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: StructuralTypeId::new(1).unwrap(),
-        identity: terminal_psi::TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+    let scalar = crate::fixtures::structural_type(
+        StructuralTypeId::new(1).unwrap(),
+        terminal_psi::TerminalIdentityIndex(1),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
         )),
-        scalar_restriction: None,
-    };
+    );
     let view = StructuralTypeDeclaration {
         id: StructuralTypeId::new(2).unwrap(),
         identity: terminal_psi::TerminalIdentityIndex(2),
@@ -64,7 +54,6 @@ fn types() -> Vec<StructuralTypeDeclaration> {
 fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
     let returned = DescriptorLocation::whole(PlaceId::new(1).unwrap());
     let mut machine = DescriptorMachine {
-        id: id(identity),
         returns: Some(vec![(point(1), returned.clone())]),
         places: vec![DescriptorPlace {
             producer: Some(point(0)),
@@ -75,7 +64,6 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             returned.root,
             StructuralTypeId::new(2).unwrap(),
         )]),
-        entry: point(0),
         flow: FlatIdMap::from([
             (
                 point(0),
@@ -95,30 +83,8 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             ),
             (point(1), DescriptorFlowStep::default()),
         ]),
-        case_constructors: Default::default(),
-        zeroed_case_roots: Default::default(),
-        case_successors: Default::default(),
-        originations: Default::default(),
-        projections: Default::default(),
-        contents_queries: Default::default(),
-        contents_transfers: Default::default(),
-        payload_producers: Default::default(),
-        payload_entry_predicates: None,
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: Default::default(),
-        payload_scalar_postconditions: Default::default(),
-        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: Default::default(),
-        indexed_call_storage: Default::default(),
-        storage_derivations: Default::default(),
-        calls: Default::default(),
         normal_exits: vec![point(1)],
+        ..DescriptorMachine::empty(id(identity), point(0))
     };
     match callee {
         None => {

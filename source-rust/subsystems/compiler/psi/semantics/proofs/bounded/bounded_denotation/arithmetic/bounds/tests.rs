@@ -1,14 +1,40 @@
 // End-to-end tests verifying that quotient/remainder, correlated add/sub/mul, direct
 // saturating/wrapping/shift/div, and wide-carrier NAF integer bounds derive without rule axioms.
 
-use crate::AcceptedProofRule;
 use crate::bounded_denotation::denote_bounded_proof_evidence;
+use crate::proof::assumption_proof;
+use crate::{AcceptedProofRule, affine_witness, value_context};
 use mathematical_kernel::proof_evidence_assumption_closure;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,
 };
 use terminal_psi::{IntegerAffineWitness, ProofNode, ProofRule};
+
+fn affine_bound(
+    conclusion: &Proposition,
+    root_bound: ProofNode,
+    witness: IntegerAffineWitness,
+) -> ProofNode {
+    ProofNode {
+        conclusion: conclusion.clone(),
+        rule: ProofRule::IntegerAffineBound {
+            root_bound: std::sync::Arc::new(root_bound),
+            witness: std::sync::Arc::new(witness),
+        },
+    }
+}
+
+fn direct_witness(root: ScalarTerm, target: ScalarTerm) -> IntegerAffineWitness {
+    affine_witness(root, target, Vec::new(), Vec::new())
+}
+
+fn truth() -> ProofNode {
+    ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
+    }
+}
 
 #[test]
 fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
@@ -35,12 +61,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
             right: Box::new(divisor.clone()),
         },
     );
-    let witness = IntegerAffineWitness {
-        root: dividend.clone(),
-        target: result.clone(),
-        definition_axioms: vec![0],
-        literal_axioms: vec![None],
-    };
+    let witness = affine_witness(dividend.clone(), result.clone(), vec![0], vec![None]);
 
     // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < divisor): only {dividend, divisor, result, quot_def} in closure.
     let p_le = Proposition::Conjunction(vec![
@@ -48,16 +69,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
         Proposition::LessThan(lit(0), divisor.clone()),
     ]);
     let g_le = Proposition::LessOrEqual(result.clone(), dividend.clone());
-    let proof_le = ProofNode {
-        conclusion: g_le.clone(),
-        rule: ProofRule::IntegerAffineBound {
-            root_bound: std::sync::Arc::new(ProofNode {
-                conclusion: p_le.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            witness: std::sync::Arc::new(witness.clone()),
-        },
-    };
+    let proof_le = affine_bound(&g_le, assumption_proof(p_le.clone(), 0), witness.clone());
     let d_le = denote_bounded_proof_evidence(
         &ctx,
         &g_le,
@@ -82,16 +94,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
         Proposition::LessThan(lit(1), divisor.clone()),
     ]);
     let g_lt = Proposition::LessThan(result.clone(), dividend.clone());
-    let proof_lt = ProofNode {
-        conclusion: g_lt.clone(),
-        rule: ProofRule::IntegerAffineBound {
-            root_bound: std::sync::Arc::new(ProofNode {
-                conclusion: p_lt.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            witness: std::sync::Arc::new(witness.clone()),
-        },
-    };
+    let proof_lt = affine_bound(&g_lt, assumption_proof(p_lt.clone(), 0), witness.clone());
     let d_lt = denote_bounded_proof_evidence(
         &ctx,
         &g_lt,
@@ -106,16 +109,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     );
 
     // 3. Negative twin: strict quotient decrease must fail when divisor is only > 0.
-    let bad_lt = ProofNode {
-        conclusion: g_lt.clone(),
-        rule: ProofRule::IntegerAffineBound {
-            root_bound: std::sync::Arc::new(ProofNode {
-                conclusion: p_le.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            witness: std::sync::Arc::new(witness.clone()),
-        },
-    };
+    let bad_lt = affine_bound(&g_lt, assumption_proof(p_le.clone(), 0), witness.clone());
     assert!(
         denote_bounded_proof_evidence(
             &ctx,
@@ -154,16 +148,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
             div_bound,
             Proposition::LessThan(divisor.clone(), lit(-1)),
         ]);
-        let proof_rem = ProofNode {
-            conclusion: goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: p_rem.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(witness.clone()),
-            },
-        };
+        let proof_rem = affine_bound(&goal, assumption_proof(p_rem.clone(), 0), witness.clone());
         let d_rem = denote_bounded_proof_evidence(
             &ctx,
             &goal,
@@ -242,21 +227,11 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
         &goal_8184,
         std::slice::from_ref(&prem_upper),
         std::slice::from_ref(&def_rem),
-        &ProofNode {
-            conclusion: goal_8184.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_upper.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: rem.clone(),
-                    target: add_target.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_8184,
+            assumption_proof(prem_upper.clone(), 0),
+            affine_witness(rem.clone(), add_target.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("correlated add with non-carrier literal endpoint 8184 derives cleanly");
@@ -285,21 +260,11 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
         &goal_cap,
         std::slice::from_ref(&prem_upper),
         std::slice::from_ref(&def_cap_rem),
-        &ProofNode {
-            conclusion: goal_cap.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_upper.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: rem.clone(),
-                    target: add_target.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_cap,
+            assumption_proof(prem_upper.clone(), 0),
+            affine_witness(rem.clone(), add_target.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("correlated add with open variable endpoint derives cleanly");
@@ -313,21 +278,11 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
         &goal_8184,
         std::slice::from_ref(&prem_upper),
         &axioms,
-        &ProofNode {
-            conclusion: goal_8184.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_upper.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: rem.clone(),
-                    target: add_target.clone(),
-                    definition_axioms: vec![1],
-                    literal_axioms: vec![Some(0)],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_8184,
+            assumption_proof(prem_upper.clone(), 0),
+            affine_witness(rem.clone(), add_target.clone(), vec![1], vec![Some(0)]),
+        ),
         &mut Budget::default(),
     )
     .expect("correlated add with landed non-carrier endpoint derives cleanly");
@@ -343,21 +298,11 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&prem_upper),
             std::slice::from_ref(&def_rem),
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem_upper.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: rem,
-                        target: add_target,
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(prem_upper.clone(), 0),
+                affine_witness(rem, add_target, vec![0], vec![None])
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -398,21 +343,11 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
         &g_direct,
         std::slice::from_ref(&p_pos),
         &[],
-        &ProofNode {
-            conclusion: g_direct.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: p_pos.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: bu.clone(),
-                    target: urem.clone(),
-                    definition_axioms: vec![],
-                    literal_axioms: vec![],
-                }),
-            },
-        },
+        &affine_bound(
+            &g_direct,
+            assumption_proof(p_pos.clone(), 0),
+            direct_witness(bu.clone(), urem.clone()),
+        ),
         &mut Budget::default(),
     )
     .expect("direct unsigned correlated remainder derives cleanly");
@@ -434,21 +369,11 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
         &g_def,
         std::slice::from_ref(&p_ge1),
         std::slice::from_ref(&udef),
-        &ProofNode {
-            conclusion: g_def.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: p_ge1.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: bu.clone(),
-                    target: ru.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &g_def,
+            assumption_proof(p_ge1.clone(), 0),
+            affine_witness(bu.clone(), ru.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("defined unsigned correlated remainder derives cleanly");
@@ -484,21 +409,11 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
         &g_signed,
         std::slice::from_ref(&p_signed),
         std::slice::from_ref(&idef),
-        &ProofNode {
-            conclusion: g_signed.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: p_signed.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: bi.clone(),
-                    target: ri,
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &g_signed,
+            assumption_proof(p_signed.clone(), 0),
+            affine_witness(bi.clone(), ri, vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("signed correlated remainder derives cleanly");
@@ -539,21 +454,11 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ai.clone(),
-                        target: irem.clone(),
-                        definition_axioms: vec![],
-                        literal_axioms: vec![],
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(ai.clone(), irem.clone()),
+            ),
             &mut Budget::default(),
         )
         .unwrap_or_else(|e| {
@@ -582,21 +487,11 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             &[],
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ai,
-                        target: irem,
-                        definition_axioms: vec![],
-                        literal_axioms: vec![],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                direct_witness(ai, irem)
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -677,21 +572,11 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: a.clone(),
-                        target: mul_target.clone(),
-                        definition_axioms: vec![],
-                        literal_axioms: vec![],
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(a.clone(), mul_target.clone()),
+            ),
             &mut Budget::default(),
         )
         .unwrap_or_else(|e| {
@@ -759,21 +644,11 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: a.clone(),
-                        target: quot_target.clone(),
-                        definition_axioms: vec![],
-                        literal_axioms: vec![],
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(a.clone(), quot_target.clone()),
+            ),
             &mut Budget::default(),
         )
         .unwrap_or_else(|e| {
@@ -802,21 +677,11 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             &[],
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: a,
-                        target: quot_target,
-                        definition_axioms: vec![],
-                        literal_axioms: vec![],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                direct_witness(a, quot_target)
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -896,21 +761,16 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &goal_chain,
         std::slice::from_ref(&prem_chain),
         &axioms_chain,
-        &ProofNode {
-            conclusion: goal_chain.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_chain.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xi.clone(),
-                    target: v3i.clone(),
-                    definition_axioms: vec![1, 2, 3],
-                    literal_axioms: vec![Some(0), None, None],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_chain,
+            assumption_proof(prem_chain.clone(), 0),
+            affine_witness(
+                xi.clone(),
+                v3i.clone(),
+                vec![1, 2, 3],
+                vec![Some(0), None, None],
+            ),
+        ),
         &mut Budget::default(),
     )
     .expect("multi-step exact arithmetic chain derives cleanly");
@@ -936,21 +796,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &goal_lt,
         std::slice::from_ref(&prem_lt),
         &inv_ax,
-        &ProofNode {
-            conclusion: goal_lt.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_lt.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xi.clone(),
-                    target: v1i.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_lt,
+            assumption_proof(prem_lt.clone(), 0),
+            affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("strict inverse add chain derives cleanly");
@@ -986,21 +836,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &goal_rel_pos,
         std::slice::from_ref(&prem_refl),
         &rel_pos_ax,
-        &ProofNode {
-            conclusion: goal_rel_pos.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_refl.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xi.clone(),
-                    target: v2i.clone(),
-                    definition_axioms: vec![0, 1],
-                    literal_axioms: vec![None, None],
-                }),
-            },
-        },
+        &affine_bound(
+            &goal_rel_pos,
+            assumption_proof(prem_refl.clone(), 0),
+            affine_witness(xi.clone(), v2i.clone(), vec![0, 1], vec![None, None]),
+        ),
         &mut Budget::default(),
     )
     .expect("positive relative translation derives cleanly");
@@ -1027,21 +867,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
             &goal,
             &[],
             &and_ax,
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: Proposition::Truth,
-                        rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: xi.clone(),
-                        target: v1i.clone(),
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                truth(),
+                affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
+            ),
             &mut Budget::default(),
         )
         .expect("signed bitwise AND mask bound derives cleanly");
@@ -1078,21 +908,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
             &goal,
             std::slice::from_ref(&prem),
             &or_ax,
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: xi.clone(),
-                        target: v1i.clone(),
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
+            ),
             &mut Budget::default(),
         )
         .expect("signed bitwise OR image bound derives cleanly");
@@ -1119,21 +939,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &intersected_goal,
         std::slice::from_ref(&prem_u),
         &rem_ax,
-        &ProofNode {
-            conclusion: intersected_goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_u.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xu.clone(),
-                    target: v1u.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &intersected_goal,
+            assumption_proof(prem_u.clone(), 0),
+            affine_witness(xu.clone(), v1u.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("unsigned remainder dividend-intersection bound derives cleanly");
@@ -1152,21 +962,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &truth_remainder_goal,
         &[],
         &rem_ax,
-        &ProofNode {
-            conclusion: truth_remainder_goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: Proposition::Truth,
-                    rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xu.clone(),
-                    target: v1u.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &truth_remainder_goal,
+            truth(),
+            affine_witness(xu.clone(), v1u.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("unsigned remainder unconditional Truth-rooted image derives cleanly");
@@ -1184,21 +984,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
         &truth_remainder_goal,
         std::slice::from_ref(&prem_u),
         &rem_ax,
-        &ProofNode {
-            conclusion: truth_remainder_goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem_u.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: xu,
-                    target: v1u,
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &truth_remainder_goal,
+            assumption_proof(prem_u.clone(), 0),
+            affine_witness(xu, v1u, vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     );
     assert!(matches!(
@@ -1218,21 +1008,11 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
             &bad_goal,
             &[],
             &and_ax,
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: Proposition::Truth,
-                        rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: xi,
-                        target: v1i,
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                truth(),
+                affine_witness(xi, v1i, vec![0], vec![None])
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -1248,16 +1028,8 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
     let ivar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(i8_ty));
     let ulit = |n: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(n)).unwrap();
     let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
-    let uctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-    ])
-    .unwrap();
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
+    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
+    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
     let (ux, uy) = (uvar(1), uvar(2));
     let (ix, iy) = (ivar(1), ivar(2));
 
@@ -1271,21 +1043,11 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root,
-                        target,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(root, target),
+            ),
             &mut Budget::default(),
         )
         .expect("direct saturating bound derives cleanly");
@@ -1431,21 +1193,11 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             &[],
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ix,
-                        target: i_mul,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                direct_witness(ix, i_mul)
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -1461,16 +1213,8 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
     let ivar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(i8_ty));
     let ulit = |n: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(n)).unwrap();
     let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
-    let uctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-    ])
-    .unwrap();
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
+    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
+    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
     let (ux, uy) = (uvar(1), uvar(2));
     let (ix, iy) = (ivar(1), ivar(2));
 
@@ -1484,21 +1228,11 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root,
-                        target,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(root, target),
+            ),
             &mut Budget::default(),
         )
         .expect("direct wrapping bound derives cleanly");
@@ -1616,21 +1350,11 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             &[],
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ix,
-                        target: i_mul,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                direct_witness(ix, i_mul)
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -1644,18 +1368,10 @@ fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
     let uy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
-    let uctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-    ])
-    .unwrap();
+    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
     let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
     let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
+    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
     let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
     let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
 
@@ -1669,21 +1385,11 @@ fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
                               expected_carrier_bounds: usize| {
         let assumptions = [prem.clone()];
         let semantic_axioms = [def];
-        let proof = ProofNode {
-            conclusion: goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: prem,
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: root.clone(),
-                    target: target.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        };
+        let proof = affine_bound(
+            &goal,
+            assumption_proof(prem, 0),
+            affine_witness(root.clone(), target.clone(), vec![0], vec![None]),
+        );
         let checked = verify_bounded_proof_evidence(
             ctx,
             &goal,
@@ -1927,12 +1633,7 @@ fn shift_bounds_derive_without_rule_axioms() {
     let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
     let ic = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
     let iy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty));
-    let uctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty)),
-    ])
-    .unwrap();
+    let uctx = value_context(ScalarType::Integer(u8_ty), 3);
     let ictx = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
         (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
@@ -1951,16 +1652,7 @@ fn shift_bounds_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             axioms,
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(witness),
-                },
-            },
+            &affine_bound(&goal, assumption_proof(prem.clone(), 0), witness),
             &mut Budget::default(),
         )
         .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
@@ -2003,12 +1695,7 @@ fn shift_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(ic.clone(), u(3)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: ishl.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), ishl.clone()),
         Proposition::IntegerMathLessOrEqual(
             IntegerMathTerm::big_literal(&BigInt::from_i64(-40)),
             math_ishl.clone(),
@@ -2023,12 +1710,7 @@ fn shift_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(ic.clone(), u(3)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: ishl,
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), ishl),
         Proposition::IntegerMathLessOrEqual(
             math_ishl,
             IntegerMathTerm::big_literal(&BigInt::from_i64(56)),
@@ -2051,12 +1733,7 @@ fn shift_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(ic.clone(), u(3)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: ishr.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), ishr.clone()),
         Proposition::LessOrEqual(s(-2), ishr.clone()),
     );
     assert_no_pi(
@@ -2068,12 +1745,7 @@ fn shift_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(ic.clone(), u(2)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: ishr.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), ishr.clone()),
         Proposition::LessOrEqual(ishr.clone(), s(-3)),
     );
 
@@ -2092,12 +1764,7 @@ fn shift_bounds_derive_without_rule_axioms() {
         &uctx,
         Proposition::LessOrEqual(ux.clone(), u(30)),
         std::slice::from_ref(&u_shl_def),
-        IntegerAffineWitness {
-            root: ux.clone(),
-            target: uy.clone(),
-            definition_axioms: vec![0],
-            literal_axioms: vec![None],
-        },
+        affine_witness(ux.clone(), uy.clone(), vec![0], vec![None]),
         Proposition::LessOrEqual(uy.clone(), u(120)),
     );
     let i_shr_def = Proposition::Equal(
@@ -2114,12 +1781,7 @@ fn shift_bounds_derive_without_rule_axioms() {
         &ictx,
         Proposition::LessOrEqual(ix.clone(), s(-3)),
         std::slice::from_ref(&i_shr_def),
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: iy.clone(),
-            definition_axioms: vec![0],
-            literal_axioms: vec![None],
-        },
+        affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
         Proposition::LessOrEqual(iy.clone(), s(-2)),
     );
 
@@ -2132,21 +1794,11 @@ fn shift_bounds_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             std::slice::from_ref(&i_shr_def),
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ix,
-                        target: iy,
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                affine_witness(ix, iy, vec![0], vec![None])
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -2156,7 +1808,7 @@ fn shift_bounds_derive_without_rule_axioms() {
 
 #[test]
 fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
-    use crate::{Budget, PrimitiveJudgment, verify_bounded_proof_evidence};
+    use crate::{Budget, verify_bounded_proof_evidence};
     let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
@@ -2167,18 +1819,8 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
     let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
     let id = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
     let iy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty));
-    let uctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty)),
-    ])
-    .unwrap();
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
+    let uctx = value_context(ScalarType::Integer(u8_ty), 3);
+    let ictx = value_context(ScalarType::Integer(i8_ty), 3);
 
     let assert_no_pi = |label: &str,
                         ctx: &PropositionContext,
@@ -2191,16 +1833,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             &goal,
             std::slice::from_ref(&prem),
             axioms,
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(witness),
-                },
-            },
+            &affine_bound(&goal, assumption_proof(prem.clone(), 0), witness),
             &mut Budget::default(),
         )
         .unwrap_or_else(|err| panic!("{label}: {err:?}"));
@@ -2233,12 +1866,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(ud.clone(), u(5)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ux.clone(),
-            target: u_wrap_div.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ux.clone(), u_wrap_div.clone()),
         Proposition::LessOrEqual(u(4), u_wrap_div.clone()),
     );
 
@@ -2258,12 +1886,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(id.clone(), s(5)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: i_wrap_div.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), i_wrap_div.clone()),
         Proposition::LessOrEqual(s(2), i_wrap_div.clone()),
     );
     assert_no_pi(
@@ -2276,12 +1899,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(id.clone(), s(-2)),
         ]),
         &[],
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: i_wrap_div.clone(),
-            definition_axioms: Vec::new(),
-            literal_axioms: Vec::new(),
-        },
+        direct_witness(ix.clone(), i_wrap_div.clone()),
         Proposition::LessOrEqual(s(4), i_wrap_div.clone()),
     );
 
@@ -2299,12 +1917,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
         &ictx,
         Proposition::LessOrEqual(ix.clone(), s(-20)),
         std::slice::from_ref(&i_sat_neg_def),
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: iy.clone(),
-            definition_axioms: vec![0],
-            literal_axioms: vec![None],
-        },
+        affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
         Proposition::LessOrEqual(s(10), iy.clone()),
     );
 
@@ -2322,12 +1935,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
         &ictx,
         Proposition::LessOrEqual(s(20), ix.clone()),
         std::slice::from_ref(&i_wrap_def),
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: iy.clone(),
-            definition_axioms: vec![0],
-            literal_axioms: vec![None],
-        },
+        affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
         Proposition::LessOrEqual(s(2), iy.clone()),
     );
     let i_wrap_neg_def = Proposition::Equal(
@@ -2343,12 +1951,7 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
         &ictx,
         Proposition::LessOrEqual(s(20), ix.clone()),
         std::slice::from_ref(&i_wrap_neg_def),
-        IntegerAffineWitness {
-            root: ix.clone(),
-            target: iy.clone(),
-            definition_axioms: vec![0],
-            literal_axioms: vec![None],
-        },
+        affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
         Proposition::LessOrEqual(iy.clone(), s(-10)),
     );
 
@@ -2367,21 +1970,11 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
         &truth_goal,
         &[],
         std::slice::from_ref(&i_sat_def),
-        &ProofNode {
-            conclusion: truth_goal.clone(),
-            rule: ProofRule::IntegerAffineBound {
-                root_bound: std::sync::Arc::new(ProofNode {
-                    conclusion: Proposition::Truth,
-                    rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-                }),
-                witness: std::sync::Arc::new(IntegerAffineWitness {
-                    root: ix.clone(),
-                    target: iy.clone(),
-                    definition_axioms: vec![0],
-                    literal_axioms: vec![None],
-                }),
-            },
-        },
+        &affine_bound(
+            &truth_goal,
+            truth(),
+            affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
+        ),
         &mut Budget::default(),
     )
     .expect("i8 chain saturating div truth-rooted strict upper");
@@ -2407,21 +2000,11 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             std::slice::from_ref(&i_wrap_def),
-            &ProofNode {
-                conclusion: bad_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: bad_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ix.clone(),
-                        target: iy.clone(),
-                        definition_axioms: vec![0],
-                        literal_axioms: vec![None],
-                    }),
-                },
-            },
+            &affine_bound(
+                &bad_goal,
+                assumption_proof(bad_prem.clone(), 0),
+                affine_witness(ix.clone(), iy.clone(), vec![0], vec![None])
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -2440,21 +2023,11 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
             &overflow_goal,
             std::slice::from_ref(&overflow_prem),
             &[],
-            &ProofNode {
-                conclusion: overflow_goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: overflow_prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: ix,
-                        target: i_wrap_div,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &overflow_goal,
+                assumption_proof(overflow_prem.clone(), 0),
+                direct_witness(ix, i_wrap_div)
+            ),
             &mut Budget::default(),
         )
         .is_err()
@@ -2473,11 +2046,7 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
         let term_for_value_id =
             |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
         let signed_literal = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
-        let context = PropositionContext::from_value_types([
-            (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
-            (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
-        ])
-        .unwrap();
+        let context = value_context(ScalarType::Integer(ty), 2);
         let (left_operand, right_operand) = (term_for_value_id(1), term_for_value_id(2));
         let add = ScalarTerm::WrappingIntegerAdd {
             scalar_type: ty,
@@ -2496,21 +2065,11 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
             &goal,
             std::slice::from_ref(&premise),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: premise.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: left_operand.clone(),
-                        target: add.clone(),
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(premise.clone(), 0),
+                direct_witness(left_operand.clone(), add.clone()),
+            ),
             &mut Budget::default(),
         )
         .expect("wide wrapping add bound verifies within default conversion budget");
@@ -2522,21 +2081,11 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
                 &bad_goal,
                 std::slice::from_ref(&premise),
                 &[],
-                &ProofNode {
-                    conclusion: bad_goal.clone(),
-                    rule: ProofRule::IntegerAffineBound {
-                        root_bound: std::sync::Arc::new(ProofNode {
-                            conclusion: premise.clone(),
-                            rule: ProofRule::Assumption { index: 0 },
-                        }),
-                        witness: std::sync::Arc::new(IntegerAffineWitness {
-                            root: left_operand,
-                            target: add,
-                            definition_axioms: Vec::new(),
-                            literal_axioms: Vec::new(),
-                        }),
-                    },
-                },
+                &affine_bound(
+                    &bad_goal,
+                    assumption_proof(premise.clone(), 0),
+                    direct_witness(left_operand, add)
+                ),
                 &mut Budget::default(),
             )
             .is_err()
@@ -2550,11 +2099,7 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
     let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let var = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
     let lit = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
-    let ctx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
-    ])
-    .unwrap();
+    let ctx = value_context(ScalarType::Integer(ty), 2);
     let (x, y) = (var(1), var(2));
     let check = |target: ScalarTerm, prem: Proposition, goal: Proposition| {
         verify_bounded_proof_evidence(
@@ -2562,21 +2107,11 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
             &goal,
             std::slice::from_ref(&prem),
             &[],
-            &ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerAffineBound {
-                    root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    witness: std::sync::Arc::new(IntegerAffineWitness {
-                        root: x.clone(),
-                        target,
-                        definition_axioms: Vec::new(),
-                        literal_axioms: Vec::new(),
-                    }),
-                },
-            },
+            &affine_bound(
+                &goal,
+                assumption_proof(prem.clone(), 0),
+                direct_witness(x.clone(), target),
+            ),
             &mut Budget::default(),
         )
     };

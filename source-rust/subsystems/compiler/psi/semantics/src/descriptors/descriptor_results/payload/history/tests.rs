@@ -38,30 +38,19 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         ..Default::default()
     };
     let machine = DescriptorMachine {
-        id: MachineId::new(1).unwrap(),
-        returns: None,
-        places: vec![DescriptorPlace {
-            producer: None,
-            place: root,
-            definition: DescriptorDefinition::Parameter {
-                position: 0,
-                access: StructuralAccess::Owned,
-                structural_type: carrier,
-            },
-        }],
+        places: vec![DescriptorPlace::parameter(
+            root,
+            0,
+            StructuralAccess::Owned,
+            carrier,
+        )],
         place_types: FlatIdMap::from([(root, carrier)]),
-        entry: position(1),
         flow: FlatIdMap::from([
             (position(1), step(branches)),
             (position(2), step(&[4])),
             (position(3), step(&[4])),
             (position(4), step(&[])),
         ]),
-        originations: Default::default(),
-        projections: FlatIdMap::new(),
-        contents_queries: FlatIdMap::new(),
-        contents_transfers: Default::default(),
-        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
                 (ValueId::new(1).unwrap(), ScalarType::Boolean),
@@ -70,26 +59,11 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
             .unwrap(),
             vec![condition(2)],
         )),
-        unsigned_index_literals: Vec::new(),
-        payload_scalar_definitions: FlatIdMap::new(),
         payload_scalar_postconditions: crate::descriptors::descriptor_results::FlatIdSlices::from(
             [(position(2), vec![condition(1)])],
         ),
-        payload_scalar_parameters: FlatIdMap::new(),
-        scalar_payload_reads: Default::default(),
-        payload_edge_predicates: Default::default(),
-        payload_scalar_bindings: Default::default(),
-        scalar_payload_writes: Default::default(),
-        payload_invalidations: Default::default(),
-        case_constructors: Default::default(),
-        zeroed_case_roots: FlatIdMap::new(),
-        case_successors: Default::default(),
-        private_storage: Default::default(),
-        unresolved_contents_writes: FlatIdSet::new(),
-        indexed_call_storage: FlatIdMap::new(),
-        storage_derivations: FlatIdSet::new(),
-        calls: FlatIdMap::new(),
         normal_exits: vec![position(4)],
+        ..DescriptorMachine::empty(MachineId::new(1).unwrap(), position(1))
     };
     let contract = PayloadMembershipContract {
         carrier,
@@ -203,25 +177,15 @@ fn predicate_edge_captures_both_arrival_routes_before_instance_retirement() {
         let (mut machine, source) = forked_history(&[2]);
         let _ = machine.flow.remove(&position(3));
         let types = [StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            id: source.carrier,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
-            scalar_restriction: None,
+            ..crate::fixtures::structural_type(
+                source.carrier,
+                TerminalIdentityIndex(1),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            )
         }];
-        machine.places.push(DescriptorPlace {
-            producer: None,
-            place: selected,
-            definition: DescriptorDefinition::Local,
-        });
+        machine.places.push(DescriptorPlace::local(selected));
         machine.place_types.insert(selected, source.carrier);
         let edge = &mut machine.flow.get_mut(&position(2)).unwrap().successors[0];
         edge.parameters = vec![
@@ -628,15 +592,12 @@ fn incoming_writes_without_a_shape_proof_keep_only_private_content_independent_g
     let (mut machine, mut contract) = forked_history(&[]);
     let owned = machine.places[0].place;
     let borrowed = PlaceId::new(2).unwrap();
-    machine.places.push(DescriptorPlace {
-        place: borrowed,
-        producer: None,
-        definition: DescriptorDefinition::Parameter {
-            position: 1,
-            access: StructuralAccess::MutableBorrow,
-            structural_type: contract.carrier,
-        },
-    });
+    machine.places.push(DescriptorPlace::parameter(
+        borrowed,
+        1,
+        StructuralAccess::MutableBorrow,
+        contract.carrier,
+    ));
     let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
     let predicate = semantic_vocabulary::StructuralDomainId::new(2).unwrap();
     contract.qualifications = vec![grant, predicate];
@@ -658,21 +619,11 @@ fn private_memberships_require_an_owned_image_and_a_disjoint_write() {
     use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
     let (mut machine, mut contract) = forked_history(&[]);
     let root = machine.places[0].place;
-    let scalar = StructuralTypeDeclaration {
-        id: StructuralTypeId::new(2).unwrap(),
-        identity: TerminalIdentityIndex(2),
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
-        scalar_restriction: None,
-    };
+    let scalar = crate::fixtures::structural_type(
+        StructuralTypeId::new(2).unwrap(),
+        TerminalIdentityIndex(2),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    );
     let array = StructuralTypeDeclaration {
         id: contract.carrier,
         identity: TerminalIdentityIndex(1),
@@ -717,21 +668,11 @@ fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
 
     let (machine, mut contract) = forked_history(&[]);
     let root = machine.places[0].place;
-    let scalar = StructuralTypeDeclaration {
-        id: StructuralTypeId::new(3).unwrap(),
-        identity: TerminalIdentityIndex(3),
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
-        scalar_restriction: None,
-    };
+    let scalar = crate::fixtures::structural_type(
+        StructuralTypeId::new(3).unwrap(),
+        TerminalIdentityIndex(3),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    );
     let reference = StructuralTypeDeclaration {
         id: StructuralTypeId::new(2).unwrap(),
         identity: TerminalIdentityIndex(2),
@@ -986,21 +927,11 @@ fn facts_after_an_element_store(
     use terminal_psi::{StructuralTypeShape, TerminalIdentityIndex};
 
     let integer = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let element = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: StructuralTypeId::new(1).unwrap(),
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(integer),
-        scalar_restriction: None,
-    };
+    let element = crate::fixtures::structural_type(
+        StructuralTypeId::new(1).unwrap(),
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::PrimitiveScalar(integer),
+    );
     let array = StructuralTypeDeclaration {
         id: StructuralTypeId::new(2).unwrap(),
         identity: TerminalIdentityIndex(2),
@@ -1070,31 +1001,9 @@ fn facts_after_an_element_store(
     );
     let (mut machine, _) = forked_history(&[]);
     machine.places = vec![
-        DescriptorPlace {
-            producer: None,
-            place: owner,
-            definition: DescriptorDefinition::Parameter {
-                position: 0,
-                access: StructuralAccess::MutableBorrow,
-                structural_type: array.id,
-            },
-        },
-        DescriptorPlace {
-            producer: None,
-            place: value,
-            definition: DescriptorDefinition::Parameter {
-                position: 1,
-                access: StructuralAccess::Owned,
-                structural_type: element.id,
-            },
-        },
-        DescriptorPlace {
-            producer: None,
-            place: header,
-            definition: DescriptorDefinition::Arrival {
-                access: StructuralAccess::MutableBorrow,
-            },
-        },
+        DescriptorPlace::parameter(owner, 0, StructuralAccess::MutableBorrow, array.id),
+        DescriptorPlace::parameter(value, 1, StructuralAccess::Owned, element.id),
+        DescriptorPlace::arrival(header, StructuralAccess::MutableBorrow),
     ];
     machine.place_types =
         FlatIdMap::from([(owner, array.id), (value, element.id), (header, element.id)]);
@@ -1222,19 +1131,12 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
     use terminal_psi::TerminalIdentityIndex;
 
     let scalar_ty = |id: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-        id: StructuralTypeId::new(u64::from(id)).unwrap(),
-        identity: TerminalIdentityIndex(id),
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(
+            StructuralTypeId::new(u64::from(id)).unwrap(),
+            TerminalIdentityIndex(id),
+            shape,
+        )
     };
     let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
     let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
@@ -1280,33 +1182,9 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
         caller.private_storage.typed_memory = true;
         caller.private_storage.no_native_write_reach = true;
         caller.places = vec![
-            DescriptorPlace {
-                producer: None,
-                place: shared_local,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: shared_ty,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: mut_local,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::Owned,
-                    structural_type: plain.id,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: ref_param,
-                definition: DescriptorDefinition::Parameter {
-                    position: 2,
-                    access: StructuralAccess::Owned,
-                    structural_type: mut_ref.id,
-                },
-            },
+            DescriptorPlace::parameter(shared_local, 0, StructuralAccess::Owned, shared_ty),
+            DescriptorPlace::parameter(mut_local, 1, StructuralAccess::Owned, plain.id),
+            DescriptorPlace::parameter(ref_param, 2, StructuralAccess::Owned, mut_ref.id),
         ];
         caller.place_types = FlatIdMap::from([
             (shared_local, shared_ty),
@@ -1367,33 +1245,9 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
         callee.private_storage.typed_memory = callee_typed;
         callee.private_storage.no_native_write_reach = callee_safe;
         callee.places = vec![
-            DescriptorPlace {
-                producer: None,
-                place: callee_p0,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: shared_ty,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: callee_p1,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: plain.id,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: callee_p2,
-                definition: DescriptorDefinition::Parameter {
-                    position: 2,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: mut_ref.id,
-                },
-            },
+            DescriptorPlace::parameter(callee_p0, 0, StructuralAccess::SharedBorrow, shared_ty),
+            DescriptorPlace::parameter(callee_p1, 1, StructuralAccess::MutableBorrow, plain.id),
+            DescriptorPlace::parameter(callee_p2, 2, StructuralAccess::MutableBorrow, mut_ref.id),
         ];
         callee.place_types = FlatIdMap::from([
             (callee_p0, shared_ty),
@@ -1477,19 +1331,12 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
     use terminal_psi::TerminalIdentityIndex;
 
     let scalar_ty = |id: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
-        id: StructuralTypeId::new(u64::from(id)).unwrap(),
-        identity: TerminalIdentityIndex(id),
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape,
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(
+            StructuralTypeId::new(u64::from(id)).unwrap(),
+            TerminalIdentityIndex(id),
+            shape,
+        )
     };
     let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
     let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
@@ -1518,24 +1365,8 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
         caller.private_storage.typed_memory = true;
         caller.private_storage.no_native_write_reach = true;
         caller.places = vec![
-            DescriptorPlace {
-                producer: None,
-                place: shared_local,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::Owned,
-                    structural_type: shared_ty,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: mut_local,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::Owned,
-                    structural_type: plain.id,
-                },
-            },
+            DescriptorPlace::parameter(shared_local, 0, StructuralAccess::Owned, shared_ty),
+            DescriptorPlace::parameter(mut_local, 1, StructuralAccess::Owned, plain.id),
         ];
         caller.place_types = FlatIdMap::from([(shared_local, shared_ty), (mut_local, plain.id)]);
         caller.calls.insert(
@@ -1583,24 +1414,8 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
         callee.private_storage.typed_memory = callee_typed;
         callee.private_storage.no_native_write_reach = callee_safe;
         callee.places = vec![
-            DescriptorPlace {
-                producer: None,
-                place: callee_p0,
-                definition: DescriptorDefinition::Parameter {
-                    position: 0,
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: shared_ty,
-                },
-            },
-            DescriptorPlace {
-                producer: None,
-                place: callee_p1,
-                definition: DescriptorDefinition::Parameter {
-                    position: 1,
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: plain.id,
-                },
-            },
+            DescriptorPlace::parameter(callee_p0, 0, StructuralAccess::SharedBorrow, shared_ty),
+            DescriptorPlace::parameter(callee_p1, 1, StructuralAccess::MutableBorrow, plain.id),
         ];
         callee.place_types = FlatIdMap::from([(callee_p0, shared_ty), (callee_p1, plain.id)]);
         callee.calls.insert(

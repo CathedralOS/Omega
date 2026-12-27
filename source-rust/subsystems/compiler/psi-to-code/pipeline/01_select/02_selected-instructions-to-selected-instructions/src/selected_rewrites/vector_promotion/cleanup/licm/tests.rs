@@ -15,6 +15,22 @@ use target::NativeTarget;
 use target_vocabulary::LegalizedStructuralContract;
 use terminal_psi::StructuralAccess;
 
+fn plain_register_instruction(
+    id: u32,
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    registers: &[VirtualRegisterId],
+) -> SelectedInstruction {
+    row_inst(
+        SelectedInstructionId(id),
+        kind,
+        constraint,
+        plain_register_operands(row, registers),
+        row,
+    )
+}
+
 #[test]
 fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
@@ -44,15 +60,6 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
     let gpr_class = load64_row.operands[0].class;
     let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-    let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        plain_op(
-            row.operands[idx].operand,
-            vreg,
-            row.operands[idx].access,
-            row.operands[idx].class,
-        )
-    };
-
     let place_ro = PlaceId::new(1).unwrap();
     let place_rw = PlaceId::new(2).unwrap();
     let ty_id = StructuralTypeId::new(1).unwrap();
@@ -72,97 +79,73 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
 
     let body = vec![
         // Load64 at offset 0 and Load32 at offset 0: distinct widths must NOT CSE together.
-        row_inst(
-            SelectedInstructionId(10),
+        plain_register_instruction(
+            10,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, ro_ptr),
-                op_from(load64_row, 1, v_l64),
-            ])
-            .into(),
             load64_row,
+            &[ro_ptr, v_l64],
         ),
-        row_inst(
-            SelectedInstructionId(11),
+        plain_register_instruction(
+            11,
             SelectedInstructionKind::Load32 { byte_offset: 0 },
             load32_key,
-            (vec![
-                op_from(load32_row, 0, ro_ptr),
-                op_from(load32_row, 1, v_l32_off0),
-            ])
-            .into(),
             load32_row,
+            &[ro_ptr, v_l32_off0],
         ),
         // Duplicate Load32 at offset 8: second must CSE to first.
-        row_inst(
-            SelectedInstructionId(12),
+        plain_register_instruction(
+            12,
             SelectedInstructionKind::Load32 { byte_offset: 8 },
             load32_key,
-            (vec![
-                op_from(load32_row, 0, ro_ptr),
-                op_from(load32_row, 1, v_l32_off8_a),
-            ])
-            .into(),
             load32_row,
+            &[ro_ptr, v_l32_off8_a],
         ),
-        row_inst(
-            SelectedInstructionId(13),
+        plain_register_instruction(
+            13,
             SelectedInstructionKind::Load32 { byte_offset: 8 },
             load32_key,
-            (vec![
-                op_from(load32_row, 0, ro_ptr),
-                op_from(load32_row, 1, v_l32_off8_b),
-            ])
-            .into(),
             load32_row,
+            &[ro_ptr, v_l32_off8_b],
         ),
-        row_inst(
-            SelectedInstructionId(14),
+        plain_register_instruction(
+            14,
             SelectedInstructionKind::Load16 { byte_offset: 12 },
             load16_key,
-            (vec![
-                op_from(load16_row, 0, ro_ptr),
-                op_from(load16_row, 1, v_l16),
-            ])
-            .into(),
             load16_row,
+            &[ro_ptr, v_l16],
         ),
-        row_inst(
-            SelectedInstructionId(15),
+        plain_register_instruction(
+            15,
             SelectedInstructionKind::Load8 { byte_offset: 14 },
             load8_key,
-            (vec![op_from(load8_row, 0, ro_ptr), op_from(load8_row, 1, v_l8)]).into(),
             load8_row,
+            &[ro_ptr, v_l8],
         ),
         // Negative twin: Load32 from MutableBorrow parameter must NOT hoist.
-        row_inst(
-            SelectedInstructionId(16),
+        plain_register_instruction(
+            16,
             SelectedInstructionKind::Load32 { byte_offset: 0 },
             load32_key,
-            (vec![op_from(load32_row, 0, rw_ptr), op_from(load32_row, 1, v_rw)]).into(),
             load32_row,
+            &[rw_ptr, v_rw],
         ),
-        row_inst(
-            SelectedInstructionId(17),
+        plain_register_instruction(
+            17,
             SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 8,
             },
             store_key,
-            (vec![
-                op_from(store_row, 0, rw_ptr),
-                op_from(store_row, 1, v_l32_off8_b),
-            ])
-            .into(),
             store_row,
+            &[rw_ptr, v_l32_off8_b],
         ),
-        row_inst(
-            SelectedInstructionId(18),
+        plain_register_instruction(
+            18,
             SelectedInstructionKind::CompareI64Zero,
             cmp_zero_key,
-            (vec![op_from(cmp_zero_row, 0, v_l32_off8_b)]).into(),
             cmp_zero_row,
+            &[v_l32_off8_b],
         ),
     ];
 
@@ -297,15 +280,6 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
     let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
     let u128_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
-    let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        plain_op(
-            row.operands[idx].operand,
-            vreg,
-            row.operands[idx].access,
-            row.operands[idx].class,
-        )
-    };
-
     let place_ro = PlaceId::new(1).unwrap();
     let ty_id = StructuralTypeId::new(1).unwrap();
     let ro_ptr = VirtualRegisterId(0);
@@ -319,70 +293,56 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
     let param_ro = legal_param(place_ro, 0, ty_id, StructuralAccess::SharedBorrow);
 
     let body = vec![
-        row_inst(
-            SelectedInstructionId(10),
+        plain_register_instruction(
+            10,
             SelectedInstructionKind::AddressOffset { byte_offset: 16 },
             ao_key,
-            (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_a)]).into(),
             ao_row,
+            &[ro_ptr, addr_a],
         ),
-        row_inst(
-            SelectedInstructionId(11),
+        plain_register_instruction(
+            11,
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             pload_key,
-            (vec![op_from(pload_row, 0, addr_a), op_from(pload_row, 1, vec_a)]).into(),
             pload_row,
+            &[addr_a, vec_a],
         ),
-        row_inst(
-            SelectedInstructionId(12),
+        plain_register_instruction(
+            12,
             SelectedInstructionKind::AddressOffset { byte_offset: 16 },
             ao_key,
-            (vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_dup)]).into(),
             ao_row,
+            &[ro_ptr, addr_dup],
         ),
-        row_inst(
-            SelectedInstructionId(13),
+        plain_register_instruction(
+            13,
             SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             pload_key,
-            (vec![
-                op_from(pload_row, 0, addr_dup),
-                op_from(pload_row, 1, vec_dup),
-            ])
-            .into(),
             pload_row,
+            &[addr_dup, vec_dup],
         ),
-        row_inst(
-            SelectedInstructionId(14),
+        plain_register_instruction(
+            14,
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Signed(-1),
             },
             mat_key,
-            (vec![op_from(mat_row, 0, gpr_neg1)]).into(),
             mat_row,
+            &[gpr_neg1],
         ),
-        row_inst(
-            SelectedInstructionId(15),
+        plain_register_instruction(
+            15,
             SelectedInstructionKind::PackedFromGpr64Pair,
             from_pair_key,
-            (vec![
-                op_from(from_pair_row, 0, gpr_neg1),
-                op_from(from_pair_row, 1, gpr_neg1),
-                op_from(from_pair_row, 2, vec_alpha),
-            ])
-            .into(),
             from_pair_row,
+            &[gpr_neg1, gpr_neg1, vec_alpha],
         ),
-        row_inst(
-            SelectedInstructionId(16),
+        plain_register_instruction(
+            16,
             SelectedInstructionKind::PackedAddI16x8Reg,
             add_vec_key,
-            (vec![
-                op_from(add_vec_row, 0, vec_dup),
-                op_from(add_vec_row, 1, vec_alpha),
-                op_from(add_vec_row, 2, vec_sum),
-            ])
-            .into(),
             add_vec_row,
+            &[vec_dup, vec_alpha, vec_sum],
         ),
     ];
 
@@ -1060,15 +1020,6 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
     let gpr_class = mat_row.operands[0].class;
     let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-    let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        plain_op(
-            row.operands[idx].operand,
-            vreg,
-            row.operands[idx].access,
-            row.operands[idx].class,
-        )
-    };
-
     let make_func = |with_later_obligation_barrier: bool, unclaimed_work: bool| {
         let op_id = OperationId::new(7).unwrap();
         let mut mat_prov = SelectedInstructionProvenance::default();
@@ -1092,24 +1043,24 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
         let body = vec![
             SelectedInstruction {
                 provenance: mat_prov,
-                ..row_inst(
-                    SelectedInstructionId(10),
+                ..plain_register_instruction(
+                    10,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(42),
                     },
                     mat_key,
-                    (vec![op_from(mat_row, 0, v_const)]).into(),
                     mat_row,
+                    &[v_const],
                 )
             },
             SelectedInstruction {
                 provenance: cmp_prov,
-                ..row_inst(
-                    SelectedInstructionId(11),
+                ..plain_register_instruction(
+                    11,
                     SelectedInstructionKind::CompareI64Zero,
                     cmp_zero_key,
-                    (vec![op_from(cmp_zero_row, 0, v_const)]).into(),
                     cmp_zero_row,
+                    &[v_const],
                 )
             },
         ];
@@ -1209,8 +1160,8 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
     let add_row = env.constraint(keys.add_i64).unwrap();
     trap_barred.blocks[1].instructions.insert(
         1,
-        row_inst(
-            SelectedInstructionId(12),
+        plain_register_instruction(
+            12,
             SelectedInstructionKind::ExactRemainderI64 {
                 obligation: semantic_vocabulary::ObligationId::new(3).unwrap(),
                 accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
@@ -1218,13 +1169,12 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
                 ),
             },
             keys.add_i64,
-            (vec![
-                op_from(add_row, 0, VirtualRegisterId(0)),
-                op_from(add_row, 1, VirtualRegisterId(0)),
-                op_from(add_row, 2, VirtualRegisterId(0)),
-            ])
-            .into(),
             add_row,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(0),
+                VirtualRegisterId(0),
+            ],
         ),
     );
     assert!(!hoist_loop_invariants(
@@ -1262,15 +1212,6 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         .class;
     let gpr_class = load64_row.operands[0].class;
     let u64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-
-    let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-        plain_op(
-            row.operands[idx].operand,
-            vreg,
-            row.operands[idx].access,
-            row.operands[idx].class,
-        )
-    };
 
     let place_mut = PlaceId::new(1).unwrap();
     let place_exit_param = PlaceId::new(2).unwrap();
@@ -1417,51 +1358,39 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
                     1,
                     2,
                     vec![
-                        row_inst(
-                            SelectedInstructionId(10),
+                        plain_register_instruction(
+                            10,
                             SelectedInstructionKind::Load64 { byte_offset: 0 },
                             load64_key,
-                            (vec![
-                                op_from(load64_row, 0, active_ptr),
-                                op_from(load64_row, 1, loaded),
-                            ])
-                            .into(),
                             load64_row,
+                            &[active_ptr, loaded],
                         ),
-                        row_inst(
-                            SelectedInstructionId(11),
+                        plain_register_instruction(
+                            11,
                             SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
                             add_imm_key,
-                            (vec![
-                                op_from(add_imm_row, 0, loaded),
-                                op_from(add_imm_row, 1, incremented),
-                            ])
-                            .into(),
                             add_imm_row,
+                            &[loaded, incremented],
                         ),
                         SelectedInstruction {
                             provenance: store_prov,
-                            ..row_inst(
-                                SelectedInstructionId(12),
+                            ..plain_register_instruction(
+                                12,
                                 SelectedInstructionKind::Store {
                                     byte_offset: 0,
                                     byte_size: 8,
                                 },
                                 store_key,
-                                (vec![
-                                    op_from(store_row, 0, active_ptr),
-                                    op_from(store_row, 1, incremented),
-                                ])
-                                .into(),
                                 store_row,
+                                &[active_ptr, incremented],
                             )
                         },
-                        row_inst(
-                            SelectedInstructionId(13),
+                        plain_register_instruction(
+                            13,
                             SelectedInstructionKind::CompareI64Zero,
                             cmp_zero_key,
-                            (vec![op_from(cmp_zero_row, 0, incremented)]).into(),
                             cmp_zero_row,
+                            &[incremented],
                         ),
                     ],
                     SelectedTerminator::ConditionalBranch {
@@ -1639,28 +1568,27 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
     ]);
     let fa_key = keys.frame_address.unwrap();
     let fa_row = env.constraint(fa_key).unwrap();
-    with_copy_bytes.blocks[0].instructions.push(row_inst(
-        SelectedInstructionId(80),
-        SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(local_slot),
-            byte_offset: 0,
-        },
-        fa_key,
-        (vec![op_from(fa_row, 0, v_local_ptr)]).into(),
-        fa_row,
-    ));
-    with_copy_bytes.blocks[1].instructions.push(row_inst(
-        SelectedInstructionId(82),
-        SelectedInstructionKind::CopyBytes,
-        copy_bytes_key,
-        (vec![
-            op_from(copy_bytes_row, 0, v_untracked_ptr),
-            op_from(copy_bytes_row, 1, v_local_ptr),
-            op_from(copy_bytes_row, 2, v_len),
-        ])
-        .into(),
-        copy_bytes_row,
-    ));
+    with_copy_bytes.blocks[0]
+        .instructions
+        .push(plain_register_instruction(
+            80,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[v_local_ptr],
+        ));
+    with_copy_bytes.blocks[1]
+        .instructions
+        .push(plain_register_instruction(
+            82,
+            SelectedInstructionKind::CopyBytes,
+            copy_bytes_key,
+            copy_bytes_row,
+            &[v_untracked_ptr, v_local_ptr, v_len],
+        ));
     assert!(
         !hoist_loop_invariants(&mut with_copy_bytes, &env, vec_class, |_| 8, |_| false),
         "CopyBytes with an untracked endpoint must disqualify structural parameter promotion"
@@ -1724,31 +1652,22 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         });
     with_escaped_mut.blocks[1].instructions.insert(
         3,
-        row_inst(
-            SelectedInstructionId(60),
+        plain_register_instruction(
+            60,
             SelectedInstructionKind::WrappingAddI64,
             add_reg_key,
-            (vec![
-                op_from(add_reg_row, 0, VirtualRegisterId(0)),
-                op_from(add_reg_row, 1, VirtualRegisterId(3)),
-                op_from(add_reg_row, 2, derived_ptr),
-            ])
-            .into(),
             add_reg_row,
+            &[VirtualRegisterId(0), VirtualRegisterId(3), derived_ptr],
         ),
     );
     with_escaped_mut.blocks[1].instructions.insert(
         4,
-        row_inst(
-            SelectedInstructionId(61),
+        plain_register_instruction(
+            61,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
-            (vec![
-                op_from(load64_row, 0, derived_ptr),
-                op_from(load64_row, 1, aliased_load),
-            ])
-            .into(),
             load64_row,
+            &[derived_ptr, aliased_load],
         ),
     );
     assert!(

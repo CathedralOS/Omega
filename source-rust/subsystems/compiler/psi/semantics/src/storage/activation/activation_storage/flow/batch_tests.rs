@@ -143,75 +143,59 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
     module.types.structural_types = vec![
         StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            id: backing_type,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Affine,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-                capacity: 64,
-            }),
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..crate::fixtures::structural_type(
+                backing_type,
+                TerminalIdentityIndex(1),
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: 64,
+                }),
+            )
         },
         StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            id: claim_type,
-            identity: TerminalIdentityIndex(2),
             owns_linear_claim: true,
             multiplicity: StructuralMultiplicity::Affine,
             no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: Some(StructuralAccess::MutableBorrow),
-            }),
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..crate::fixtures::structural_type(
+                claim_type,
+                TerminalIdentityIndex(2),
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+            )
         },
         StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            id: attempt_type,
-            identity: TerminalIdentityIndex(3),
-            owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Affine,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Sum {
-                cases: vec![
-                    StructuralCaseDeclaration {
-                        declaration_identity: TerminalIdentityIndex::ABSENT,
-                        id: established_case,
-                        identity: TerminalIdentityIndex(4),
-                        fields: vec![StructuralFieldDeclaration {
+            ..crate::fixtures::structural_type(
+                attempt_type,
+                TerminalIdentityIndex(3),
+                StructuralTypeShape::Sum {
+                    cases: vec![
+                        StructuralCaseDeclaration {
                             declaration_identity: TerminalIdentityIndex::ABSENT,
-                            inline_carrier: None,
-                            id: claim_field_id,
-                            identity: claim_field_identity,
-                            relevance: BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::Structural(claim_type),
-                            storage: None,
-                        }],
-                    },
-                    StructuralCaseDeclaration {
-                        declaration_identity: TerminalIdentityIndex::ABSENT,
-                        id: rejected_case,
-                        identity: TerminalIdentityIndex(5),
-                        fields: Vec::new(),
-                    },
-                ],
-            },
-            scalar_restriction: None,
-            requires: Vec::new(),
+                            id: established_case,
+                            identity: TerminalIdentityIndex(4),
+                            fields: vec![StructuralFieldDeclaration {
+                                declaration_identity: TerminalIdentityIndex::ABSENT,
+                                inline_carrier: None,
+                                id: claim_field_id,
+                                identity: claim_field_identity,
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Structural(claim_type),
+                                storage: None,
+                            }],
+                        },
+                        StructuralCaseDeclaration {
+                            declaration_identity: TerminalIdentityIndex::ABSENT,
+                            id: rejected_case,
+                            identity: TerminalIdentityIndex(5),
+                            fields: Vec::new(),
+                        },
+                    ],
+                },
+            )
         },
     ];
 

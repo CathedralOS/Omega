@@ -666,7 +666,10 @@ fn fold_select_range_checks_preserves_intervening_cmp2_flag_reader() {
     ));
     assert_eq!(
         rehomed.virtual_registers[3].origin,
-        scratch_origin(6, 0),
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(6),
+            operand: 0,
+        },
         "rewritten SelectI64 dst scratch origin must be rehomed from operand 2 to operand 0"
     );
 

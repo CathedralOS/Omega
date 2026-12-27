@@ -71,6 +71,40 @@ fn full_row_instruction(
     super::fixtures::row_inst(SelectedInstructionId(id), kind, constraint, operands, row)
 }
 
+fn scalar_return(
+    id: u32,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    register: VirtualRegisterId,
+    edge: u64,
+) -> SelectedTerminator {
+    let instruction = register_instruction(
+        id,
+        SelectedInstructionKind::ReturnScalar,
+        constraint,
+        row,
+        &[register],
+    );
+    super::fixtures::ret_term(instruction, edge)
+}
+
+fn full_row_return(
+    id: u32,
+    constraint: register_model::RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    register: VirtualRegisterId,
+    edge: u64,
+) -> SelectedTerminator {
+    let instruction = full_row_instruction(
+        id,
+        SelectedInstructionKind::ReturnScalar,
+        constraint,
+        row,
+        &[register],
+    );
+    super::fixtures::ret_term(instruction, edge)
+}
+
 fn base_function(
     slots: Vec<SelectedLocalStorageSlot>,
     vregs: Vec<VirtualRegister>,

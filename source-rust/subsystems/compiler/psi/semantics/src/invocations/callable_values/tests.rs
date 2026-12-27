@@ -464,19 +464,12 @@ fn saved_callee_uses_its_read_cut_after_an_overlapping_write() {
         .types
         .structural_types
         .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id: carrier,
-            identity: TerminalIdentityIndex(10),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract_id())),
-            scalar_restriction: None,
+            ..crate::fixtures::structural_type(
+                carrier,
+                TerminalIdentityIndex(10),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract_id())),
+            )
         });
     let mut entry = machine(1);
     entry
@@ -727,23 +720,17 @@ fn body_service_summary_refuses_an_unknown_instruction_service() {
 fn byte_view_descriptor(id: u64, access: Option<StructuralAccess>) -> StructuralTypeDeclaration {
     use terminal_psi::ByteSequenceCarrier;
     StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id: StructuralTypeId::new(id).unwrap(),
-        identity: TerminalIdentityIndex(id as u32),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
         multiplicity: if access == Some(StructuralAccess::MutableBorrow) {
             StructuralMultiplicity::Affine
         } else {
             StructuralMultiplicity::Unrestricted
         },
         descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(
+            StructuralTypeId::new(id).unwrap(),
+            TerminalIdentityIndex(id as u32),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
+        )
     }
 }
 
@@ -891,20 +878,14 @@ fn callable_reborrows_do_not_erase_declaration_requirements() {
     let mut module = module();
     let mut first = StructuralTypeDeclaration {
         declaration_identity: TerminalIdentityIndex(1),
-        id: StructuralTypeId::new(1).unwrap(),
-        identity: TerminalIdentityIndex(1),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-            access: None,
-        }),
-        scalar_restriction: None,
+        ..crate::fixtures::structural_type(
+            StructuralTypeId::new(1).unwrap(),
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: None,
+            }),
+        )
     };
     let mut second = first.clone();
     second.id = StructuralTypeId::new(2).unwrap();

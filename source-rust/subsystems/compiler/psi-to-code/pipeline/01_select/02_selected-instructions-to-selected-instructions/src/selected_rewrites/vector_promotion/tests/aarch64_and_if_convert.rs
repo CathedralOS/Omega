@@ -891,16 +891,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
             3,
             4,
             vec![],
-            ret_term(
-                register_instruction(
-                    30,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[VirtualRegisterId(4)],
-                ),
-                5,
-            ),
+            scalar_return(30, keys.return_i64, ret_row, VirtualRegisterId(4), 5),
         ),
     ]);
 
@@ -1303,16 +1294,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                 2,
                 3,
                 vec![],
-                ret_term(
-                    register_instruction(
-                        20,
-                        SelectedInstructionKind::ReturnScalar,
-                        keys.return_i64,
-                        ret_row,
-                        &[VirtualRegisterId(3)],
-                    ),
-                    4,
-                ),
+                scalar_return(20, keys.return_i64, ret_row, VirtualRegisterId(3), 4),
             ),
         ]);
 
@@ -2162,16 +2144,7 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
             4,
             5,
             Vec::new(),
-            ret_term(
-                register_instruction(
-                    30,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v_join],
-                ),
-                6,
-            ),
+            scalar_return(30, keys.return_i64, ret_row, v_join, 6),
         ),
     ]);
 
@@ -2329,16 +2302,7 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
                 &[v_sel1, v_sel2, v_out],
             ),
         ],
-        ret_term(
-            register_instruction(
-                9,
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                ret_row,
-                &[v_out],
-            ),
-            1,
-        ),
+        scalar_return(9, keys.return_i64, ret_row, v_out, 1),
     )]);
 
     let changed = super::if_convert::fold_select_flag_reuse(&mut func, &env, &keys);
@@ -2456,16 +2420,7 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
                     &[v_alu, v2, v_out],
                 ),
             ],
-            ret_term(
-                register_instruction(
-                    6,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v_out],
-                ),
-                1,
-            ),
+            scalar_return(6, keys.return_i64, ret_row, v_out, 1),
         )]);
         func
     };
@@ -2567,16 +2522,7 @@ fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
                     &[v2],
                 ),
             ],
-            ret_term(
-                register_instruction(
-                    5,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v2],
-                ),
-                1,
-            ),
+            scalar_return(5, keys.return_i64, ret_row, v2, 1),
         )]);
 
         assert!(
@@ -2619,13 +2565,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
                     kind: SelectedInstructionKind,
                     key: RegisterConstraintKey,
                     row: &RegisterInstructionConstraint| {
-        row_inst(
-            SelectedInstructionId(id),
-            kind,
-            key,
-            (vec![op_from(row, 0, v0)]).into(),
-            row,
-        )
+        register_instruction(id, kind, key, row, &[v0])
     };
     let make_term_inst = |id: u32, kind: SelectedInstructionKind| {
         row_inst(
@@ -2642,12 +2582,12 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
             SelectedBlockOrigin::Source(BlockId::new(u64::from(block_id) + 1).unwrap()),
             Vec::new(),
             SelectedTerminator::Return {
-                instruction: row_inst(
-                    SelectedInstructionId(inst_id),
+                instruction: register_instruction(
+                    inst_id,
                     SelectedInstructionKind::ReturnScalar,
                     keys.return_i64,
-                    (vec![op_from(ret_row, 0, v0)]).into(),
                     ret_row,
+                    &[v0],
                 ),
                 psi_return_edge: EdgeId::new(u64::from(block_id) + 10).unwrap(),
             },
@@ -2893,16 +2833,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
                 when_zero: succ(1, 2, 2),
             }
         } else {
-            ret_term(
-                register_instruction(
-                    5,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v_val],
-                ),
-                1,
-            )
+            scalar_return(5, keys.return_i64, ret_row, v_val, 1)
         };
         let mut blocks = vec![blk(0, 1, insts, terminator)];
         if flags_live_across_load {
@@ -2910,16 +2841,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
                 1,
                 2,
                 vec![],
-                ret_term(
-                    register_instruction(
-                        6,
-                        SelectedInstructionKind::ReturnScalar,
-                        keys.return_i64,
-                        ret_row,
-                        &[v_val],
-                    ),
-                    3,
-                ),
+                scalar_return(6, keys.return_i64, ret_row, v_val, 3),
             ));
         }
         func.blocks = SelectedBlocks::from(blocks);
@@ -3098,16 +3020,7 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
             3,
             4,
             Vec::new(),
-            ret_term(
-                register_instruction(
-                    30,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v_shared],
-                ),
-                5,
-            ),
+            scalar_return(30, keys.return_i64, ret_row, v_shared, 5),
         ),
     ]);
 
@@ -3304,16 +3217,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
             SelectedBlockId(4),
             SelectedBlockOrigin::Source(join_source_block),
             Vec::new(),
-            ret_term(
-                register_instruction(
-                    40,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[v_join],
-                ),
-                6,
-            ),
+            scalar_return(40, keys.return_i64, ret_row, v_join, 6),
         ),
     ]);
 
@@ -3425,16 +3329,7 @@ fn address_mode_fold_preserves_structural_observation_loads() {
                 &[v_addr, v_obs],
             ),
         ],
-        ret_term(
-            register_instruction(
-                2,
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                ret_row,
-                &[v_obs],
-            ),
-            2,
-        ),
+        scalar_return(2, keys.return_i64, ret_row, v_obs, 2),
     )]);
 
     let changed = super::address_mode_fold::fold_load_store_addressing_modes(
@@ -4087,16 +3982,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
                 &[v_addr_lsl2, v_val],
             ),
         ],
-        ret_term(
-            register_instruction(
-                8,
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                ret_row,
-                &[v_loaded],
-            ),
-            1,
-        ),
+        scalar_return(8, keys.return_i64, ret_row, v_loaded, 1),
     )]);
 
     let changed = super::address_mode_fold::fold_load_store_addressing_modes(
@@ -4399,16 +4285,8 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
             SelectedInstructionId(2),
             keys.return_i64,
         );
-        func.blocks[0].terminator = ret_term(
-            register_instruction(
-                2,
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                ret_row,
-                &[VirtualRegisterId(2)],
-            ),
-            1,
-        );
+        func.blocks[0].terminator =
+            scalar_return(2, keys.return_i64, ret_row, VirtualRegisterId(2), 1);
         func
     };
 
@@ -4532,16 +4410,8 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
             SelectedInstructionId(2),
             keys.return_i64,
         );
-        func.blocks[0].terminator = ret_term(
-            register_instruction(
-                2,
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                ret_row,
-                &[VirtualRegisterId(3)],
-            ),
-            1,
-        );
+        func.blocks[0].terminator =
+            scalar_return(2, keys.return_i64, ret_row, VirtualRegisterId(3), 1);
         func
     };
 
@@ -7335,16 +7205,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                         9,
                         10,
                         join_insts,
-                        ret_term(
-                            register_instruction(
-                                23,
-                                SelectedInstructionKind::ReturnScalar,
-                                keys.return_i64,
-                                ret_row,
-                                &[VirtualRegisterId(9)],
-                            ),
-                            14,
-                        ),
+                        scalar_return(23, keys.return_i64, ret_row, VirtualRegisterId(9), 14),
                     ),
                 ]),
             }
@@ -7516,31 +7377,13 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                         1,
                         2,
                         Vec::new(),
-                        ret_term(
-                            register_instruction(
-                                4,
-                                SelectedInstructionKind::ReturnScalar,
-                                keys.return_i64,
-                                ret_row,
-                                &[VirtualRegisterId(0)],
-                            ),
-                            3,
-                        ),
+                        scalar_return(4, keys.return_i64, ret_row, VirtualRegisterId(0), 3),
                     ),
                     blk(
                         2,
                         3,
                         Vec::new(),
-                        ret_term(
-                            register_instruction(
-                                5,
-                                SelectedInstructionKind::ReturnScalar,
-                                keys.return_i64,
-                                ret_row,
-                                &[VirtualRegisterId(1)],
-                            ),
-                            4,
-                        ),
+                        scalar_return(5, keys.return_i64, ret_row, VirtualRegisterId(1), 4),
                     ),
                 ]),
             }
@@ -8027,31 +7870,13 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                         2,
                         3,
                         Vec::new(),
-                        ret_term(
-                            full_row_instruction(
-                                4,
-                                SelectedInstructionKind::ReturnScalar,
-                                keys.return_i64,
-                                ret_row,
-                                &[VirtualRegisterId(1)],
-                            ),
-                            5,
-                        ),
+                        full_row_return(4, keys.return_i64, ret_row, VirtualRegisterId(1), 5),
                     ),
                     blk(
                         3,
                         4,
                         Vec::new(),
-                        ret_term(
-                            full_row_instruction(
-                                5,
-                                SelectedInstructionKind::ReturnScalar,
-                                keys.return_i64,
-                                ret_row,
-                                &[VirtualRegisterId(0)],
-                            ),
-                            6,
-                        ),
+                        full_row_return(5, keys.return_i64, ret_row, VirtualRegisterId(0), 6),
                     ),
                 ]),
             }
@@ -8189,16 +8014,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                     0,
                     1,
                     insts,
-                    ret_term(
-                        full_row_instruction(
-                            6,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(3)],
-                        ),
-                        1,
-                    ),
+                    full_row_return(6, keys.return_i64, ret_row, VirtualRegisterId(3), 1),
                 )]),
             }
         };
@@ -8434,31 +8250,13 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                     3,
                     4,
                     Vec::new(),
-                    ret_term(
-                        full_row_instruction(
-                            6,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(0)],
-                        ),
-                        7,
-                    ),
+                    full_row_return(6, keys.return_i64, ret_row, VirtualRegisterId(0), 7),
                 ),
                 blk(
                     4,
                     5,
                     Vec::new(),
-                    ret_term(
-                        full_row_instruction(
-                            7,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(0)],
-                        ),
-                        8,
-                    ),
+                    full_row_return(7, keys.return_i64, ret_row, VirtualRegisterId(0), 8),
                 ),
             ]),
         };
@@ -8565,16 +8363,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                     3,
                     4,
                     Vec::new(),
-                    ret_term(
-                        full_row_instruction(
-                            6,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(0)],
-                        ),
-                        7,
-                    ),
+                    full_row_return(6, keys.return_i64, ret_row, VirtualRegisterId(0), 7),
                 ),
             ]),
         };
@@ -8684,16 +8473,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                     3,
                     4,
                     Vec::new(),
-                    ret_term(
-                        full_row_instruction(
-                            6,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(0)],
-                        ),
-                        7,
-                    ),
+                    full_row_return(6, keys.return_i64, ret_row, VirtualRegisterId(0), 7),
                 ),
             ]),
         };
@@ -8824,16 +8604,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                     0,
                     1,
                     insts,
-                    ret_term(
-                        full_row_instruction(
-                            4,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(3)],
-                        ),
-                        1,
-                    ),
+                    full_row_return(4, keys.return_i64, ret_row, VirtualRegisterId(3), 1),
                 )]),
             }
         };
@@ -9340,16 +9111,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     0,
                     1,
                     insts,
-                    ret_term(
-                        full_row_instruction(
-                            4,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(3)],
-                        ),
-                        1,
-                    ),
+                    full_row_return(4, keys.return_i64, ret_row, VirtualRegisterId(3), 1),
                 )]),
             }
         };
@@ -9913,16 +9675,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     0,
                     1,
                     insts,
-                    ret_term(
-                        full_row_instruction(
-                            4,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(3)],
-                        ),
-                        1,
-                    ),
+                    full_row_return(4, keys.return_i64, ret_row, VirtualRegisterId(3), 1),
                 )]),
             }
         };
@@ -10094,16 +9847,7 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
                             ],
                         ),
                     ],
-                    ret_term(
-                        full_row_instruction(
-                            2,
-                            SelectedInstructionKind::ReturnScalar,
-                            keys.return_i64,
-                            ret_row,
-                            &[VirtualRegisterId(2)],
-                        ),
-                        1,
-                    ),
+                    full_row_return(2, keys.return_i64, ret_row, VirtualRegisterId(2), 1),
                 )]),
             };
             super::cleanup::fold_scalar_immediates(&mut func, &env, &keys, |_| false);
@@ -11849,16 +11593,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
             3,
             4,
             Vec::new(),
-            ret_term(
-                register_instruction(
-                    9,
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    ret_row,
-                    &[VirtualRegisterId(5)],
-                ),
-                5,
-            ),
+            scalar_return(9, keys.return_i64, ret_row, VirtualRegisterId(5), 5),
         ),
     ]);
 
@@ -12075,16 +11810,7 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
                 3,
                 4,
                 Vec::new(),
-                ret_term(
-                    register_instruction(
-                        8,
-                        SelectedInstructionKind::ReturnScalar,
-                        keys.return_i64,
-                        ret_row,
-                        &[VirtualRegisterId(3)],
-                    ),
-                    5,
-                ),
+                scalar_return(8, keys.return_i64, ret_row, VirtualRegisterId(3), 5),
             ),
         ]);
         func

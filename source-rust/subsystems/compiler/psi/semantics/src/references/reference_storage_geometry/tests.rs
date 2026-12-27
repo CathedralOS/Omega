@@ -89,20 +89,12 @@ fn primitive_placement_uses_target_addresses_without_granting_byte_codecs() {
     let mut types = [address, narrow, scalar(32)]
         .into_iter()
         .enumerate()
-        .map(|(position, scalar)| StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id: identity(position as u64 + 1),
-            identity: TerminalIdentityIndex(position as u32 + 1),
-            shape: StructuralTypeShape::PrimitiveScalar(scalar),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
+        .map(|(position, scalar)| {
+            crate::fixtures::structural_type(
+                identity(position as u64 + 1),
+                TerminalIdentityIndex(position as u32 + 1),
+                StructuralTypeShape::PrimitiveScalar(scalar),
+            )
         })
         .collect::<Vec<_>>();
     types.push(StructuralTypeDeclaration {
@@ -177,20 +169,8 @@ fn primitive_placement_uses_target_addresses_without_granting_byte_codecs() {
 
 #[test]
 fn physical_carriers_preserve_source_defaults_and_lookup_errors() {
-    let declaration = |raw, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id: identity(raw),
-        identity: TerminalIdentityIndex(raw as u32),
-        shape,
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
+    let declaration = |raw, shape| {
+        crate::fixtures::structural_type(identity(raw), TerminalIdentityIndex(raw as u32), shape)
     };
     let bytes = terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity: 13 };
     let types = [
@@ -305,20 +285,12 @@ fn physical_carriers_preserve_source_defaults_and_lookup_errors() {
 fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
     use terminal_psi::{LayoutApplicationId, TargetLayoutFieldLayoutSource as Source};
     let application = LayoutApplicationId(1);
-    let declaration = |value, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(value),
-        identity: TerminalIdentityIndex(value as u32),
-        shape,
+    let declaration = |value, shape| {
+        crate::fixtures::structural_type(
+            identity(value),
+            TerminalIdentityIndex(value as u32),
+            shape,
+        )
     };
     let mut module = terminal_psi::TerminalModule::declarations();
     module.types.structural_types = vec![
@@ -513,20 +485,12 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
 
 #[test]
 fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
-    let declaration = |value, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(value),
-        identity: TerminalIdentityIndex(value as u32),
-        shape,
+    let declaration = |value, shape| {
+        crate::fixtures::structural_type(
+            identity(value),
+            TerminalIdentityIndex(value as u32),
+            shape,
+        )
     };
     let types = [
         declaration(
@@ -679,20 +643,12 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
 #[test]
 fn extent_discovery_visits_unknown_siblings_but_respects_storage_and_erasure() {
     let application = |value| ScalarApplicationId::new(value).unwrap();
-    let declaration = |value, shape| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(value),
-        identity: TerminalIdentityIndex(value as u32),
-        shape,
+    let declaration = |value, shape| {
+        crate::fixtures::structural_type(
+            identity(value),
+            TerminalIdentityIndex(value as u32),
+            shape,
+        )
     };
     let mut types = [
         declaration(1, StructuralTypeShape::PrimitiveScalar(scalar(64))),
@@ -789,39 +745,19 @@ fn extent_discovery_visits_unknown_siblings_but_respects_storage_and_erasure() {
 fn resolved_array_extent_uses_the_same_geometry_and_reports_missing_or_overflow() {
     let dependency = ScalarApplicationId::new(1).unwrap();
     let mut types = [
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: identity(1),
-            identity: TerminalIdentityIndex(1),
-            shape: StructuralTypeShape::PrimitiveScalar(scalar(64)),
-        },
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: identity(2),
-            identity: TerminalIdentityIndex(2),
-            shape: StructuralTypeShape::FixedArray {
+        crate::fixtures::structural_type(
+            identity(1),
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::PrimitiveScalar(scalar(64)),
+        ),
+        crate::fixtures::structural_type(
+            identity(2),
+            TerminalIdentityIndex(2),
+            StructuralTypeShape::FixedArray {
                 element: identity(1),
                 length: terminal_psi::ArrayExtent::Application(dependency),
             },
-        },
+        ),
     ];
     assert_eq!(reference_storage_layout(types.iter(), identity(2)), None);
     assert_eq!(
@@ -857,50 +793,38 @@ fn resolved_array_extent_uses_the_same_geometry_and_reports_missing_or_overflow(
 fn canonical_parent_keeps_authored_child_width_and_codec() {
     let types = [
         StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
             no_code_affine_cleanup: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: identity(1),
-            identity: TerminalIdentityIndex(3),
-            shape: StructuralTypeShape::Record {
-                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
-                    byte_size: 1,
-                    byte_alignment: 1,
-                }),
-                fields: vec![field(
-                    1,
-                    StructuralFieldType::Scalar(scalar(8)),
-                    Some(AuthoredFieldStorage::Scalar {
-                        byte_offset: 0,
-                        stored_scalar: Some(scalar(8)),
+            ..crate::fixtures::structural_type(
+                identity(1),
+                TerminalIdentityIndex(3),
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                        byte_size: 1,
+                        byte_alignment: 1,
                     }),
-                )],
-            },
+                    fields: vec![field(
+                        1,
+                        StructuralFieldType::Scalar(scalar(8)),
+                        Some(AuthoredFieldStorage::Scalar {
+                            byte_offset: 0,
+                            stored_scalar: Some(scalar(8)),
+                        }),
+                    )],
+                },
+            )
         },
         StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
             no_code_affine_cleanup: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: identity(2),
-            identity: TerminalIdentityIndex(2),
-            shape: StructuralTypeShape::Record {
-                storage: StructuralRecordStorage::Packed,
-                fields: vec![field(2, StructuralFieldType::Structural(identity(1)), None)],
-            },
+            ..crate::fixtures::structural_type(
+                identity(2),
+                TerminalIdentityIndex(2),
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![field(2, StructuralFieldType::Structural(identity(1)), None)],
+                },
+            )
         },
     ];
     assert_eq!(reference_storage_size(types.iter(), identity(2)), Some(1));
@@ -968,46 +892,40 @@ fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded
 #[test]
 fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() {
     let mut types = [StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(1),
-        identity: TerminalIdentityIndex(1),
-        shape: StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
-                byte_size: 1,
-                byte_alignment: 1,
-            }),
-            fields: vec![field(
-                1,
-                StructuralFieldType::Scalar(scalar(8)),
-                Some(AuthoredFieldStorage::Fragmented(
-                    semantic_vocabulary::AuthoredBitFragments::new([
-                        semantic_vocabulary::AuthoredBitFragment {
-                            container_byte_offset: 0,
-                            container_width_bits: 8,
-                            destination_lsb: 4,
-                            source_lsb: 0,
-                            width: 4,
-                        },
-                        semantic_vocabulary::AuthoredBitFragment {
-                            container_byte_offset: 0,
-                            container_width_bits: 8,
-                            destination_lsb: 0,
-                            source_lsb: 4,
-                            width: 4,
-                        },
-                    ]),
-                )),
-            )],
-        },
+        ..crate::fixtures::structural_type(
+            identity(1),
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                    byte_size: 1,
+                    byte_alignment: 1,
+                }),
+                fields: vec![field(
+                    1,
+                    StructuralFieldType::Scalar(scalar(8)),
+                    Some(AuthoredFieldStorage::Fragmented(
+                        semantic_vocabulary::AuthoredBitFragments::new([
+                            semantic_vocabulary::AuthoredBitFragment {
+                                container_byte_offset: 0,
+                                container_width_bits: 8,
+                                destination_lsb: 4,
+                                source_lsb: 0,
+                                width: 4,
+                            },
+                            semantic_vocabulary::AuthoredBitFragment {
+                                container_byte_offset: 0,
+                                container_width_bits: 8,
+                                destination_lsb: 0,
+                                source_lsb: 4,
+                                width: 4,
+                            },
+                        ]),
+                    )),
+                )],
+            },
+        )
     }];
     assert_eq!(reference_storage_size(types.iter(), identity(1)), Some(1));
     assert_eq!(
@@ -1091,91 +1009,57 @@ fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field
     let i8_scalar = scalar(8);
     let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
     let bool_type = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(1),
-        identity: TerminalIdentityIndex(1),
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        ..crate::fixtures::structural_type(
+            identity(1),
+            TerminalIdentityIndex(1),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        )
     };
     let bool_ref = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(2),
-        identity: TerminalIdentityIndex(2),
-        shape: StructuralTypeShape::Reference {
-            referent: identity(1),
-            access: terminal_psi::StructuralAccess::SharedBorrow,
-        },
+        ..crate::fixtures::structural_type(
+            identity(2),
+            TerminalIdentityIndex(2),
+            StructuralTypeShape::Reference {
+                referent: identity(1),
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+            },
+        )
     };
     let byte_record = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(3),
-        identity: TerminalIdentityIndex(3),
-        shape: StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::Packed,
-            fields: vec![field(1, StructuralFieldType::Scalar(u8_scalar), None)],
-        },
+        ..crate::fixtures::structural_type(
+            identity(3),
+            TerminalIdentityIndex(3),
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![field(1, StructuralFieldType::Scalar(u8_scalar), None)],
+            },
+        )
     };
     let wide_record = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(4),
-        identity: TerminalIdentityIndex(5),
-        shape: StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::Packed,
-            fields: vec![field(1, StructuralFieldType::Scalar(u16_scalar), None)],
-        },
+        ..crate::fixtures::structural_type(
+            identity(4),
+            TerminalIdentityIndex(5),
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![field(1, StructuralFieldType::Scalar(u16_scalar), None)],
+            },
+        )
     };
     let signed_byte_record = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
         no_code_affine_cleanup: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: identity(5),
-        identity: TerminalIdentityIndex(6),
-        shape: StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::Packed,
-            fields: vec![field(1, StructuralFieldType::Scalar(i8_scalar), None)],
-        },
+        ..crate::fixtures::structural_type(
+            identity(5),
+            TerminalIdentityIndex(6),
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![field(1, StructuralFieldType::Scalar(i8_scalar), None)],
+            },
+        )
     };
     let types = [
         bool_type,
@@ -1223,25 +1107,15 @@ fn two_case_sum() -> StructuralTypeDeclaration {
             fields: vec![field(ordinal, StructuralFieldType::Scalar(scalar(8)), None)],
         })
         .collect::<Vec<_>>();
-    StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: vec![],
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        id: ty,
-        identity: TerminalIdentityIndex(1),
-        shape: StructuralTypeShape::TargetSum {
+    crate::fixtures::structural_type(
+        ty,
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::TargetSum {
             fields: vec![],
             cases,
             storage: StructuralSumStorage::Resolved(std::sync::Arc::new(layout)),
         },
-    }
+    )
 }
 
 fn sum_bytes_initialized(types: &[StructuralTypeDeclaration]) -> Option<bool> {
