@@ -824,8 +824,8 @@ pub(crate) fn operation(
             if row.result.is_some()
                 || row.operation != settlement.operation
                 || row.effect != settlement.effect
-                || row.ownership.as_ref() != settlement.ownership.as_slice()
-                || row.work.as_ref() != settlement.work.as_slice()
+                || row.ownership != settlement.ownership
+                || row.work != settlement.work
             {
                 return Err(invalid());
             }

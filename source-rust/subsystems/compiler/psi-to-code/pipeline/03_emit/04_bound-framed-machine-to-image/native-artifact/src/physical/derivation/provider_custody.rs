@@ -283,5 +283,5 @@ pub(crate) fn settlement_completion_custody_is_exact(
     ) else {
         return false;
     };
-    expected == settlement.completion_provider_custody
+    *expected == *settlement.completion_provider_custody
 }

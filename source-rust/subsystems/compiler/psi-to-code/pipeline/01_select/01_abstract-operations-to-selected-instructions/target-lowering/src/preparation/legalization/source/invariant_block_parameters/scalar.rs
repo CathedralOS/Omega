@@ -610,7 +610,7 @@ pub(super) fn audit_unsupported_scalar_uses(
             reject_path(path, rejected);
         }
         Kind::BoundarySettlement(settlement) => {
-            for arg in &settlement.arguments {
+            for arg in settlement.arguments.iter() {
                 reject_path(&arg.path, rejected);
             }
         }

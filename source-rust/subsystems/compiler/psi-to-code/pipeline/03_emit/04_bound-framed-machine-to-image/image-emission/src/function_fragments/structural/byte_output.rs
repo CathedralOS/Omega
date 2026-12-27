@@ -61,8 +61,8 @@ pub(super) fn settlement(
         boundary,
         execution: execution.into(),
         realization,
-        scalar_arguments: Vec::new(),
-        runtime_scalar_arguments: vec![hosted_i32_argument(
+        scalar_arguments: std::sync::Arc::from([]),
+        runtime_scalar_arguments: std::sync::Arc::from([hosted_i32_argument(
             InternalUnitScalarArgumentSourceRecord::SelectedBoundary {
                 source_value: value,
                 scalar_type,
@@ -72,12 +72,12 @@ pub(super) fn settlement(
             register,
             code_offset,
             span.bytes.len(),
-        )],
-        arguments: Vec::new(),
-        byte_sequence_arguments: Vec::new(),
-        completion_claim_sources: Vec::new(),
-        completion_receipts: Vec::new(),
-        completion_provider_custody: Vec::new(),
+        )]),
+        arguments: std::sync::Arc::from([]),
+        byte_sequence_arguments: std::sync::Arc::from([]),
+        completion_claim_sources: std::sync::Arc::from([]),
+        completion_receipts: std::sync::Arc::from([]),
+        completion_provider_custody: std::sync::Arc::from([]),
         native_result: BoundaryResultRecord::Unit,
         operation_ordinal: attribution::ordinal(
             source::publication_function(container, machine)?,
@@ -125,7 +125,7 @@ pub(super) fn validate(
         .function(machine)
         .ok_or_else(invalid)?;
     let settlement = &proposed.settlement;
-    let [argument] = settlement.runtime_scalar_arguments.as_slice() else {
+    let [argument] = settlement.runtime_scalar_arguments.as_ref() else {
         return Err(invalid());
     };
     let InternalUnitScalarArgumentSourceRecord::SelectedBoundary {

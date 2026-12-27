@@ -14,7 +14,7 @@ pub fn linux_write_line_custody_is_exact(
     let BoundaryRealization::LinuxWriteLine(_) = settlement.realization else {
         return false;
     };
-    let [custody] = settlement.byte_sequence_arguments.as_slice() else {
+    let [custody] = settlement.byte_sequence_arguments.as_ref() else {
         return false;
     };
     if target.object_format != ObjectFormat::Elf
@@ -30,7 +30,7 @@ pub fn linux_write_line_custody_is_exact(
             .structural_type
             .shape
             .is_borrowed_view_byte_sequence()
-        || settlement.arguments.as_slice() != std::slice::from_ref(&custody.argument)
+        || settlement.arguments.as_ref() != std::slice::from_ref(&custody.argument)
     {
         return false;
     }
@@ -72,6 +72,6 @@ pub fn linux_write_line_custody_is_exact(
             | Architecture::Wasm32
             | Architecture::Wasm64 => None,
         };
-        literal == Some(custody.bytes.as_slice())
+        literal == Some(custody.bytes.as_ref())
     })
 }

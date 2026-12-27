@@ -102,7 +102,7 @@ pub(crate) fn validate_completion_custody(
         &settlement.completion_claim_sources,
         &settlement.completion_receipts,
     )
-    .is_none_or(|expected| expected != settlement.completion_provider_custody)
+    .is_none_or(|expected| *expected != *settlement.completion_provider_custody)
     {
         return Err(CompletionCustodyError::ProviderCustody);
     }

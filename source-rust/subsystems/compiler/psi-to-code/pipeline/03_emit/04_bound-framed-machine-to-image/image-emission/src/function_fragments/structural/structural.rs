@@ -220,18 +220,19 @@ pub(super) fn settlements(
                     realization: target_vocabulary::BoundaryRealization::ClaimCompletionOnly(
                         row.realization,
                     ),
-                    scalar_arguments: Vec::new(),
-                    runtime_scalar_arguments: Vec::new(),
-                    arguments: row.arguments.clone(),
-                    byte_sequence_arguments: Vec::new(),
-                    completion_claim_sources: row.completion_claim_sources.clone(),
-                    completion_receipts: row.completion_receipts.clone(),
+                    scalar_arguments: std::sync::Arc::from([]),
+                    runtime_scalar_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::clone(&row.arguments),
+                    byte_sequence_arguments: std::sync::Arc::from([]),
+                    completion_claim_sources: std::sync::Arc::clone(&row.completion_claim_sources),
+                    completion_receipts: std::sync::Arc::clone(&row.completion_receipts),
                     completion_provider_custody: machine_code::derive_completion_provider_custody(
                         execution,
                         &row.completion_claim_sources,
                         &row.completion_receipts,
                     )
-                    .ok_or(Error::Mismatch("completion custody"))?,
+                    .ok_or(Error::Mismatch("completion custody"))?
+                    .into(),
                     native_result: machine_code::BoundaryResultRecord::Unit,
                     operation_ordinal: attribution::ordinal(
                         function,

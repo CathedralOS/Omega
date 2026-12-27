@@ -78,8 +78,8 @@ pub(super) fn derive_admitted_provider_settlement_child(
             .text(declaration.identity)
             != Some(requirement_identity)
         || !arguments.is_empty()
-        || *structural_arguments != settlement.arguments
-        || *completion_receipts != settlement.completion_receipts
+        || **structural_arguments != *settlement.arguments
+        || **completion_receipts != *settlement.completion_receipts
     {
         return Err("installed D41 settlement changed its semantic operation custody");
     }

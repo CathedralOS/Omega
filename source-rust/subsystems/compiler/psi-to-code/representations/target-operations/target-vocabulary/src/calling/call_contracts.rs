@@ -81,12 +81,12 @@ pub struct LegalizedBoundarySettlement {
     pub boundary: BoundaryMachineId,
     pub provider_execution: ProviderExecutionBinding,
     pub realization: ClaimCompletionOnlyRealization,
-    pub arguments: Vec<StructuralArgument>,
-    pub completion_claim_sources: Vec<CompletionClaimSource>,
-    pub completion_receipts: Vec<CompletionReceipt>,
-    pub work: Vec<WorkSettlement>,
+    pub arguments: std::sync::Arc<[StructuralArgument]>,
+    pub completion_claim_sources: std::sync::Arc<[CompletionClaimSource]>,
+    pub completion_receipts: std::sync::Arc<[CompletionReceipt]>,
+    pub work: std::sync::Arc<[WorkSettlement]>,
     pub effect: EffectLink,
-    pub ownership: Vec<OwnershipEvent>,
+    pub ownership: std::sync::Arc<[OwnershipEvent]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -426,7 +426,7 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
                 }],
             },
         },
-        bytes: b"payload".to_vec(),
+        bytes: std::sync::Arc::from(b"payload".as_slice()),
         code_offset: 9,
         code_byte_count: 3,
         data_offset: 4,
@@ -453,17 +453,19 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
         realization: target_vocabulary::BoundaryRealization::ClaimCompletionOnly(
             ClaimCompletionOnlyRealization,
         ),
-        scalar_arguments: Vec::new(),
-        runtime_scalar_arguments: Vec::new(),
-        arguments: vec![argument.clone()],
-        byte_sequence_arguments: vec![byte_sequence],
-        completion_claim_sources: vec![source.clone()],
-        completion_receipts: vec![receipt.clone()],
-        completion_provider_custody: vec![machine_code::CompletionProviderCustodyBinding {
-            source: source.clone(),
-            receipt,
-            provider_execution: record,
-        }],
+        scalar_arguments: std::sync::Arc::from([]),
+        runtime_scalar_arguments: std::sync::Arc::from([]),
+        arguments: std::sync::Arc::from([argument.clone()]),
+        byte_sequence_arguments: std::sync::Arc::from([byte_sequence]),
+        completion_claim_sources: std::sync::Arc::from([source.clone()]),
+        completion_receipts: std::sync::Arc::from([receipt.clone()]),
+        completion_provider_custody: std::sync::Arc::from([
+            machine_code::CompletionProviderCustodyBinding {
+                source: source.clone(),
+                receipt,
+                provider_execution: record,
+            },
+        ]),
         native_result: machine_code::BoundaryResultRecord::Unit,
         operation_ordinal: 5,
         code_offset: 8,
@@ -510,16 +512,19 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
                     },
                 )
             }
-            5 => changed.scalar_arguments.push(BoundaryScalarArgument {
-                source_value: ValueId::new(31).unwrap(),
-                scalar_type: u8_type,
-                immediate: IntegerValue::Unsigned(7),
-                destination: calling_conventions::MachineRegister::X86Rdi,
-            }),
+            5 => {
+                let mut rows = changed.scalar_arguments.to_vec();
+                rows.push(BoundaryScalarArgument {
+                    source_value: ValueId::new(31).unwrap(),
+                    scalar_type: u8_type,
+                    immediate: IntegerValue::Unsigned(7),
+                    destination: calling_conventions::MachineRegister::X86Rdi,
+                });
+                changed.scalar_arguments = rows.into();
+            }
             6 => {
-                changed
-                    .runtime_scalar_arguments
-                    .push(machine_code::ForeignCallScalarArgumentRecord {
+                let mut rows = changed.runtime_scalar_arguments.to_vec();
+                rows.push(machine_code::ForeignCallScalarArgumentRecord {
                     parameter_index: 0,
                     source:
                         machine_code::InternalUnitScalarArgumentSourceRecord::SelectedProcessExit {
@@ -539,35 +544,70 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
                     },
                     code_offset: 2,
                     byte_count: 4,
-                })
+                });
+                changed.runtime_scalar_arguments = rows.into();
             }
-            7 => changed.arguments[0].access = StructuralAccess::SharedBorrow,
-            8 => changed.arguments.push(argument.clone()),
-            9 => changed.byte_sequence_arguments[0].bytes = b"other".to_vec(),
-            10 => changed.byte_sequence_arguments[0].data_byte_count += 1,
-            11 => changed.completion_claim_sources[0].entry = None,
-            12 => changed.completion_claim_sources.push(source.clone()),
-            13 => changed.completion_receipts[0].argument_index = 1,
-            14 => changed.completion_receipts.push(CompletionReceipt {
-                claim: ClaimId::new(61).unwrap(),
-                argument_index: 1,
-                path: Vec::new(),
-            }),
+            7 => {
+                let mut rows = changed.arguments.to_vec();
+                rows[0].access = StructuralAccess::SharedBorrow;
+                changed.arguments = rows.into();
+            }
+            8 => {
+                let mut rows = changed.arguments.to_vec();
+                rows.push(argument.clone());
+                changed.arguments = rows.into();
+            }
+            9 => {
+                let mut rows = changed.byte_sequence_arguments.to_vec();
+                rows[0].bytes = std::sync::Arc::from(b"other".as_slice());
+                changed.byte_sequence_arguments = rows.into();
+            }
+            10 => {
+                let mut rows = changed.byte_sequence_arguments.to_vec();
+                rows[0].data_byte_count += 1;
+                changed.byte_sequence_arguments = rows.into();
+            }
+            11 => {
+                let mut rows = changed.completion_claim_sources.to_vec();
+                rows[0].entry = None;
+                changed.completion_claim_sources = rows.into();
+            }
+            12 => {
+                let mut rows = changed.completion_claim_sources.to_vec();
+                rows.push(source.clone());
+                changed.completion_claim_sources = rows.into();
+            }
+            13 => {
+                let mut rows = changed.completion_receipts.to_vec();
+                rows[0].argument_index = 1;
+                changed.completion_receipts = rows.into();
+            }
+            14 => {
+                let mut rows = changed.completion_receipts.to_vec();
+                rows.push(CompletionReceipt {
+                    claim: ClaimId::new(61).unwrap(),
+                    argument_index: 1,
+                    path: Vec::new(),
+                });
+                changed.completion_receipts = rows.into();
+            }
             15 => {
-                changed.completion_provider_custody[0]
+                let mut rows = changed.completion_provider_custody.to_vec();
+                rows[0]
                     .provider_execution
-                    .boundary_contract_report_fingerprint = 23
+                    .boundary_contract_report_fingerprint = 23;
+                changed.completion_provider_custody = rows.into();
             }
             16 => {
-                changed.completion_provider_custody[0]
-                    .receipt
-                    .argument_index = 7
+                let mut rows = changed.completion_provider_custody.to_vec();
+                rows[0].receipt.argument_index = 7;
+                changed.completion_provider_custody = rows.into();
             }
             17 => changed.native_result = scalar_result.clone(),
             18 => changed.operation_ordinal += 1,
             19 => changed.code_offset += 1,
             20 => changed.byte_count += 1,
-            _ => changed.completion_provider_custody.clear(),
+            _ => changed.completion_provider_custody = std::sync::Arc::from([]),
         }
         assert_ne!(
             identity(&changed, None, execution),
@@ -659,13 +699,13 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
                 value: 0x51,
             },
         ),
-        scalar_arguments: Vec::new(),
-        runtime_scalar_arguments: Vec::new(),
-        arguments: Vec::new(),
-        byte_sequence_arguments: Vec::new(),
-        completion_claim_sources: Vec::new(),
-        completion_receipts: Vec::new(),
-        completion_provider_custody: Vec::new(),
+        scalar_arguments: std::sync::Arc::from([]),
+        runtime_scalar_arguments: std::sync::Arc::from([]),
+        arguments: std::sync::Arc::from([]),
+        byte_sequence_arguments: std::sync::Arc::from([]),
+        completion_claim_sources: std::sync::Arc::from([]),
+        completion_receipts: std::sync::Arc::from([]),
+        completion_provider_custody: std::sync::Arc::from([]),
         ..completion.clone()
     };
     let port_expected = identity(&port, Some(&port_effect), execution);
