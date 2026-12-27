@@ -2,6 +2,7 @@
 // (including same-home interference across tied operands and edge bindings)
 // and rewrites the function in place, redensifying virtual register IDs.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -17,7 +18,6 @@ use super::CopyRemovalError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::block_edges::{
     block_instructions, local_slot_mentions, member_position, successor_mentions,
-    terminator_successors,
 };
 
 pub(crate) struct Admission<'source> {

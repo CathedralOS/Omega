@@ -75,7 +75,7 @@ pub(crate) fn copy_scan(
                     .checked_add(block.instructions.len())?
                     .checked_add(1)?
                     .checked_add(
-                        crate::selected_rewrites::rewrites::block_edges::terminator_successors(
+                        crate::selected_rewrites::successors::terminator_successors(
                             &block.terminator,
                         )
                         .into_iter()

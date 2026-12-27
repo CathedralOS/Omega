@@ -25,6 +25,7 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
 
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
+    flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
     mem_access_insts: StampSet,
     use_counts: StampMap<usize>,
     fallthrough_pred_counts: StampMap<usize>,
@@ -94,7 +95,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
             .iter()
             .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
     };
-    let mut flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
+    let mut flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
 
     let mut changed = false;
 
@@ -134,7 +135,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
         let mut nzcv_live = flag_units.is_empty()
             || term_reads_flags
             || (!term_writes_flags
-                && !flags_dead_into_successors(&block.terminator, &flags_live_on_entry));
+                && !flags_dead_into_successors(&block.terminator, flags_live_on_entry));
         remove_indices.clear();
         for idx in (0..block.instructions.len()).rev() {
             let inst = &block.instructions[idx];
@@ -208,7 +209,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     // `[Compare] + ConditionalBranch*`.
     if changed {
         collect_vreg_use_counts_into(function, use_counts);
-        flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
+        flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
     }
     let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
     let fallthrough_next = &mut scratch.fallthrough_next;
@@ -318,7 +319,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     for block in &mut function.blocks {
         if (has_settlements && settled_blocks.contains(block.id.0))
             || flag_units.is_empty()
-            || !flags_dead_into_successors(&block.terminator, &flags_live_on_entry)
+            || !flags_dead_into_successors(&block.terminator, flags_live_on_entry)
         {
             continue;
         }

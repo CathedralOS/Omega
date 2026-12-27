@@ -2,13 +2,14 @@
 // scalar load/store displacement, and performs call-free same-block CSE on pure
 // `AddressOffset` and `MaterializeI64` definitions.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
     LocalStorageSlotId, SelectedFunction, SelectedImageAddressReference, SelectedInstruction,
     SelectedInstructionId, SelectedInstructionKind, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    terminator_instruction,
 };
 use semantic_vocabulary::{IntegerValue, MachineId, OperationId, PlaceId, ScalarType};
 

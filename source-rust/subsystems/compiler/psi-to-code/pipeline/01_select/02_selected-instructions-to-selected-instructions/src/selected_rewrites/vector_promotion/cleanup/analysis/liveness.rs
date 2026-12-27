@@ -1,22 +1,14 @@
 // Predecessor CSR construction and backward worklist liveness solvers for cleanup passes.
 
-pub(in crate::selected_rewrites::vector_promotion::cleanup) fn build_predecessor_csr(
-    block_count: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    let mut write_cursors = Vec::new();
-    let mut pred_offsets = Vec::new();
-    let mut pred_targets = Vec::new();
-    build_predecessor_csr_into(
-        block_count,
-        succ_offsets,
-        succ_targets,
-        &mut write_cursors,
-        &mut pred_offsets,
-        &mut pred_targets,
-    );
-    (pred_offsets, pred_targets)
+use crate::selected_rewrites::vector_promotion::ScratchArena;
+
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion::cleanup) struct DeadStoreWorklist {
+    write_cursors: ScratchArena<usize>,
+    pred_offsets: ScratchArena<usize>,
+    pred_targets: ScratchArena<usize>,
+    pending: ScratchArena<usize>,
+    in_worklist: ScratchArena<bool>,
 }
 
 pub(in crate::selected_rewrites::vector_promotion::cleanup) fn build_predecessor_csr_into(
@@ -103,6 +95,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn solve_dead_store_
     live_in: &mut [u64],
     live_out: &mut [u64],
     cur_out_row: &mut [u64],
+    scratch: &mut DeadStoreWorklist,
 ) {
     if block_count == 0 || words_per_block == 0 {
         return;
@@ -159,11 +152,20 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn solve_dead_store_
         return;
     }
 
-    let (pred_offsets, pred_targets) =
-        build_predecessor_csr(block_count, succ_offsets, succ_targets);
+    let pred_offsets = scratch.pred_offsets.reset();
+    let pred_targets = scratch.pred_targets.reset();
+    build_predecessor_csr_into(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        scratch.write_cursors.reset(),
+        pred_offsets,
+        pred_targets,
+    );
     // Seed 0..block_count so LIFO pops visit blocks in reverse order first (1 pass on DAGs).
-    let mut worklist: Vec<usize> = (0..block_count).collect();
-    let mut in_worklist = vec![true; block_count];
+    let worklist = scratch.pending.reset();
+    worklist.extend(0..block_count);
+    let in_worklist = scratch.in_worklist.filled(block_count, true);
     while let Some(block_index) = worklist.pop() {
         in_worklist[block_index] = false;
         if update_dead_store_liveness_block(
@@ -279,6 +281,7 @@ mod liveness_worklist_tests {
             &mut live_in,
             &mut live_out,
             &mut cur,
+            &mut DeadStoreWorklist::default(),
         );
         // Block 3: out=0, in=0b1000
         // Block 2: out=0b100 | in[1] = 0b1101, in = 0b1111
@@ -324,6 +327,7 @@ mod liveness_worklist_tests {
             &mut live_in,
             &mut live_out,
             &mut cur,
+            &mut DeadStoreWorklist::default(),
         );
         assert_eq!(live_in[65], 0b100);
         assert_eq!(live_out[64], 0b101);
@@ -341,7 +345,16 @@ mod liveness_worklist_tests {
         // Block 1 defines bit 2.
         let succ_offsets = [0usize, 1, 3, 4, 4];
         let succ_targets = [1usize, 2, 3, 1];
-        let (pred_offsets, pred_targets) = build_predecessor_csr(4, &succ_offsets, &succ_targets);
+        let mut pred_offsets = Vec::new();
+        let mut pred_targets = Vec::new();
+        build_predecessor_csr_into(
+            4,
+            &succ_offsets,
+            &succ_targets,
+            &mut Vec::new(),
+            &mut pred_offsets,
+            &mut pred_targets,
+        );
         let block_params = [0u64, 0b001, 0, 0];
         let use_before_def = [0u64, 0, 0b011, 0b1000];
         let defs = [0u64, 0b100, 0, 0];

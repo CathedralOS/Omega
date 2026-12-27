@@ -1,4 +1,7 @@
 use super::MachineContexts;
+use crate::selected_rewrites::successors::{
+    terminator_successor_blocks, terminator_successors, terminator_successors_mut,
+};
 use selected_instruction_analyses::FunctionMachineContext;
 use selected_instructions::scratch::StampMap;
 #[path = "vectors/slp.rs"]
@@ -46,7 +49,7 @@ use selected_instructions::{
     SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
     SelectedMemoryAccessRole, SelectedOperand, SelectedSuccessorRole, SelectedTerminator,
     SelectedValueBinding, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
-    VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
 
@@ -365,26 +368,49 @@ pub(crate) fn promote_and_simplify_functions(
     Ok(changed)
 }
 
+#[derive(Default)]
+struct BaselineScratch {
+    definitions: slot_analysis::MultiDefScratch,
+    multiple: selected_instructions::scratch::StampSet,
+    slots: SlotMap<usize>,
+    dce: cleanup::DceScratch,
+}
+
+#[cfg(test)]
 fn run_baseline_dce(function: &mut SelectedFunction) {
-    let slot_sizes: SlotMap<usize> = function
-        .local_storage_slots
-        .iter()
-        .map(|slot| (slot.id, slot.byte_size as usize))
-        .collect();
-    let empty_non_escaping = FlatSet::new();
-    let empty_edge_reads = FlatMap::new();
-    let post_multi_def = collect_multi_def_vregs(function);
-    cleanup::DceScratch::default().run(
-        function,
-        cleanup::DceInputs {
-            slot_sizes: &slot_sizes,
-            non_escaping_slots: &empty_non_escaping,
-            structural_edge_read_slots: &empty_edge_reads,
-            allow_store_forwarding: false,
-        },
-        &|register| post_multi_def.contains(&register),
-        &|_| false,
-    );
+    BaselineScratch::default().run_dce(function);
+}
+
+impl BaselineScratch {
+    fn refresh_definitions(&mut self, function: &SelectedFunction) {
+        self.multiple.clear();
+        slot_analysis::visit_multi_def_vregs_with_scratch(
+            function,
+            &mut self.definitions,
+            |register| {
+                self.multiple.insert(register.0);
+            },
+        );
+    }
+
+    fn run_dce(&mut self, function: &mut SelectedFunction) {
+        self.slots.clear();
+        for slot in &function.local_storage_slots {
+            self.slots.insert(slot.id, slot.byte_size as usize);
+        }
+        self.refresh_definitions(function);
+        self.dce.run(
+            function,
+            cleanup::DceInputs {
+                slot_sizes: &self.slots,
+                non_escaping_slots: &FlatSet::new(),
+                structural_edge_read_slots: &FlatMap::new(),
+                allow_store_forwarding: false,
+            },
+            &|register| self.multiple.contains(register.0),
+            &|_| false,
+        );
+    }
 }
 
 pub(crate) fn normalize_baseline_addressing(
@@ -439,6 +465,7 @@ pub(crate) fn normalize_baseline_addressing(
     let mut if_convert_scratch = if_convert::IfConvertScratch::default();
     let mut cfg_cleanup_scratch =
         crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default();
+    let mut baseline = BaselineScratch::default();
     let mut address_fold_scratch = address_mode_fold::AddressFoldScratch::default();
     let mut address_cse_scratch = address_cse::AddressCseScratch::default();
     let mut any_changed = false;
@@ -449,13 +476,13 @@ pub(crate) fn normalize_baseline_addressing(
         let proved_value_ranges =
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
         let mut changed = false;
-        let multi_def = collect_multi_def_vregs(function);
+        baseline.refresh_definitions(function);
         if address_fold_scratch.fold_load_store_addressing_modes(
             function,
             environment,
             &keys,
             gpr64_class,
-            &|register| multi_def.contains(&register),
+            &|register| baseline.multiple.contains(register.0),
             allow_address_offset_fold,
         ) {
             changed = true;
@@ -466,12 +493,13 @@ pub(crate) fn normalize_baseline_addressing(
             changed = true;
         }
         let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
-        let post_addr_multi_def = collect_multi_def_vregs(function);
-        if address_mode_fold::fold_x86_scalar_memory_alu_operands(
+        baseline.refresh_definitions(function);
+        if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+            &mut address_fold_scratch,
             function,
             environment,
             &keys,
-            |register| post_addr_multi_def.contains(&register),
+            |register| baseline.multiple.contains(register.0),
             |load_id, consumer_id| {
                 mem_remap.insert(load_id, vec![(true, consumer_id)]);
             },
@@ -486,7 +514,7 @@ pub(crate) fn normalize_baseline_addressing(
         }
         if changed {
             any_changed = true;
-            run_baseline_dce(function);
+            baseline.run_dce(function);
             reconcile_memory_accesses_with(
                 function,
                 |id| mem_remap.get(&id).map(Vec::as_slice),
@@ -533,7 +561,7 @@ pub(crate) fn normalize_baseline_addressing(
                 if ccmp::fold_select_chains_to_ccmp(function, environment, &keys) {
                     if_convert::fold_select_flag_reuse(function, environment, &keys);
                 }
-                run_baseline_dce(function);
+                baseline.run_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
@@ -541,7 +569,7 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
             if loop_unroll::unroll_tiny_constant_loops(function, environment, &keys, gpr64_class) {
-                run_baseline_dce(function);
+                baseline.run_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 renumber_function(function);
@@ -560,7 +588,7 @@ pub(crate) fn normalize_baseline_addressing(
                     gpr64_class,
                 ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
-                run_baseline_dce(function);
+                baseline.run_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 renumber_function(function);
@@ -575,9 +603,9 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            let ext_multi_def = collect_multi_def_vregs(function);
+            baseline.refresh_definitions(function);
             if licm::hoist_scalar_bits(function, environment, |register| {
-                ext_multi_def.contains(&register)
+                baseline.multiple.contains(register.0)
             }) {
                 renumber_function(function);
                 any_changed = true;
@@ -586,17 +614,17 @@ pub(crate) fn normalize_baseline_addressing(
                 function,
                 environment,
                 &keys,
-                |register| ext_multi_def.contains(&register),
+                |register| baseline.multiple.contains(register.0),
                 proved_value_ranges,
             ) {
-                run_baseline_dce(function);
+                baseline.run_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
             }
         }
-        if byte_store_fusion::fuse(function, environment, &keys)
+        if byte_store_fusion::fuse_with_scratch(function, environment, &keys, &mut baseline)
             | pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys)
         {
             prune_dead_metadata(function);
@@ -666,8 +694,11 @@ use cleanup::dce_and_copy_prop;
 use cleanup::{
     integer_value_to_u64, is_pure_provenance, make_operands, reconcile_memory_accesses_with,
 };
+pub(super) use flat_collections::ScratchArena;
 use flat_collections::{FlatMap, FlatSet, InstMap, InstSet, SlotMap, VregMap, VregSet};
-use slot_analysis::{analyze_non_escaping_slots, collect_multi_def_vregs, max_used_value_id};
+#[cfg(test)]
+use slot_analysis::analyze_non_escaping_slots;
+use slot_analysis::{collect_multi_def_vregs, max_used_value_id};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PtrOrigin {
@@ -684,47 +715,47 @@ pub(super) fn collect_block_local_ptrs(
 ) -> StampMap<PtrOrigin> {
     let mut ptrs = StampMap::new();
     for inst in insts {
-        #[allow(clippy::wildcard_enum_match_arm)]
         // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
-        match &inst.kind {
-            SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset,
-            } if is_local_slot(*slot) => {
-                if let Some(destination) = inst
-                    .operands
-                    .first()
-                    .map(|operand| operand.virtual_register)
-                    && !is_multi_def(destination)
-                {
-                    ptrs.insert(
-                        destination.0,
-                        PtrOrigin::Local {
-                            slot: *slot,
-                            offset: *byte_offset,
-                        },
-                    );
-                }
+        if let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset,
+        } = &inst.kind
+            && is_local_slot(*slot)
+        {
+            if let Some(destination) = inst
+                .operands
+                .first()
+                .map(|operand| operand.virtual_register)
+                && !is_multi_def(destination)
+            {
+                ptrs.insert(
+                    destination.0,
+                    PtrOrigin::Local {
+                        slot: *slot,
+                        offset: *byte_offset,
+                    },
+                );
             }
-            SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                let destination = inst.operands[1].virtual_register;
-                if !is_multi_def(destination)
-                    && let Some(&orig) = ptrs.get(inst.operands[0].virtual_register.0)
-                {
-                    ptrs.insert(destination.0, orig);
-                }
+        } else if let SelectedInstructionKind::CopyI64 = &inst.kind
+            && inst.operands.len() == 2
+        {
+            let destination = inst.operands[1].virtual_register;
+            if !is_multi_def(destination)
+                && let Some(&orig) = ptrs.get(inst.operands[0].virtual_register.0)
+            {
+                ptrs.insert(destination.0, orig);
             }
-            SelectedInstructionKind::AddressOffset { byte_offset } if inst.operands.len() == 2 => {
-                let destination = inst.operands[1].virtual_register;
-                if !is_multi_def(destination)
-                    && let Some(PtrOrigin::Local { slot, offset }) =
-                        ptrs.get(inst.operands[0].virtual_register.0).copied()
-                    && let Some(sum) = offset.checked_add(*byte_offset)
-                {
-                    ptrs.insert(destination.0, PtrOrigin::Local { slot, offset: sum });
-                }
+        } else if let SelectedInstructionKind::AddressOffset { byte_offset } = &inst.kind
+            && inst.operands.len() == 2
+        {
+            let destination = inst.operands[1].virtual_register;
+            if !is_multi_def(destination)
+                && let Some(PtrOrigin::Local { slot, offset }) =
+                    ptrs.get(inst.operands[0].virtual_register.0).copied()
+                && let Some(sum) = offset.checked_add(*byte_offset)
+            {
+                ptrs.insert(destination.0, PtrOrigin::Local { slot, offset: sum });
             }
-            _ => {}
         }
     }
     ptrs
@@ -812,8 +843,7 @@ pub(crate) use ymm_flow::{
 use ymm_flow::{
     build_block_index_map, build_vec256_vreg_table, compute_upper_ymm_states, direct_call_target,
     instruction_dirties_upper_ymm, is_indirect_callable_call, needs_vzeroupper_before_inst,
-    propagate_dirty_ymm_backward_bfs, propagate_foreign_returns_forward_bfs,
-    terminator_successor_blocks, terminator_successors_mut, wide_vector_operation,
+    propagate_dirty_ymm_backward_bfs, propagate_foreign_returns_forward_bfs, wide_vector_operation,
 };
 
 #[cfg(test)]

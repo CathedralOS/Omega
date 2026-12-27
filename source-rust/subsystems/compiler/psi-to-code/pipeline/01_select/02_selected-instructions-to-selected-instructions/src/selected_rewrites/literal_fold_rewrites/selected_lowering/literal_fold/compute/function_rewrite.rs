@@ -3,13 +3,14 @@
 // provenance, removing folded literals and victim registers, shifting
 // `boundary_settlements`, and redensifying instruction and vreg IDs.
 
+use crate::selected_rewrites::successors::terminator_successors_mut;
 use operation_evidence::provenance::WorkSettlement;
 use register_model::RegisterOperandAccess;
 #[cfg(test)]
 use selected_instructions::SelectedInstructionProvenance;
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, VirtualRegisterId,
-    VirtualRegisterOrigin, terminator_successors_mut,
+    VirtualRegisterOrigin,
 };
 
 use crate::selected_rewrites::rewrites::selected_operands::selected_operand;

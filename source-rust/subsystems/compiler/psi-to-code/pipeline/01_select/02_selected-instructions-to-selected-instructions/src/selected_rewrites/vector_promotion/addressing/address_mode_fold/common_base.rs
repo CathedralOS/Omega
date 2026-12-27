@@ -3,6 +3,17 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct CommonBaseScratch {
+    settled_blocks: StampSet,
+    use_counts: StampMap<usize>,
+    offsets: StampMap<(VirtualRegisterId, u32)>,
+    folded_uses: StampMap<usize>,
+    candidates: ScratchArena<CommonBaseAccess>,
+    insertions: ScratchArena<(usize, SelectedInstruction)>,
+    original: ScratchArena<SelectedInstruction>,
+}
+
 struct CommonBaseAccess {
     address: (VirtualRegisterId, VirtualRegisterId, u8),
     instruction: usize,
@@ -85,6 +96,7 @@ pub(super) fn fold_aarch64_common_base(
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
     can_fold: impl Fn(&SelectedInstruction) -> bool,
     mut alloc_scratch: impl FnMut(SelectedInstructionId, u16) -> VirtualRegisterId,
+    scratch: &mut CommonBaseScratch,
 ) -> bool {
     let Some(add_row) = environment.constraint(keys.add_i64) else {
         return false;
@@ -129,14 +141,10 @@ pub(super) fn fold_aarch64_common_base(
         return false;
     }
 
-    let has_settlements = !function.boundary_settlements.is_empty();
-    let mut settled_blocks = StampSet::new();
-    if has_settlements {
-        for settlement in &function.boundary_settlements {
-            settled_blocks.insert(settlement.block.0);
-        }
-    }
-    let use_counts = cleanup::collect_vreg_use_counts(function);
+    let settled_blocks = &mut scratch.settled_blocks;
+    let has_settlements = cleanup::collect_settled_blocks_into(function, settled_blocks);
+    let use_counts = &mut scratch.use_counts;
+    cleanup::collect_vreg_use_counts_into(function, use_counts);
     let mut next_inst = function
         .blocks
         .iter()
@@ -145,10 +153,10 @@ pub(super) fn fold_aarch64_common_base(
         .max()
         .unwrap_or(0)
         + 1;
-    let mut offsets = StampMap::new();
-    let mut candidates = Vec::new();
-    let mut folded_uses = StampMap::new();
-    let mut insertions = Vec::new();
+    let offsets = &mut scratch.offsets;
+    let candidates = scratch.candidates.reset();
+    let folded_uses = &mut scratch.folded_uses;
+    let insertions = scratch.insertions.reset();
     let mut changed = false;
 
     for block in &mut function.blocks {
@@ -263,10 +271,10 @@ pub(super) fn fold_aarch64_common_base(
             if !insertions.is_sorted_by_key(|(position, _)| *position) {
                 insertions.sort_unstable_by_key(|(position, _)| *position);
             }
-            let merged_capacity = block.instructions.len() + insertions.len();
-            let original_vec =
-                std::mem::replace(&mut block.instructions, Vec::with_capacity(merged_capacity));
-            let mut original = original_vec.into_iter();
+            block.instructions.reserve(insertions.len());
+            let original = scratch.original.reset();
+            original.append(&mut block.instructions);
+            let mut original = original.drain(..);
             let mut copied = 0;
             for (position, add) in insertions.drain(..) {
                 block

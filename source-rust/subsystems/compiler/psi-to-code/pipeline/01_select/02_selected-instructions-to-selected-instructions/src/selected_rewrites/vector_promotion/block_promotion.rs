@@ -617,6 +617,8 @@ pub(super) enum PromotionMode<'a> {
 
 #[derive(Default)]
 pub(super) struct PromoteScratch {
+    slots: slot_analysis::SlotScratch,
+    baseline: BaselineScratch,
     dce: cleanup::DceScratch,
     aegraph: crate::aegraph::AeGraphBodyScratch,
     if_convert: if_convert::IfConvertScratch,
@@ -796,7 +798,7 @@ pub(super) fn promote_function(
     for slot in &function.local_storage_slots {
         slot_sizes.insert(slot.id, slot.byte_size as usize);
     }
-    let pre_slot_analysis = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
+    let pre_slot_analysis = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
     let pre_dce_changed = dce_scratch.run(
         function,
         cleanup::DceInputs {
@@ -811,7 +813,7 @@ pub(super) fn promote_function(
 
     let slot_analysis = if pre_dce_changed {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs)
+        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     } else {
         pre_slot_analysis
     };
@@ -840,7 +842,7 @@ pub(super) fn promote_function(
         .map_or(0, |max_id| max_id + 1);
     mem_delete.clear();
 
-    let mut all_non_escaping = slot_analysis.non_escaping_slots;
+    let all_non_escaping = &mut slot_analysis.non_escaping_slots;
     let split_forwarded_slots = split_store_scratch.forward_split_store32_to_load64(
         function,
         cleanup::SplitStoreTarget {
@@ -861,7 +863,7 @@ pub(super) fn promote_function(
     has_packed_op |= split_forwarded_any;
     let has_mem_delete = !mem_delete.is_empty();
     all_non_escaping.extend(split_forwarded_slots);
-    let all_edge_reads = slot_analysis.structural_edge_read_slots;
+    let all_edge_reads = &slot_analysis.structural_edge_read_slots;
 
     folded_ext_load_ids.clear();
     // `pre_dce` already converged to a fixed point on `slot_analysis.non_escaping_slots`;
@@ -874,8 +876,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -909,8 +911,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -926,8 +928,8 @@ pub(super) fn promote_function(
         function,
         environment,
         packed_keys,
-        &all_non_escaping,
-        &all_edge_reads,
+        all_non_escaping,
+        all_edge_reads,
         |v| multi_def_vregs.contains(&v),
     ) {
         machine_fresh = false;
@@ -938,8 +940,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -962,8 +964,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -1031,8 +1033,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -1051,8 +1053,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -1143,8 +1145,8 @@ pub(super) fn promote_function(
             function,
             cleanup::DceInputs {
                 slot_sizes,
-                non_escaping_slots: &all_non_escaping,
-                structural_edge_read_slots: &all_edge_reads,
+                non_escaping_slots: all_non_escaping,
+                structural_edge_read_slots: all_edge_reads,
                 allow_store_forwarding: true,
             },
             &|v| multi_def_vregs.contains(&v),
@@ -1177,8 +1179,8 @@ pub(super) fn promote_function(
                 function,
                 cleanup::DceInputs {
                     slot_sizes,
-                    non_escaping_slots: &all_non_escaping,
-                    structural_edge_read_slots: &all_edge_reads,
+                    non_escaping_slots: all_non_escaping,
+                    structural_edge_read_slots: all_edge_reads,
                     allow_store_forwarding: true,
                 },
                 &|v| multi_def_vregs.contains(&v),
@@ -1239,8 +1241,8 @@ pub(super) fn promote_function(
                 function,
                 cleanup::DceInputs {
                     slot_sizes,
-                    non_escaping_slots: &all_non_escaping,
-                    structural_edge_read_slots: &all_edge_reads,
+                    non_escaping_slots: all_non_escaping,
+                    structural_edge_read_slots: all_edge_reads,
                     allow_store_forwarding: true,
                 },
                 &|v| multi_def_vregs.contains(&v),
@@ -1258,8 +1260,8 @@ pub(super) fn promote_function(
                     function,
                     cleanup::DceInputs {
                         slot_sizes,
-                        non_escaping_slots: &all_non_escaping,
-                        structural_edge_read_slots: &all_edge_reads,
+                        non_escaping_slots: all_non_escaping,
+                        structural_edge_read_slots: all_edge_reads,
                         allow_store_forwarding: true,
                     },
                     &|v| multi_def_vregs.contains(&v),
@@ -1285,8 +1287,8 @@ pub(super) fn promote_function(
                 function,
                 cleanup::DceInputs {
                     slot_sizes,
-                    non_escaping_slots: &all_non_escaping,
-                    structural_edge_read_slots: &all_edge_reads,
+                    non_escaping_slots: all_non_escaping,
+                    structural_edge_read_slots: all_edge_reads,
                     allow_store_forwarding: true,
                 },
                 &|v| multi_def_vregs.contains(&v),
@@ -1318,7 +1320,7 @@ pub(super) fn promote_function(
         cfg_mutated = true;
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        let post_unroll_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
+        let post_unroll_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
         dce_scratch.run(
             function,
             cleanup::DceInputs {
@@ -1387,7 +1389,7 @@ pub(super) fn promote_function(
         cfg_mutated = true;
         multi_def_fresh = false;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
-        let post_if_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
+        let post_if_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
         dce_scratch.run(
             function,
             cleanup::DceInputs {
@@ -1438,7 +1440,7 @@ pub(super) fn promote_function(
                 multi_def_scratch,
                 multi_def_vregs,
             );
-            let post_licm_slots = analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
+            let post_licm_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
             dce_scratch.run(
                 function,
                 cleanup::DceInputs {
@@ -1475,7 +1477,8 @@ pub(super) fn promote_function(
     if folded_addr {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands(
+    let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+        address_fold_scratch,
         function,
         environment,
         keys,
@@ -1632,8 +1635,7 @@ pub(super) fn promote_function(
                     multi_def_scratch,
                     multi_def_vregs,
                 );
-                let post_if_slots =
-                    analyze_non_escaping_slots(function, slot_sizes, multi_def_vregs);
+                let post_if_slots = scratch.slots.analyze(function, slot_sizes, multi_def_vregs);
                 dce_scratch.run(
                     function,
                     cleanup::DceInputs {
@@ -1683,7 +1685,7 @@ pub(super) fn promote_function(
     }
 
     // Pair adjacent AArch64 64-bit GPR and 128-bit vector loads/stores into `ldp`/`stp`.
-    if byte_store_fusion::fuse(function, environment, keys)
+    if byte_store_fusion::fuse_with_scratch(function, environment, keys, &mut scratch.baseline)
         | pair_memory::pair_aarch64_loads_and_stores(function, environment, keys)
     {
         prune_dead_metadata(function);

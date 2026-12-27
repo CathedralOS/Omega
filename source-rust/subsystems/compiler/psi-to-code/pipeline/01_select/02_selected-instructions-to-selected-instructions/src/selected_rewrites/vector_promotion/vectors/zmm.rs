@@ -211,8 +211,10 @@ pub(super) fn promote_with_entries(
 ) -> Result<(), StructuralRewriteError> {
     use X86TargetFeature::{Avx512bw, Avx512f};
     debug_assert_eq!(functions.len(), entries.len());
-    let run = |machines: &mut MachineContexts<'_>,
-               (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
+    let mut baseline = BaselineScratch::default();
+    let mut widened_stores = Vec::new();
+    let mut run = |machines: &mut MachineContexts<'_>,
+                   (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<(), StructuralRewriteError> {
         if is_checked_assembly_function(Some(contracts), function.machine) {
             return Ok(());
@@ -229,7 +231,7 @@ pub(super) fn promote_with_entries(
             + 1;
         let mut changed = false;
         let mut folded_average = false;
-        let mut widened_stores: Vec<SelectedInstructionId> = Vec::new();
+        widened_stores.clear();
         let mut copies = None;
         for index in 0..function.blocks.len() {
             let block = &function.blocks[index];
@@ -447,7 +449,7 @@ pub(super) fn promote_with_entries(
                 }
             }
             if folded_average {
-                run_baseline_dce(function);
+                baseline.run_dce(function);
             }
             if folded_average || has_wide_storage {
                 // DCE can remove address materializations as well as the

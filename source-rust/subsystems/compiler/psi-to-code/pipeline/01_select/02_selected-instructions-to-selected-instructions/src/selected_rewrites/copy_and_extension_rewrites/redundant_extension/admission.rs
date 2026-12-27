@@ -220,7 +220,9 @@ pub(crate) fn admit<'source>(
         }) {
             return Err(RedundantExtensionError::UnsupportedProducer);
         }
-        for successor in selected_instructions::terminator_successors(&block.terminator) {
+        for successor in
+            crate::selected_rewrites::successors::terminator_successors(&block.terminator)
+        {
             if successor.bindings.iter().any(|binding| {
                 matches!(
                     binding.transport,

@@ -20,6 +20,7 @@ enum SplitStore32Val {
 /// 32-bit stores too.
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
+    flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
     frame_ptr: StampMap<(LocalStorageSlotId, u32)>,
     obligation_read_insts: StampSet,
 }
@@ -227,49 +228,46 @@ impl SplitStoreScratch {
             let prev_len = frame_ptr_count;
             for block in &function.blocks {
                 for inst in &block.instructions {
-                    #[allow(clippy::wildcard_enum_match_arm)]
                     // Only tracks frame pointer provenance through FrameAddress, CopyI64, and AddressOffset.
-                    match inst.kind {
-                        SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
-                            byte_offset,
-                        } if !inst.operands.is_empty() => {
-                            let dst = inst.operands[0].virtual_register;
-                            if !is_multi_def(dst) {
-                                if !frame_ptr.contains_key(dst.0) {
-                                    frame_ptr_count += 1;
-                                }
-                                frame_ptr.insert(dst.0, (slot, byte_offset));
+                    if let SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    } = inst.kind
+                        && !inst.operands.is_empty()
+                    {
+                        let dst = inst.operands[0].virtual_register;
+                        if !is_multi_def(dst) {
+                            if !frame_ptr.contains_key(dst.0) {
+                                frame_ptr_count += 1;
                             }
+                            frame_ptr.insert(dst.0, (slot, byte_offset));
                         }
-                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                            let dst = inst.operands[1].virtual_register;
-                            if !is_multi_def(dst)
-                                && let Some(&orig) =
-                                    frame_ptr.get(inst.operands[0].virtual_register.0)
-                            {
-                                if !frame_ptr.contains_key(dst.0) {
-                                    frame_ptr_count += 1;
-                                }
-                                frame_ptr.insert(dst.0, orig);
-                            }
-                        }
-                        SelectedInstructionKind::AddressOffset { byte_offset }
-                            if inst.operands.len() == 2 =>
+                    } else if let SelectedInstructionKind::CopyI64 = inst.kind
+                        && inst.operands.len() == 2
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !is_multi_def(dst)
+                            && let Some(&orig) = frame_ptr.get(inst.operands[0].virtual_register.0)
                         {
-                            let dst = inst.operands[1].virtual_register;
-                            if !is_multi_def(dst)
-                                && let Some(&(slot, off)) =
-                                    frame_ptr.get(inst.operands[0].virtual_register.0)
-                                && let Some(sum) = off.checked_add(byte_offset)
-                            {
-                                if !frame_ptr.contains_key(dst.0) {
-                                    frame_ptr_count += 1;
-                                }
-                                frame_ptr.insert(dst.0, (slot, sum));
+                            if !frame_ptr.contains_key(dst.0) {
+                                frame_ptr_count += 1;
                             }
+                            frame_ptr.insert(dst.0, orig);
                         }
-                        _ => {}
+                    } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
+                        && inst.operands.len() == 2
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !is_multi_def(dst)
+                            && let Some(&(slot, off)) =
+                                frame_ptr.get(inst.operands[0].virtual_register.0)
+                            && let Some(sum) = off.checked_add(byte_offset)
+                        {
+                            if !frame_ptr.contains_key(dst.0) {
+                                frame_ptr_count += 1;
+                            }
+                            frame_ptr.insert(dst.0, (slot, sum));
+                        }
                     }
                 }
             }
@@ -409,8 +407,7 @@ impl SplitStoreScratch {
             .constraint(keys.compare_i64)
             .map(|row| row.implicit_defs.as_slice())
             .unwrap_or(&[]);
-        let flags_live_on_entry =
-            super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
+        let flags_live_on_entry = scratch.flags.compute(&function.blocks, flag_units);
         let obligation_read_insts = &mut scratch.obligation_read_insts;
         obligation_read_insts.clear();
         for access in &function.memory_accesses {
@@ -446,7 +443,7 @@ impl SplitStoreScratch {
                             && !(flag_units.contains(unit)
                                 && super::strength_reduce::flags_dead_into_successors(
                                     terminator,
-                                    &flags_live_on_entry,
+                                    flags_live_on_entry,
                                 ))
                         {
                             return false;
@@ -463,54 +460,46 @@ impl SplitStoreScratch {
         let mut has_zero_init = false;
         for block in &function.blocks {
             for inst in &block.instructions {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-                )]
-                match inst.kind {
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
-                    } if inst.operands.len() == 1
-                        && !is_multi_def(inst.operands[0].virtual_register) =>
-                    {
-                        zero_gpr_vregs.insert(inst.operands[0].virtual_register.0);
-                        has_zero_init = true;
-                    }
-                    SelectedInstructionKind::PackedMaterializeZero
-                        if inst.operands.len() == 1
-                            && !is_multi_def(inst.operands[0].virtual_register) =>
-                    {
-                        let dst = inst.operands[0].virtual_register;
-                        zero_vec_vregs.insert(dst.0);
-                        zero_high64_vec_vregs.insert(dst.0);
-                        has_zero_init = true;
-                    }
-                    SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                    | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                    | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                        if inst.operands.len() == 2
-                            && !is_multi_def(inst.operands[1].virtual_register) =>
-                    {
-                        zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
-                    }
-                    SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
-                    | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
-                    | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
-                        if inst.operands.len() == 3
-                            && !is_multi_def(inst.operands[2].virtual_register) =>
-                    {
-                        zero_high64_vec_vregs.insert(inst.operands[2].virtual_register.0);
-                    }
-                    SelectedInstructionKind::PackedBroadcastGpr {
-                        half_width: true, ..
-                    } if is_aarch64
-                        && inst.operands.len() == 2
-                        && !is_multi_def(inst.operands[1].virtual_register) =>
-                    {
-                        // AArch64 `dup.{8b,4h,2s}` (Q=0) clears bits 64..127.
-                        zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
-                    }
-                    _ => {}
+                if let SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                } = inst.kind
+                    && inst.operands.len() == 1
+                    && !is_multi_def(inst.operands[0].virtual_register)
+                {
+                    zero_gpr_vregs.insert(inst.operands[0].virtual_register.0);
+                    has_zero_init = true;
+                } else if let SelectedInstructionKind::PackedMaterializeZero = inst.kind
+                    && inst.operands.len() == 1
+                    && !is_multi_def(inst.operands[0].virtual_register)
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    zero_vec_vregs.insert(dst.0);
+                    zero_high64_vec_vregs.insert(dst.0);
+                    has_zero_init = true;
+                } else if let SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. } = inst.kind
+                    && inst.operands.len() == 2
+                    && !is_multi_def(inst.operands[1].virtual_register)
+                {
+                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
+                } else if let SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. } =
+                    inst.kind
+                    && inst.operands.len() == 3
+                    && !is_multi_def(inst.operands[2].virtual_register)
+                {
+                    zero_high64_vec_vregs.insert(inst.operands[2].virtual_register.0);
+                } else if let SelectedInstructionKind::PackedBroadcastGpr {
+                    half_width: true, ..
+                } = inst.kind
+                    && is_aarch64
+                    && inst.operands.len() == 2
+                    && !is_multi_def(inst.operands[1].virtual_register)
+                {
+                    // AArch64 `dup.{8b,4h,2s}` (Q=0) clears bits 64..127.
+                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
                 }
             }
         }
@@ -1274,60 +1263,57 @@ impl SplitStoreScratch {
                             {
                                 let val_reg = inst.operands[1].virtual_register;
                                 if !is_multi_def(val_reg) {
-                                    #[allow(clippy::wildcard_enum_match_arm)]
                                     // Only 32-bit GPR and XMM pointer stores populate stores32/stores64_vec; overlapping writes were already invalidated above.
-                                    match inst.kind {
-                                        SelectedInstructionKind::Store { byte_size: 4, .. }
-                                            if inst.operands[1].class == gpr64_class =>
-                                        {
-                                            stores32
-                                                .insert((slot, off), SplitStore32Val::Gpr(val_reg));
+                                    if let SelectedInstructionKind::Store { byte_size: 4, .. } =
+                                        inst.kind
+                                        && inst.operands[1].class == gpr64_class
+                                    {
+                                        stores32.insert((slot, off), SplitStore32Val::Gpr(val_reg));
+                                    } else if let SelectedInstructionKind::PackedStore32 { .. } =
+                                        inst.kind
+                                        && inst.operands[1].class == vec128_class
+                                    {
+                                        stores32.insert((slot, off), SplitStore32Val::Xmm(val_reg));
+                                    } else if let SelectedInstructionKind::PackedStore64 { .. } =
+                                        inst.kind
+                                        && inst.operands[1].class == vec128_class
+                                    {
+                                        stores64_vec.insert((slot, off), StoredVec64::Low(val_reg));
+                                    } else if let SelectedInstructionKind::Store {
+                                        byte_size: 8,
+                                        ..
+                                    } = inst.kind
+                                        && has_zero_init
+                                        && zero_gpr_vregs.contains(val_reg.0)
+                                    {
+                                        stores32.insert((slot, off), SplitStore32Val::Zero);
+                                        if let Some(off_hi) = off.checked_add(4) {
+                                            stores32.insert((slot, off_hi), SplitStore32Val::Zero);
                                         }
-                                        SelectedInstructionKind::PackedStore32 { .. }
-                                            if inst.operands[1].class == vec128_class =>
-                                        {
-                                            stores32
-                                                .insert((slot, off), SplitStore32Val::Xmm(val_reg));
-                                        }
-                                        SelectedInstructionKind::PackedStore64 { .. }
-                                            if inst.operands[1].class == vec128_class =>
-                                        {
+                                    } else if let SelectedInstructionKind::PackedStore128 {
+                                        ..
+                                    } = inst.kind
+                                    {
+                                        if inst.operands[1].class == vec128_class {
                                             stores64_vec
                                                 .insert((slot, off), StoredVec64::Low(val_reg));
-                                        }
-                                        SelectedInstructionKind::Store { byte_size: 8, .. }
-                                            if has_zero_init
-                                                && zero_gpr_vregs.contains(val_reg.0) =>
-                                        {
-                                            stores32.insert((slot, off), SplitStore32Val::Zero);
-                                            if let Some(off_hi) = off.checked_add(4) {
-                                                stores32
-                                                    .insert((slot, off_hi), SplitStore32Val::Zero);
+                                            if let Some(off_hi) = off.checked_add(8) {
+                                                stores64_vec.insert(
+                                                    (slot, off_hi),
+                                                    StoredVec64::High(val_reg),
+                                                );
                                             }
                                         }
-                                        SelectedInstructionKind::PackedStore128 { .. } => {
-                                            if inst.operands[1].class == vec128_class {
-                                                stores64_vec
-                                                    .insert((slot, off), StoredVec64::Low(val_reg));
-                                                if let Some(off_hi) = off.checked_add(8) {
-                                                    stores64_vec.insert(
-                                                        (slot, off_hi),
-                                                        StoredVec64::High(val_reg),
+                                        if has_zero_init && zero_vec_vregs.contains(val_reg.0) {
+                                            for delta in [0u32, 4, 8, 12] {
+                                                if let Some(half_off) = off.checked_add(delta) {
+                                                    stores32.insert(
+                                                        (slot, half_off),
+                                                        SplitStore32Val::Zero,
                                                     );
                                                 }
                                             }
-                                            if has_zero_init && zero_vec_vregs.contains(val_reg.0) {
-                                                for delta in [0u32, 4, 8, 12] {
-                                                    if let Some(half_off) = off.checked_add(delta) {
-                                                        stores32.insert(
-                                                            (slot, half_off),
-                                                            SplitStore32Val::Zero,
-                                                        );
-                                                    }
-                                                }
-                                            }
                                         }
-                                        _ => {}
                                     }
                                 }
                             }

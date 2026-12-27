@@ -15,6 +15,7 @@
 //   stores) interleave two independent iterations with fresh temporary registers.
 // - Unproved aliasing stores fail closed (`KeepScalar`).
 
+use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
 use selected_instruction_analyses::loop_optimization::{
@@ -25,7 +26,7 @@ use selected_instructions::{
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccess, SelectedOperand, SelectedSuccessor,
     SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    terminator_instruction,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType};
 use target::Architecture;

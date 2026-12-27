@@ -335,10 +335,20 @@ impl Facts<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn fuse(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
+) -> bool {
+    fuse_with_scratch(function, environment, keys, &mut BaselineScratch::default())
+}
+
+pub(super) fn fuse_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    scratch: &mut BaselineScratch,
 ) -> bool {
     if environment.target().architecture != target::Architecture::Aarch64
         || !target::NativeTarget::hosted_targets().contains(&environment.target())
@@ -465,7 +475,7 @@ pub(super) fn fuse(
             .instructions
             .retain(|row| !byte_store(row.kind) || !remap.contains_key(row.id.0));
     }
-    run_baseline_dce(function);
+    scratch.run_dce(function);
     reconcile_memory_accesses_with(function, |_| None, |_| false);
     true
 }

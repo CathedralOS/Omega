@@ -2,10 +2,11 @@
 // counts in one pass (`build_reg_use_summaries`) and derives admitted
 // single-use `MaterializeI64` -> consumer `LiteralFoldAction`s.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedBlockId, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_successors,
+    VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::IntegerValue;
 

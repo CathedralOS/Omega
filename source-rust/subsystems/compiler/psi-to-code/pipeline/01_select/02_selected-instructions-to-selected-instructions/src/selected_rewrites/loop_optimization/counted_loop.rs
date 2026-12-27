@@ -6,9 +6,10 @@
 // calls, traps, work settlements, escaping body vectors, or extra loop-carried
 // state.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedFunction, SelectedInstructionKind, SelectedSuccessor,
-    SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin, terminator_successors,
+    SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{IntegerValue, PlaceId};
 

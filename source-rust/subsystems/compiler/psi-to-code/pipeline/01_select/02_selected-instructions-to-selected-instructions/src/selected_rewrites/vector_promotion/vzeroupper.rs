@@ -543,10 +543,7 @@ pub(super) fn insert_late_vzeroupper(
             let mut needs_pred_exit_clean =
                 matches!(pred_block.terminator, SelectedTerminator::Jump { .. });
             if !needs_pred_exit_clean {
-                for successor in terminator_successors_mut(&mut pred_block.terminator)
-                    .into_iter()
-                    .flatten()
-                {
+                for successor in terminator_successors_mut(&mut pred_block.terminator) {
                     if successor.block != succ_id {
                         continue;
                     }

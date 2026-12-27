@@ -2,8 +2,9 @@
 // of memory-access rows, CSR predecessor lists, and single-def literal subscripts.
 use super::StoredLoadForwardingError;
 use super::work::ForwardingWork;
-use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
+use crate::selected_rewrites::rewrites::block_edges::block_instructions;
 use crate::selected_rewrites::rewrites::condition_state::materialized_literal;
+use crate::selected_rewrites::successors::terminator_successors;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     InlinedCalleeRecord, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,

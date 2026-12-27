@@ -2,6 +2,7 @@
 // collapses single-block boolean compare-select chains (`cmp; cset; cmp; csel #1/#0`)
 // into `cmp; ccmp...; cset` whenever NZCV flags are dead past the select.
 
+use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::compaction::{
@@ -11,7 +12,7 @@ use selected_instructions::{
     LocalStorageSlotId, SelectI64Condition, SelectedBlock, SelectedConstraintKeys,
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    terminator_instruction,
 };
 use semantic_vocabulary::IntegerValue;
 

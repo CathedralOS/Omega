@@ -72,6 +72,10 @@ impl<T> Default for VregMap<T> {
 }
 
 impl<T> VregMap<T> {
+    pub(super) fn clear(&mut self) {
+        self.inner.clear();
+    }
+
     pub(super) fn new() -> Self {
         Self::default()
     }
@@ -434,15 +438,50 @@ impl<K: Ord, V> std::ops::Index<&K> for FlatMap<K, V> {
     }
 }
 
+/// Worker-owned contiguous storage. Reset the append offset before each
+/// use, retaining capacity and dropping any unconsumed records.
+#[derive(Clone)]
+pub(in crate::selected_rewrites) struct ScratchArena<T> {
+    entries: Vec<T>,
+}
+
+impl<T> Default for ScratchArena<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> ScratchArena<T> {
+    pub(super) fn into_entries(self) -> Vec<T> {
+        self.entries
+    }
+
+    pub(in crate::selected_rewrites) fn reset(&mut self) -> &mut Vec<T> {
+        self.entries.clear();
+        &mut self.entries
+    }
+
+    pub(super) fn filled(&mut self, len: usize, value: T) -> &mut [T]
+    where
+        T: Copy,
+    {
+        let entries = self.reset();
+        entries.resize(len, value);
+        entries
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct FlatSet<K> {
-    entries: Vec<K>,
+    storage: ScratchArena<K>,
 }
 
 impl<K> Default for FlatSet<K> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            storage: ScratchArena::default(),
         }
     }
 }
@@ -453,42 +492,47 @@ impl<K: Ord> FlatSet<K> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.storage.entries.is_empty()
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries.clear();
+        self.storage.entries.clear();
     }
 
     pub(super) fn contains(&self, key: &K) -> bool {
-        self.entries.binary_search(key).is_ok()
+        self.storage.entries.binary_search(key).is_ok()
     }
 
     pub(super) fn insert(&mut self, key: K) -> bool {
-        if self.entries.last().is_none_or(|last_key| *last_key < key) {
-            self.entries.push(key);
+        if self
+            .storage
+            .entries
+            .last()
+            .is_none_or(|last_key| *last_key < key)
+        {
+            self.storage.entries.push(key);
             return true;
         }
-        match self.entries.binary_search(&key) {
+        match self.storage.entries.binary_search(&key) {
             Ok(_) => false,
             Err(insert_index) => {
-                self.entries.insert(insert_index, key);
+                self.storage.entries.insert(insert_index, key);
                 true
             }
         }
     }
 
     pub(super) fn iter(&self) -> std::slice::Iter<'_, K> {
-        self.entries.iter()
+        self.storage.entries.iter()
     }
 
     pub(super) fn extend<I: IntoIterator<Item = K>>(&mut self, iter: I) {
-        self.entries.extend(iter);
-        if self.entries.len() > 1 {
-            if !self.entries.is_sorted() {
-                self.entries.sort_unstable();
+        self.storage.entries.extend(iter);
+        if self.storage.entries.len() > 1 {
+            if !self.storage.entries.is_sorted() {
+                self.storage.entries.sort_unstable();
             }
-            self.entries.dedup();
+            self.storage.entries.dedup();
         }
     }
 }
@@ -502,7 +546,9 @@ impl<K: Ord> FromIterator<K> for FlatSet<K> {
             }
             entries.dedup();
         }
-        Self { entries }
+        Self {
+            storage: ScratchArena { entries },
+        }
     }
 }
 
@@ -511,7 +557,7 @@ impl<K> IntoIterator for FlatSet<K> {
     type IntoIter = std::vec::IntoIter<K>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
+        self.storage.entries.into_iter()
     }
 }
 
@@ -520,6 +566,6 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
     type IntoIter = std::slice::Iter<'a, K>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter()
+        self.storage.entries.iter()
     }
 }

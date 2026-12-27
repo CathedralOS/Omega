@@ -1,3 +1,5 @@
+use super::vector_promotion::ScratchArena;
+use crate::selected_rewrites::successors::{terminator_successors, terminator_successors_mut};
 // Support module for `call_inlining`: post-inlining CFG and peephole cleanups
 // (edge-transfer chain folding, trivial jump threading, single-predecessor
 // block merging, x86-64 float min/max diamond folding, and float-bit roundtrip
@@ -10,8 +12,7 @@ use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
-    VirtualRegisterOrigin, terminator_instruction, terminator_successors,
-    terminator_successors_mut,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::BlockId;
 
@@ -129,6 +130,13 @@ pub(crate) struct EdgeCopyRows<'a> {
 
 #[derive(Default)]
 pub(crate) struct CfgCleanupScratch {
+    settlement_term_blocks: ScratchArena<(selected_instructions::SelectedBlockId, usize)>,
+    block_param_pairs: ScratchArena<(u32, u32)>,
+    bypasses: ScratchArena<(usize, usize)>,
+    trivial_keys: ScratchArena<SelectedBlockId>,
+    stack: ScratchArena<usize>,
+    block_origin_memory_access_blocks: ScratchArena<semantic_vocabulary::BlockId>,
+
     index_by_id: StampMap<usize>,
     pred_counts: StampMap<usize>,
     removed: StampSet,
@@ -165,8 +173,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     let removed = &mut scratch.removed;
     let bound = &mut scratch.bound;
     let settlement_blocks = &mut scratch.settlement_blocks;
-    let mut settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)> =
-        Vec::new();
+    let settlement_term_blocks = scratch.settlement_term_blocks.reset();
     settlement_blocks.clear();
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
@@ -174,7 +181,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     }
     // Pre-index `BlockParameter` vreg indices by target block once (this pass
     // never adds/removes `virtual_registers`), eliminating the O(B^2 * V) scan.
-    let mut block_param_pairs: Vec<(u32, u32)> = Vec::new();
+    let block_param_pairs = scratch.block_param_pairs.reset();
     for (index, reg) in function.virtual_registers.iter().enumerate() {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             block_param_pairs.push((block.0, index as u32));
@@ -183,7 +190,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     if block_param_pairs.len() > 1 {
         block_param_pairs.sort_unstable_by_key(|&(block_id, _)| block_id);
     }
-    let mut bypasses: Vec<(usize, usize)> = Vec::new();
+    let bypasses = scratch.bypasses.reset();
     let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
@@ -667,13 +674,13 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     }
     let by_id = &mut scratch.index_by_id;
     let trivial_next = &mut scratch.trivial_next;
-    let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
+    let trivial_keys = scratch.trivial_keys.reset();
     let resolved = &mut scratch.resolved;
     let visited = &mut scratch.visited;
     let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
     let fallthrough_next = &mut scratch.fallthrough_next;
     let reachable = &mut scratch.reachable;
-    let mut stack: Vec<usize> = Vec::new();
+    let stack = scratch.stack.reset();
     let removed = &mut scratch.removed;
     loop {
         by_id.clear();
@@ -907,7 +914,7 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
     }
     // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
     // results match `SelectedMemoryAccessOrigin::Block(owner)` against `block.source_block()`.
-    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
+    let block_origin_memory_access_blocks = scratch.block_origin_memory_access_blocks.reset();
     for access in &function.memory_accesses {
         if let (
             selected_instructions::SelectedMemoryAccessOrigin::Block(owner),

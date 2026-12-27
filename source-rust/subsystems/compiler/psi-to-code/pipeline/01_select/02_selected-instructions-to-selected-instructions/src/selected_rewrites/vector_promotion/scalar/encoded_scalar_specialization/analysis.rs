@@ -213,7 +213,7 @@ pub(super) fn analyze_function_with_scratch(
                 def_count.insert(operand.virtual_register.0, next);
             }
         }
-        for succ in selected_instructions::terminator_successors(&block.terminator) {
+        for succ in crate::selected_rewrites::successors::terminator_successors(&block.terminator) {
             selected_instructions::compaction::successor_registers(succ, |role, reg| {
                 if matches!(
                     role,
@@ -686,7 +686,7 @@ pub(super) fn analyze_function_with_scratch(
 
     // Mark any local slot written or address-published by structural edge bindings as mutably escaped.
     for block in &function.blocks {
-        for succ in selected_instructions::terminator_successors(&block.terminator) {
+        for succ in crate::selected_rewrites::successors::terminator_successors(&block.terminator) {
             for binding in &succ.structural_bindings {
                 match binding.transport {
                     selected_instructions::SelectedStructuralTransport::Unused => {}
@@ -1351,7 +1351,7 @@ pub(super) fn analyze_function_with_scratch(
                 mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
             }
         }
-        for succ in selected_instructions::terminator_successors(&block.terminator) {
+        for succ in crate::selected_rewrites::successors::terminator_successors(&block.terminator) {
             let is_et_cont = matches!(
                 succ.role,
                 selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
