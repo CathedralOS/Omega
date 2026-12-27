@@ -3,6 +3,7 @@
 // immediate parent lender from the shared descriptor analysis.
 
 use super::identity;
+use crate::lower::machine_order::map_ordered;
 use crate::{Unserved, refuse};
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal};
@@ -11,6 +12,7 @@ use terminal_semantics::descriptor_results::{
     DescriptorAnalysis, DescriptorGraphError, DescriptorSlotKind, ModuleSummaries,
 };
 use terminal_semantics::{DescriptorRows, ModuleAnalyses};
+use worker_budget::prelude::*;
 
 /// Shared rows already use the bundle's matching family. Only owned rows
 /// need a separate table for the nominal and scoped call bindings.
@@ -96,7 +98,13 @@ pub(crate) fn publish(
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let published = (|| {
-        let carried = publish_results(elaboration, selections, finished_slots, seeded_semantics)?;
+        let carried = publish_results(
+            elaboration,
+            selections,
+            finished_slots,
+            seeded_semantics,
+            parallel,
+        )?;
         let module = &elaboration.module;
         // Result publication can change contracts. From here to storage planning only
         // checker tables and source rows change, so keep one immutable module index.
@@ -236,7 +244,6 @@ struct UpgradedViewLoan {
 /// once results are published, so the checker can reconstruct the same
 /// region from `reference_call_lifetimes` and claim it.
 type PrecomputedRetainedCalls = Vec<(
-    MachineId,
     semantic_vocabulary::OperationId,
     Vec<terminal_semantics::RetainedCallLoan>,
 )>;
@@ -247,12 +254,11 @@ fn publish_retained_call_loans(
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     finished_slots: &[bool],
     parallel: bool,
-) -> Checked<(Vec<UpgradedViewLoan>, PrecomputedRetainedCalls)> {
+) -> Checked<(Vec<UpgradedViewLoan>, Vec<PrecomputedRetainedCalls>)> {
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let module = analyses.module();
     let types = analyses.type_index();
-    let _ = parallel;
     let may_store_table = analyses.callee_may_store();
     let may_store = |slot: usize| may_store_table[slot];
     let retains_borrowed = |operation: &terminal_psi::Operation| {
@@ -291,20 +297,19 @@ fn publish_retained_call_loans(
                 .flat_map(|block| &block.operations)
                 .any(retains_borrowed)
     };
-    let caller_flags: Vec<bool> = module
-        .machines
-        .iter()
-        .enumerate()
-        .map(scan_caller)
-        .collect();
+    let caller_flags = map_ordered(parallel, 0..module.machines.len(), |slot| {
+        scan_caller((slot, &module.machines[slot]))
+    });
     let mut callers = arena::IdSet::<MachineId>::default();
     for (machine, is_caller) in module.machines.iter().zip(caller_flags) {
         if is_caller {
             callers.insert(machine.id);
         }
     }
+    let mut precomputed_calls: Vec<PrecomputedRetainedCalls> =
+        (0..module.machines.len()).map(|_| Vec::new()).collect();
     if callers.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), precomputed_calls));
     }
     // A caller's retained regions come only from callees reachable from
     // `callers`. Walk static invocations from `callers` so unreachable bodies
@@ -353,7 +358,7 @@ fn publish_retained_call_loans(
         .then_some(machine.id)
     };
     let slots = 0..module.machines.len();
-    let bodies: Vec<_> = slots.map(select_body).collect();
+    let bodies = map_ordered(parallel, slots, select_body);
     let graph = analyses
         .descriptor_closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -370,9 +375,11 @@ fn publish_retained_call_loans(
     }
     let tables_ref = &tables.machines;
     let sources_ref = &*sources;
-    let mut callee_active_effects: Vec<u8> = vec![0; module.machines.len() + 1];
-    let mut solve_caller = |analysis: &mut DescriptorAnalysis<'_>,
-                            machine: &terminal_psi::TerminalMachine|
+    let solve_caller = |(analysis, callee_active_effects): &mut (
+        DescriptorAnalysis<'_>,
+        Vec<u8>,
+    ),
+                        machine: &terminal_psi::TerminalMachine|
      -> Checked<(
         MachineId,
         Vec<RetainedLoanInsert>,
@@ -562,7 +569,7 @@ fn publish_retained_call_loans(
                     point,
                 });
             }
-            computed_calls.push((machine.id, operation.id, retained));
+            computed_calls.push((operation.id, retained));
         }
         Ok((machine.id, inserts, computed_calls))
     };
@@ -571,24 +578,38 @@ fn publish_retained_call_loans(
         .iter()
         .filter(|machine| callers.contains(machine.id))
         .collect();
-    let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>, PrecomputedRetainedCalls)>> = {
-        let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let init = || {
+        (
+            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+            vec![0; module.machines.len() + 1],
+        )
+    };
+    let per_caller: Vec<_> = if parallel {
+        caller_machines
+            .into_par_iter()
+            .map_init(init, solve_caller)
+            .collect()
+    } else {
+        let mut scratch = init();
         caller_machines
             .into_iter()
-            .map(|machine| solve_caller(&mut analysis, machine))
+            .map(|machine| solve_caller(&mut scratch, machine))
             .collect()
     };
     let mut upgraded_views = Vec::new();
-    let mut precomputed_calls: PrecomputedRetainedCalls = Vec::new();
     for result in per_caller {
         let (machine_id, inserts, mut computed) = result?;
-        precomputed_calls.append(&mut computed);
+        let slot = module
+            .machine_position(machine_id)
+            .ok_or_else(|| identity(machine_id, "retained call loan lost its machine"))?;
+        if !computed.is_sorted_by_key(|(operation, _)| *operation) {
+            computed.sort_unstable_by_key(|(operation, _)| *operation);
+        }
+        precomputed_calls[slot] = computed;
         if inserts.is_empty() {
             continue;
         }
-        let machine = module
-            .machine(machine_id)
-            .ok_or_else(|| identity(machine_id, "retained call loan lost its machine"))?;
+        let machine = &module.machines[slot];
         let machine_tables = tables
             .machines
             .get_mut(machine_id)
@@ -621,11 +642,6 @@ fn publish_retained_call_loans(
                 ));
             }
         }
-    }
-    if precomputed_calls.len() > 1
-        && !precomputed_calls.is_sorted_by_key(|(machine, op, _)| (*machine, *op))
-    {
-        precomputed_calls.sort_unstable_by_key(|(machine, op, _)| (*machine, *op));
     }
     Ok((upgraded_views, precomputed_calls))
 }
@@ -763,13 +779,9 @@ fn publish_successor_loans(
         }
         Ok((machine.id, pending))
     };
-    let _ = parallel;
-    let scanned: Vec<Checked<(MachineId, Vec<PendingSuccessorLoan>)>> = module
-        .machines
-        .iter()
-        .enumerate()
-        .map(scan_machine)
-        .collect();
+    let scanned = map_ordered(parallel, 0..module.machines.len(), |slot| {
+        scan_machine((slot, &module.machines[slot]))
+    });
     let mut published = Vec::new();
     for item in scanned {
         let (machine_id, pending) = item?;
@@ -878,6 +890,7 @@ fn publish_results(
     selections: &[crate::Selected],
     finished_slots: &[bool],
     seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
+    parallel: bool,
 ) -> Checked<Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)>> {
     let crate::Elaboration {
         module,
@@ -961,31 +974,28 @@ fn publish_results(
             ),
         )
         .map_err(|error| graph_unavailable(module, error))?;
-    let mut published = Vec::with_capacity(selected.len());
-    let reusable = {
-        let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-        for id in selected {
-            let machine = module
-                .machine(id)
-                .ok_or_else(|| identity(id, "reference result lost its actual machine"))?;
-            let result = machine
-                .result
-                .structural()
-                .ok_or_else(|| identity(id, "reference result lost its structural declaration"))?;
-            let Some(contents) = analysis.result_contents(module, id) else {
-                if analysis.preparation_error(id).is_none()
-                    && matches!(
-                        analysis.local_return_backing(id),
-                        terminal_semantics::descriptor_results::LocalReturnBacking::Unobserved
-                    )
-                    && !terminal_psi::structural_type_contains_concrete_reference_by(
-                        |id| module.structural_type(id),
-                        result.structural_type,
-                    )
-                {
-                    continue;
-                }
-                return Err(analysis
+    let solve = |analysis: &mut DescriptorAnalysis<'_>, id| {
+        let machine = module
+            .machine(id)
+            .ok_or_else(|| identity(id, "reference result lost its actual machine"))?;
+        let result = machine
+            .result
+            .structural()
+            .ok_or_else(|| identity(id, "reference result lost its structural declaration"))?;
+        let Some(contents) = analysis.result_contents(module, id) else {
+            if analysis.preparation_error(id).is_none()
+                && matches!(
+                    analysis.local_return_backing(id),
+                    terminal_semantics::descriptor_results::LocalReturnBacking::Unobserved
+                )
+                && !terminal_psi::structural_type_contains_concrete_reference_by(
+                    |id| module.structural_type(id),
+                    result.structural_type,
+                )
+            {
+                return Ok(None);
+            }
+            return Err(analysis
                 .preparation_error(id)
                 .map(|error| graph_unavailable(module, error))
                 .unwrap_or_else(|| {
@@ -1100,44 +1110,54 @@ fn publish_results(
                         ),
                     }
                 }));
-            };
-            let mappings = terminal_semantics::reference_result_contents(
-                &module.types.structural_types,
-                &machine.structural_parameters,
-                result,
-                &contents,
-            )
-            .map_err(|reason| unavailable(id, reason))?;
-            if !selected_calls.is_empty() {
-                let start =
-                    selected_calls.partition_point(|selection| selection.implementation < id);
-                let end =
-                    selected_calls.partition_point(|selection| selection.implementation <= id);
-                for selection in &selected_calls[start..end] {
-                    let required = selection.required_contract.ok_or_else(|| {
-                        identity(
-                            selection.caller,
-                            "selected reference result lost its public requirement contract",
-                        )
-                    })?;
-                    terminal_semantics::selected_reference_result(
-                        module,
+        };
+        let mappings = terminal_semantics::reference_result_contents(
+            &module.types.structural_types,
+            &machine.structural_parameters,
+            result,
+            &contents,
+        )
+        .map_err(|reason| unavailable(id, reason))?;
+        if !selected_calls.is_empty() {
+            let start = selected_calls.partition_point(|selection| selection.implementation < id);
+            let end = selected_calls.partition_point(|selection| selection.implementation <= id);
+            for selection in &selected_calls[start..end] {
+                let required = selection.required_contract.ok_or_else(|| {
+                    identity(
                         selection.caller,
-                        id,
-                        required,
+                        "selected reference result lost its public requirement contract",
                     )
-                    .and_then(|public| {
-                        public.validate_actual_sources(&machine.structural_parameters, &mappings)
-                    })
-                    .map_err(|reason| unavailable(selection.caller, reason))?;
-                }
+                })?;
+                terminal_semantics::selected_reference_result(
+                    module,
+                    selection.caller,
+                    id,
+                    required,
+                )
+                .and_then(|public| {
+                    public.validate_actual_sources(&machine.structural_parameters, &mappings)
+                })
+                .map_err(|reason| unavailable(selection.caller, reason))?;
             }
-            published.push((id, mappings));
         }
-        drop(analysis);
-        drop(graph);
-        analyses.into_reusable()
+        Ok(Some((id, mappings)))
     };
+    let init = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let results: Vec<_> = if parallel {
+        selected.into_par_iter().map_init(init, solve).collect()
+    } else {
+        let mut analysis = init();
+        selected
+            .into_iter()
+            .map(|id| solve(&mut analysis, id))
+            .collect()
+    };
+    let published = results
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect::<Checked<Vec<_>>>()?;
+    drop(graph);
+    let reusable = analyses.into_reusable();
     // Commit only after every actual reference result is complete.
     let mut mutated_slots = Vec::with_capacity(published.len());
     for (id, mappings) in published {
@@ -1226,7 +1246,7 @@ fn publish_parents(
     names_ref: &arena::IdTable<MachineId, crate::MachineNames>,
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
-    precomputed_retained_calls: &mut PrecomputedRetainedCalls,
+    precomputed_retained_calls: &mut [PrecomputedRetainedCalls],
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
     finished_slots: &[bool],
     parallel: bool,
@@ -1442,13 +1462,15 @@ fn publish_parents(
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             return Ok(None);
         }
-        Ok(Some((machine, loan_index, children, view_reborrows)))
+        Ok(Some((
+            slot,
+            (machine, loan_index, children, view_reborrows),
+        )))
     };
     // Build the per-machine indexes independently. Resolve errors in catalog
     // order before computing any parent or changing a lender.
     let slots = 0..module.machines.len();
-    let _ = parallel;
-    let prepared: Vec<_> = slots.map(prepare).collect();
+    let prepared = map_ordered(parallel, slots, prepare);
     let queries: Vec<_> = prepared
         .into_iter()
         .filter_map(Result::transpose)
@@ -1456,7 +1478,7 @@ fn publish_parents(
     if queries.is_empty() {
         return Ok(());
     }
-    let roots = queries.iter().map(|(machine, _, _, _)| machine.id);
+    let roots = queries.iter().map(|(_, (machine, _, _, _))| machine.id);
     let graph = analyses
         .borrowed_storage_closure(
             roots,
@@ -1664,10 +1686,10 @@ fn publish_parents(
                 let retained = if !call_may_retain(operation) {
                     Vec::new()
                 } else if reuse_precomputed_calls
-                    && let Ok(index) = precomputed
-                        .binary_search_by_key(&(machine.id, operation.id), |(m, op, _)| (*m, *op))
+                    && let Ok(index) =
+                        precomputed.binary_search_by_key(&operation.id, |(id, _)| *id)
                 {
-                    std::mem::take(&mut precomputed[index].2)
+                    std::mem::take(&mut precomputed[index].1)
                 } else {
                     terminal_semantics::reference_call_lifetimes_indexed(
                         module,
@@ -1858,11 +1880,23 @@ fn publish_parents(
         }
         Ok(local_updates)
     };
-    let per_machine: Vec<Checked<Vec<_>>> = {
-        let mut analysis = shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
-        queries
-            .into_iter()
-            .map(|query| solve_machine(&mut analysis, precomputed_retained_calls, query))
+    // Give each query exclusive ownership of its retained loans. This keeps
+    // lifetimes movable even when the module is in sparse machine order.
+    let jobs: Vec<_> = queries
+        .into_iter()
+        .map(|(slot, query)| (query, std::mem::take(&mut precomputed_retained_calls[slot])))
+        .collect();
+    let init = || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
+    let per_machine: Vec<Checked<Vec<_>>> = if parallel {
+        jobs.into_par_iter()
+            .map_init(init, |analysis, (query, mut calls)| {
+                solve_machine(analysis, &mut calls, query)
+            })
+            .collect()
+    } else {
+        let mut analysis = init();
+        jobs.into_iter()
+            .map(|(query, mut calls)| solve_machine(&mut analysis, &mut calls, query))
             .collect()
     };
     let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;

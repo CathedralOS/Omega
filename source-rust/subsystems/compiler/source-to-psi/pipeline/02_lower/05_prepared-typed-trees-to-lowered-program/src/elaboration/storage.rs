@@ -80,8 +80,12 @@ fn finish_storage_inner(
         }
     }
     let mut ledger = PlanLedger::new(module.machines.len());
+    // Edits below change bodies and contracts but never the type catalogue.
+    let case_cleanup = sum_disposal::CaseCleanup::new(&module.types.structural_types)?;
     let (carried, dirty) = sum_disposal::expand_unmatched_sums(
         &mut StorageModuleMut {
+            parallel,
+            case_cleanup: &case_cleanup,
             module,
             nominal_calls: &elaboration.nominal_calls,
             tables,
@@ -146,6 +150,8 @@ fn finish_storage_inner(
     // callers in `ModuleSummaries`.
     let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
         &mut StorageModuleMut {
+            parallel,
+            case_cleanup: &case_cleanup,
             module,
             nominal_calls: &elaboration.nominal_calls,
             tables,
@@ -165,6 +171,8 @@ fn finish_storage_inner(
     let (carried, dirty) = if !displaced_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
             &mut StorageModuleMut {
+                parallel,
+                case_cleanup: &case_cleanup,
                 module,
                 nominal_calls: &elaboration.nominal_calls,
                 tables,
@@ -179,6 +187,8 @@ fn finish_storage_inner(
     } else if !ends_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
             &mut StorageModuleMut {
+                parallel,
+                case_cleanup: &case_cleanup,
                 module,
                 nominal_calls: &elaboration.nominal_calls,
                 tables,
@@ -205,9 +215,6 @@ fn finish_storage_inner(
     // descriptors whose last surviving child was carried by that edge.
     // Re-install any newly exposed dead stored references and refresh storage
     // plans until the cleanup rosters and reference-end dispositions converge.
-    // @Robustness: `MAX_STORAGE_CONVERGENCE_ROUNDS = 16` bounds the fixpoint
-    // loop so a pathological cleanup/reference-end cycle cannot spin forever.
-    const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
     // Precompute once whether each machine can ever hold borrowed storage and
     // whether the module tracks native addresses (`BorrowAt`). A machine with
     // no borrowed storage cannot expose a newly dead stored reference when
@@ -301,7 +308,9 @@ fn finish_storage_inner(
         table
     };
     let mut dirty_local_is_cleanup_only = false;
-    for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
+    // Continue only when ends::install added a release at a newly exposed
+    // last use. A release kills that live descriptor and creates no new one.
+    loop {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
         let has_saved_claims: Vec<bool> = saved_claims.iter().map(Option::is_some).collect();
@@ -539,6 +548,8 @@ fn finish_storage_inner(
         settled = unchanged;
         let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
             &mut StorageModuleMut {
+                parallel,
+                case_cleanup: &case_cleanup,
                 module,
                 nominal_calls: &elaboration.nominal_calls,
                 tables,
@@ -573,9 +584,7 @@ fn finish_storage_inner(
         Some(claim_type_flags),
         saved_claims,
     )?;
-    // Reuse already-built module analyses for write-frame inference, then
-    // overlap dropping the retained analyses with suspension crossings and
-    // unoptimized behavior capture on large parallel modules.
+    // Reuse the module analyses for write-frame inference.
     let retained_analyses = lower::publish_write_frames(
         module,
         tables,
@@ -591,7 +600,6 @@ fn finish_storage_inner(
         },
     )?;
     let finish_tail = |module: &mut terminal_psi::TerminalModule| -> Checked<()> {
-        let _ = parallel;
         lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
             reason: RefusalReason::Unsupported,
             site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
@@ -600,7 +608,8 @@ fn finish_storage_inner(
             obligation: None,
         })?;
         let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
-        module.execution.unoptimized_behavior = module.machines.iter().map(capture).collect();
+        module.execution.unoptimized_behavior =
+            lower::machine_order::map_ordered(parallel, &module.machines, capture);
         Ok(())
     };
     let returned_analyses = if keep_retained_analyses {
@@ -1398,6 +1407,8 @@ fn expand_displaced_stores(
     Vec<bool>,
 )> {
     let StorageModuleMut {
+        case_cleanup: _,
+        parallel,
         module,
         nominal_calls,
         tables,
@@ -1585,30 +1596,38 @@ fn expand_displaced_stores(
             dirty_in,
             &[],
         );
+        // Withdraw in machine order. Each worker then reads the same frozen
+        // module, and only the ordered merge below changes the ledger.
+        let jobs: Vec<_> = candidate_machines
+            .into_iter()
+            .map(|(slot, stores)| {
+                let wants_claims = claim_needs_walk[slot];
+                (slot, stores, wants_claims, ledger.take(slot, wants_claims))
+            })
+            .collect();
+        let planned = lower::machine_order::map_ordered(
+            *parallel,
+            jobs,
+            |(slot, stores, wants_claims, held)| {
+                let plan = held.map_or_else(
+                    || {
+                        walks.affine(module.machines[slot].id).and_then(|walk| {
+                            if wants_claims {
+                                walk.plan_with_claims()
+                            } else {
+                                walk.plan()
+                            }
+                        })
+                    },
+                    Ok,
+                );
+                (slot, stores, plan)
+            },
+        );
         let mut per_machine = Vec::new();
-        for (machine_index, mut displacements) in candidate_machines {
-            let want_claims = claim_needs_walk
-                .get(machine_index)
-                .copied()
-                .unwrap_or(false);
-            let plan = match ledger.take(machine_index, want_claims) {
-                Some(plan) => plan,
-                None => {
-                    let machine = module.machines[machine_index].id;
-                    let walked = walks.affine(machine).and_then(|walks| {
-                        if want_claims {
-                            walks.plan_with_claims()
-                        } else {
-                            walks.plan()
-                        }
-                    });
-                    // Storage planning walks a refused machine again and reports it.
-                    let Ok(plan) = walked else {
-                        continue;
-                    };
-                    plan
-                }
-            };
+        for (machine_index, mut displacements, planned) in planned {
+            // Roster planning reports the refused walk with source locations.
+            let Ok(plan) = planned else { continue };
             displacements.retain(|(op_id, ..)| {
                 plan.stores
                     .binary_search_by_key(op_id, |(id, _)| *id)

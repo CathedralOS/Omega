@@ -16,94 +16,117 @@ use terminal_psi::{
 use terminal_semantics::ReusableModuleAnalyses;
 use terminal_semantics::plain_affine::{Error, Plan, Site};
 
-// @Robustness: cap per-machine expansions so a malformed cyclic graph cannot spin.
-const MAX_EXPANSIONS_PER_MACHINE: usize = 64;
-
-/// Compute, for each densely-indexed structural type, whether it is (or
-/// transitively contains inline) a `Sum` or `Mixed` type without nominal
-/// cleanup that requires component cleanup. Returns `None` when structural
-/// types are not densely indexed so callers fall back conservatively.
-fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec<bool>> {
-    if types
-        .iter()
-        .enumerate()
-        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
-    {
-        return None;
-    }
-    let mut contains: Vec<bool> = types
-        .iter()
-        .map(|declaration| {
-            matches!(
-                declaration.shape,
-                StructuralTypeShape::Sum { .. }
-                    | StructuralTypeShape::Mixed { .. }
-                    | StructuralTypeShape::TargetSum { .. }
-            ) && declaration.nominal_cleanup.is_none()
-                && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
-        })
-        .collect();
-    if !contains.iter().any(|&flag| flag) {
-        return Some(contains);
-    }
-    let type_count = types.len();
-    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
-    for (parent_slot, declaration) in types.iter().enumerate() {
-        if contains[parent_slot] {
-            continue;
-        }
-        let mut hit_missing_child = false;
-        let edge_start = reverse_edges.len();
-        for (_, field) in declaration.shape.fields_with_case() {
-            if !field.relevance.is_erased()
-                && let terminal_psi::StructuralFieldType::Structural(child) = field.field_type
-            {
-                let child_slot = (child.get() as usize).wrapping_sub(1);
-                if child_slot < type_count {
-                    reverse_edges.push((child_slot as u32, parent_slot as u32));
-                } else {
-                    hit_missing_child = true;
-                    break;
-                }
-            }
-        }
-        if !hit_missing_child
-            && let StructuralTypeShape::FixedArray { element, .. } = declaration.shape
-        {
-            let child_slot = (element.get() as usize).wrapping_sub(1);
-            if child_slot < type_count {
-                reverse_edges.push((child_slot as u32, parent_slot as u32));
-            } else {
-                hit_missing_child = true;
-            }
-        }
-        if hit_missing_child {
-            reverse_edges.truncate(edge_start);
-            contains[parent_slot] = true;
-        }
-    }
-    terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut contains).ok()?;
-    Some(contains)
+/// Lookup and transitive cleanup flags for the frozen structural catalogue.
+/// Source order usually gives direct slots. Sparse identities use a sorted
+/// permutation of the same rows, so the dependency walk and dispatch agree.
+pub(crate) struct CaseCleanup {
+    sparse: Box<[(StructuralTypeId, u32)]>,
+    required: Box<[bool]>,
 }
 
-fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[bool]>) -> bool {
-    if machine.structural_places.is_empty() {
-        return false;
+impl CaseCleanup {
+    fn slot(&self, identity: StructuralTypeId) -> Option<usize> {
+        if self.sparse.is_empty() {
+            let slot = usize::try_from(identity.get() - 1).ok()?;
+            return (slot < self.required.len()).then_some(slot);
+        }
+        let index = self
+            .sparse
+            .binary_search_by_key(&identity, |&(key, _)| key)
+            .ok()?;
+        Some(self.sparse[index].1 as usize)
     }
-    let Some(type_has) = type_has else {
-        return true;
-    };
-    machine.structural_places.iter().any(|place| {
-        let Some(ty) = machine.structural_place_type(place.id) else {
-            return true;
+
+    pub(crate) fn new(types: &[StructuralTypeDeclaration]) -> Checked<Self> {
+        let invalid = |detail| {
+            terminal_check_tables::Refusal::at(
+                terminal_check_tables::RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                detail,
+            )
         };
-        // Conservatively assume disposal may be required when the type index is absent.
-        type_has.get((ty.get() as usize).wrapping_sub(1)).copied() != Some(false)
-    })
+        let count = u32::try_from(types.len())
+            .map_err(|_| invalid("case cleanup has too many structural declarations"))?;
+        let mut sparse = Vec::new();
+        if types
+            .iter()
+            .enumerate()
+            .any(|(slot, declaration)| declaration.id.get() != slot as u64 + 1)
+        {
+            sparse.extend(
+                (0..count)
+                    .zip(types)
+                    .map(|(slot, declaration)| (declaration.id, slot)),
+            );
+            sparse.sort_unstable();
+            if sparse.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(invalid(
+                    "case cleanup requires unique structural type identities",
+                ));
+            }
+        }
+        let mut index = Self {
+            sparse: sparse.into_boxed_slice(),
+            required: types
+                .iter()
+                .map(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. }
+                    ) && declaration.nominal_cleanup.is_none()
+                        && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
+                })
+                .collect(),
+        };
+        if !index.required.iter().any(|&flag| flag) {
+            return Ok(index);
+        }
+        let mut reverse_edges = Vec::new();
+        for (parent, declaration) in (0..count).zip(types) {
+            if index.required[parent as usize] {
+                continue;
+            }
+            let mut include = |child| -> Checked<()> {
+                let slot = index
+                    .slot(child)
+                    .ok_or_else(|| invalid("case cleanup names an absent structural field type"))?;
+                reverse_edges.push((slot as u32, parent));
+                Ok(())
+            };
+            for (_, field) in declaration.shape.fields_with_case() {
+                if !field.relevance.is_erased()
+                    && let terminal_psi::StructuralFieldType::Structural(child) = field.field_type
+                {
+                    include(child)?;
+                }
+            }
+            if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
+                include(element)?;
+            }
+        }
+        terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut index.required)
+            .map_err(|_| invalid("invalid structural dependencies for case cleanup"))?;
+        Ok(index)
+    }
+
+    fn machine_may_need_cleanup(&self, machine: &TerminalMachine) -> bool {
+        machine.structural_places.iter().any(|place| {
+            // Only skip a walk when the declared type rules out case cleanup.
+            // Unknown places still need the source-located ownership diagnostic.
+            machine
+                .structural_place_type(place.id)
+                .and_then(|identity| self.slot(identity))
+                .is_none_or(|slot| self.required[slot])
+        })
+    }
 }
 
 /// Mutable module/tables/sources view shared across post-lowering storage walks.
 pub(crate) struct StorageModuleMut<'a> {
+    pub parallel: bool,
+    pub case_cleanup: &'a CaseCleanup,
     pub module: &'a mut TerminalModule,
     pub nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub tables: &'a mut CheckTables,
@@ -128,6 +151,8 @@ pub(crate) fn expand_unmatched_sums(
     with_claims: &[bool],
 ) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
     let StorageModuleMut {
+        parallel,
+        case_cleanup,
         module,
         nominal_calls,
         tables,
@@ -136,55 +161,51 @@ pub(crate) fn expand_unmatched_sums(
     if only_machines.is_some_and(<[usize]>::is_empty) {
         return Ok((carried, dirty));
     }
-    let type_has = type_contains_case_cleanup(&module.types.structural_types);
-    if let Some(flags) = &type_has
-        && !flags.iter().any(|&flag| flag)
-    {
+    if !case_cleanup.required.iter().any(|&flag| flag) {
         return Ok((carried, dirty));
     }
     let machine_count = module.machines.len();
-    let mut eligible = vec![false; machine_count];
-    match only_machines {
+    let eligible = |slot: usize| {
+        !ledger.holds(slot) && case_cleanup.machine_may_need_cleanup(&module.machines[slot])
+    };
+    let mut pending: Vec<usize> = match only_machines {
         Some(allowed) => {
-            for &slot in allowed {
-                if slot < machine_count
-                    && !eligible[slot]
-                    && machine_may_need_case_cleanup(&module.machines[slot], type_has.as_deref())
-                {
-                    eligible[slot] = true;
-                }
+            let mut slots = allowed.to_vec();
+            slots.sort_unstable();
+            slots.dedup();
+            if slots.last().is_some_and(|slot| *slot >= machine_count) {
+                return Err(terminal_check_tables::Refusal::at(
+                    terminal_check_tables::RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Program,
+                    "sum disposal names an absent machine slot",
+                ));
             }
+            slots.retain(|&slot| eligible(slot));
+            slots
         }
-        None => {
-            for (slot, machine) in module.machines.iter().enumerate() {
-                if machine_may_need_case_cleanup(machine, type_has.as_deref()) {
-                    eligible[slot] = true;
-                }
-            }
-        }
-    }
-    let mut pending: Vec<usize> = (0..machine_count)
-        .filter(|&slot| eligible[slot] && !ledger.holds(slot))
-        .collect();
+        None => (0..machine_count).filter(|&slot| eligible(slot)).collect(),
+    };
+    let mut expanded_cases = Vec::new();
     // A round walks every pending machine against one shared bundle, then
     // expands the edge each refused walk named. Only the expanded machines are
     // walked again. An expansion adds a case dispatch inside its own machine
     // and changes no caller-visible summary, so machines of one round do not
     // depend on each other's expansions.
-    for _ in 0..MAX_EXPANSIONS_PER_MACHINE {
-        if pending.is_empty() {
-            break;
-        }
+    while !pending.is_empty() {
         let (missing, next_carried) = {
             let module = &*module;
             let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
-            let mut missing = Vec::new();
-            for &slot in &pending {
+            let plans = crate::lower::machine_order::map_ordered(*parallel, &pending, |&slot| {
                 let wants_claims = with_claims.get(slot).copied().unwrap_or(false);
-                match disposal_plan(&walks, module.machines[slot].id, wants_claims) {
+                disposal_plan(&walks, module.machines[slot].id, wants_claims)
+            });
+            let mut missing = Vec::new();
+            for (&slot, plan) in pending.iter().zip(plans) {
+                match plan {
                     DisposalPlan::Complete(plan) => ledger.deposit(slot, *plan),
                     DisposalPlan::MissingCase(case) => missing.push((slot, case)),
-                    DisposalPlan::Refused => {}
+                    // Roster planning reports these failures with source locations.
+                    DisposalPlan::Refused => continue,
                 }
             }
             (missing, walks.into_reusable())
@@ -193,23 +214,48 @@ pub(crate) fn expand_unmatched_sums(
         dirty.clear();
         for (slot, (edge, place, path, structural_type)) in missing {
             let machine_id = module.machines[slot].id;
+            // An expansion preserves its original edge. Asking for that same
+            // place and path again means the dispatch failed to establish its case.
+            if expanded_cases.is_empty() {
+                expanded_cases.resize_with(machine_count, Vec::new);
+            }
+            let key = (edge, place, path.clone());
+            if expanded_cases[slot].contains(&key) {
+                return Err(crate::publication::identity(
+                    machine_id,
+                    "sum disposal did not establish the dispatched case",
+                ));
+            }
+            let type_slot = case_cleanup.slot(structural_type).ok_or_else(|| {
+                crate::publication::identity(
+                    machine_id,
+                    "sum disposal names an absent structural type",
+                )
+            })?;
             let expanded = match (
                 tables.machines.get_mut(machine_id),
                 sources.get_mut(machine_id),
             ) {
                 (Some(machine_tables), Some(machine_sources)) => expand_edge(
-                    &module.types.structural_types,
+                    &module.types.structural_types[type_slot],
                     &mut module.machines[slot],
                     machine_tables,
                     machine_sources,
                     edge,
                     place,
                     path,
-                    structural_type,
                 ),
-                (None, _) | (_, None) => false,
+                (None, _) | (_, None) => {
+                    return Err(crate::publication::identity(
+                        machine_id,
+                        "sum disposal needs machine tables and sources",
+                    ));
+                }
             };
+            // Only a changed edge invalidates its machine. Unhandled edges keep
+            // their missing-case error for the source-located roster walk.
             if expanded {
+                expanded_cases[slot].push(key);
                 dirty.push(slot);
             }
         }
@@ -251,41 +297,34 @@ fn disposal_plan(walks: &ModuleWalks<'_>, machine: MachineId, with_claims: bool)
             structural_type,
             site: Some(Site::Edge(edge)),
         }) => DisposalPlan::MissingCase((edge, place, path, structural_type)),
-        Err(_) => DisposalPlan::Refused,
+        Err(
+            Error::MissingActiveCase {
+                site: None | Some(Site::Operation(_)),
+                ..
+            }
+            | Error::Unavailable(_)
+            | Error::LinearReplacement(_)
+            | Error::Unconsumed { .. }
+            | Error::Malformed { .. }
+            | Error::Unsupported { .. }
+            | Error::Violation { .. },
+        ) => DisposalPlan::Refused,
     }
 }
 
 fn expand_edge(
-    types: &[StructuralTypeDeclaration],
+    declaration: &StructuralTypeDeclaration,
     machine: &mut TerminalMachine,
     tables: &mut MachineTables,
     sources: &mut MachineSources,
     edge: EdgeId,
     place: PlaceId,
     path: Vec<StructuralPathSegment>,
-    structural_type: StructuralTypeId,
 ) -> bool {
-    let declaration = types
-        .get(structural_type.get().saturating_sub(1) as usize)
-        .filter(|decl| decl.id == structural_type)
-        .or_else(|| {
-            let mut matches = types.iter().filter(|decl| decl.id == structural_type);
-            let found = matches.next()?;
-            matches.next().is_none().then_some(found)
-        });
-    let Some(declaration) = declaration else {
+    let cases = declaration.shape.cases();
+    if cases.is_empty() {
         return false;
-    };
-    let cases = match &declaration.shape {
-        StructuralTypeShape::Sum { cases }
-        | StructuralTypeShape::Mixed { cases, .. }
-        | StructuralTypeShape::TargetSum { cases, .. }
-            if !cases.is_empty() =>
-        {
-            cases.as_slice()
-        }
-        _ => return false,
-    };
+    }
     let Some(block_index) = machine.blocks.iter().position(|block| {
         block
             .terminator
@@ -543,7 +582,16 @@ fn expand_edge(
             update_ranked_scc(machine, edge, block_id, &[dispatch_block]);
             true
         }
-        _ => false,
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Jump { .. }
+        | Terminator::Conditional { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => false,
     }
 }
 
@@ -659,9 +707,9 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let flags = type_contains_case_cleanup(&[plain_record, cleanup_sum, wrapper_record])
+        let flags = CaseCleanup::new(&[plain_record, cleanup_sum, wrapper_record])
             .expect("dense structural types");
-        assert_eq!(flags, vec![false, true, true]);
+        assert_eq!(&*flags.required, &[false, true, true]);
 
         let mut plain_machine = TerminalMachine {
             call_formations: Vec::new(),
@@ -684,7 +732,7 @@ mod tests {
             blocks: Vec::new(),
             contract: MachineContract::empty(id(1)),
         };
-        assert!(!machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
+        assert!(!flags.machine_may_need_cleanup(&plain_machine));
 
         plain_machine
             .structural_places
@@ -695,7 +743,7 @@ mod tests {
                     structural_type: id(3),
                 },
             });
-        assert!(machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
+        assert!(flags.machine_may_need_cleanup(&plain_machine));
     }
 
     #[test]
@@ -754,10 +802,30 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let flags =
-            type_contains_case_cleanup(&[plain_target_sum, cleanup_target_sum, wrapper_record])
-                .expect("dense structural types");
-        assert_eq!(flags, vec![false, true, true]);
+        let flags = CaseCleanup::new(&[plain_target_sum, cleanup_target_sum, wrapper_record])
+            .expect("dense structural types");
+        assert_eq!(&*flags.required, &[false, true, true]);
+    }
+
+    #[test]
+    fn case_cleanup_refuses_duplicate_type_even_at_its_dense_slot() {
+        let duplicate = || {
+            structural_type(
+                1,
+                StructuralMultiplicity::Affine,
+                false,
+                false,
+                StructuralTypeShape::Opaque,
+            )
+        };
+        let result = CaseCleanup::new(&[duplicate(), duplicate()]);
+        assert!(matches!(
+            result,
+            Err(terminal_check_tables::Refusal {
+                reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -835,32 +903,22 @@ mod tests {
             (machine, tables, sources, edge_id)
         };
 
-        // Negative: querying missing ID 1 must NOT silently index slot 0 (which holds ID 10).
-        let (mut m_miss, mut t_miss, mut s_miss, e_miss) = make_fixture();
-        assert!(!expand_edge(
-            &sparse_types,
-            &mut m_miss,
-            &mut t_miss,
-            &mut s_miss,
-            e_miss,
-            id(1),
-            Vec::new(),
-            id(1),
-        ));
+        let cleanup = CaseCleanup::new(&sparse_types).expect("unique sparse type");
+        assert_eq!(cleanup.slot(id(1)), None);
+        let slot = cleanup.slot(target_sum_id).expect("registered target sum");
+        assert!(cleanup.required[slot]);
 
-        // Positive: sparse TargetSum ID 10 resolves and expands into a 2-arm StructuralCase.
-        let (mut m_hit, mut t_hit, mut s_hit, e_hit) = make_fixture();
+        let (mut machine, mut tables, mut sources, edge) = make_fixture();
         assert!(expand_edge(
-            &sparse_types,
-            &mut m_hit,
-            &mut t_hit,
-            &mut s_hit,
-            e_hit,
+            &sparse_types[slot],
+            &mut machine,
+            &mut tables,
+            &mut sources,
+            edge,
             id(1),
             Vec::new(),
-            target_sum_id,
         ));
-        match &m_hit.blocks[0].terminator {
+        match &machine.blocks[0].terminator {
             Terminator::StructuralCase { cases, .. } => assert_eq!(cases.len(), 2),
             other => panic!("expected StructuralCase, got {other:?}"),
         }

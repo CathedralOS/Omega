@@ -48,6 +48,20 @@ pub(crate) struct DefaultObservationTable {
     domain_obs_offsets: std::sync::Arc<[u32]>,
     domain_obs_valid: std::sync::Arc<[bool]>,
     domain_obs: std::sync::Arc<[Observation]>,
+    /// Catalogue rows ordered by carrier, then by row.
+    domains_by_carrier: Box<[(StructuralTypeId, usize)]>,
+}
+
+fn rows_by_carrier(
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+) -> Box<[(StructuralTypeId, usize)]> {
+    let mut rows: Box<[(StructuralTypeId, usize)]> = domains
+        .iter()
+        .enumerate()
+        .map(|(row, domain)| (domain.carrier, row))
+        .collect();
+    rows.sort_unstable();
+    rows
 }
 
 impl DefaultObservationTable {
@@ -129,7 +143,68 @@ impl DefaultObservationTable {
             domain_obs_offsets: domain_obs_offsets.into(),
             domain_obs_valid: domain_obs_valid.into(),
             domain_obs: domain_obs.into(),
+            domains_by_carrier: rows_by_carrier(domains),
         }
+    }
+
+    /// The domains that decide what `machine`'s places require, in catalogue
+    /// order.
+    ///
+    /// A domain's requirements all share its carrier, so every row for the
+    /// carriers of the domains `machine` names answers the same requirement
+    /// queries as the whole catalogue. Each query reads every row it is given.
+    pub(in crate::lower) fn machine_domains(
+        &self,
+        domains: &[terminal_psi::StructuralDomainDeclaration],
+        machine: &TerminalMachine,
+    ) -> Vec<terminal_psi::StructuralDomainDeclaration> {
+        let mut carriers: Vec<StructuralTypeId> = Vec::new();
+        let mut name =
+            |whole: &[semantic_vocabulary::StructuralDomainId],
+             projected: &[terminal_psi::StructuralPathQualification]| {
+                for domain in whole.iter().chain(projected.iter().map(|row| &row.domain)) {
+                    // An undeclared domain stays absent, and its query refuses it.
+                    if let Ok(row) = domains.binary_search_by_key(domain, |row| row.id) {
+                        carriers.push(domains[row].carrier);
+                    }
+                }
+            };
+        for parameter in machine.structural_parameters.iter().chain(
+            machine
+                .blocks
+                .iter()
+                .flat_map(|block| &block.structural_parameters),
+        ) {
+            name(
+                &parameter.qualifications,
+                &parameter.projected_qualifications,
+            );
+        }
+        if let Some(result) = machine.result.structural() {
+            name(&result.qualifications, &result.projected_qualifications);
+        }
+        for result in machine
+            .operations()
+            .filter_map(|operation| operation.result.structural())
+        {
+            name(&result.qualifications, &result.projected_qualifications);
+        }
+        carriers.sort_unstable();
+        carriers.dedup();
+        let mut rows = Vec::new();
+        for carrier in carriers {
+            let start = self
+                .domains_by_carrier
+                .partition_point(|&(entry, _)| entry < carrier);
+            rows.extend(
+                self.domains_by_carrier[start..]
+                    .iter()
+                    .take_while(|&&(entry, _)| entry == carrier)
+                    .map(|&(_, row)| row),
+            );
+        }
+        rows.sort_unstable();
+        rows.into_iter().map(|row| domains[row].clone()).collect()
     }
 
     #[inline]
@@ -433,6 +508,62 @@ mod tests {
 
     fn integer(bits: u16) -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap())
+    }
+
+    #[test]
+    fn machine_domains_preserve_transitive_requirements_and_ambiguity() {
+        use semantic_vocabulary::{DomainSemanticId, StructuralDomainId};
+        let domain = |number, semantic, carrier, requires: Option<u64>| {
+            terminal_psi::StructuralDomainDeclaration {
+                subject_identity: Default::default(),
+                access_policy: None,
+                required_memberships: Some(
+                    requires
+                        .into_iter()
+                        .map(|raw| DomainSemanticId::new(raw).unwrap())
+                        .collect(),
+                ),
+                complete_predicate_theory: true,
+                predicate: None,
+                id: StructuralDomainId::new(number).unwrap(),
+                semantic_domain: DomainSemanticId::new(semantic).unwrap(),
+                identity: Default::default(),
+                carrier: StructuralTypeId::new(carrier).unwrap(),
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+            }
+        };
+        let mut domains = vec![
+            domain(1, 10, 1, Some(20)),
+            domain(2, 20, 2, None),
+            domain(3, 20, 1, None),
+        ];
+        let mut machine = crate::references::empty_machine(MachineId::new(1).unwrap());
+        machine
+            .contract
+            .structural_parameters
+            .push(terminal_psi::StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: domains[0].carrier,
+                access: StructuralAccess::Owned,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: vec![domains[0].id],
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        for ambiguous in [false, true] {
+            if ambiguous {
+                domains.push(domain(4, 20, 1, None));
+            }
+            let table = DefaultObservationTable::new(&[], None, &domains);
+            let selected = table.machine_domains(&domains, &machine);
+            assert_eq!(selected.len(), domains.len() - 1);
+            let closure = selected[0].required_domain_closure(&selected);
+            assert_eq!(closure.is_none(), ambiguous);
+            assert_eq!(closure, domains[0].required_domain_closure(&domains));
+        }
     }
 
     #[test]

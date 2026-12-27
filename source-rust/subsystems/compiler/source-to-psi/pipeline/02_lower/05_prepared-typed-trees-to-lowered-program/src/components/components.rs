@@ -522,6 +522,9 @@ fn share_sub_loop_entries(
     let mut worklist = Vec::new();
     let mut sub_members = Vec::new();
     let mut exiting_targets = Vec::new();
+    // Positions before the current caller's row belong to earlier callers.
+    let mut edge_by_target: Vec<Option<usize>> = Vec::new();
+    let mut exits_to = Vec::new();
     for component in 0..components.component_count() {
         let (members, cyclic) = components.component_members(component);
         if !cyclic || members.len() < 2 {
@@ -543,6 +546,10 @@ fn share_sub_loop_entries(
         internal_edge_offsets.reserve(count + 1);
         internal_edge_offsets.push(0);
         internal_edge_values.clear();
+        edge_by_target.clear();
+        edge_by_target.resize(count, None);
+        exits_to.clear();
+        exits_to.resize(count, false);
         for (local, &id) in scc_members.iter().enumerate() {
             let caller = index(id);
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
@@ -561,12 +568,12 @@ fn share_sub_loop_entries(
                 let cuttable = inputs
                     .as_deref()
                     .is_some_and(|inputs| call_borrows_inputs(site, inputs, signature));
-                if let Some((_, edge_cuttable)) = internal_edge_values[row_start..]
-                    .iter_mut()
-                    .find(|(target, _)| *target == callee_local)
+                if let Some(position) =
+                    edge_by_target[callee_local].filter(|&position| position >= row_start)
                 {
-                    *edge_cuttable &= cuttable;
+                    internal_edge_values[position].1 &= cuttable;
                 } else {
+                    edge_by_target[callee_local] = Some(internal_edge_values.len());
                     internal_edge_values.push((callee_local, cuttable));
                 }
             }
@@ -682,7 +689,7 @@ fn share_sub_loop_entries(
                         for &(callee, _) in &internal_edge_values
                             [internal_edge_offsets[local]..internal_edge_offsets[local + 1]]
                         {
-                            if !in_sub[callee] && !exiting_targets.contains(&callee) {
+                            if !in_sub[callee] && !std::mem::replace(&mut exits_to[callee], true) {
                                 exiting_targets.push(callee);
                             }
                         }
@@ -698,6 +705,7 @@ fn share_sub_loop_entries(
                     components.retain_sub_loop(machine, &sub_members);
                 }
                 for &target in &exiting_targets {
+                    exits_to[target] = false;
                     let head = eff_rev_head[target];
                     eff_rev_nodes.push((m_idx, head));
                     eff_rev_head[target] = eff_rev_nodes.len();

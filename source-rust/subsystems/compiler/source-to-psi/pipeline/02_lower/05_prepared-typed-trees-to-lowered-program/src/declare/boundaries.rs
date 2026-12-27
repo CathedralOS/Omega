@@ -158,6 +158,9 @@ impl BoundaryNamespace {
         let hoisted_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
+        let commitment_types =
+            super::commitment_types::CommitmentTypes::new(&module.types.structural_types)
+                .map_err(foreign)?;
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         for (id, source) in self.rows.iter() {
             let envelope = source.envelope.lower(context)?;
@@ -249,7 +252,7 @@ impl BoundaryNamespace {
                 &source.signature,
                 &header.proof,
                 &envelope,
-                &module.types.structural_types,
+                &commitment_types,
                 &mut qualifications.identities,
             )
             .map_err(foreign)?;

@@ -8,6 +8,22 @@ use terminal_check_tables::{Construct, RefusalReason};
 use terminal_psi::{TerminalMachine, TerminalModule};
 use terminal_semantics::plain_affine::{self, MachineAffine, Site};
 use terminal_semantics::{ModuleAnalyses, ReusableModuleAnalyses};
+use worker_budget::prelude::*;
+
+/// Run independent machine queries on the invocation's workers. Keep failures
+/// as ordinary rows so publication always sees the first refusal in input order.
+pub(crate) fn map_ordered<Input: Send, Output: Send>(
+    parallel: bool,
+    jobs: impl IntoIterator<Item = Input>
+    + IntoParallelIterator<Item = Input, Iter: IndexedParallelIterator>,
+    solve: impl Fn(Input) -> Output + Sync,
+) -> Vec<Output> {
+    if parallel {
+        jobs.into_par_iter().map(solve).collect()
+    } else {
+        jobs.into_iter().map(solve).collect()
+    }
+}
 
 /// What every affine walk over one unchanged module shares. A round borrows
 /// the module, so nothing can edit the module while the round exists. A pass
@@ -234,10 +250,15 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     local_only_dirty,
                     summary_changed_dirty,
                 );
-                for (slot, machine) in module.machines.iter().enumerate() {
-                    if advance[slot].is_none() {
-                        advance[slot] = Some(plan(&walks, machine));
+                let fill = |(slot, planned): (usize, &mut Option<Plan>)| {
+                    if planned.is_none() {
+                        *planned = Some(plan(&walks, &module.machines[slot]));
                     }
+                };
+                if parallel {
+                    advance.par_iter_mut().enumerate().for_each(fill);
+                } else {
+                    advance.iter_mut().enumerate().for_each(fill);
                 }
                 walks.into_reusable()
             };
@@ -290,7 +311,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         mut carried,
         local_only_dirty: initial_local_dirty,
         summary_changed_dirty: initial_summary_dirty,
-        ..
+        parallel,
     } = pass;
     let count = module.machines.len();
     let can_wave = count >= 2
@@ -417,10 +438,9 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                         &local_dirty,
                         &summary_dirty,
                     );
-                    let refreshed: Vec<(usize, Plan)> = stale
-                        .into_iter()
-                        .map(|index| (index, plan(&walks, &module.machines[index])))
-                        .collect();
+                    let refreshed = map_ordered(parallel, stale, |index| {
+                        (index, plan(&walks, &module.machines[index]))
+                    });
                     (refreshed, walks.into_reusable())
                 };
                 carried = next_carried;
@@ -488,7 +508,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     // `ModuleWalks` snapshot without cloning `TerminalMachine`, drop `walks`,
     // then apply the entries in place. Only entries invalidated by an earlier
     // `AffectsCallers` edit are re-planned in a later round.
-    let mut planned_run: Vec<(usize, Plan)> = Vec::new();
+    let mut stale = Vec::new();
     let mut ordinal = 0;
     while ordinal < count {
         // Apply usable pre-planned `advance` entries directly in place.
@@ -528,8 +548,8 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         if ordinal >= count {
             break;
         }
-        planned_run.clear();
-        let next_carried = {
+        stale.clear();
+        let (planned_run, next_carried) = {
             let module = &*module;
             let walks = ModuleWalks::from_reusable_split(
                 module,
@@ -551,15 +571,18 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     continue;
                 }
                 let _ = advance[cursor].take();
-                planned_run.push((cursor, plan(&walks, machine)));
+                stale.push(cursor);
                 cursor += 1;
             }
-            walks.into_reusable()
+            let refreshed = map_ordered(parallel, &stale, |&slot| {
+                (slot, plan(&walks, &module.machines[slot]))
+            });
+            (refreshed, walks.into_reusable())
         };
         carried = next_carried;
         local_dirty.clear();
         summary_dirty.clear();
-        let mut iter = planned_run.drain(..);
+        let mut iter = planned_run.into_iter();
         if let Some((slot, first)) = iter.next() {
             let id = module.machines[slot].id;
             ordinal = slot + 1;
