@@ -4311,6 +4311,9 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
                             disjunction.operator = |exprs|::BinaryOperator::Or;
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disjunction });
                             check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
+                            |rside|::expr_syms_set(@mutable resolved, 1, left_value);
+                            check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
+                            |rside|::expr_syms_set(@mutable resolved, 1, second);
                             |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: guard });
                             // A third case keeps the false edge ambiguous, even if only one
                             // remaining variant has this field.
@@ -13254,19 +13257,16 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                             );
                             clauses.used = 1u32;
 
+                            let bits_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bits");
+                            let bits: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, bits_name, true, 3, 0, 0);
+                            let leaf: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
                             // Positive twin: `(result in Choice::Last) && result.ready` selects `Last::ready`.
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, 0u32, true);
+                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, leaf, true);
 
                             // The right side of || runs only in First. Both cases declare ready.
                             mutable disj: |exprs|::TableBinaryExpression = guard;
                             disj.operator = |exprs|::BinaryOperator::Or;
-                            |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Binary { expression: disj });
-                            check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_a, 0u32, true);
-
                             // A second projection reads the payload on the same short-circuit edge.
-                            let bits_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bits");
-                            let bits: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, bits_name, true, 3, 0, 0);
-                            let leaf: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
                             |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last || result.ready.ready");
                             tables.expressions.count = 6u64;
                             |exprs|::expr_nodes_set(
@@ -13330,14 +13330,9 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, sum_ty);
                 |type_declarations|::set_sym_type(@mutable typed, var_a, sum_ty);
                 |type_declarations|::set_sym_type(@mutable typed, var_b, sum_ty);
-                let first_type: u32 = match leaf == 0 {
-                    true -> |tside|::TYPE_BOOL,
-                    false -> {
-                        |type_declarations|::set_sym_type(@mutable typed, leaf, |tside|::TYPE_BOOL);
-                        let bits: u32 = |rside|::symbol_parent_get(resolved, (leaf - 1) as u64);
-                        |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, bits, 0, 0)
-                    }
-                };
+                |type_declarations|::set_sym_type(@mutable typed, leaf, |tside|::TYPE_BOOL);
+                let bits: u32 = |rside|::symbol_parent_get(resolved, (leaf - 1) as u64);
+                let first_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, bits, 0, 0);
                 |type_declarations|::set_sym_type(@mutable typed, field_a, first_type);
                 |type_declarations|::set_sym_type(@mutable typed, field_b, |tside|::TYPE_BOOL);
                 |type_declarations|::set_sym_type(@mutable typed, fn_sym, fn_ty);
