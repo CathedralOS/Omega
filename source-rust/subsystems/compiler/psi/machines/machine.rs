@@ -12,18 +12,18 @@ use semantic_vocabulary::{BlockId, MachineId, OperationId, PlaceId, StructuralTy
 pub struct TerminalMachine {
     /// Formation facts for calls whose source markers must survive lowering.
     /// Sorted by site; these do not select a callee or create a pause.
-    pub call_formations: Vec<crate::CallFormation>,
+    pub call_formations: crate::SlabRange<crate::CallFormation>,
     pub assembly_target_requirement: crate::RegisterTargetApplicability,
     pub id: MachineId,
     pub attachment: Option<StructuralTypeId>, // Owner type when this machine is attached to a structural type.
     pub ranked_scc: Option<TerminalRankedScc>, // Loop-termination ranking witnesses for cyclic blocks in this machine.
-    pub structural_places: Vec<StructuralPlaceDeclaration>, // Sorted by `PlaceId` in checked machines; lookup falls back to linear scan otherwise.
-    pub block_entry_claims: Vec<EntryClaim>,
-    pub loan_completions: Vec<crate::LoanCompletion>,
-    pub content_identity_reshuffles: Vec<ContentIdentityReshuffle>,
-    pub content_partition_compositions: Vec<ContentPartitionComposition>,
+    pub structural_places: crate::SlabRange<StructuralPlaceDeclaration>, // Sorted by `PlaceId` in checked machines; lookup falls back to linear scan otherwise.
+    pub block_entry_claims: crate::SlabRange<EntryClaim>,
+    pub loan_completions: crate::SlabRange<crate::LoanCompletion>,
+    pub content_identity_reshuffles: crate::SlabRange<ContentIdentityReshuffle>,
+    pub content_partition_compositions: crate::SlabRange<ContentPartitionComposition>,
     pub entry: BlockId,
-    pub blocks: Vec<Block>, // Checked machines store block `n` at index `n - 1` with ascending `OperationId`s.
+    pub blocks: crate::SlabRange<Block>, // Checked machines store block `n` at index `n - 1` with ascending `OperationId`s.
     pub contract: MachineContract, // Exposed via `Deref`/`DerefMut` so header readers share one contract layout.
 }
 
@@ -290,18 +290,18 @@ mod tests {
         structural_places: Vec<StructuralPlaceDeclaration>,
     ) -> TerminalMachine {
         TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: crate::RegisterTargetApplicability::Any,
             id: MachineId::new(1).unwrap(),
             attachment: None,
             ranked_scc: None,
-            structural_places,
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: structural_places.into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: BlockId::new(1).unwrap(),
-            blocks,
+            blocks: blocks.into(),
             contract: MachineContract {
                 id: ContractId::new(1).unwrap(),
                 declaration: None,

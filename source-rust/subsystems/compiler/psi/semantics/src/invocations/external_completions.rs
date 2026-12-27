@@ -288,7 +288,8 @@ mod tests {
                     frontier_lower_bound: Vec::new(),
                 },
             ),
-        ];
+        ]
+        .into();
         assert_eq!(received_value(&machine, forwarded, 2), Some(formal));
 
         // Duplicate block parameter ValueId across blocks fails closed.
@@ -322,7 +323,8 @@ mod tests {
                 structural_arguments: Vec::new(),
                 cleanup_actions: Vec::new(),
             },
-        )];
+        )]
+        .into();
         assert_eq!(received_value(&entry_param_machine, forwarded, 2), None);
     }
 }

@@ -117,20 +117,21 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
                 obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
             },
         ),
-    ];
+    ]
+    .into();
     let machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: entry.id,
-        blocks: vec![entry],
+        blocks: vec![entry].into(),
         contract: MachineContract::empty(ContractId::new(1).unwrap()),
     };
     let whole = |machine: &TerminalMachine| {
@@ -267,14 +268,14 @@ fn boolean_forwarding_machine() -> TerminalMachine {
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: first,
-        blocks: vec![entry, join],
+        blocks: vec![entry, join].into(),
         contract: MachineContract::empty(ContractId::new(1).unwrap()),
     }
 }

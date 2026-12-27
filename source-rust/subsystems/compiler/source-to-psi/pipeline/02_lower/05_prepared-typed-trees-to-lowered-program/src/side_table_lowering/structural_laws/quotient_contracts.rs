@@ -31,9 +31,7 @@ fn relation_arguments<'syntax>(
     relation: u32,
 ) -> Option<&'syntax [ExpressionHandle]> {
     let syntax = context.syntax;
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
-        return None;
-    };
+    let call = syntax.expressions.call_if_present(expression)?;
     (call_target_machine_symbol(context, expression, call)? == relation)
         .then(|| syntax.expressions.expression_handles(call.arguments))
 }
@@ -105,7 +103,7 @@ fn check_relation_identity_carrier(
     else {
         return Ok(());
     };
-    let ExpressionNode::Call(inner_call) = syntax.expressions.expression(body_expr) else {
+    let Some(inner_call) = syntax.expressions.call_if_present(body_expr) else {
         return Ok(());
     };
     if !super::super::contracts::is_identity(context, body_expr, inner_call) {
@@ -408,7 +406,7 @@ pub(in crate::side_table_lowering) fn formation(
             ));
         }
         if law == "proofs_agree" {
-            let ExpressionNode::Call(call) = syntax.expressions.expression(*conclusion) else {
+            let Some(call) = syntax.expressions.call_if_present(*conclusion) else {
                 return Err(missing());
             };
             if !super::super::contracts::is_mere_call(context, *conclusion, call) {

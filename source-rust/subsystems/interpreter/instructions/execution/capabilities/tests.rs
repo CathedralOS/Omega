@@ -46,10 +46,10 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
     let block = Block {
         assembly_exit: None,
         id: block_id,
-        parameters: Vec::new(),
+        parameters: Default::default(),
         erased_scalar_formals: Vec::new(),
         erased_proof_formals: Vec::new(),
-        structural_parameters: Vec::new(),
+        structural_parameters: Default::default(),
         operations: operations
             .into_iter()
             .enumerate()
@@ -80,22 +80,23 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
         id: MachineId::new(1).unwrap(),
         attachment: None,
-        structural_places: if selected_origins > 0 {
+        structural_places: (if selected_origins > 0 {
             vec![terminal_psi::StructuralPlaceDeclaration {
                 id: PlaceId::new(1).unwrap(),
                 kind: semantic_vocabulary::StructuralPlaceKind::Result,
             }]
         } else {
             Vec::new()
-        },
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
+        })
+        .into(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
         entry: block_id,
-        blocks: vec![block],
+        blocks: vec![block].into(),
         ranked_scc: None,
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: None,
@@ -459,7 +460,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
 
     let mut prog = program();
     let mut m = machine(0, Vec::new());
-    m.blocks[0].operations = ops;
+    m.blocks[0].operations = ops.into();
     set_machine(&mut prog, MachineId::new(1).unwrap(), m);
 
     // Without processor_state, preflight explicitly rejects.
@@ -658,7 +659,8 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
             },
             v_ds,
         ),
-    ];
+    ]
+    .into();
     set_machine(&mut prog, MachineId::new(1).unwrap(), m);
 
     assert!(matches!(
@@ -1784,7 +1786,8 @@ fn import_cleanup_program() -> (
     consumer.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
         id: place,
         kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
-    }];
+    }]
+    .into();
     consumer.blocks[0].terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(1).unwrap(),
         cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place)],

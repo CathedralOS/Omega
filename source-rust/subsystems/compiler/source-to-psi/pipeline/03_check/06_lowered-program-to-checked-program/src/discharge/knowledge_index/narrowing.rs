@@ -11,7 +11,7 @@ impl KnowledgeIndex {
 
     /// Appends one newly added `BlockEntry` knowledge row into this uniquely-owned
     /// index without rebuilding the CSR tables. Returns `Ok(false)` when a full
-    /// rebuild is required (e.g. shared `Arc`, unseen `ValueId`, or overlay cap).
+    /// rebuild is required (e.g. shared `Arc`, unseen `ValueId`,).
     pub(crate) fn try_push_block_entry_row(
         &mut self,
         graph: &Graph,
@@ -22,7 +22,7 @@ impl KnowledgeIndex {
         let Some(shared) = std::sync::Arc::get_mut(&mut self.shared) else {
             return Ok(false);
         };
-        if shared.extra_rows.len() >= 128 || shared.rows.len() + 1 != tables.knowledge.len() {
+        if shared.rows.len() + 1 != tables.knowledge.len() {
             return Ok(false);
         }
         let Some(knowledge_row) = tables.knowledge.get(row) else {
@@ -45,8 +45,12 @@ impl KnowledgeIndex {
         else {
             return Ok(false);
         };
-        let proposition = tables.propositions.get(knowledge_row.proposition);
-        let (is_axiom, defined) = definition(tables, knowledge_row, proposition.as_ref(), values);
+        let fact = knowledge_row.proposition;
+        let features = tables
+            .propositions
+            .features(fact)
+            .expect("validated inputs");
+        let (is_axiom, defined) = definition(tables, knowledge_row, values);
         if is_axiom || defined.is_some() {
             return Ok(false);
         }
@@ -74,9 +78,7 @@ impl KnowledgeIndex {
                 return Ok(false);
             }
         }
-        let has_symbolic_app = proposition
-            .as_ref()
-            .is_some_and(proposition_has_symbolic_application);
+        let has_symbolic_app = features.symbolic_application;
         let complete = raw_complete && !has_symbolic_app;
         let row_idx = u32::try_from(shared.rows.len()).unwrap_or(u32::MAX);
         if row_idx == u32::MAX {
@@ -106,12 +108,13 @@ impl KnowledgeIndex {
         shared.row_vals.extend(dense_vals);
         let val_end = shared.row_vals.len() as u32;
         let mut flags = 0u8;
-        if has_symbolic_app {
-            flags |= ROW_FLAG_HAS_SYMBOLIC_APP;
+        if features.cpu_supports {
+            flags |= ROW_FLAG_CPU_SUPPORTS;
         }
         if !complete {
             flags |= ROW_FLAG_IS_INCOMPLETE;
         }
+        shared.expanded.include(fact);
         shared.rows.push(IndexedRow {
             id: row,
             fact: knowledge_row.proposition,
@@ -119,7 +122,6 @@ impl KnowledgeIndex {
             location: RowLocation::Block { block, position },
             val_range: (val_start, val_end),
             flags,
-            proposition,
             prop_hash: std::sync::atomic::AtomicU64::new(0),
         });
         if !complete {
@@ -188,9 +190,14 @@ impl KnowledgeIndex {
         self.scratch.kept_rows.clone()
     }
 
-    pub(crate) fn restore_kept_rows_borrowed(&mut self, saved: Vec<u32>) -> BorrowedHypotheses<'_> {
+    pub(crate) fn restore_kept_rows_borrowed(
+        &mut self,
+        tables: &MachineTables,
+        saved: Vec<u32>,
+    ) -> BorrowedHypotheses<'_> {
         self.scratch.kept_rows = saved;
-        self.shared.materialize_borrowed(&self.scratch.kept_rows)
+        self.shared
+            .materialize_borrowed(tables, &self.scratch.kept_rows)
     }
 
     pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex>) -> Self {
@@ -210,7 +217,9 @@ impl KnowledgeIndex {
         point: ProgramPoint,
     ) -> Checked<BorrowedHypotheses<'_>> {
         self.collect_full_rows(graph, tables, id, concerns, point)?;
-        Ok(self.shared.materialize_borrowed(&self.scratch.kept_rows))
+        Ok(self
+            .shared
+            .materialize_borrowed(tables, &self.scratch.kept_rows))
     }
 
     pub(super) fn collect_full_rows(
@@ -226,11 +235,10 @@ impl KnowledgeIndex {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let shared = &*self.shared;
         self.scratch.kept_rows.clear();
-        let mut cursor = Some(used_block);
-        while let Some(block) = cursor {
-            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+        let used_slot = (used_block.get() - 1) as usize;
+        for slot in shared.trail.path(used_slot) {
             let rows = shared.block_rows_of(slot);
-            if block == used_block {
+            if slot == used_slot {
                 let limit = rows.partition_point(|row| row.position <= used_pos);
                 for row in &rows[..limit] {
                     self.scratch.kept_rows.push(row.row_idx);
@@ -243,7 +251,6 @@ impl KnowledgeIndex {
             for &row_idx in shared.edge_target_rows_of(slot) {
                 self.scratch.kept_rows.push(row_idx);
             }
-            cursor = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(edge) = point {
             let start = shared
@@ -375,7 +382,7 @@ impl KnowledgeIndex {
             used_pos,
             &mut scratch.kept_rows,
         );
-        let known = shared.materialize_borrowed(&scratch.kept_rows);
+        let known = shared.materialize_borrowed(tables, &scratch.kept_rows);
         let mut seed_positions = Vec::with_capacity(seed_ids.len());
         for seed_id in seed_ids {
             if let Ok(seed_index) = known.assumption_rows.binary_search(&seed_id) {
@@ -499,12 +506,14 @@ impl KnowledgeIndex {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         self.goal_vals.clear();
         if !goal.visit_value_ids(|value| self.goal_vals.push(value))
-            || proposition_has_symbolic_application(goal)
+            || terminal_psi::PropositionFeatures::has_symbolic_application(goal)
         {
             self.collect_full_rows(graph, tables, id, concerns, point)?;
-            return Ok(NarrowedKnowledge::All(
-                self.shared.materialize(&self.scratch.kept_rows, assumption),
-            ));
+            return Ok(NarrowedKnowledge::All(self.shared.materialize(
+                tables,
+                &self.scratch.kept_rows,
+                assumption,
+            )));
         }
         self.narrow_to_goal_values(graph, point, use_cone)?;
         let shared = &*self.shared;
@@ -516,7 +525,7 @@ impl KnowledgeIndex {
             &mut self.scratch.kept_rows,
         );
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = shared.materialize(&self.scratch.kept_rows, assumption);
+        let hypotheses = shared.materialize(tables, &self.scratch.kept_rows, assumption);
         if self.scratch.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -535,17 +544,17 @@ impl KnowledgeIndex {
     /// falls back to `full`.
     pub(crate) fn disconnected_from_last_narrow(
         &mut self,
+        tables: &MachineTables,
         graph: &Graph,
         point: ProgramPoint,
     ) -> Checked<Option<BorrowedHypotheses<'_>>> {
         let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let mut disconnected = Vec::new();
-        let mut cursor = Some(used_block);
-        while let Some(block) = cursor {
-            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+        let used_slot = (used_block.get() - 1) as usize;
+        for slot in shared.trail.path(used_slot) {
             let rows = shared.block_rows_of(slot);
-            let limit = if block == used_block {
+            let limit = if slot == used_slot {
                 rows.partition_point(|row| row.position <= used_pos)
             } else {
                 rows.len()
@@ -560,7 +569,6 @@ impl KnowledgeIndex {
                     disconnected.push(row_idx);
                 }
             }
-            cursor = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = point {
             let start = shared
@@ -624,7 +632,9 @@ impl KnowledgeIndex {
             disconnected.sort_unstable();
         }
         filter_invalidated_cpu_supports(shared, graph, used_block, used_pos, &mut disconnected);
-        Ok(Some(self.shared.materialize_borrowed(&disconnected)))
+        Ok(Some(
+            self.shared.materialize_borrowed(tables, &disconnected),
+        ))
     }
 
     /// The dominating hypotheses connected to `values` (plus value-free facts).
@@ -652,7 +662,9 @@ impl KnowledgeIndex {
             used_pos,
             &mut self.scratch.kept_rows,
         );
-        Ok(self.shared.materialize_borrowed(&self.scratch.kept_rows))
+        Ok(self
+            .shared
+            .materialize_borrowed(tables, &self.scratch.kept_rows))
     }
 }
 

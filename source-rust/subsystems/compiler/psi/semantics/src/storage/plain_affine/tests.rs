@@ -92,13 +92,13 @@ fn transferring(
         attachment: None,
         ranked_scc: None,
         structural_places,
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: id(1),
-        blocks: vec![entry, target],
+        blocks: vec![entry, target].into(),
         contract,
     }
 }
@@ -337,7 +337,8 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             empty.clone(),
             refill.clone(),
             recovered.clone(),
-        ];
+        ]
+        .into();
         for (place, producer) in [(2, 1), (3, 2), (4, 4)] {
             machine.structural_places.push(StructuralPlaceDeclaration {
                 id: id(place),
@@ -762,7 +763,7 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
         },
     ] {
         let call = Operation::unsuspended(id(1), OperationResult::Unit, kind);
-        machine.blocks[1].operations = vec![call.clone()];
+        machine.blocks[1].operations = vec![call.clone()].into();
         let planned = verify(&machine, &types).unwrap();
         assert!(planned.unavailable.is_empty());
         assert!(planned.cleanup.is_empty());
@@ -812,7 +813,7 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
     let diagnosed = |module: &terminal_psi::TerminalModule, machine: &TerminalMachine| {
         transferred_input_at(module, machine, Some(id(2))).map(|moved| (moved.place, moved.site))
     };
-    machine.blocks[0].operations = vec![moved(1, 1, 2), moved(2, 2, 3)];
+    machine.blocks[0].operations = vec![moved(1, 1, 2), moved(2, 2, 3)].into();
     assert_eq!(diagnosed(&module, &machine), None);
     machine.blocks[0].operations[1] = moved(2, 1, 3);
     assert_eq!(
@@ -1096,7 +1097,8 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     machine.blocks[0].operations = vec![
         aggregate,
         store(2, StructuralStoreDisposition::ReplaceDiscardable, None, 4),
-    ];
+    ]
+    .into();
     let publish = |machine: &TerminalMachine| {
         analyze(
             machine,
@@ -3427,7 +3429,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
                 cleanup_actions: Vec::new(),
             },
         );
-        block3.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::Owned)];
+        block3.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::Owned)].into();
         let block4 = Block::plain(
             id(4),
             Vec::new(),
@@ -3444,14 +3446,14 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             attachment: None,
             ranked_scc: None,
             contract,
-            structural_places: places,
-            call_formations: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: places.into(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: id(1),
-            blocks: vec![block1, block2, block3, block4],
+            blocks: vec![block1, block2, block3, block4].into(),
         }];
         module
     };
@@ -3595,7 +3597,8 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
             }],
         },
     );
-    block2.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::MutableBorrow)];
+    block2.structural_parameters =
+        vec![param(id(3), 0, id(2), StructuralAccess::MutableBorrow)].into();
     let mut block3 = Block::plain(
         id(3),
         Vec::new(),
@@ -3604,7 +3607,8 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
             cleanup_actions: Vec::new(),
         },
     );
-    block3.structural_parameters = vec![param(id(4), 0, id(2), StructuralAccess::MutableBorrow)];
+    block3.structural_parameters =
+        vec![param(id(4), 0, id(2), StructuralAccess::MutableBorrow)].into();
     let machine = TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
         id: id(1),
@@ -3634,14 +3638,15 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
                     position: 0,
                 },
             },
-        ],
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        ]
+        .into(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: id(1),
-        blocks: vec![block1, block2, block3],
+        blocks: vec![block1, block2, block3].into(),
     };
     let types = [sum_type, borrowed_type];
     let liveness = borrowed_address_liveness(&machine, &types).unwrap();
@@ -3748,14 +3753,15 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         structural_places: vec![StructuralPlaceDeclaration {
             id: id(1),
             kind: StructuralPlaceKind::Parameter { position: 1 },
-        }],
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        }]
+        .into(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: id(1),
-        blocks: vec![block1, block2, block3],
+        blocks: vec![block1, block2, block3].into(),
     };
 
     let mut module = terminal_psi::TerminalModule::for_entry(id(1));
@@ -3884,7 +3890,8 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
         ),
         Block::plain(id(2), vec![], finish(3)),
         Block::plain(id(3), vec![], finish(4)),
-    ];
+    ]
+    .into();
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
         OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {

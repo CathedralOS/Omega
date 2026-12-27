@@ -586,7 +586,8 @@ mod tests {
                     obligation: ObligationId::new(1).unwrap(),
                 },
             ),
-        ];
+        ]
+        .into();
         module.machines.extend([body, evaluation]);
         let refusal = |module: &TerminalModule| {
             assert!(matches!(

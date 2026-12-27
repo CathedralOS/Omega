@@ -75,15 +75,15 @@ pub use crate::machines::generic_calls;
 pub use crate::machines::{
     AssemblyExitConstraint, AtomicAccessEvent, AtomicReadModifyWrite, Block, CallableInvocation,
     CallableInvocationInputs, CrashCause, ElementViewRegion, ExternalReach, FenceOrdering,
-    FloatResultPolicy, MemoryOrdering, ModuleInvocation, ModuleInvocationInputs, Operation,
-    OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue, ReferenceStorageView,
-    RegisterAccessEvent, ScalarCaseField, StorageLocationQuery, StructuralCaseSuccessorEdge,
-    StructuralOperationResult, StructuralResultClaimBinding, StructuralStoreDisposition,
-    SuccessorEdge, TargetMachineCallable, TerminalBlockNaturalRank, TerminalIntegerRankValue,
-    TerminalMachine, TerminalNaturalCycle, TerminalNaturalRankComparison, TerminalNaturalRankEdge,
-    TerminalRankedScc, TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
-    TerminalSynchronizationRetryKind, Terminator, TrappingIntegerOperation,
-    TrappingIntegerPrimitive, structural_parameter_position,
+    FloatResultPolicy, MemoryOrdering, ModuleInvocation, ModuleInvocationInputs, ModuleSlab,
+    Operation, OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue,
+    ReferenceStorageView, RegisterAccessEvent, ScalarCaseField, SlabRange, StorageLocationQuery,
+    StructuralCaseSuccessorEdge, StructuralOperationResult, StructuralResultClaimBinding,
+    StructuralStoreDisposition, SuccessorEdge, TargetMachineCallable, TerminalBlockNaturalRank,
+    TerminalIntegerRankValue, TerminalMachine, TerminalNaturalCycle, TerminalNaturalRankComparison,
+    TerminalNaturalRankEdge, TerminalRankedScc, TerminalSynchronizationRetryCycle,
+    TerminalSynchronizationRetryEdge, TerminalSynchronizationRetryKind, Terminator,
+    TrappingIntegerOperation, TrappingIntegerPrimitive, structural_parameter_position,
 };
 pub use crate::proofs::evidence::*;
 pub use crate::proofs::proof_application_scope::{
@@ -99,7 +99,7 @@ pub use crate::proofs::proof_evidence::{
 };
 pub use crate::proofs::theorem_parameters::*;
 pub use crate::proofs::theorems::*;
-pub use crate::proofs::{AssemblyLinearDisposal, ProgramProofs};
+pub use crate::proofs::{AssemblyLinearDisposal, ProgramProofs, PropositionFeatures};
 pub use crate::scalars::ScalarDeclarations;
 pub use crate::scalars::folded_constants::*;
 pub use crate::scalars::scalar_applications::{

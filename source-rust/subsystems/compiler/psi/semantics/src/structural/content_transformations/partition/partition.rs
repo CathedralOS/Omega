@@ -823,12 +823,12 @@ mod tests {
             id: id(1),
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            call_formations: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block,
             blocks: vec![Block::plain(
                 block,
@@ -837,7 +837,8 @@ mod tests {
                     edge: id(1),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract,
         };
         let subject = StructuralArgument {

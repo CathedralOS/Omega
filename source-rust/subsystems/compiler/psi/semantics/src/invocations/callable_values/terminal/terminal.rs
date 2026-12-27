@@ -1130,12 +1130,12 @@ mod tests {
             id: MachineId::new(id).unwrap(),
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            call_formations: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            call_formations: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry,
             blocks: vec![Block::plain(
                 entry,
@@ -1144,7 +1144,8 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         }
     }
@@ -1172,7 +1173,8 @@ mod tests {
                     structural_type: StructuralTypeId::new(3).unwrap(),
                 },
             },
-        ];
+        ]
+        .into();
         let v_f1 = ValueId::new(1).unwrap();
         let v_f2 = ValueId::new(2).unwrap();
         let v_len = ValueId::new(3).unwrap();
@@ -1285,7 +1287,8 @@ mod tests {
                     path: Vec::new(),
                 },
             ),
-        ];
+        ]
+        .into();
         module.machines = vec![main, empty_machine(2), empty_machine(3)];
 
         let program = terminal_callable_values(&module).unwrap();
@@ -1334,7 +1337,8 @@ mod tests {
                 }),
                 O::BooleanNot { operand: v_flag },
             ),
-        ];
+        ]
+        .into();
         module.machines = vec![main, empty_machine(2), empty_machine(3)];
 
         let program = terminal_callable_values(&module).unwrap();

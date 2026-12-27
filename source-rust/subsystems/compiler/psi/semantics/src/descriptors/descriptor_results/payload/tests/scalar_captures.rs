@@ -26,12 +26,12 @@ fn machine(id: u64) -> TerminalMachine {
         id: MachineId::new(id).unwrap(),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block,
         blocks: vec![Block::plain(
             block,
@@ -40,7 +40,8 @@ fn machine(id: u64) -> TerminalMachine {
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: None,
@@ -167,7 +168,8 @@ fn sequence_capture_module() -> TerminalModule {
                 value: argument(5),
             },
         ),
-    ];
+    ]
+    .into();
     module.machines = vec![body];
     module
 }
@@ -509,7 +511,8 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
                     range_obligation: None,
                 },
             ),
-        ];
+        ]
+        .into();
         helper.blocks[0].terminator = Terminator::Crash {
             edge: EdgeId::new(1).unwrap(),
             cause: semantic_vocabulary::CrashCause::Trap,
@@ -669,7 +672,7 @@ fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Affine;
-    body.blocks[0].operations = vec![formation];
+    body.blocks[0].operations = vec![formation].into();
     let identity = body.id;
     let graph =
         crate::descriptor_results::terminal_reference_graph_from(&module, [identity]).unwrap();
@@ -725,7 +728,8 @@ fn projected_release_retires_only_its_reference_leaf() {
                 path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
             },
         ),
-    ];
+    ]
+    .into();
     let id = body.id;
     let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id]).unwrap();
     let row = &graph[0];
@@ -776,7 +780,8 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
                 path: Vec::new(),
             },
         ),
-    ];
+    ]
+    .into();
     let id = body.id;
     let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id]).unwrap();
     let row = &graph[0];
@@ -863,7 +868,8 @@ fn constructing_with_fresh_permission_uses_its_retained_custody() {
                 fields: vec![field(1, source), field(2, sibling)],
             },
         ),
-    ];
+    ]
+    .into();
     for operation in &mut body.blocks[0].operations {
         let Some(result) = operation.result.structural_mut() else {
             unreachable!();
@@ -1098,7 +1104,8 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
                 ),
             },
         ),
-    ];
+    ]
+    .into();
     let id = body.id;
     let block = body.entry;
     let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [id], &[])
@@ -1322,7 +1329,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 structural_type: bytes,
             },
         },
-    ];
+    ]
+    .into();
     let integer =
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .unwrap();
@@ -1357,7 +1365,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 path: Vec::new(),
             },
         ),
-    ];
+    ]
+    .into();
     reader.result = TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
         place: PlaceId::new(3).unwrap(),
         structural_type: bytes,
@@ -1688,7 +1697,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         OperationKind::EstablishStructuralArray {
             elements: vec![argument(1, StructuralAccess::Owned)],
         },
-    )];
+    )]
+    .into();
     let TerminalMachineResult::Structural(result) = &mut pack.result else {
         unreachable!()
     };
@@ -1764,7 +1774,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 StructuralAccess::Owned,
             )],
         },
-    )];
+    )]
+    .into();
     short.terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(4).unwrap(),
         source: PlaceId::new(5).unwrap(),
@@ -1848,7 +1859,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             producer: OperationId::new(1).unwrap(),
             structural_type: sequence,
         },
-    }];
+    }]
+    .into();
     receiver.blocks[0].operations = vec![sequence_result(
         1,
         3,
@@ -1864,7 +1876,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             crash_continuations: Vec::new(),
             selected_evidence: Vec::new(),
         },
-    )];
+    )]
+    .into();
     let receiver_id = receiver.id;
     let receiver_entry = receiver.entry;
     alternatives.machines.push(receiver);
@@ -1963,7 +1976,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             place,
             outer,
             OperationKind::EstablishStructuralArray { elements: inputs },
-        )];
+        )]
+        .into();
     }
     let TerminalMachineResult::Structural(result) = &mut body.result else {
         unreachable!()
@@ -2295,7 +2309,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     structural_type: sequence,
                 },
             },
-        ];
+        ]
+        .into();
         for kind in [
             OperationKind::MoveStructuralValue {
                 source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
@@ -2321,7 +2336,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     },
                 )),
                 kind,
-            )];
+            )]
+            .into();
             module.machines = vec![body.clone()];
             let graph = terminal_borrowed_storage_graph(&module);
             assert_eq!(graph.len(), 1);
@@ -2573,7 +2589,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
                 length,
                 obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
             },
-        )];
+        )]
+        .into();
         module.machines = vec![body.clone()];
         let graph = terminal_borrowed_storage_graph(&module);
         assert_eq!(graph.len(), 1);
@@ -2711,7 +2728,8 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
                 range_obligation: None,
             },
         ),
-    ];
+    ]
+    .into();
     let target = BlockId::new(2).unwrap();
     let edge = |id, actual| SuccessorEdge {
         edge: EdgeId::new(id).unwrap(),

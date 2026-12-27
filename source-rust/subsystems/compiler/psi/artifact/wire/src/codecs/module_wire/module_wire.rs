@@ -92,6 +92,25 @@ macro_rules! module_wire_record {
                 Ok(())
             }
 
+            // Exercise exactly the same field codecs for admission and integer
+            // membership. Discard the scratch bytes after each independent row.
+            fn close(tables: &mut Tables<Writer>, module: &$model) -> Result<(), CodecError> {
+                let $model $layout = module;
+                let _ = $vocabulary;
+                $(
+                    <$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;
+                    tables[columns::$table].clear();
+                )*
+                tables[MACHINES].len("machines", $machines.len())?;
+                for machine in $machines {
+                    crate::machine_wire::write_machine_row(tables, machine)?;
+                    for column in &mut tables[MACHINES..] {
+                        column.clear();
+                    }
+                }
+                Ok(())
+            }
+
             fn read(
                 tables: &mut Tables<Reader<'_>>,
                 $vocabulary: VocabularyMarker,
@@ -416,6 +435,20 @@ pub fn encode_raw(module: &TerminalModule) -> Result<Vec<u8>, CodecError> {
     encode_raw_closed(module).map(|(bytes, _)| bytes)
 }
 
+pub(crate) fn close_types(module: &TerminalModule) -> Result<crate::ClosedTypeCatalog, CodecError> {
+    let mut tables = Tables::default();
+    Vocabulary::write(
+        &mut tables[columns::DECLARATIONS],
+        &module.vocabulary_marker,
+    )?;
+    Module::close(&mut tables, module)?;
+    let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
+    for table in tables {
+        integers.merge(table.finish_with_integer_types().1);
+    }
+    Ok(crate::ClosedTypeCatalog::from_encoded_integers(integers))
+}
+
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
@@ -447,7 +480,8 @@ pub(crate) fn decode_module_body(
         *table = packed::read(reader, account)?;
     }
     let mut tables = storage.each_ref().map(|table| Reader::new(table));
-    let module = Module::read(&mut tables, vocabulary)?;
+    let mut module = Module::read(&mut tables, vocabulary)?;
+    module.pack_machine_columns();
     let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
     for table in tables {
         if table.remaining() != 0 {

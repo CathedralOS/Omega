@@ -1110,16 +1110,7 @@ impl Elaboration {
             }
         }
         shrink_vec(&mut self.module.machines);
-        for machine in &mut self.module.machines {
-            shrink_vec(&mut machine.blocks);
-            shrink_vec(&mut machine.structural_places);
-            shrink_vec(&mut machine.call_formations);
-            for block in &mut machine.blocks {
-                shrink_vec(&mut block.operations);
-                shrink_vec(&mut block.parameters);
-                shrink_vec(&mut block.structural_parameters);
-            }
-        }
+        self.module.pack_machine_columns();
     }
 
     /// Temporarily exposes prepared provider candidates and isolated witness

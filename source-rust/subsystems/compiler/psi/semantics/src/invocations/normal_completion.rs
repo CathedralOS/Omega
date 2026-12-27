@@ -473,12 +473,13 @@ mod tests {
                     id: PlaceId::new(2).unwrap(),
                     kind: StructuralPlaceKind::Result,
                 },
-            ],
-            call_formations: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            ]
+            .into(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry,
             blocks: vec![Block::plain(
                 entry,
@@ -489,7 +490,8 @@ mod tests {
                     returned_claims: Vec::new(),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract,
         }
     }

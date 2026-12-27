@@ -1311,9 +1311,7 @@ pub(super) fn try_eval_carrier_or_bounds_member(
     member_name: &str,
     expected_scalar: Option<ScalarType>,
 ) -> Option<(ScalarTerm, ScalarType)> {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
-        return None;
-    };
+    let call = context.syntax.expressions.call_if_present(receiver_expr)?;
     let query = intrinsic_expression(context, receiver_expr)?;
     if !matches!(
         query,

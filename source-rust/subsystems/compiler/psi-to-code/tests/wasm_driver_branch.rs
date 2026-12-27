@@ -110,19 +110,19 @@ fn build_recursive_factorial_module() -> TerminalModule {
     let fact_machine = TerminalMachine {
         id: entry_id,
         attachment: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
         entry: BlockId::new(1).unwrap(),
         blocks: vec![
             Block {
                 assembly_exit: None,
                 id: BlockId::new(1).unwrap(),
-                parameters: vec![n],
+                parameters: vec![n].into(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
+                structural_parameters: Default::default(),
                 operations: vec![
                     op(
                         1,
@@ -139,7 +139,8 @@ fn build_recursive_factorial_module() -> TerminalModule {
                             right: one.id,
                         },
                     ),
-                ],
+                ]
+                .into(),
                 terminator: Terminator::Conditional {
                     condition: cond.id,
                     when_true: empty_successor(1, 2),
@@ -149,17 +150,18 @@ fn build_recursive_factorial_module() -> TerminalModule {
             Block {
                 assembly_exit: None,
                 id: BlockId::new(2).unwrap(),
-                parameters: Vec::new(),
+                parameters: Default::default(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
+                structural_parameters: Default::default(),
                 operations: vec![op(
                     3,
                     one_ret,
                     OperationKind::IntegerConstant {
                         value: IntegerValue::Signed(1),
                     },
-                )],
+                )]
+                .into(),
                 terminator: Terminator::Return {
                     edge: EdgeId::new(3).unwrap(),
                     value: one_ret.id,
@@ -169,10 +171,10 @@ fn build_recursive_factorial_module() -> TerminalModule {
             Block {
                 assembly_exit: None,
                 id: BlockId::new(3).unwrap(),
-                parameters: Vec::new(),
+                parameters: Default::default(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
+                structural_parameters: Default::default(),
                 operations: vec![
                     op(
                         4,
@@ -206,17 +208,19 @@ fn build_recursive_factorial_module() -> TerminalModule {
                             },
                         },
                     ),
-                ],
+                ]
+                .into(),
                 terminator: Terminator::Return {
                     edge: EdgeId::new(4).unwrap(),
                     value: prod.id,
                     cleanup_actions: Vec::new(),
                 },
             },
-        ],
+        ]
+        .into(),
         ranked_scc: None,
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         contract: MachineContract {
             selected_application: None,
             declaration: None,

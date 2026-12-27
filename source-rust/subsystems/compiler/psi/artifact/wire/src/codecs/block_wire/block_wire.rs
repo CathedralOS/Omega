@@ -122,12 +122,12 @@ crate::columns::split_record! {
     write_block_row, read_block_row, write_operation_row, read_operation_row,
     {
         id: Id,
-        parameters: List<ValueDeclarationField>,
+        parameters: crate::columns::RangeField<ValueDeclarationField>,
         erased_scalar_formals: List<ValueDeclarationField>,
         erased_proof_formals: ProofFormalsField,
-        structural_parameters: List<StructuralParameter>,
+        structural_parameters: crate::columns::RangeField<StructuralParameter>,
     }
-    operations: List<OperationRow>,
+    operations: crate::columns::RangeField<OperationRow>,
     {
         terminator: TerminatorField,
         assembly_exit: Optional<AssemblyExit>,

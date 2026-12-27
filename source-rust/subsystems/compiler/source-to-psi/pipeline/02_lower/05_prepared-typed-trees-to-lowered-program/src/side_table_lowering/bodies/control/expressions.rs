@@ -626,13 +626,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let syntax = self.context.syntax;
-        let node = syntax.expressions.expression(handle);
-        let result_type = if (matches!(node, ExpressionNode::RequirementBinding(_))
-            || matches!(node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())))
+        use syntax_trees::expression::ExpressionKind as SyntaxKind;
+        let kind = syntax.expressions.kind(handle);
+        let result_type = if (kind == SyntaxKind::RequirementBinding
+            || (kind == SyntaxKind::Name && matches!(syntax.expressions.expression(handle),ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid()))))
             && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|&(known,_,_)|known==record)))
         {
             expected
-        } else if let ExpressionNode::StructLiteral(literal_handle) = node
+        } else if kind == SyntaxKind::StructLiteral
+            && let ExpressionNode::StructLiteral(literal_handle) = syntax.expressions.expression(handle)
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
@@ -694,8 +696,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
             expected
-        } else if matches!(
-            node,
+        } else if kind == SyntaxKind::Member && matches!(
+            syntax.expressions.expression(handle),
             ExpressionNode::Member(member_handle)
                 if self.package_receiver(
                     self.context.syntax.expressions.member(*member_handle).receiver
@@ -704,9 +706,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             // The stored schema owns the binder. Only the receiver can open it.
             None
-        } else if matches!(node, ExpressionNode::Call(_) | ExpressionNode::Member(_))
-            || (matches!(
-                node,
+        } else if matches!(kind, SyntaxKind::Call | SyntaxKind::Member)
+            || (kind == SyntaxKind::Name && matches!(
+                syntax.expressions.expression(handle),
                 ExpressionNode::Name {
                     application: None,
                     ..
@@ -715,10 +717,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             self.expression_value_type(handle).ok().flatten()
         } else if matches!(
-            node,
-            ExpressionNode::Block(_)
-                | ExpressionNode::StructLiteral(_)
-                | ExpressionNode::ArrayLiteral(_)
+            kind,
+            SyntaxKind::Block | SyntaxKind::StructLiteral | SyntaxKind::ArrayLiteral
         ) {
             match self.expression_value_type(handle) {
                 Ok(ty) => ty.or(expected),
@@ -740,7 +740,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.skip_top_level_const_fold = false;
         }
         if !suppress_const_fold
-            && self.is_required_stage_05_const_site(handle, node)
+            && self.is_required_stage_05_const_site(handle, kind)
             && let Some(const_value) = self
                 .context
                 .effective_expression_const(self.active_spec, handle)
@@ -748,7 +748,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return Ok(folded);
         }
-        match node {
+        if kind == SyntaxKind::Call {
+            return self.lower_call_expression(
+                handle,
+                result_type,
+                expected,
+                suspension_position,
+                source,
+            );
+        }
+        match syntax.expressions.expression(handle) {
             &ExpressionNode::Boolean(value) => Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(value),
@@ -1314,16 +1323,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .map(|route| route.kind),
                             Some(symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_))
                         )
-                        && let syntax_trees::expression::ExpressionNode::Call(layout_call) = self
-                            .context
-                            .syntax
-                            .expressions
-                            .expression(const_def.value())
-                        && let Some(layout_expr) = self.try_lower_data_layout_query(
-                            const_def.value(),
-                            layout_call,
-                            source,
-                        )?
+                        && self.context.syntax.expressions.kind(const_def.value())
+                            == SyntaxKind::Call
+                        && let Some(layout_expr) =
+                            self.try_lower_data_layout_query(const_def.value(), source)?
                     {
                         if !self.erased_context
                             && let ExpressionKind::ScalarApplication { application } =
@@ -1937,14 +1940,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(value)
             }
-            ExpressionNode::Call(call) => self.lower_call_expression(
-                handle,
-                call,
-                result_type,
-                expected,
-                suspension_position,
-                source,
-            ),
+            ExpressionNode::Call(_) => unreachable!("call handled by the dispatch column"),
             ExpressionNode::StructLiteral(literal_handle) => {
                 let literal = self
                     .context

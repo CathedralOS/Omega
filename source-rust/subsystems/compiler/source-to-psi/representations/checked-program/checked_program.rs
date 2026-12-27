@@ -15,7 +15,7 @@
 //    (dropping a guarantee only publishes less; `requires` are never dropped),
 //    recording any withheld guarantees when opt-in accounting is active.
 // 3. Close the `TerminalModule`, run preparation/wait/inventory admission, and
-//    bind the `EvidenceSeals` to the closed module's canonical identity inside
+//    retain the `EvidenceSeals` beside the closed module inside
 //    `CheckedPublicationModule`.
 
 // Scope boundary: `CheckedProgram` is read-only downstream of Stage 06;
@@ -52,9 +52,9 @@ use terminal_codec::{CanonicalTerminalArtifact, EvidenceSealList, ObligationEvid
 pub struct CheckedProgram {
     elaboration: Elaboration,
     seals: EvidenceSealList, // One proof seal per checked operation in `elaboration`.
-    optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>, // Present only when Psi optimizations ran and were rechecked.
+    optimization: Option<terminal_codec::PendingOptimization>, // Present only when Psi optimizations ran and were rechecked.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
-    pre_encoded: std::sync::Mutex<Option<terminal_codec::PreEncodedTerminalModule>>, // Optional canonical wire bytes already computed for `elaboration.module` at Stage 06.
+    published: Option<terminal_codec::ClosedTerminalModule>, // Identity source after moving the module into publication.
     cached_identity: std::sync::OnceLock<terminal_psi::TerminalPsiIdentity>, // Cached canonical identity of `elaboration.module`.
 }
 
@@ -62,9 +62,8 @@ pub struct CheckedProgram {
 pub struct CheckedProgramJudgment {
     pub elaboration: Elaboration,
     pub seals: EvidenceSealList,
-    pub optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
+    pub optimization: Option<terminal_codec::PendingOptimization>,
     pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
-    pub pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
 }
 
 impl CheckedProgram {
@@ -76,30 +75,26 @@ impl CheckedProgram {
             seals,
             optimization,
             semantic_facts,
-            pre_encoded,
         } = judgment;
         let cached_identity = std::sync::OnceLock::new();
-        if let Some(encoded) = &pre_encoded {
-            let _ = cached_identity.set(encoded.identity());
-        } else if let Some(record) = &optimization {
-            let _ = cached_identity.set(record.output_semantic());
-        }
         Self {
             elaboration,
             seals,
             optimization,
             semantic_facts,
-            pre_encoded: std::sync::Mutex::new(pre_encoded),
+            published: None,
             cached_identity,
         }
     }
 
     /// Returns the canonical `TerminalPsiIdentity` of `self.elaboration().module`,
-    /// reusing the identity already computed during Stage 06 optimization or a
-    /// prior call on this program.
+    /// using the shared closed module after ownership transfer.
     pub fn canonical_identity(
         &self,
     ) -> Result<terminal_psi::TerminalPsiIdentity, terminal_codec::CodecError> {
+        if let Some(closed) = &self.published {
+            return Ok(closed.identity());
+        }
         if let Some(&identity) = self.cached_identity.get() {
             return Ok(identity);
         }
@@ -112,7 +107,7 @@ impl CheckedProgram {
         &self.elaboration
     }
 
-    pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
+    pub fn optimization(&self) -> Option<&terminal_codec::PendingOptimization> {
         self.optimization.as_ref()
     }
 
@@ -141,11 +136,6 @@ impl CheckedProgram {
         }
         validate(&self.elaboration)?;
         let lowered_instructions = self.elaboration.lowered_instruction_count();
-        let pre_encoded = self
-            .pre_encoded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
         let module = std::mem::replace(
             &mut self.elaboration.module,
             terminal_psi::TerminalModule::declarations(),
@@ -156,13 +146,12 @@ impl CheckedProgram {
                 waits: &[],
                 optimization: self.optimization.as_ref(),
                 semantic_facts: self.semantic_facts.as_ref(),
-                pre_encoded,
                 lowered_instructions,
             },
             module,
             self.seals.clone(),
         )?;
-        let _ = self.cached_identity.set(prepared.module.identity());
+        self.published = Some(prepared.module.clone());
         self.semantic_facts = semantic_facts;
         Ok((prepared, self))
     }
@@ -188,24 +177,14 @@ impl CheckedProgram {
         purpose: PublicationPurpose,
         waits: &[terminal_codec::BuildTransfer],
     ) -> Result<CheckedPublicationModule, PublicationError> {
-        let pre_encoded = self
-            .pre_encoded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        let result = prepare(
+        prepare(
             purpose,
             waits,
             &self.elaboration,
             self.seals.clone(),
             self.optimization.as_ref(),
             self.semantic_facts.as_ref(),
-            pre_encoded,
-        );
-        if let Ok(prepared) = &result {
-            let _ = self.cached_identity.set(prepared.module.identity());
-        }
-        result
+        )
     }
 
     pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
@@ -257,7 +236,7 @@ pub fn prepare_accepted_publication(
     _issuer: CheckerIssuer,
     elaboration: &Elaboration,
     seals: &[ObligationEvidenceSeal],
-    optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
+    optimization: Option<&terminal_codec::PendingOptimization>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     prepare(
         PublicationPurpose::Program,
@@ -265,7 +244,6 @@ pub fn prepare_accepted_publication(
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
-        None,
         None,
     )
 }
@@ -328,7 +306,7 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
 #[derive(Debug)]
 pub struct RoutePublication<Artifact = terminal_codec::CanonicalTerminalArtifact> {
     pub artifact: Artifact,
-    pub seals: terminal_codec::EvidenceSeals,
+    pub seals: terminal_codec::DeferredEvidence,
     pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
 }
 
@@ -354,8 +332,8 @@ pub enum PublicationError {
 pub struct CheckedPublicationModule {
     purpose: PublicationPurpose, // Guards `publish_invocation` against package-review inventories.
     module: terminal_codec::ClosedTerminalModule,
-    optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-    seals: terminal_codec::EvidenceSeals, // Bound to `module.identity()` at `prepare` time.
+    optimization: Option<terminal_codec::PendingOptimization>,
+    seals: terminal_codec::DeferredEvidence,
     semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     lowered_instructions: u64,
 }
@@ -381,18 +359,8 @@ impl CheckedPublicationModule {
             semantic_facts,
             ..
         } = self;
-        let identity = module.identity();
-        let record = match optimization {
-            Some(record) => record,
-            None => terminal_codec::PsiOptimizationExecutionRecord::new(
-                optimization::PsiOptimizationSelections::default(),
-                identity,
-                identity,
-            )
-            .map_err(|error| PublicationError::Semantic(error.to_string().into_boxed_str()))?,
-        };
         let artifact =
-            terminal_codec::CanonicalTerminalArtifact::from_closed_parts(module, record, None)
+            terminal_codec::CanonicalTerminalArtifact::from_checked_output(module, optimization)
                 .map_err(PublicationError::Artifact)?;
         Ok(RoutePublication {
             artifact,
@@ -434,9 +402,8 @@ impl CheckedPublicationModule {
 struct FinalizePublicationRequest<'a> {
     purpose: PublicationPurpose,
     waits: &'a [terminal_codec::BuildTransfer],
-    optimization: Option<&'a terminal_codec::PsiOptimizationExecutionRecord>,
+    optimization: Option<&'a terminal_codec::PendingOptimization>,
     semantic_facts: Option<&'a Arc<CheckedSemanticFacts>>,
-    pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
     lowered_instructions: u64,
 }
 
@@ -450,11 +417,9 @@ fn finalize_publication_module(
         waits,
         optimization,
         semantic_facts,
-        pre_encoded,
         lowered_instructions,
     } = request;
-    let (withheld, any_withheld) =
-        withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
+    let (withheld, _) = withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
     let semantic_facts = match (semantic_facts, withheld.is_empty()) {
         (None, _) => None,
         (Some(existing), true) => Some(Arc::clone(existing)),
@@ -465,12 +430,8 @@ fn finalize_publication_module(
             Some(Arc::new(combined))
         }
     };
-    let mut module = match pre_encoded {
-        Some(encoded) if !any_withheld => {
-            terminal_codec::ClosedTerminalModule::from_pre_encoded(module, encoded)
-        }
-        _ => terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?,
-    };
+    let mut module =
+        terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     match purpose {
         PublicationPurpose::Program if !waits.is_empty() => {
             module
@@ -488,16 +449,12 @@ fn finalize_publication_module(
                 .map_err(|reason| PublicationError::Semantic(reason.into_boxed_str()))?;
         }
     }
-    let seals = terminal_codec::EvidenceSeals {
-        module: module.identity(),
-        seals,
-    };
     let retained_facts = semantic_facts.as_ref().map(Arc::clone);
     Ok((
         CheckedPublicationModule {
             purpose,
+            seals: module.deferred_evidence(seals),
             module,
-            seals,
             optimization: optimization.cloned(),
             semantic_facts,
             lowered_instructions,
@@ -511,9 +468,8 @@ fn prepare(
     waits: &[terminal_codec::BuildTransfer],
     elaboration: &Elaboration,
     seals: EvidenceSealList,
-    optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
+    optimization: Option<&terminal_codec::PendingOptimization>,
     semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
-    pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
         return Err(PublicationError::Semantic(
@@ -529,7 +485,6 @@ fn prepare(
             waits,
             optimization,
             semantic_facts,
-            pre_encoded,
             lowered_instructions,
         },
         module,
@@ -890,16 +845,16 @@ mod tests {
         let machine_id = MachineId::new(1).unwrap();
         let block_id = BlockId::new(1).unwrap();
         let machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             id: machine_id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block_id,
             blocks: vec![Block::plain(
                 block_id,
@@ -908,7 +863,8 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         let mut module = terminal_psi::TerminalModule::for_entry(machine_id);
@@ -1076,16 +1032,16 @@ mod tests {
         ];
         let mut module = TerminalModule::for_entry(machine_id);
         module.machines.push(TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             id: machine_id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry,
             blocks: vec![Block::plain(
                 entry,
@@ -1094,7 +1050,8 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract,
         });
 

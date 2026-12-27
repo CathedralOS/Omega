@@ -146,7 +146,7 @@ pub fn issue_source_free_invocation<'a>(
     check_invocation_with_context(
         context,
         program.view().module(),
-        program.evidence().is_some(),
+        program.evidence.is_some(),
         site.caller,
         site.emitted,
     )?;

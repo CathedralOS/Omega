@@ -11,7 +11,7 @@ pub(super) fn project_call(
     identity: Option<ExpressionHandle>,
 ) -> Checked<Option<Proposition>> {
     let syntax = context.syntax;
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+    let Some(call) = syntax.expressions.call_if_present(expression) else {
         return Ok(None);
     };
     let machine = if let Some(route) = context

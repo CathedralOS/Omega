@@ -324,12 +324,12 @@ fn scalar_successor_module() -> TerminalModule {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        call_formations: Vec::new(),
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        call_formations: Default::default(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         blocks: vec![
             Block::plain(
                 entry,
@@ -352,7 +352,8 @@ fn scalar_successor_module() -> TerminalModule {
                     cleanup_actions: Vec::new(),
                 },
             ),
-        ],
+        ]
+        .into(),
     });
     module
 }

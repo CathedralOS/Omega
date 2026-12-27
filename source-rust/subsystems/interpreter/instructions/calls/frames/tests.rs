@@ -38,27 +38,28 @@ pub(crate) fn empty_program() -> Arc<AdmittedTerminalProgram<'static>> {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         id: machine,
         attachment: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
         entry,
         blocks: vec![Block {
             assembly_exit: None,
             id: entry,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
-            operations: Vec::new(),
+            structural_parameters: Default::default(),
+            operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        }],
+        }]
+        .into(),
         ranked_scc: None,
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: None,
@@ -114,7 +115,8 @@ fn repeated_literals_keep_their_home_but_nested_calls_get_distinct_storage() {
                 construction: None,
             },
         },
-    ];
+    ]
+    .into();
     let bytes = Operation::unsuspended(
         OperationId::new(1).unwrap(),
         OperationResult::Unit,

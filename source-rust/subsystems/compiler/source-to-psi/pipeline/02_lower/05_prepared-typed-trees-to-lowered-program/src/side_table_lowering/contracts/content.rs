@@ -690,7 +690,7 @@ pub(super) fn equation(
     scope: &ClauseScope<'_>,
     handle: ExpressionHandle,
 ) -> Checked<Option<ContentEquation>> {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(handle) else {
+    let Some(call) = context.syntax.expressions.call_if_present(handle) else {
         return Ok(None);
     };
     if !foundation_identity(context, call) {
@@ -719,7 +719,7 @@ pub(super) fn equation(
     }
     let mut kept_parts = Vec::new();
     while is_remainder(left) {
-        let ExpressionNode::Call(remainder) = context.syntax.expressions.expression(left) else {
+        let Some(remainder) = context.syntax.expressions.call_if_present(left) else {
             break;
         };
         let [whole, part] = context

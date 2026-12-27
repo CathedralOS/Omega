@@ -385,12 +385,12 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
         id,
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        call_formations: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block,
         blocks: vec![Block::plain(
             block,
@@ -399,7 +399,8 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: MachineContract {
             declaration: Some(CheckedMachineDeclaration {
                 crypto_round: None,

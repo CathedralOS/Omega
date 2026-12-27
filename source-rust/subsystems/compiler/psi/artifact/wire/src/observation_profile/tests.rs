@@ -78,13 +78,13 @@ fn single_block_module(
     let id = MachineId::new(1).unwrap();
     let entry = BlockId::new(1).unwrap();
     let mut block = Block::plain(entry, vec![], terminator);
-    block.operations = operations;
+    block.operations = operations.into();
     let parameter_order = vec![BoundaryParameterKind::Scalar; inputs.len()];
     let mut module = TerminalModule::for_entry(id);
     module.machines.push(TerminalMachine {
         id,
         entry,
-        blocks: vec![block],
+        blocks: vec![block].into(),
         contract: MachineContract {
             parameters: inputs,
             parameter_order,
@@ -93,12 +93,12 @@ fn single_block_module(
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        call_formations: vec![],
-        structural_places: vec![],
-        block_entry_claims: vec![],
-        loan_completions: vec![],
-        content_identity_reshuffles: vec![],
-        content_partition_compositions: vec![],
+        call_formations: vec![].into(),
+        structural_places: vec![].into(),
+        block_entry_claims: vec![].into(),
+        loan_completions: vec![].into(),
+        content_identity_reshuffles: vec![].into(),
+        content_partition_compositions: vec![].into(),
     });
     module
 }
@@ -208,7 +208,8 @@ fn rich_module() -> TerminalModule {
             },
             OperationResult::Scalar(value_decl(7, raw_f32.scalar_type)),
         ),
-    ];
+    ]
+    .into();
     let crash_block = Block::plain(
         block2,
         vec![],
@@ -242,7 +243,7 @@ fn rich_module() -> TerminalModule {
     module.machines.push(TerminalMachine {
         id: entry_id,
         entry: block1,
-        blocks: vec![entry_block, crash_block],
+        blocks: vec![entry_block, crash_block].into(),
         contract: MachineContract {
             parameters: vec![status, flag, source_i64, raw_f32],
             parameter_order: vec![BoundaryParameterKind::Scalar; 4],
@@ -251,17 +252,17 @@ fn rich_module() -> TerminalModule {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        call_formations: vec![],
-        structural_places: vec![],
-        block_entry_claims: vec![],
-        loan_completions: vec![],
-        content_identity_reshuffles: vec![],
-        content_partition_compositions: vec![],
+        call_formations: vec![].into(),
+        structural_places: vec![].into(),
+        block_entry_claims: vec![].into(),
+        loan_completions: vec![].into(),
+        content_identity_reshuffles: vec![].into(),
+        content_partition_compositions: vec![].into(),
     });
     module.machines.push(TerminalMachine {
         id: exit_machine_id,
         entry: BlockId::new(1).unwrap(),
-        blocks: vec![exit_block],
+        blocks: vec![exit_block].into(),
         contract: MachineContract {
             parameters: vec![status],
             parameter_order: vec![BoundaryParameterKind::Scalar],
@@ -270,12 +271,12 @@ fn rich_module() -> TerminalModule {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        call_formations: vec![],
-        structural_places: vec![],
-        block_entry_claims: vec![],
-        loan_completions: vec![],
-        content_identity_reshuffles: vec![],
-        content_partition_compositions: vec![],
+        call_formations: vec![].into(),
+        structural_places: vec![].into(),
+        block_entry_claims: vec![].into(),
+        loan_completions: vec![].into(),
+        content_identity_reshuffles: vec![].into(),
+        content_partition_compositions: vec![].into(),
     });
     module
 }

@@ -7,7 +7,7 @@
 // zero body cloning.
 //
 // Each interned node also records its sorted, deduplicated `ValueId`
-// dependencies in the parallel `inputs` column (`SharedColumn<(Span, bool)>`)
+// dependencies in the parallel `inputs` column (`SharedColumn<((Span, bool), terminal_psi::PropositionFeatures)>`)
 // bottom-up on first insertion. Compound propositions reuse or merge their
 // children's slices instead of re-walking deep trees on every query. Both
 // `intern_ref` and `get` recurse inline up to `INLINE_RECURSION_DEPTH` (32)
@@ -34,7 +34,15 @@ use semantic_vocabulary::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FactId(u32);
+pub struct PropId(u32);
+
+impl PropId {
+    pub fn offset(self) -> usize {
+        self.0 as usize
+    }
+}
+
+pub use PropId as FactId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
@@ -81,7 +89,7 @@ pub struct MachinePropositions {
     // first interned, so compound propositions reuse their children's slices.
     // The bool tracks whether `visit_value_ids` saw every operand (false for
     // opaque forms like `Atom` or `StructuralCaseMembership`).
-    inputs: SharedColumn<(Span, bool)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
+    inputs: SharedColumn<((Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
     input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
     members: Slices<FactId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
     terms: Terms,
@@ -124,7 +132,8 @@ impl MachinePropositions {
             return self
                 .inputs
                 .get(only.0)
-                .expect("child proposition interned before parent");
+                .expect("child proposition interned before parent")
+                .0;
         }
         let mut complete = true;
         let mut single_span: Option<Span> = None;
@@ -133,7 +142,8 @@ impl MachinePropositions {
             let (span, child_complete) = self
                 .inputs
                 .get(child.0)
-                .expect("child proposition interned before parent");
+                .expect("child proposition interned before parent")
+                .0;
             complete &= child_complete;
             if span.is_empty() {
                 continue;
@@ -152,7 +162,8 @@ impl MachinePropositions {
                 let (span, _) = self
                     .inputs
                     .get(child.0)
-                    .expect("child proposition interned before parent");
+                    .expect("child proposition interned before parent")
+                    .0;
                 if !span.is_empty() {
                     scratch.extend_from_slice(self.input_values.get(span));
                 }
@@ -245,7 +256,14 @@ impl MachinePropositions {
                     (span, complete)
                 }
             };
-            self.inputs.push(entry);
+            let features = terminal_psi::PropositionFeatures::summarize(
+                term,
+                parts.iter().map(|child| {
+                    self.features(*child)
+                        .expect("child proposition interned before parent")
+                }),
+            );
+            self.inputs.push((entry, features));
         }
         FactId(raw)
     }
@@ -520,8 +538,27 @@ impl MachinePropositions {
         )
     }
 
+    pub fn features(&self, id: PropId) -> Option<terminal_psi::PropositionFeatures> {
+        self.inputs.get(id.0).map(|(_, features)| features)
+    }
+
+    /// Only the left scalar leaf is read. A defining right-hand expression
+    /// was checked for self-reference when the equality was interned.
+    pub fn defined_value(&self, id: PropId) -> Option<ValueId> {
+        if !self.features(id)?.defines_value {
+            return None;
+        }
+        let Node::Equal(left, _) = *self.rows.get(id.0) else {
+            unreachable!("only an equality defines a value")
+        };
+        let semantic_vocabulary::ScalarTerm::Value { id, .. } = self.terms.term(left) else {
+            unreachable!("a definition has a value on the left")
+        };
+        Some(id)
+    }
+
     pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
-        let (span, complete) = self.inputs.get(id.0)?;
+        let ((span, complete), _) = self.inputs.get(id.0)?;
         Some((self.input_values.get(span), complete))
     }
 

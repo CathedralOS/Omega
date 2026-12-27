@@ -786,7 +786,7 @@ pub(super) fn hoist_loop_invariant_scalars(
                     kept.push(operation);
                 }
             }
-            block.operations = kept;
+            block.operations = kept.into();
         }
 
         let preheader_block = &mut machine.blocks[block_index(preheader)];

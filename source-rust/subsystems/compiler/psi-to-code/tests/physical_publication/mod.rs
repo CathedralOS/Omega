@@ -750,34 +750,36 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
     module.machines.push(TerminalMachine {
         id: entry,
         attachment: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
         entry: block,
         blocks: vec![Block {
             assembly_exit: None,
             id: block,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(result),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(7),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
                 cleanup_actions: Vec::new(),
             },
-        }],
+        }]
+        .into(),
         ranked_scc: None,
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         contract: MachineContract {
             result: TerminalMachineResult::Scalar(result),
             termination: semantic_vocabulary::Termination::Terminates,

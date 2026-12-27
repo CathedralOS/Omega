@@ -205,7 +205,7 @@ fn a_sparse_callee_retains_the_callers_guard_until_consumption() {
         )
     };
     module.machines.push(callee);
-    module.machines[0].blocks[0].operations = vec![call(2, 29, vec![])];
+    module.machines[0].blocks[0].operations = vec![call(2, 29, vec![])].into();
     assert_eq!(verdict(&module), Some(ProgressFailure::TokenCrash));
     module.machines[0].blocks[0].operations.insert(
         0,

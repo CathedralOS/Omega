@@ -1575,8 +1575,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     pub(super) fn is_native_borrow_call_expr(&self, expr_handle: ExpressionHandle) -> bool {
-        let ExpressionNode::Call(call) = self.context.syntax.expressions.expression(expr_handle)
-        else {
+        let Some(call) = self.context.syntax.expressions.call_if_present(expr_handle) else {
             return false;
         };
         let target_symbol = self
@@ -2457,8 +2456,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        let ExpressionNode::Call(call) =
-            self.context.syntax.expressions.expression(member.receiver)
+        let Some(call) = self
+            .context
+            .syntax
+            .expressions
+            .call_if_present(member.receiver)
         else {
             return Ok(None);
         };

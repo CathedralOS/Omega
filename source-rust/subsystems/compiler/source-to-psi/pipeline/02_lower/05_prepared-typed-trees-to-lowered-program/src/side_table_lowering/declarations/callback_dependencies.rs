@@ -539,9 +539,7 @@ fn generic_call<'syntax>(
         .body_expression_base
         .checked_add(edge.local_expression_index)?;
     let expression = context.dense_index.expressions.handle_at(slot as usize)?;
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
-        return None;
-    };
+    let call = context.syntax.expressions.call_if_present(expression)?;
     Some((
         call,
         parameters,

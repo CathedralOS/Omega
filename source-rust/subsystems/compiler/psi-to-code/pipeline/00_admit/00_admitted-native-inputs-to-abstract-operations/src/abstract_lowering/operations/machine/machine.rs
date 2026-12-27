@@ -94,7 +94,7 @@ pub(super) fn lower_machine(
         )?;
         lowered_blocks.push(AbstractBlock {
             block: block.id,
-            structural_parameters: block.structural_parameters.clone(),
+            structural_parameters: block.structural_parameters.to_vec(),
             parameters: block
                 .parameters
                 .iter()
@@ -131,7 +131,7 @@ pub(super) fn lower_machine(
             }
         },
         entry_claims: machine.entry_claims.clone(),
-        block_entry_claims: machine.block_entry_claims.clone(),
+        block_entry_claims: machine.block_entry_claims.to_vec(),
         published_service_ceiling: machine.published_service_ceiling.clone(),
         blocks: lowered_blocks,
         place_facts: Vec::new(),

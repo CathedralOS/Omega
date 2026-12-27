@@ -1735,16 +1735,17 @@ mod tests {
             machine.blocks = vec![Block {
                 assembly_exit: None,
                 id: block_id,
-                parameters: Vec::new(),
+                parameters: Default::default(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
-                operations,
+                structural_parameters: Default::default(),
+                operations: operations.into(),
                 terminator: Terminator::ReturnUnit {
                     edge: edge_id,
                     cleanup_actions: Vec::new(),
                 },
-            }];
+            }]
+            .into();
             module.machines.push(machine);
         }
         module

@@ -304,7 +304,7 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
         service: None,
         event: terminal_psi::RegisterAccessEvent::CpuPause,
     };
-    published.machines[3].blocks[0].operations = vec![operation];
+    published.machines[3].blocks[0].operations = vec![operation].into();
     assert!(admit_psi_publication(&published).is_ok());
     assert!(!admits_published_policy_entry(&published, root));
 
@@ -332,7 +332,7 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
     let mut operation = module.machines[2].blocks[0].operations[0].clone();
     for target in [callback, registrar, MachineId::new(99).unwrap()] {
         operation.kind = direct(target);
-        module.machines[3].blocks[0].operations = vec![operation.clone()];
+        module.machines[3].blocks[0].operations = vec![operation.clone()].into();
         assert!(package_policies(&module).is_err());
     }
     operation.kind = OperationKind::WriteOnlyPrimitiveStore {
@@ -341,13 +341,13 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
         value: semantic_vocabulary::ValueId::new(1).unwrap(),
         range_obligation: None,
     };
-    module.machines[3].blocks[0].operations = vec![operation.clone()];
+    module.machines[3].blocks[0].operations = vec![operation.clone()].into();
     assert_eq!(package_policies(&module).unwrap(), vec![root]);
     operation.kind = OperationKind::RegisterAccess {
         service: None,
         event: terminal_psi::RegisterAccessEvent::CpuPause,
     };
-    module.machines[3].blocks[0].operations = vec![operation];
+    module.machines[3].blocks[0].operations = vec![operation].into();
     assert!(package_policies(&module).is_err());
 }
 
@@ -514,7 +514,8 @@ fn an_optional_suspension_needs_no_plan_until_a_call_can_suspend() {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
             cleanup_actions: vec![],
         },
-    )];
+    )]
+    .into();
     module.machines.push(leaf);
     module.entry = Some(TargetMachineCallable::Machine(leaf_id));
     assert_eq!(first_unreviewed_row(&module, module.entry), None);
@@ -663,7 +664,8 @@ fn dormant_portable_provider_calls_requires_unreachable_bijection_and_entry() {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
             cleanup_actions: vec![],
         },
-    )];
+    )]
+    .into();
     let mut dormant = live.clone();
     let dormant_id = semantic_vocabulary::MachineId::new(2).unwrap();
     dormant.id = dormant_id;
@@ -762,7 +764,8 @@ fn package_inventory_admits_open_callable_parameter_call_but_rejects_foreign_des
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
             cleanup_actions: vec![],
         },
-    )];
+    )]
+    .into();
     machine.blocks[0]
         .operations
         .push(terminal_psi::Operation::unsuspended(

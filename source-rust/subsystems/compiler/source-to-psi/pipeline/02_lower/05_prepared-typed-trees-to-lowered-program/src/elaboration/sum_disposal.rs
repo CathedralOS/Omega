@@ -355,11 +355,11 @@ fn expand_edge(
         machine.blocks.push(Block {
             assembly_exit: None,
             id,
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
-            operations: Vec::new(),
+            structural_parameters: Default::default(),
+            operations: Default::default(),
             terminator,
         });
         Some(id)
@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(&*flags.required, &[false, true, true]);
 
         let mut plain_machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
             id: id(1),
             attachment: None,
@@ -723,13 +723,14 @@ mod tests {
                     producer: id(1),
                     structural_type: id(1),
                 },
-            }],
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: id(1),
-            blocks: Vec::new(),
+            blocks: Default::default(),
             contract: MachineContract::empty(id(1)),
         };
         assert!(!flags.machine_may_need_cleanup(&plain_machine));
@@ -874,30 +875,31 @@ mod tests {
             sources.blocks.push(origin);
             sources.edges.push(origin);
             let machine = TerminalMachine {
-                call_formations: Vec::new(),
+                call_formations: Default::default(),
                 assembly_target_requirement: Default::default(),
                 id: id(1),
                 attachment: None,
                 ranked_scc: None,
-                structural_places: Vec::new(),
-                block_entry_claims: Vec::new(),
-                loan_completions: Vec::new(),
-                content_identity_reshuffles: Vec::new(),
-                content_partition_compositions: Vec::new(),
+                structural_places: Default::default(),
+                block_entry_claims: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
                 entry: block_id,
                 blocks: vec![Block {
                     assembly_exit: None,
                     id: block_id,
-                    parameters: Vec::new(),
+                    parameters: Default::default(),
                     erased_scalar_formals: Vec::new(),
                     erased_proof_formals: Vec::new(),
-                    structural_parameters: Vec::new(),
-                    operations: Vec::new(),
+                    structural_parameters: Default::default(),
+                    operations: Default::default(),
                     terminator: Terminator::ReturnUnit {
                         edge: edge_id,
                         cleanup_actions: Vec::new(),
                     },
-                }],
+                }]
+                .into(),
                 contract: MachineContract::empty(id(1)),
             };
             (machine, tables, sources, edge_id)

@@ -34,59 +34,6 @@ use terminal_check_tables::{
     UnprovedCause,
 };
 
-fn proposition_has_symbolic_application(proposition: &Proposition) -> bool {
-    let mut found = false;
-    proposition.visit_scalar_terms(|term| {
-        if matches!(
-            term,
-            ScalarTerm::Application { .. } | ScalarTerm::DeclarationApplication { .. }
-        ) {
-            found = true;
-        }
-    });
-    found
-}
-
-fn proposition_mentions_cpu_supports(proposition: &Proposition) -> bool {
-    match proposition {
-        Proposition::CpuSupports(_) => true,
-        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-            parts.iter().any(proposition_mentions_cpu_supports)
-        }
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } => {
-            proposition_mentions_cpu_supports(premise)
-                || proposition_mentions_cpu_supports(conclusion)
-        }
-        Proposition::Squash(inner) | Proposition::Boxed(inner) => {
-            proposition_mentions_cpu_supports(inner)
-        }
-        Proposition::Universal { body, .. } => proposition_mentions_cpu_supports(body),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
-    }
-}
-
 fn filter_invalidated_cpu_supports(
     shared: &SharedKnowledgeIndex,
     graph: &Graph,
@@ -99,10 +46,7 @@ fn filter_invalidated_cpu_supports(
     }
     rows.retain(|&row_idx| {
         let row = &shared.rows[row_idx as usize];
-        let mentions_cpu = row
-            .proposition
-            .as_ref()
-            .is_some_and(proposition_mentions_cpu_supports);
+        let mentions_cpu = row.flags & ROW_FLAG_CPU_SUPPORTS != 0;
         !mentions_cpu
             || !graph.vector_control_write_between(row.available_from, used_block, used_pos)
     });
@@ -119,7 +63,6 @@ fn filter_invalidated_cpu_supports(
 pub(super) fn definition(
     tables: &MachineTables,
     row: &terminal_check_tables::values::KnowledgeRow,
-    proposition: Option<&Proposition>,
     values: &[ValueId],
 ) -> (bool, Option<ValueId>) {
     match row.justification {
@@ -140,24 +83,25 @@ pub(super) fn definition(
             }
             (true, defined)
         }
-        Justification::CalleeGuarantee { invocation, .. } => match proposition {
-            Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
-                if matches!(
-                    (
-                        tables.invocations.get(invocation).map(|entry| entry.site),
-                        tables.values.get(*id).map(|value| value.origin),
-                    ),
-                    (
-                        Some(semantic_vocabulary::InvocationSite::Operation(call_operation)),
-                        Some(terminal_check_tables::values::ValueOrigin::Operation(origin)),
-                    ) if origin == call_operation
-                ) && !matches!(definition, ScalarTerm::Value { .. })
-                    && !definition.any_value_id(|value| value == *id) =>
-            {
-                (true, Some(*id))
+        Justification::CalleeGuarantee { invocation, .. } => {
+            let Some(id) = tables.propositions.defined_value(row.proposition) else {
+                return (false, None);
+            };
+            if matches!(
+                (
+                    tables.invocations.get(invocation).map(|entry| entry.site),
+                    tables.values.get(id).map(|value| value.origin),
+                ),
+                (
+                    Some(semantic_vocabulary::InvocationSite::Operation(call_operation)),
+                    Some(terminal_check_tables::values::ValueOrigin::Operation(origin)),
+                ) if origin == call_operation
+            ) {
+                (true, Some(id))
+            } else {
+                (false, None)
             }
-            _ => (false, None),
-        },
+        }
         Justification::EntryRequirement { .. }
         | Justification::FormalType
         | Justification::TheoremGuarantee { .. }
@@ -202,30 +146,22 @@ struct ValueRowRef {
     row_idx: u32,
 }
 
-const ROW_FLAG_HAS_SYMBOLIC_APP: u8 = 1 << 0;
+const ROW_FLAG_CPU_SUPPORTS: u8 = 1 << 0;
 const ROW_FLAG_IS_AXIOM: u8 = 1 << 1;
 const ROW_FLAG_IS_INCOMPLETE: u8 = 1 << 2;
 
 struct IndexedRow {
     id: KnowledgeId,
-    fact: terminal_check_tables::FactId,
+    fact: terminal_check_tables::PropId,
     available_from: ProgramPoint,
     location: RowLocation,
     val_range: (u32, u32),
     flags: u8,
-    // Decoding is required for symbolic-application detection. Keep that
-    // same tree for every obligation in this immutable wave.
-    proposition: Option<Proposition>,
     // Lazily cached nonzero hash of `proposition` (0 = uncomputed).
     prop_hash: std::sync::atomic::AtomicU64,
 }
 
 impl IndexedRow {
-    #[inline]
-    fn has_symbolic_app(&self) -> bool {
-        self.flags & ROW_FLAG_HAS_SYMBOLIC_APP != 0
-    }
-
     #[inline]
     fn is_axiom(&self) -> bool {
         self.flags & ROW_FLAG_IS_AXIOM != 0
@@ -255,10 +191,46 @@ struct IndexedValue {
 /// Assumptions point into the current wave's immutable knowledge index.
 pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition>;
 
+// Reserve only a page directory for the PropId domain. Proof search may
+// never inspect a given subformula, or even any predicate in this machine.
+#[derive(Default)]
+struct ExpandedFacts {
+    pages: Vec<std::sync::OnceLock<Vec<std::sync::OnceLock<Proposition>>>>,
+}
+
+impl ExpandedFacts {
+    const PAGE_LEN: usize = 4096 / std::mem::size_of::<std::sync::OnceLock<Proposition>>();
+
+    fn include(&mut self, fact: terminal_check_tables::PropId) {
+        let pages = fact.offset() / Self::PAGE_LEN + 1;
+        if pages > self.pages.len() {
+            self.pages.resize_with(pages, std::sync::OnceLock::new);
+        }
+    }
+
+    fn resolve(&self, tables: &MachineTables, fact: terminal_check_tables::PropId) -> &Proposition {
+        let page = self.pages[fact.offset() / Self::PAGE_LEN].get_or_init(|| {
+            (0..Self::PAGE_LEN)
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        page[fact.offset() % Self::PAGE_LEN].get_or_init(|| {
+            tables
+                .propositions
+                .get(fact)
+                .expect("validated proposition")
+        })
+    }
+}
+
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
 pub(crate) struct SharedKnowledgeIndex {
     rows: Vec<IndexedRow>,
+    trail: terminal_semantics::control_graph::DominatorTrail,
+    // Only proof rules that read a predicate need its vocabulary form.
+    // Duplicate rows share one expansion, but retain distinct origins.
+    expanded: ExpandedFacts,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
     blocks: Vec<IndexedBlock>,
     block_rows: Vec<BlockKnowledgeRow>,
@@ -539,6 +511,30 @@ struct DirectPremiseIndex<'premise> {
     symmetric_equal_slots: Vec<u32>,
 }
 
+#[test]
+fn only_independent_result_expressions_define_a_value() {
+    use semantic_vocabulary::ScalarType;
+    let mut facts = terminal_check_tables::MachinePropositions::default();
+    let result = ValueId::new(1).unwrap();
+    let input = ValueId::new(2).unwrap();
+    let value = |id| ScalarTerm::value(id, ScalarType::Boolean);
+    let negated = |id| ScalarTerm::BooleanNot {
+        operand: Box::new(value(id)),
+    };
+    let equation = |expression| Proposition::Equal(value(result), expression);
+    let definition = facts.intern(equation(negated(input)));
+    let alias = facts.intern(equation(value(input)));
+    let recursive = facts.intern(equation(negated(result)));
+    let conjunction = facts.intern(Proposition::Conjunction(vec![equation(negated(input))]));
+    assert_eq!(facts.defined_value(definition), Some(result));
+    assert_eq!(facts.defined_value(alias), None);
+    assert_eq!(facts.defined_value(recursive), None);
+    assert_eq!(facts.defined_value(conjunction), None);
+    facts.share_body();
+    assert_eq!(definition, facts.intern(equation(negated(input))));
+    assert_eq!(facts.defined_value(definition), Some(result));
+}
+
 // Short-circuit guards from the constant-folding dispatch create both
 // single-entry blocks and edges whose facts must stop at a merge.
 #[test]
@@ -569,6 +565,14 @@ machine entry(opcode: u8, left: u64, right: u64, known: @[bool8]) -> u64 {
     let tables = input.tables.machines.get(machine.id).unwrap();
     let graph = Graph::new(machine.id, machine, tables).unwrap();
     let index = SharedKnowledgeIndex::new(&graph, tables).unwrap();
+    assert!(index.expanded.pages.iter().all(|page| page.get().is_none()));
+    let fact = index.rows.first().expect("branch knowledge").fact;
+    let predicate = index.expanded.resolve(tables, fact);
+    assert!(std::ptr::eq(
+        predicate,
+        index.expanded.resolve(tables, fact)
+    ));
+    assert_eq!(Some(predicate), tables.propositions.get(fact).as_ref());
     assert!(!index.edge_target_rows.is_empty());
     assert!(index.exact_edge_rows.len() > index.edge_target_rows.len());
     for edge in tables.edges.keys() {
@@ -750,6 +754,12 @@ machine entry(a: u64, b: u64, flag: bool8) -> u64 requires a < 100u64 && b < 100
     );
 
     let rebuilt = KnowledgeIndex::new(&graph, tables).expect("rebuilt index");
+    let first = rebuilt.shared.expanded.resolve(tables, fact_id);
+    assert!(std::ptr::eq(
+        first,
+        rebuilt.shared.expanded.resolve(tables, fact_id)
+    ));
+    assert_eq!(Some(first), tables.propositions.get(fact_id).as_ref());
     let query_point = ProgramPoint::BlockEntry(join_block);
     let (block, position, dominance) = graph
         .locate_with_dominance_info(query_point)

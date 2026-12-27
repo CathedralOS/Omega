@@ -690,7 +690,7 @@ mod tests {
         module.machines.push(TerminalMachine {
             id: entry_id,
             entry: BlockId::new(1).unwrap(),
-            blocks: vec![entry_block],
+            blocks: vec![entry_block].into(),
             contract: MachineContract {
                 parameters: vec![flag, status],
                 parameter_order: vec![BoundaryParameterKind::Scalar; 2],
@@ -699,12 +699,12 @@ mod tests {
             assembly_target_requirement: RegisterTargetApplicability::Any,
             attachment: None,
             ranked_scc: None,
-            call_formations: vec![],
-            structural_places: vec![],
-            block_entry_claims: vec![],
-            loan_completions: vec![],
-            content_identity_reshuffles: vec![],
-            content_partition_compositions: vec![],
+            call_formations: vec![].into(),
+            structural_places: vec![].into(),
+            block_entry_claims: vec![].into(),
+            loan_completions: vec![].into(),
+            content_identity_reshuffles: vec![].into(),
+            content_partition_compositions: vec![].into(),
         });
         let optimization = build_identity_optimization_execution_record(&module).unwrap();
         let produced = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();

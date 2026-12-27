@@ -2132,14 +2132,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn is_required_stage_05_const_site(
         &self,
         handle: ExpressionHandle,
-        node: &ExpressionNode,
+        kind: syntax_trees::expression::ExpressionKind,
     ) -> bool {
-        match node {
-            ExpressionNode::Name { .. } => true,
+        use syntax_trees::expression::ExpressionKind as SyntaxKind;
+        match kind {
+            SyntaxKind::Name => true,
             // Anonymous arithmetic has no runtime carrier until its destination.
             // Use the once-rounded value from preparation, or nested literals
             // can create binary64 edges entering a binary32 match result.
-            ExpressionNode::Binary(_) => self
+            SyntaxKind::Binary => self
                 .context
                 .dense_index
                 .expression_slot(handle)
@@ -2152,7 +2153,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 }),
 
-            _ => false,
+            SyntaxKind::Match
+            | SyntaxKind::Block
+            | SyntaxKind::SavedSubject
+            | SyntaxKind::ArrayLiteral
+            | SyntaxKind::Atomic
+            | SyntaxKind::Cast
+            | SyntaxKind::Call
+            | SyntaxKind::Float
+            | SyntaxKind::UndeterminedNaN
+            | SyntaxKind::Indexed
+            | SyntaxKind::Integer
+            | SyntaxKind::Membership
+            | SyntaxKind::Member
+            | SyntaxKind::Borrow
+            | SyntaxKind::Range
+            | SyntaxKind::RequirementBinding
+            | SyntaxKind::StructLiteral
+            | SyntaxKind::String
+            | SyntaxKind::Unary
+            | SyntaxKind::TypeExpression
+            | SyntaxKind::ZeroValue
+            | SyntaxKind::True
+            | SyntaxKind::False => false,
         }
     }
 

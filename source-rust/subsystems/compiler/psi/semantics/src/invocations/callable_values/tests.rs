@@ -40,12 +40,12 @@ fn machine(id: u64) -> TerminalMachine {
         id: machine_id(id),
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        block_entry_claims: Vec::new(),
-        call_formations: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        call_formations: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry,
         blocks: vec![Block::plain(
             entry,
@@ -54,7 +54,8 @@ fn machine(id: u64) -> TerminalMachine {
                 edge: EdgeId::new(1).unwrap(),
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract: MachineContract {
             declaration: None,
             parameters: Vec::new(),
@@ -280,7 +281,8 @@ fn two_selection_module() -> TerminalModule {
         result_call,
         direct_call(5, 2, vec![value(4).id]),
         direct_call(6, 2, vec![value(2).id]),
-    ];
+    ]
+    .into();
     let mut shared = machine(2);
     shared.parameters.push(value(1));
     shared.parameter_order.push(BoundaryParameterKind::Scalar);
@@ -527,7 +529,8 @@ fn saved_callee_uses_its_read_cut_after_an_overlapping_write() {
         indirect_call(6, value(3).id),
         read(7, 4),
         indirect_call(8, value(4).id),
-    ];
+    ]
+    .into();
     module.machines = vec![entry, machine(3), machine(4), machine(5)];
     let projected = terminal_callable_values(&module).unwrap();
     for (result, descriptor) in [(3, 1), (4, 2)] {
@@ -597,7 +600,7 @@ fn ungrounded_recursive_callable_result_is_a_ceiling_instead_of_an_empty_selecti
 fn stale_descriptor_contract_and_missing_callee_ssa_are_errors() {
     let mut module = module();
     let mut entry = machine(1);
-    entry.blocks[0].operations = vec![select(1, 1, 1), indirect_call(2, value(1).id)];
+    entry.blocks[0].operations = vec![select(1, 1, 1), indirect_call(2, value(1).id)].into();
     module.machines = vec![entry, machine(3), machine(4), machine(5)];
     module.execution.callables.descriptors[0].contract = CallableContractId::new(2).unwrap();
     let projected = terminal_callable_values(&module).unwrap();
@@ -646,7 +649,8 @@ fn body_service_summary_closes_cycles_without_counting_unused_constructed_code()
         .iter()
         .map(|row| row.id)
         .collect();
-    module.machines[0].blocks[0].operations = vec![select(1, 1, 1), direct_call(2, 2, Vec::new())];
+    module.machines[0].blocks[0].operations =
+        vec![select(1, 1, 1), direct_call(2, 2, Vec::new())].into();
     module.machines[1].blocks[0].operations = vec![
         direct_call(1, 1, Vec::new()),
         Operation::unsuspended(
@@ -658,7 +662,8 @@ fn body_service_summary_closes_cycles_without_counting_unused_constructed_code()
                 value: 1,
             },
         ),
-    ];
+    ]
+    .into();
     module.machines[2].blocks[0].operations = vec![Operation::unsuspended(
         operation_id(1),
         OperationResult::Unit,
@@ -667,7 +672,8 @@ fn body_service_summary_closes_cycles_without_counting_unused_constructed_code()
             port: 1,
             value: 1,
         },
-    )];
+    )]
+    .into();
     let summaries = crate::body_services::body_service_reaches(&module, &[]).unwrap();
     assert_eq!(
         summaries.get(machine_id(1)).unwrap(),
@@ -984,7 +990,8 @@ fn missing_boundary_context_uses_the_guarded_point_without_redirecting_duplicate
     entry.blocks[0].operations = vec![
         diagnostic_boundary_call(missing),
         diagnostic_boundary_call(present),
-    ];
+    ]
+    .into();
     module.machines.push(entry);
     module.interfaces.boundary_machines.push(boundary(1, false));
     let failure = |index| {
@@ -1195,7 +1202,8 @@ fn shared_callable_values_keep_the_failed_storage_diagnostic() {
 #[test]
 fn shared_body_service_reaches_equal_the_free_summary() {
     let mut module = service_summary_module();
-    module.machines[0].blocks[0].operations = vec![select(1, 1, 1), direct_call(2, 2, Vec::new())];
+    module.machines[0].blocks[0].operations =
+        vec![select(1, 1, 1), direct_call(2, 2, Vec::new())].into();
     module.machines[1].blocks[0].operations = vec![Operation::unsuspended(
         operation_id(1),
         OperationResult::Unit,
@@ -1204,7 +1212,8 @@ fn shared_body_service_reaches_equal_the_free_summary() {
             port: 1,
             value: 1,
         },
-    )];
+    )]
+    .into();
     let analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
     let free = crate::body_services::body_service_reaches(&module, &[]);
     assert!(free.is_ok());

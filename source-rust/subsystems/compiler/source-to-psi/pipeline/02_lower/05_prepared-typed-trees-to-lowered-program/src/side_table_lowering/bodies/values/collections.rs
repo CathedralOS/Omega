@@ -455,7 +455,7 @@ impl BodyLowerer<'_, '_> {
         handle: ExpressionHandle,
         out: &mut Vec<Statement>,
     ) -> Checked<bool> {
-        let ExpressionNode::Call(call) = self.context.syntax.expressions.expression(handle) else {
+        let Some(call) = self.context.syntax.expressions.call_if_present(handle) else {
             return Ok(false);
         };
         if !matches!(

@@ -401,7 +401,7 @@ impl TerminalRuntimeSupplies {
         Ok(self)
     }
 
-    pub const fn terminal_psi(&self) -> terminal_psi::TerminalPsiIdentity {
+    pub fn terminal_psi(&self) -> terminal_psi::TerminalPsiIdentity {
         self.code_identity.semantic()
     }
 

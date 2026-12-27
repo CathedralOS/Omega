@@ -40,14 +40,14 @@ fn machine(identity: u64, boundary: BoundaryMachineId) -> TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: block_id,
-        blocks: vec![block],
+        blocks: vec![block].into(),
         contract: MachineContract::empty(ContractId::new(identity).unwrap()),
     }
 }
@@ -565,12 +565,12 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
     body.blocks = vec![
         Block {
             id: b1,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: Default::default(),
+            structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
             assembly_exit: None,
-            operations: Vec::new(),
+            operations: Default::default(),
             terminator: Terminator::Jump {
                 target: b3,
                 arguments: Vec::new(),
@@ -583,8 +583,8 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
         },
         Block {
             id: b2,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: Default::default(),
+            structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
             assembly_exit: None,
@@ -598,7 +598,8 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
                     completion_receipts: Vec::new(),
                     requirement_obligations: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::ReturnUnit {
                 edge,
                 cleanup_actions: Vec::new(),
@@ -606,8 +607,8 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
         },
         Block {
             id: b3,
-            parameters: Vec::new(),
-            structural_parameters: Vec::new(),
+            parameters: Default::default(),
+            structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
             assembly_exit: None,
@@ -620,7 +621,8 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
                     },
                     service: Some(service),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Jump {
                 target: b2,
                 arguments: Vec::new(),
@@ -631,7 +633,8 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
                 cleanup_actions: Vec::new(),
             },
         },
-    ];
+    ]
+    .into();
     let body_id = body.id;
     let mut module = TerminalModule::declarations();
     module.machines.push(body);
@@ -713,7 +716,8 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
                 access: StructuralAccess::SharedBorrow,
             },
         },
-    )];
+    )]
+    .into();
 
     // Pre-publication installer with an early branch that executes PrivilegeExit before Install.
     let b1 = BlockId::new(1).unwrap();
@@ -738,7 +742,8 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
             completion_receipts: Vec::new(),
             requirement_obligations: Vec::new(),
         },
-    )];
+    )]
+    .into();
     let mut pre_pub_branch_installer = machine(5, installer_boundary_id);
     pre_pub_branch_installer.entry = b1;
     pre_pub_branch_installer.blocks = vec![
@@ -769,7 +774,8 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
         ),
         b2_block,
         Block::plain(b3, Vec::new(), privilege_exit_terminator()),
-    ];
+    ]
+    .into();
 
     let work_with_ic_id = work_with_ic.id;
     let work_without_ic_id = work_without_ic.id;
@@ -988,7 +994,8 @@ fn software_interrupt_cr3_and_handler_privilege_exit_enforce_scope_rules() {
                 service: Some(machine_control),
                 event: RegisterAccessEvent::SoftwareInterrupt { vector },
             },
-        )];
+        )]
+        .into();
         m
     };
 

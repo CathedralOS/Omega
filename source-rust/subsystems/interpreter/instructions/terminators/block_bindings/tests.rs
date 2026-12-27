@@ -706,10 +706,10 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
     };
     machine.blocks.push(Block {
         id: header_block,
-        parameters: vec![],
+        parameters: vec![].into(),
         erased_scalar_formals: vec![],
         erased_proof_formals: vec![],
-        structural_parameters: vec![],
+        structural_parameters: vec![].into(),
         operations: vec![Operation {
             id: OperationId::new(1).unwrap(),
             static_reach_binding: None,
@@ -726,7 +726,8 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
                 qualification_establishments: vec![],
                 claims: vec![],
             })),
-        }],
+        }]
+        .into(),
         terminator: Terminator::Jump {
             edge: EdgeId::new(2).unwrap(),
             target: body_block,
@@ -749,7 +750,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
     };
     machine.blocks.push(Block {
         id: body_block,
-        parameters: vec![],
+        parameters: vec![].into(),
         erased_scalar_formals: vec![],
         erased_proof_formals: vec![],
         structural_parameters: vec![StructuralParameterDeclaration {
@@ -761,8 +762,9 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             qualifications: vec![],
             projected_qualifications: vec![],
             additional_input_qualifications: vec![],
-        }],
-        operations: vec![],
+        }]
+        .into(),
+        operations: vec![].into(),
         terminator: back_edge.clone(),
         assembly_exit: None,
     });

@@ -52,7 +52,8 @@ fn scalar_leaf_rows_resolve_operands_and_check_the_declared_result() {
             result(4, one_bit),
             OperationKind::WrappingIntegerAdd { left: right, right },
         ),
-    ];
+    ]
+    .into();
     module.machines.push(machine);
     assert_eq!(
         decode_module(&encode_module(&module).unwrap()).unwrap(),

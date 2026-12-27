@@ -33,7 +33,8 @@ mod assembly_return_tests {
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(42),
             },
-        )];
+        )]
+        .into();
         body.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: value.id,

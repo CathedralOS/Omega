@@ -1769,7 +1769,7 @@ fn expand_displaced_stores(
                 before = ProgramPoint::AfterOperation(operation.id);
                 operations.push(operation);
             }
-            block.operations = operations;
+            block.operations = operations.into();
         }
         if !relocated.is_empty() {
             if relocated.len() > 1 && !relocated.is_sorted_by_key(|(before, _)| *before) {
@@ -1902,7 +1902,7 @@ mod cleanup_tests {
             });
 
         let mut machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
             id: MachineId::new(1).unwrap(),
             attachment: None,
@@ -1933,19 +1933,20 @@ mod cleanup_tests {
                         structural_type: ty_borr,
                     },
                 },
-            ],
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            ]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: b1,
             blocks: vec![
                 Block {
                     id: b1,
-                    parameters: Vec::new(),
+                    parameters: Default::default(),
                     erased_scalar_formals: Vec::new(),
                     erased_proof_formals: Vec::new(),
-                    structural_parameters: Vec::new(),
+                    structural_parameters: Default::default(),
                     assembly_exit: None,
                     operations: vec![
                         make_op(
@@ -1985,7 +1986,8 @@ mod cleanup_tests {
                             },
                             make_res(p_ref),
                         ),
-                    ],
+                    ]
+                    .into(),
                     terminator: Terminator::Jump {
                         edge: e1,
                         target: b2,
@@ -1998,18 +2000,19 @@ mod cleanup_tests {
                 },
                 Block {
                     id: b2,
-                    parameters: Vec::new(),
+                    parameters: Default::default(),
                     erased_scalar_formals: Vec::new(),
                     erased_proof_formals: Vec::new(),
-                    structural_parameters: Vec::new(),
+                    structural_parameters: Default::default(),
                     assembly_exit: None,
-                    operations: Vec::new(),
+                    operations: Default::default(),
                     terminator: Terminator::ReturnUnit {
                         edge: e2,
                         cleanup_actions: Vec::new(),
                     },
                 },
-            ],
+            ]
+            .into(),
             contract,
         };
 

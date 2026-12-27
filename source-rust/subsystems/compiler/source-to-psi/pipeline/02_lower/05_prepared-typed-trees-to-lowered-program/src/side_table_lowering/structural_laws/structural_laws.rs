@@ -726,7 +726,7 @@ pub(super) fn is_direct_proof_citation(context: &SideTableContext<'_>, machine: 
     let StatementNode::Call(call_stmt) = syntax.statements.statement(stmt_handle) else {
         return false;
     };
-    let ExpressionNode::Call(call) = syntax.expressions.expression(call_stmt.expression) else {
+    let Some(call) = syntax.expressions.call_if_present(call_stmt.expression) else {
         return false;
     };
     if call.receiver.is_valid() || !call.machine_arguments.is_empty() {
@@ -919,7 +919,7 @@ fn stored_quotient_equivalence_carrier(
         )
     };
     let all_equivalence_clauses = facts.iter().all(|&(_, expr)| {
-        let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
+        let Some(call) = syntax.expressions.call_if_present(expr) else {
             return false;
         };
         if super::contracts::is_mere_call(context, expr, call) {
@@ -991,9 +991,7 @@ fn quotient_lift_call<'syntax>(
         }
         _ => return None,
     };
-    let ExpressionNode::Call(call) = syntax.expressions.expression(expr_h) else {
-        return None;
-    };
+    let call = syntax.expressions.call_if_present(expr_h)?;
     if context
         .resolved
         .intrinsic(call_target_machine_symbol(context, expr_h, call)?)

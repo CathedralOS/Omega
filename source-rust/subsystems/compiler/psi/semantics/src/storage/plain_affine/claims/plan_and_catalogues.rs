@@ -51,10 +51,8 @@ impl ClaimsPlan {
     pub fn install(&self, machine: &mut TerminalMachine) -> Result<bool, Error> {
         let mut receipts_changed = false;
         machine.contract.entry_claims.clone_from(&self.entry_claims);
-        machine.loan_completions.clone_from(&self.loan_completions);
-        machine
-            .block_entry_claims
-            .clone_from(&self.block_entry_claims);
+        machine.loan_completions = self.loan_completions.clone().into();
+        machine.block_entry_claims = self.block_entry_claims.clone().into();
         for block in &mut machine.blocks {
             for operation in &mut block.operations {
                 if let Some(result) = operation.result.structural_mut() {

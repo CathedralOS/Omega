@@ -211,12 +211,12 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
         attachment: None,
         ranked_scc: None,
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        call_formations: vec![],
-        structural_places: vec![],
-        block_entry_claims: vec![],
-        loan_completions: vec![],
-        content_identity_reshuffles: vec![],
-        content_partition_compositions: vec![],
+        call_formations: vec![].into(),
+        structural_places: vec![].into(),
+        block_entry_claims: vec![].into(),
+        loan_completions: vec![].into(),
+        content_identity_reshuffles: vec![].into(),
+        content_partition_compositions: vec![].into(),
         entry,
         blocks: vec![
             Block::plain(
@@ -237,7 +237,8 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
                     cleanup_actions: vec![],
                 },
             ),
-        ],
+        ]
+        .into(),
     };
     let edge = |id, target| DescriptorFlowEdge {
         edge: Some(EdgeId::new(id).unwrap()),

@@ -85,12 +85,12 @@ pub(super) fn sample_terminal_module_with_contract()
         id: machine_id,
         attachment: None,
         ranked_scc: None,
-        structural_places: Vec::new(),
-        call_formations: Vec::new(),
-        block_entry_claims: Vec::new(),
-        loan_completions: Vec::new(),
-        content_identity_reshuffles: Vec::new(),
-        content_partition_compositions: Vec::new(),
+        structural_places: Default::default(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
         entry: entry_block,
         blocks: vec![Block::plain(
             entry_block,
@@ -100,7 +100,8 @@ pub(super) fn sample_terminal_module_with_contract()
                 value: index_parameter,
                 cleanup_actions: Vec::new(),
             },
-        )],
+        )]
+        .into(),
         contract,
     };
 

@@ -806,7 +806,8 @@ fn guarded_argument_program(
     machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
         id: param.place,
         kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
-    }];
+    }]
+    .into();
     machine.entry_claims = vec![ordinary];
     program
 }

@@ -1112,7 +1112,7 @@ mod tests {
         ));
 
         let machine = TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             id: id::<MachineId>(1),
             attachment: None,
@@ -1120,19 +1120,20 @@ mod tests {
             structural_places: vec![StructuralPlaceDeclaration {
                 id: word_place,
                 kind: StructuralPlaceKind::Parameter { position: 0 },
-            }],
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: id::<BlockId>(1),
             blocks: vec![Block {
                 id: id::<BlockId>(1),
-                parameters: Vec::new(),
+                parameters: Default::default(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
-                structural_parameters: Vec::new(),
-                operations: ops,
+                structural_parameters: Default::default(),
+                operations: ops.into(),
                 terminator: Terminator::Jump {
                     edge: id::<EdgeId>(1),
                     target: id::<BlockId>(1),
@@ -1143,7 +1144,8 @@ mod tests {
                     cleanup_actions: Vec::new(),
                 },
                 assembly_exit: None,
-            }],
+            }]
+            .into(),
             contract,
         };
         module.machines.push(machine);
@@ -1365,10 +1367,10 @@ mod tests {
         // Block 2 (Exchanged branch) -> Jump B4(yes_place)
         machine.blocks.push(Block {
             id: id::<BlockId>(2),
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 id::<OperationId>(6),
                 plain_res(yes_place),
@@ -1376,7 +1378,8 @@ mod tests {
                     result_case: id::<StructuralCaseId>(2),
                     fields: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Jump {
                 edge: id::<EdgeId>(3),
                 target: id::<BlockId>(4),
@@ -1394,10 +1397,10 @@ mod tests {
         // Block 3 (Mismatched branch) -> Jump B4(no_place)
         machine.blocks.push(Block {
             id: id::<BlockId>(3),
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
-            structural_parameters: Vec::new(),
+            structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 id::<OperationId>(7),
                 plain_res(no_place),
@@ -1405,7 +1408,8 @@ mod tests {
                     result_case: id::<StructuralCaseId>(1),
                     fields: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             terminator: Terminator::Jump {
                 edge: id::<EdgeId>(4),
                 target: id::<BlockId>(4),
@@ -1423,7 +1427,7 @@ mod tests {
         // Block 4 (join) -> StructuralCase(Mismatched -> B1, Exchanged -> B5)
         machine.blocks.push(Block {
             id: id::<BlockId>(4),
-            parameters: Vec::new(),
+            parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
             erased_proof_formals: Vec::new(),
             structural_parameters: vec![StructuralParameterDeclaration {
@@ -1435,8 +1439,9 @@ mod tests {
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
                 additional_input_qualifications: Vec::new(),
-            }],
-            operations: Vec::new(),
+            }]
+            .into(),
+            operations: Default::default(),
             terminator: Terminator::StructuralCase {
                 source: join_place,
                 path: Vec::new(),

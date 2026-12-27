@@ -1531,18 +1531,18 @@ mod boundary_reach_tests {
         let block = BlockId::new(1).unwrap();
         let edge = EdgeId::new(1).unwrap();
         let machine = |id, terminator| TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
             id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block,
-            blocks: vec![Block::plain(block, Vec::new(), terminator)],
+            blocks: vec![Block::plain(block, Vec::new(), terminator)].into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         let mut module = TerminalModule::for_entry(entry);
@@ -1862,16 +1862,16 @@ mod boundary_reach_tests {
         let block = BlockId::new(1).unwrap();
         let edge = EdgeId::new(1).unwrap();
         let plain = |id| TerminalMachine {
-            call_formations: Vec::new(),
+            call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
             id,
             attachment: None,
             ranked_scc: None,
-            structural_places: Vec::new(),
-            block_entry_claims: Vec::new(),
-            loan_completions: Vec::new(),
-            content_identity_reshuffles: Vec::new(),
-            content_partition_compositions: Vec::new(),
+            structural_places: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
             entry: block,
             blocks: vec![Block::plain(
                 block,
@@ -1880,7 +1880,8 @@ mod boundary_reach_tests {
                     edge,
                     cleanup_actions: Vec::new(),
                 },
-            )],
+            )]
+            .into(),
             contract: MachineContract::empty(ContractId::new(1).unwrap()),
         };
         module.machines = vec![plain(entry), plain(silent)];
@@ -2051,18 +2052,18 @@ mod boundary_reach_tests {
             );
             entry_block.operations = operations;
             TerminalMachine {
-                call_formations: Vec::new(),
+                call_formations: Default::default(),
                 assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
                 id,
                 attachment: None,
                 ranked_scc: None,
-                structural_places: Vec::new(),
-                block_entry_claims: Vec::new(),
-                loan_completions: Vec::new(),
-                content_identity_reshuffles: Vec::new(),
-                content_partition_compositions: Vec::new(),
+                structural_places: Default::default(),
+                block_entry_claims: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
                 entry: block,
-                blocks: vec![entry_block],
+                blocks: vec![entry_block].into(),
                 contract,
             }
         };
@@ -2088,9 +2089,9 @@ mod boundary_reach_tests {
             },
         );
         module.machines = vec![
-            make_machine(entry_a, Vec::new(), Vec::new()),
-            make_machine(entry_b, callable_param.clone(), Vec::new()),
-            make_machine(helper, callable_param, vec![helper_call_op]),
+            make_machine(entry_a, Vec::new(), Default::default()),
+            make_machine(entry_b, callable_param.clone(), Default::default()),
+            make_machine(helper, callable_param, vec![helper_call_op].into()),
         ];
         module.execution.unoptimized_behavior = module
             .machines

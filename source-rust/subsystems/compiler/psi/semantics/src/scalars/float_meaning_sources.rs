@@ -32,7 +32,8 @@ impl Sources {
         for block in &machine.blocks {
             // Some entry forms repeat the complete direct scalar header. They
             // describe machine inputs, not a second block-parameter producer.
-            let entry_header = block.id == machine.entry && block.parameters == machine.parameters;
+            let entry_header =
+                block.id == machine.entry && block.parameters.as_slice() == machine.parameters;
             if !entry_header {
                 for parameter in &block.parameters {
                     if let ScalarType::IeeeFloat(format) = parameter.scalar_type {

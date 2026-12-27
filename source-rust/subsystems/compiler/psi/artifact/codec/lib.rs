@@ -30,9 +30,7 @@ mod closed_module;
 mod codec;
 mod observation;
 mod synchronization;
-pub use closed_module::{
-    BuildTransfer, ClosedTerminalModule, PreEncodedTerminalModule, pre_encode_module,
-};
+pub use closed_module::{BuildTransfer, ClosedTerminalModule, DeferredEvidence};
 pub use synchronization::{
     SynchronizationReport, SynchronizationRow, admit_psi_cohort, admit_psi_preparation,
     admit_psi_publication, checked_synchronous_provider, checked_synchronous_providers,
@@ -49,7 +47,7 @@ pub(crate) use ::wire::cursor;
 
 pub use codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,
-    CanonicalTerminalArtifactError, TerminalArtifactView,
+    CanonicalTerminalArtifactError, PendingOptimization, TerminalArtifactView,
 };
 pub use execution_code::{
     InvocationTerminalCode, RetainedTerminalCode, TerminalExecutionIdentity, TerminalExecutionView,

@@ -444,7 +444,7 @@ pub fn attach_verified_module_context(
     }
     let attach_function = |function: &mut super::PsiOptimizationFunction| -> Result<(), MachineId> {
         let source = module.machine(function.machine).ok_or(function.machine)?;
-        function.structural_places = source.structural_places.clone();
+        function.structural_places = source.structural_places.to_vec();
         function.content_entry_claims = source.content_entry_claims.clone();
         function.verified_contract = Some(source.contract.clone());
         let start = lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);
