@@ -151,8 +151,8 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
             machine: id(1),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: vec![call],
-                edges: vec![return_edge],
+                operations: std::sync::Arc::from([call]),
+                edges: std::sync::Arc::from([return_edge]),
             },
             call_plan: call_plan.clone(),
             parameters: Vec::new(),
@@ -468,8 +468,8 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
         machine,
         attachment: Some(attachment),
         provenance: TerminalPsiProvenance {
-            operations: operations.to_vec(),
-            edges: vec![edge],
+            operations: operations.to_vec().into(),
+            edges: std::sync::Arc::from([edge]),
         },
         call_plan: evaluate_call_plan(
             CallingPolicy::native_for_target(plan.target),

@@ -26,7 +26,7 @@ use calling_conventions::{CallingPolicy, evaluate_call_plan};
 use semantic_vocabulary::BoundaryMachineId;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
 use target_operations::{BoundarySettlementBinding, TargetStructuralReturnSource};
-use target_operations::{TargetBooleanExpression, TargetScalarExpression, TerminalPsiProvenance};
+use target_operations::{TargetBooleanExpression, TargetScalarExpression};
 use target_operations::{TargetControlSuccessor, TargetControlTerminator};
 use terminal_psi::BoundaryMachineDeclaration;
 use terminal_psi::{StructuralAccess, StructuralMultiplicity, TerminalAffineCleanupAction};
@@ -313,7 +313,7 @@ pub(crate) fn lower_terminator(
     boundary_machines: &DenseIdMap<BoundaryMachineId, &BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<TargetControlTerminator, LoweringError> {
     let cleanup = |live: &mut LiveDefinitions<'_>,
                    actions: &[TerminalAffineCleanupAction]|

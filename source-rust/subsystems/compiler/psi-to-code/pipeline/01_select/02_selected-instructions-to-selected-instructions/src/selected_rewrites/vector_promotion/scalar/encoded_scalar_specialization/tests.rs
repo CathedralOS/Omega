@@ -601,8 +601,8 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: Vec::new(),
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: Vec::new(),
@@ -872,8 +872,8 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],
@@ -1094,8 +1094,8 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],
@@ -1402,8 +1402,8 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: Vec::new(),
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: Vec::new(),
@@ -1492,8 +1492,8 @@ fn analyze_function_records_call_aggregate_and_tail_call_as_untracked_callees() 
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: Vec::new(),
-                edges: Vec::new(),
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: Vec::new(),
@@ -1689,8 +1689,8 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: Vec::new(),
-                    edges: Vec::new(),
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: vec![SelectedLocalStorageSlot {
@@ -1896,8 +1896,8 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: Vec::new(),
-                    edges: Vec::new(),
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: vec![SelectedLocalStorageSlot {

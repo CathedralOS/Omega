@@ -89,8 +89,8 @@ pub(crate) fn caller_and_callee(
             machine: caller_machine,
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: vec![caller_op],
-                edges: vec![caller_ret_edge, EdgeId::new(101).unwrap()],
+                operations: std::sync::Arc::from([caller_op]),
+                edges: std::sync::Arc::from([caller_ret_edge, EdgeId::new(101).unwrap()]),
             },
             structural: None,
             structural_block_parameters: Vec::new(),
@@ -261,8 +261,8 @@ pub(crate) fn caller_and_callee(
             machine: callee_machine,
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: vec![callee_op],
-                edges: vec![callee_ret_edge],
+                operations: std::sync::Arc::from([callee_op]),
+                edges: std::sync::Arc::from([callee_ret_edge]),
             },
             structural: None,
             structural_block_parameters: Vec::new(),

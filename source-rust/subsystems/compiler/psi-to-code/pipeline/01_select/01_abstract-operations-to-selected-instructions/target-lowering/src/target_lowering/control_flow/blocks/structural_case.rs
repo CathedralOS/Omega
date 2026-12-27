@@ -11,11 +11,11 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractOperation;
 use legalized_operations::structural_inputs::structural_reference_input::descriptor_source_geometry_at;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
+use target_operations::TargetUnitOperation;
 use target_operations::{
     TargetControlCasePayload, TargetControlCaseSuccessor, TargetControlTerminator,
     TargetScalarBlockValue, TargetStructuralCaseSource, TargetStructuralParameter,
 };
-use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
 use terminal_psi::StructuralPathSegment;
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
@@ -230,7 +230,7 @@ pub(crate) fn lower(
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &mut LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<TargetControlTerminator, LoweringError> {
     let AbstractOperation::StructuralCase {
         psi_block,

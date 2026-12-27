@@ -7,7 +7,6 @@ use abstract_operations::AbstractOperation;
 use semantic_vocabulary::PlaceId;
 use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarArgumentSource,
-    TerminalPsiProvenance,
 };
 use terminal_psi::StructuralAccess;
 
@@ -33,7 +32,7 @@ pub(crate) fn lower_field_store(
     scalar_sources: &crate::target_lowering::control_flow::scalar_sources::ScalarSources<'_>,
 
     operations: &mut Vec<TargetUnitOperation>,
-    provenance: &mut TerminalPsiProvenance,
+    provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     let AbstractOperation::StructuralScalarFieldStore {
         psi_operation,

@@ -706,8 +706,8 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
+                operations: std::sync::Arc::from([]),
+                edges: std::sync::Arc::from([]),
             },
             structural: None,
             local_storage_slots: vec![],

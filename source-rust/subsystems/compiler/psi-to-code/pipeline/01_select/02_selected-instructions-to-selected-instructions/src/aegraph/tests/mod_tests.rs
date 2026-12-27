@@ -117,8 +117,8 @@ pub(super) fn build_single_block_fn(
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: TerminalPsiProvenance {
-            operations: Vec::new(),
-            edges: vec![EdgeId::new(1).unwrap()],
+            operations: std::sync::Arc::from([]),
+            edges: std::sync::Arc::from([EdgeId::new(1).unwrap()]),
         },
         structural: None,
         local_storage_slots: Vec::new(),

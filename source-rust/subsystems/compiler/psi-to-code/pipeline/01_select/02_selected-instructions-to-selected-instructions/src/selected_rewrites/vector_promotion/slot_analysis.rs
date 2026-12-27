@@ -1179,8 +1179,8 @@ mod ptr_escape_worklist_tests {
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance {
-                    operations: vec![],
-                    edges: vec![],
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: all_slots
@@ -1294,8 +1294,8 @@ mod ptr_escape_worklist_tests {
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance {
-                    operations: vec![],
-                    edges: vec![],
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: None,
                 local_storage_slots: vec![

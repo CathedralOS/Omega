@@ -1674,8 +1674,8 @@ mod tests {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
-                    operations: Vec::new(),
-                    edges: Vec::new(),
+                    operations: std::sync::Arc::from([]),
+                    edges: std::sync::Arc::from([]),
                 },
                 structural: Some(contract.clone()),
                 structural_block_parameters: Vec::new(),

@@ -46,8 +46,8 @@ fn function() -> SelectedFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![operation],
-                edges: vec![returned],
+                operations: std::sync::Arc::from([operation]),
+                edges: std::sync::Arc::from([returned]),
             },
             structural: None,
             local_storage_slots: Vec::new(),

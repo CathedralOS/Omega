@@ -104,7 +104,7 @@ mod interrupt_installation;
 #[path = "operations/system/program_image.rs"]
 mod program_image;
 
-mod row;
+pub(crate) mod row;
 
 #[path = "operations/system/core_resident.rs"]
 mod core_resident;
@@ -1283,7 +1283,7 @@ pub(crate) fn lower(
         Vec::new()
     };
     let mut lowered = vec![None; entries.len()];
-    let mut block_provenance = vec![TerminalPsiProvenance::default(); entries.len()];
+    let mut block_provenance = vec![row::ProvenanceBuilder::default(); entries.len()];
     let mut live = LiveDefinitions {
         borrowed_reference_sources,
         stored_reference_effects,
@@ -1495,7 +1495,7 @@ pub(crate) fn lower(
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             let terminal = &terminal_node.operation;
             let mut operations = Vec::with_capacity(body.len());
-            block_provenance[position] = TerminalPsiProvenance::default();
+            block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, node) in body.iter().enumerate() {
                 let operation = &node.operation;
@@ -1755,19 +1755,22 @@ pub(crate) fn lower(
             },
         });
     }
-    let mut provenance = TerminalPsiProvenance {
-        operations: Vec::with_capacity(
-            block_provenance
-                .iter()
-                .map(|block| block.operations.len())
-                .sum(),
-        ),
-        edges: Vec::with_capacity(block_provenance.iter().map(|block| block.edges.len()).sum()),
-    };
+    let mut operations = Vec::with_capacity(
+        block_provenance
+            .iter()
+            .map(|block| block.operations.len())
+            .sum(),
+    );
+    let mut edges =
+        Vec::with_capacity(block_provenance.iter().map(|block| block.edges.len()).sum());
     for block in block_provenance {
-        provenance.operations.extend(block.operations);
-        provenance.edges.extend(block.edges);
+        operations.extend(block.operations);
+        edges.extend(block.edges);
     }
+    let provenance = TerminalPsiProvenance {
+        operations: operations.into(),
+        edges: edges.into(),
+    };
     Ok(TargetFunction {
         assembly_return: None,
         assembly_register_versions: std::sync::Arc::from([]),
