@@ -312,6 +312,86 @@ fn collect_operation_obligations(
     }
 }
 
+fn push_path_runtime_index_obligations(
+    machine_id: MachineId,
+    path: &[StructuralPathSegment],
+    obligations: &mut Vec<(MachineId, ObligationId)>,
+) {
+    for (_, obligation_id) in path.iter().filter_map(StructuralPathSegment::runtime_index) {
+        obligations.push((machine_id, obligation_id));
+    }
+}
+
+fn collect_inlined_terminator_edge_obligations(
+    machine_id: MachineId,
+    terminator: &terminal_psi::Terminator,
+    inlined_edges: &[(MachineId, semantic_vocabulary::EdgeId)],
+    obligations: &mut Vec<(MachineId, ObligationId)>,
+) {
+    let edge_inlined = |edge| inlined_edges.binary_search(&(machine_id, edge)).is_ok();
+    for (edge, arguments) in terminator.successor_storage_transfers() {
+        if edge_inlined(edge) {
+            for argument in arguments {
+                push_path_runtime_index_obligations(machine_id, &argument.path, obligations);
+            }
+        }
+    }
+    for (edge, actions) in terminator.cleanup_rosters() {
+        if edge_inlined(edge) {
+            for action in actions {
+                push_path_runtime_index_obligations(machine_id, action.path(), obligations);
+            }
+        }
+    }
+    match terminator {
+        terminal_psi::Terminator::InvokeNoNormal {
+            edge,
+            structural_arguments,
+            ..
+        }
+        | terminal_psi::Terminator::ExternalCompletion {
+            edge,
+            structural_arguments,
+            ..
+        } => {
+            if edge_inlined(*edge) {
+                for argument in structural_arguments {
+                    push_path_runtime_index_obligations(machine_id, &argument.path, obligations);
+                }
+            }
+        }
+        terminal_psi::Terminator::EliminateEmpty { edge, path, .. } => {
+            if edge_inlined(*edge) {
+                push_path_runtime_index_obligations(machine_id, path, obligations);
+            }
+        }
+        terminal_psi::Terminator::StructuralCase { path, cases, .. } => {
+            if cases.iter().any(|case| edge_inlined(case.edge)) {
+                push_path_runtime_index_obligations(machine_id, path, obligations);
+            }
+        }
+        terminal_psi::Terminator::PrivilegeExit {
+            edge,
+            restored_registers: Some(argument),
+            ..
+        } => {
+            if edge_inlined(*edge) {
+                push_path_runtime_index_obligations(machine_id, &argument.path, obligations);
+            }
+        }
+        terminal_psi::Terminator::Jump { .. }
+        | terminal_psi::Terminator::Conditional { .. }
+        | terminal_psi::Terminator::Return { .. }
+        | terminal_psi::Terminator::ReturnUnit { .. }
+        | terminal_psi::Terminator::ReturnStructural { .. }
+        | terminal_psi::Terminator::Crash { .. }
+        | terminal_psi::Terminator::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => {}
+    }
+}
+
 pub(super) fn collect_module_obligations(
     terminal_module: &TerminalModule,
     legalized_plan: &LegalizedOperationPlan,
@@ -451,14 +531,19 @@ pub(super) fn collect_module_obligations(
                     .is_ok()
                 {
                     for projection in block.terminator.storage_uses() {
-                        for (_, obligation_id) in projection
-                            .path
-                            .iter()
-                            .filter_map(StructuralPathSegment::runtime_index)
-                        {
-                            obligations.push((machine.id, obligation_id));
-                        }
+                        push_path_runtime_index_obligations(
+                            machine.id,
+                            projection.path,
+                            &mut obligations,
+                        );
                     }
+                } else {
+                    collect_inlined_terminator_edge_obligations(
+                        machine.id,
+                        &block.terminator,
+                        &inlined_edges,
+                        &mut obligations,
+                    );
                 }
             }
             for operation in machine.operations() {
@@ -560,4 +645,92 @@ pub(super) fn collect_module_obligations(
         }
     }
     obligations
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{EdgeId, PlaceId};
+    use terminal_psi::{StructuralAccess, StructuralArgument, SuccessorEdge, Terminator};
+
+    #[test]
+    fn inlined_terminator_edge_obligations_collects_only_inlined_edges() {
+        let machine = MachineId::new(5).unwrap();
+        let inlined_edge = EdgeId::new(1).unwrap();
+        let uninlined_edge = EdgeId::new(2).unwrap();
+        let target = BlockId::new(2).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let index = ValueId::new(1).unwrap();
+        let inlined_obligation = ObligationId::new(1).unwrap();
+        let uninlined_obligation = ObligationId::new(2).unwrap();
+
+        let jump = Terminator::Jump {
+            edge: inlined_edge,
+            target,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: vec![StructuralArgument {
+                place,
+                path: vec![StructuralPathSegment::RuntimeIndex {
+                    index,
+                    obligation: inlined_obligation,
+                }],
+                access: StructuralAccess::MutableBorrow,
+            }],
+            cleanup_actions: Vec::new(),
+        };
+        let mut jump_obligations = Vec::new();
+        collect_inlined_terminator_edge_obligations(
+            machine,
+            &jump,
+            &[(machine, inlined_edge)],
+            &mut jump_obligations,
+        );
+        assert_eq!(jump_obligations, vec![(machine, inlined_obligation)]);
+
+        let conditional = Terminator::Conditional {
+            condition: index,
+            when_true: SuccessorEdge {
+                edge: inlined_edge,
+                target,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument {
+                    place,
+                    path: vec![StructuralPathSegment::RuntimeIndex {
+                        index,
+                        obligation: inlined_obligation,
+                    }],
+                    access: StructuralAccess::MutableBorrow,
+                }],
+                cleanup_actions: Vec::new(),
+            },
+            when_false: SuccessorEdge {
+                edge: uninlined_edge,
+                target,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument {
+                    place,
+                    path: vec![StructuralPathSegment::RuntimeIndex {
+                        index,
+                        obligation: uninlined_obligation,
+                    }],
+                    access: StructuralAccess::MutableBorrow,
+                }],
+                cleanup_actions: Vec::new(),
+            },
+        };
+        let mut cond_obligations = Vec::new();
+        collect_inlined_terminator_edge_obligations(
+            machine,
+            &conditional,
+            &[(machine, inlined_edge)],
+            &mut cond_obligations,
+        );
+        assert_eq!(cond_obligations, vec![(machine, inlined_obligation)]);
+    }
 }
