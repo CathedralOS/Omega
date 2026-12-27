@@ -1,5 +1,5 @@
-// Dispatches per-machine checking across the active worker budget using LPT
-// weight ordering while preserving deterministic lowest-ID refusal and
+// Dispatches per-machine checking across the active worker budget in ranked
+// batches while preserving deterministic lowest-ID refusal and
 // identity-order output.
 
 use arena::IdTable;
@@ -29,6 +29,28 @@ pub(crate) fn check<T: Send>(
 struct MachineSlot<T> {
     formed: Option<Checked<crate::FormedMachine>>,
     completed: Option<(Checked<T>, crate::ProofSearchActivity)>,
+}
+
+/// Consecutive ranges of a descending cost list put all the expensive
+/// machines on one worker. Deal successive rows in opposite directions
+/// so each range starts a large job and pairs high ranks with low ones.
+fn ranked_lanes<T>(ranked: Vec<T>, workers: usize) -> Vec<Vec<T>> {
+    let width = workers.min(ranked.len());
+    let mut lanes: Vec<_> = (0..width)
+        .map(|_| Vec::with_capacity(ranked.len().div_ceil(width)))
+        .collect();
+    let columns = 0..width;
+    let order = columns.clone().chain(columns.rev()).cycle();
+    for (job, lane) in ranked.into_iter().zip(order) {
+        lanes[lane].push(job);
+    }
+    lanes
+}
+
+pub(crate) fn for_each_ranked<T: Send>(ranked: Vec<T>, work: impl Fn(T) + Sync) {
+    ranked_lanes(ranked, worker_budget::current_workers())
+        .into_par_iter()
+        .for_each(|lane| lane.into_iter().for_each(&work));
 }
 
 /// Project each successful row into its final table in identity order. The
@@ -104,20 +126,17 @@ pub(crate) fn check_with_formed<T: Send, Output>(
     if !jobs.is_sorted_by_key(|job| job.0) {
         jobs.sort_unstable_by_key(|job| job.0);
     }
-    jobs.par_iter_mut()
-        .with_max_len(1)
-        .for_each(|((_, id), tables, slot)| {
-            if id.get() > first_failure.load(Ordering::Relaxed) {
-                return;
-            }
-            let mut local = activity.independent_scope();
-            let verdict = check(*id, tables, slot.formed.take(), &mut local);
-            if verdict.is_err() {
-                first_failure.fetch_min(id.get(), Ordering::Relaxed);
-            }
-            slot.completed = Some((verdict, local));
-        });
-    drop(jobs);
+    for_each_ranked(jobs, |((_, id), tables, slot)| {
+        if id.get() > first_failure.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut local = activity.independent_scope();
+        let verdict = check(id, tables, slot.formed.take(), &mut local);
+        if verdict.is_err() {
+            first_failure.fetch_min(id.get(), Ordering::Relaxed);
+        }
+        slot.completed = Some((verdict, local));
+    });
     // Later jobs can finish before cancellation. Count all their searches
     // even after the lowest failing identity has fixed the refusal.
     let mut failure = None;
@@ -149,6 +168,14 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use worker_budget::ExecutionBudget;
+
+    #[test]
+    fn ranked_batches_spread_heavy_machines_and_keep_partial_rows() {
+        let lanes = ranked_lanes(vec![90, 89, 88, 3, 2, 1, 0], 3);
+        assert_eq!(lanes, [vec![90, 1, 0], vec![89, 2], vec![88, 3]]);
+        assert_eq!(ranked_lanes(vec![2, 1], 4), [vec![2], vec![1]]);
+        assert!(ranked_lanes(Vec::<usize>::new(), 4).is_empty());
+    }
 
     #[test]
     fn nested_batches_share_workers_and_keep_the_lowest_refusal() {
