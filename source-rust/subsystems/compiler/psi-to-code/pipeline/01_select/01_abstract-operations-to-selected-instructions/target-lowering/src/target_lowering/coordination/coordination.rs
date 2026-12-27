@@ -1,22 +1,13 @@
-// Whole-plan target lowering starts here in `lower_to_target_operations`. We
-// verify deployment profile geometry, derive fixed scalar and mixed
-// structural-scalar ABIs for every function, index and validate boundary
-// settlements, installed provider calls, and native callback arguments, and
-// build the plan-wide borrowed-source and stored-effect reference catalogs
-// before lowering each function into a `TargetFunction`. When multiple worker
-// threads are available and the plan has at least two functions, we fan out
-// per-function lowering with per-thread `StructuralTypeLookup` instances, then
-// attach retained function contracts and call-result origins to the resulting
-// `TargetOperationPlan`.
-
-// This module coordinates plan-wide admission and fan-out, and stops at the
-// boundary of individual function lowering (`super::function::lower_function`).
-// It does not interpret control-flow blocks, lay out stack frames, or emit
-// machine code.
+//! Bind the common call and storage contracts before distributing functions.
+//! Each worker lowers and legalizes one graph at a time. The ordered join
+//! combines signatures, installation uses and the closed selection inputs.
 
 use super::function::lower_function;
 use super::scalar_abi::{
     derive_fixed_scalar_function_abi, derive_mixed_structural_scalar_function_abi,
+};
+use crate::preparation::{
+    PreparationEvidence, PreparedCallableInvocations, Projection, ProjectionInputs,
 };
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
@@ -25,6 +16,7 @@ use abstract_operations::AbstractOperationPlan;
 use installed_provider_calls::validate_installed_provider_calls;
 use provider_admission::AdmittedProviderInstallation;
 use settlement_roster::validate_settlement_roster;
+use std::borrow::Cow;
 use target::NativeTarget;
 use target_operations::{BoundarySettlementBinding, TargetFunction, TargetOperationPlan};
 
@@ -41,14 +33,28 @@ pub(crate) struct TargetLoweringOptions<'a> {
     pub(crate) allow_scalar_cleanup: bool,
 }
 
-pub(crate) fn lower_to_target_operations<
-    Workers: legalized_operations::function_ranges::FunctionRanges,
->(
+enum FunctionInput<'a> {
+    Owned(&'a mut optimization_unit::PsiOptimizationFunction),
+    Retained(&'a optimization_unit::PsiOptimizationFunction),
+}
+
+pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::FunctionRanges>(
     plan: &AbstractOperationPlan,
-    unit: &optimization_unit::PsiOptimizationUnit,
+    input: Cow<'_, optimization_unit::PsiOptimizationUnit>,
     target: NativeTarget,
     options: TargetLoweringOptions<'_>,
-) -> Result<TargetOperationPlan, LoweringError> {
+    preparation: ProjectionInputs<'_>,
+    invocations: &PreparedCallableInvocations,
+    selection: optimization_core::OptimizationSelectionIdentity,
+    budget: optimization_core::OptimizationWorkBudget,
+) -> Result<
+    (
+        TargetOperationPlan,
+        legalized_operations::PreparedExecutionPlan,
+    ),
+    LoweringError,
+> {
+    let unit = input.as_ref();
     let TargetLoweringOptions {
         settlement_bindings,
         installation,
@@ -127,17 +133,13 @@ pub(crate) fn lower_to_target_operations<
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let mixed_structural_scalar_abis = {
-        let mut map = DenseIdMap::new();
-        for function in &plan.functions {
-            if let Some(abi) =
-                derive_mixed_structural_scalar_function_abi(function, target, &structural_types)?
-            {
-                map.insert(function.machine, abi);
-            }
-        }
-        map
-    };
+    let mixed_by_function = plan
+        .functions
+        .iter()
+        .map(|function| {
+            derive_mixed_structural_scalar_function_abi(function, target, &structural_types)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let boundary_machines = plan
         .boundary_machines
         .iter()
@@ -215,6 +217,7 @@ pub(crate) fn lower_to_target_operations<
         std::sync::Arc::new(DenseIdMap::new());
     let lower_one = |types: &StructuralTypeLookup<'_>,
                      scratch: &mut super::control_flow::GraphScratch,
+                     mixed_abi: Option<target_operations::MixedStructuralScalarFunctionAbi>,
                      (function, optimized): (
         &abstract_operations::AbstractFunction,
         &optimization_unit::PsiOptimizationFunction,
@@ -279,38 +282,21 @@ pub(crate) fn lower_to_target_operations<
             function,
             optimized,
             &mut lowered,
-            mixed_structural_scalar_abis.contains_key(&function.machine),
+            mixed_abi.is_some(),
         );
+        if lowered.machine != function.machine {
+            return Err(LoweringError::FunctionContract {
+                machine: function.machine,
+                reason: "function contract identity differs",
+            });
+        }
+        lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
+        lowered.mixed_structural_scalar_abi = mixed_abi;
         Ok::<TargetFunction, LoweringError>(lowered)
     };
-    // Publication reads only the admitted plan. Report its errors after
-    // lowering, regardless of which task finishes first.
-    let publish = || crate::preparation::capture_source_publication_from_unit(plan, unit);
-    let resolver = structural_types.worker_factory(target);
-    drop(structural_types);
-    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-        plan.functions.len(),
-        |range| {
-            let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
-            let mut scratch = super::control_flow::GraphScratch::default();
-            range
-                .map(|index| {
-                    let result = lower_one(
-                        &types,
-                        &mut scratch,
-                        (&plan.functions[index], &unit.functions[index]),
-                    );
-                    scratch.reset();
-                    result
-                })
-                .collect::<Result<Vec<_>, _>>()
-        },
-    );
-    let mut functions = Vec::with_capacity(plan.functions.len());
-    for part in parts {
-        functions.extend(part?);
-    }
-    let publication = publish();
+    drop(unit_functions_by_machine);
+    drop(boundary_calls);
+    let publication = crate::preparation::capture_source_publication_from_unit(plan, unit);
     let mut target_plan = TargetOperationPlan {
         publication: publication.map_err(|reason| LoweringError::Publication {
             machine: plan.entry,
@@ -325,7 +311,7 @@ pub(crate) fn lower_to_target_operations<
             .values()
             .flat_map(|callbacks| callbacks.iter().cloned())
             .collect(),
-        functions,
+        functions: Vec::new(),
         proved_value_ranges: plan.proved_value_ranges.clone(),
         place_facts: std::sync::Arc::from(
             plan.functions
@@ -347,14 +333,164 @@ pub(crate) fn lower_to_target_operations<
                 .collect::<Vec<_>>(),
         ),
     };
-    super::function_contract::retain(
+    let resolver = structural_types.worker_factory(target);
+    drop(structural_types);
+    let optimization_unit = unit.identity;
+    let work_schedule = unit.work_schedule;
+    let retain_original = matches!(input, Cow::Borrowed(_));
+    // No cross-function read of optimization nodes remains. Keep shared
+    // obligations and immutable signatures outside the disjoint work rows.
+    let mut owned;
+    let obligations;
+    let (sources, accepted_obligation_facts): (Vec<_>, &[_]) = match input {
+        Cow::Borrowed(original) => (
+            original
+                .functions
+                .iter()
+                .map(FunctionInput::Retained)
+                .enumerate()
+                .collect(),
+            &original.accepted_obligation_facts,
+        ),
+        Cow::Owned(unit) => {
+            owned = unit.functions.into_rows();
+            obligations = unit.accepted_obligation_facts;
+            (
+                owned
+                    .iter_mut()
+                    .map(FunctionInput::Owned)
+                    .enumerate()
+                    .collect(),
+                &obligations,
+            )
+        }
+    };
+    let mut jobs = sources
+        .into_iter()
+        .zip(mixed_by_function)
+        .collect::<Vec<_>>();
+    let evidence = PreparationEvidence {
+        optimization_unit,
+        work_schedule,
+        accepted_obligation_facts,
+    };
+    let projection = Projection::new(&target_plan, evidence, preparation)
+        .map_err(super::optimized::preparation_error)?;
+    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+        &mut jobs,
+        |chunk| {
+            let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+            let mut scratch = super::control_flow::GraphScratch::default();
+            let mut projector = projection.range(&plan.structural_types);
+            let mut originals = Vec::new();
+            for ((index, source), mixed) in chunk {
+                let optimized = match source {
+                    FunctionInput::Retained(row) => *row,
+                    FunctionInput::Owned(row) => &**row,
+                };
+                let function = lower_one(
+                    &types,
+                    &mut scratch,
+                    mixed.take(),
+                    (&plan.functions[*index], optimized),
+                )?;
+                scratch.reset();
+                if let FunctionInput::Owned(row) = source {
+                    row.blocks = Vec::new();
+                    row.facts = Vec::new();
+                }
+                // Lowering errors take precedence over projection errors, even
+                // when the earlier projection failed in a different range.
+                if let Ok(range) = &mut projector {
+                    match range.push(function, retain_original) {
+                        Ok(original) => originals.extend(original),
+                        Err(error) => projector = Err(error),
+                    }
+                }
+            }
+            Ok::<_, LoweringError>((originals, projector.map(|range| range.output)))
+        },
+    );
+    drop(jobs);
+    let mut originals = Vec::new();
+    let mut ranges = Vec::with_capacity(parts.len());
+    for part in parts {
+        let (retained, range) = part?;
+        originals.extend(retained);
+        ranges.push(range);
+    }
+    let ranges = ranges
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(super::optimized::preparation_error)?;
+    let (rosters, abis) = projection
+        .finish(ranges)
+        .map_err(super::optimized::preparation_error)?;
+    target_plan.functions = originals;
+    let proved = if retain_original {
+        target_plan.proved_value_ranges.clone()
+    } else {
+        std::mem::take(&mut target_plan.proved_value_ranges)
+    };
+    let prepared = crate::preparation::seal_execution_plan(
+        &target_plan,
+        proved,
+        evidence,
+        rosters,
+        invocations,
+        abis,
+        selection,
+        budget,
+    )
+    .map_err(super::optimized::preparation_error)?;
+    Ok((target_plan, prepared))
+}
+
+#[cfg(test)]
+fn lower_fixture<Workers: legalized_operations::function_ranges::FunctionRanges>(
+    plan: &AbstractOperationPlan,
+    input: Cow<'_, optimization_unit::PsiOptimizationUnit>,
+    target: NativeTarget,
+) -> Result<
+    (
+        TargetOperationPlan,
+        legalized_operations::PreparedExecutionPlan,
+    ),
+    LoweringError,
+> {
+    let module = terminal_psi::TerminalModule::for_entry(plan.entry);
+    let interrupts = provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi);
+    let helpers =
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+            plan.psi,
+            &module,
+            &interrupts,
+        );
+    let invocations = PreparedCallableInvocations::new(
+        &input,
+        &crate::preparation::NativeCallableBindings::default(),
+    )
+    .unwrap();
+    lower_and_prepare::<Workers>(
         plan,
-        unit,
-        &mut target_plan,
-        scalar_abis,
-        mixed_structural_scalar_abis,
-    )?;
-    Ok(target_plan)
+        input,
+        target,
+        TargetLoweringOptions::default(),
+        ProjectionInputs {
+            origins: crate::preparation::BoundaryOriginFacts {
+                installation: None,
+                target_context: None,
+                module: &module,
+            },
+            installed_interrupts: &interrupts,
+            helpers: &helpers,
+            types: crate::test_support::fixture_types(),
+            eliminate_invariants: false,
+        },
+        &invocations,
+        optimization_core::OptimizationSelections::default().identity(),
+        crate::test_support::standalone_budget(),
+    )
 }
 
 #[test]
@@ -423,26 +559,29 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
             })
         }
     }
-    let serial = lower_to_target_operations::<legalized_operations::function_ranges::SingleRange>(
+    let serial = lower_fixture::<legalized_operations::function_ranges::SingleRange>(
         &plan,
-        &unit,
+        Cow::Borrowed(&unit),
         HOST(),
-        TargetLoweringOptions::default(),
     )
     .unwrap();
-    assert!(serial.functions[0].scalar_abi.is_some());
-    assert!(serial.functions[0].mixed_structural_scalar_abi.is_none());
-    assert!(serial.functions[1].scalar_abi.is_none());
-    assert!(serial.functions[1].mixed_structural_scalar_abi.is_some());
+    assert!(serial.0.functions[0].scalar_abi.is_some());
+    assert!(serial.0.functions[0].mixed_structural_scalar_abi.is_none());
+    assert!(serial.0.functions[1].scalar_abi.is_none());
+    assert!(serial.0.functions[1].mixed_structural_scalar_abi.is_some());
     assert_eq!(
         serial,
-        lower_to_target_operations::<TwoRanges>(
-            &plan,
-            &unit,
-            HOST(),
-            TargetLoweringOptions::default()
-        )
-        .unwrap()
+        lower_fixture::<TwoRanges>(&plan, Cow::Borrowed(&unit), HOST()).unwrap()
+    );
+    let (consumed, streamed) = lower_fixture::<TwoRanges>(&plan, Cow::Owned(unit), HOST()).unwrap();
+    assert_eq!(streamed, serial.1);
+    assert!(consumed.functions.is_empty());
+    assert!(
+        serial
+            .0
+            .functions
+            .iter()
+            .all(|function| !function.graph.blocks.is_empty())
     );
 }
 
@@ -516,11 +655,10 @@ fn case_payload_release_requires_a_live_reference_on_its_edge() {
             WorkScheduleIdentity::new(1).unwrap(),
         )
         .unwrap();
-        lower_to_target_operations::<legalized_operations::function_ranges::SingleRange>(
+        lower_fixture::<legalized_operations::function_ranges::SingleRange>(
             program,
-            &unit,
+            Cow::Owned(unit),
             target::NativeTarget::macos_arm64(),
-            TargetLoweringOptions::default(),
         )
     };
     lower(&program).unwrap();

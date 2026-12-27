@@ -11,7 +11,7 @@ use semantic_vocabulary::{MachineId, StructuralPlaceKind};
 use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
-    program: &'program LegalizedOperationPlan,
+    functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
     incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search; only callers reachable from `external_entries`.
     external_entries: Vec<MachineId>, // Sorted machines callable from outside the closed direct-call graph.
     reachable: Vec<bool>, // Indexed by `program.scalar_functions` position; true when reachable from `external_entries`.
@@ -20,18 +20,51 @@ pub(crate) struct ForeignScalarBackingsIndex<'program> {
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
 }
 
-pub(crate) struct ForeignScalarBackings<'program> {
+pub(crate) struct BackingAnalysis<'program> {
     index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
     geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<'program>,
 }
 
-impl<'program> std::ops::Deref for ForeignScalarBackings<'program> {
+impl<'program> std::ops::Deref for BackingAnalysis<'program> {
     type Target = ForeignScalarBackingsIndex<'program>;
 
     fn deref(&self) -> &Self::Target {
         &self.index
     }
 }
+pub(crate) struct BackingProof {
+    machine: MachineId,
+    coordinate: StructuralArgument,
+    width: u32,
+    result: Result<bool, SelectedInstructionError>,
+}
+
+pub(crate) struct ForeignScalarBackings<'a>(pub &'a [BackingProof]);
+
+impl ForeignScalarBackings<'_> {
+    pub(crate) fn matches(
+        &self,
+        function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+        source: &StructuralArgument,
+        width: u32,
+    ) -> Result<bool, SelectedInstructionError> {
+        self.0
+            .iter()
+            .find(|proof| {
+                proof.machine == function.machine
+                    && proof.coordinate == *source
+                    && proof.width == width
+            })
+            .ok_or_else(|| {
+                SelectedInstructionError::custody_because(
+                    "foreign backing query lost its exact closed function and argument",
+                )
+            })?
+            .result
+            .clone()
+    }
+}
+
 struct Coordinate {
     function: usize,            // Index into `program.scalar_functions`.
     source: StructuralArgument, // Projected structural argument being traced in `function`.
@@ -41,6 +74,7 @@ struct Coordinate {
 impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new(
         program: &'program LegalizedOperationPlan,
+        functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
         external_entries: &[MachineId],
     ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
@@ -59,8 +93,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         roots.sort_unstable();
         roots.dedup();
 
-        let mut machine_positions: Vec<(MachineId, usize)> = program
-            .scalar_functions
+        let mut machine_positions: Vec<(MachineId, usize)> = functions
             .iter()
             .enumerate()
             .map(|(position, function)| (function.machine, position))
@@ -68,10 +101,10 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         machine_positions.sort_unstable_by_key(|&(machine, _)| machine);
 
         let mut context = Self {
-            program,
             incoming: Vec::new(),
             external_entries: roots,
-            reachable: vec![false; program.scalar_functions.len()],
+            reachable: vec![false; functions.len()],
+            functions,
             unresolved_callable_ingress: false,
             callable_invocations,
         };
@@ -87,7 +120,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
             }
         }
         while let Some(position) = worklist.pop() {
-            let function = &program.scalar_functions[position];
+            let function = context.functions[position];
             for instruction in function.instructions() {
                 if let I::Call(call) = &instruction.kind {
                     context.retain_call(
@@ -172,7 +205,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                 use terminal_semantics::callable_values::{
                     CallableInvocationSite, CallableInvocationTarget,
                 };
-                let machine = self.program.scalar_functions[caller].machine;
+                let machine = self.functions[caller].machine;
                 let site = match owner {
                     target_vocabulary::CallSiteOwner::Operation(operation) => {
                         CallableInvocationSite::Invocation(
@@ -234,19 +267,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
     }
 }
 
-impl<'program> ForeignScalarBackings<'program> {
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn new(
-        program: &'program LegalizedOperationPlan,
-        geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
-            'program,
-        >,
-        callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
-    ) -> Result<Self, SelectedInstructionError> {
-        let index = ForeignScalarBackingsIndex::new(program, callable_invocations, &[])?;
-        Ok(Self { index, geometries })
-    }
-
+impl<'program> BackingAnalysis<'program> {
     pub(crate) fn with_index(
         index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
         geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
@@ -256,22 +277,106 @@ impl<'program> ForeignScalarBackings<'program> {
         Self { index, geometries }
     }
 
-    pub(crate) fn matches(
+    // An export may follow an arbitrary chain of caller-provided backings.
+    // Resolve these queries while the caller graphs are still available.
+    // Keep the result at its exact argument and width, including failures,
+    // so selection still reports the first error in instruction order.
+    pub(crate) fn proofs(
         &self,
-        function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+        index: usize,
+    ) -> Result<Vec<BackingProof>, SelectedInstructionError> {
+        use target_vocabulary::StructuralArgumentDerivation;
+        let source = self.functions[index];
+        let (declarations, inputs) = source.native_layout_inputs();
+        let geometry = self
+            .geometries
+            .get(declarations, inputs)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let function =
+            crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
+        let mut proofs = Vec::new();
+        let mut inspect = |argument: &target_vocabulary::TargetStructuralArgument,
+                           semantic: Option<&StructuralArgument>| {
+            let scalar = match &argument.derivation {
+                StructuralArgumentDerivation::IndirectLoan(slots) if slots.last().is_some_and(|slot| slot.scalar_descriptor) =>
+                    crate::instruction_selection::structural_inputs::structural_reference_input::scalar_storage_type(
+                        argument.structural_type, geometry,
+                    ),
+                StructuralArgumentDerivation::WholeBorrow if argument.shape.class == calling_conventions::ValueClass::BorrowedReference =>
+                    borrowed_scalar_source(&function, semantic.map_or(argument.place, |source| source.place)),
+                StructuralArgumentDerivation::WholeBorrow | StructuralArgumentDerivation::IndirectLoan(_)
+                | StructuralArgumentDerivation::Owned | StructuralArgumentDerivation::InlineLoan
+                | StructuralArgumentDerivation::PrimitiveLocal | StructuralArgumentDerivation::FixedByteView
+                | StructuralArgumentDerivation::FixedElementView | StructuralArgumentDerivation::ByteOwnerView => None,
+            };
+            let Some(scalar) = scalar else { return };
+            let width = argument.shape.byte_size;
+            if terminal_semantics::reference_storage_export_byte_width(
+                scalar,
+                semantic.map_or(argument.access, |source| source.access),
+            )
+            .map(u32::from)
+                == Some(width)
+            {
+                return;
+            }
+            let coordinate = semantic.cloned().unwrap_or_else(|| StructuralArgument {
+                place: argument.place,
+                path: argument.path.to_vec(),
+                access: argument.access,
+            });
+            let result = self.matches(index, &coordinate, width);
+            proofs.push(BackingProof {
+                machine: source.machine,
+                coordinate,
+                width,
+                result,
+            });
+        };
+        let inspect_call = |call: &LegalizedScalarCall,
+                            inspect: &mut dyn FnMut(
+            &target_vocabulary::TargetStructuralArgument,
+            Option<&StructuralArgument>,
+        )| {
+            for argument in call.arguments.iter() {
+                if let LegalizedScalarArgument::Structural {
+                    target, semantic, ..
+                } = argument
+                {
+                    inspect(target, Some(semantic));
+                }
+            }
+        };
+        for block in &source.blocks {
+            for row in &block.instructions {
+                if let I::Call(call) = &row.kind {
+                    inspect_call(call, &mut inspect);
+                } else if let I::InstallStaticInterrupt { calls, .. } = &row.kind {
+                    for call in calls.iter() {
+                        inspect_call(call, &mut inspect);
+                    }
+                } else if let I::NormalizedForeignCall(call) = &row.kind {
+                    for argument in call.structural_arguments.iter() {
+                        inspect(argument, None);
+                    }
+                }
+            }
+            if let T::InvokeNoNormal { call, .. } = &block.terminator {
+                inspect_call(call, &mut inspect);
+            }
+            for (_, call) in block.terminator.cleanup_calls() {
+                inspect_call(call, &mut inspect);
+            }
+        }
+        Ok(proofs)
+    }
+
+    fn matches(
+        &self,
+        function: usize,
         source: &StructuralArgument,
         width: u32,
     ) -> Result<bool, SelectedInstructionError> {
-        let function = self
-            .program
-            .scalar_functions
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, &**function))
-            .ok_or_else(|| {
-                SelectedInstructionError::custody_because(
-                    "foreign backing query lost its exact closed function",
-                )
-            })?;
         // An unreachable machine (e.g. a wrapper whose sole caller was inlined
         // away before selection) cannot execute at runtime unless an unresolved
         // indirect call could still enter it.
@@ -289,7 +394,7 @@ impl<'program> ForeignScalarBackings<'program> {
         let mut cursor = 0;
         while cursor < coordinates.len() {
             let function_index = coordinates[cursor].function;
-            let function = &self.program.scalar_functions[function_index];
+            let function = self.functions[function_index];
             let (declarations, inputs) = function.native_layout_inputs();
             let geometry = self.geometries.get(declarations, inputs).ok_or_else(|| {
                 SelectedInstructionError::custody_because(
@@ -956,7 +1061,7 @@ ownership: Vec::new().into(),
 
     #[test]
     fn unreachable_dead_caller_after_inlining_does_not_poison_backing_width() {
-        use super::{ForeignScalarBackings, ForeignScalarBackingsIndex};
+        use super::{BackingAnalysis, ForeignScalarBackingsIndex};
         use legalized_operations::LegalizedOperationPlan;
         use optimization_core::OptimizationUnitIdentity;
         use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId, WorkScheduleIdentity};
@@ -1053,37 +1158,33 @@ ownership: Vec::new().into(),
         .unwrap();
         let index_ok = ForeignScalarBackingsIndex::new(
             &plan_ok,
+            plan_ok.scalar_functions.iter().collect(),
             &callable_invocations,
             &[entry_id, callback_id],
         )
         .unwrap();
-        let backings_ok = ForeignScalarBackings::with_index(index_ok, &geometries_ok);
-        let helper_fn_ok = &plan_ok.scalar_functions[2];
-        let helper_geo_ok = geometries_ok
-            .get(
-                helper_fn_ok.native_layout_inputs().0,
-                helper_fn_ok.native_layout_inputs().1,
+        let backings_ok = BackingAnalysis::with_index(index_ok, &geometries_ok);
+        assert!(backings_ok.matches(2, &param_arg, 8).unwrap());
+        assert!(!backings_ok.matches(3, &param_arg, 8).unwrap());
+        let proof = [super::BackingProof {
+            machine: helper_id,
+            coordinate: param_arg.clone(),
+            width: 8,
+            result: backings_ok.matches(2, &param_arg, 8),
+        }];
+        let closed = super::ForeignScalarBackings(&proof);
+        let native = |index: usize| {
+            let source = &plan_ok.scalar_functions[index];
+            let (types, inputs) = source.native_layout_inputs();
+            crate::instruction_selection::native_geometry::NativeInput::new(
+                source,
+                geometries_ok.get(types, inputs).unwrap(),
             )
-            .unwrap();
-        let helper_input_ok = crate::instruction_selection::native_geometry::NativeInput::new(
-            helper_fn_ok,
-            helper_geo_ok,
-        );
-        assert!(
-            backings_ok
-                .matches(&helper_input_ok, &param_arg, 8)
-                .unwrap()
-        );
-        let cb_fn_ok = &plan_ok.scalar_functions[3];
-        let cb_geo_ok = geometries_ok
-            .get(
-                cb_fn_ok.native_layout_inputs().0,
-                cb_fn_ok.native_layout_inputs().1,
-            )
-            .unwrap();
-        let cb_input_ok =
-            crate::instruction_selection::native_geometry::NativeInput::new(cb_fn_ok, cb_geo_ok);
-        assert!(!backings_ok.matches(&cb_input_ok, &param_arg, 8).unwrap());
+        };
+        assert!(closed.matches(&native(2), &param_arg, 8).unwrap());
+        assert!(closed.matches(&native(2), &param_arg, 4).is_err());
+        assert!(closed.matches(&native(3), &param_arg, 8).is_err());
+        assert!(closed.matches(&native(2), &arg(1, &[1]), 8).is_err());
 
         // 2. Entry passes `u32` (4 bytes) to helper expecting 8 bytes -> must still fail closed.
         let plan_bad = make_plan(u32_id, 4);
@@ -1097,26 +1198,12 @@ ownership: Vec::new().into(),
         .unwrap();
         let index_bad = ForeignScalarBackingsIndex::new(
             &plan_bad,
+            plan_bad.scalar_functions.iter().collect(),
             &callable_invocations,
             &[entry_id, callback_id],
         )
         .unwrap();
-        let backings_bad = ForeignScalarBackings::with_index(index_bad, &geometries_bad);
-        let helper_fn_bad = &plan_bad.scalar_functions[2];
-        let helper_geo_bad = geometries_bad
-            .get(
-                helper_fn_bad.native_layout_inputs().0,
-                helper_fn_bad.native_layout_inputs().1,
-            )
-            .unwrap();
-        let helper_input_bad = crate::instruction_selection::native_geometry::NativeInput::new(
-            helper_fn_bad,
-            helper_geo_bad,
-        );
-        assert!(
-            !backings_bad
-                .matches(&helper_input_bad, &param_arg, 8)
-                .unwrap()
-        );
+        let backings_bad = BackingAnalysis::with_index(index_bad, &geometries_bad);
+        assert!(!backings_bad.matches(2, &param_arg, 8).unwrap());
     }
 }

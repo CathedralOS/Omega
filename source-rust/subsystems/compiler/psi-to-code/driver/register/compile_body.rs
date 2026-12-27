@@ -1,4 +1,4 @@
-//! Run stages 04 through 15 for application entries and private callables.
+//! Run stages 03 through 15 for application entries and private callables.
 //! Callers bind measured handlers between frame planning and instruction encoding.
 //! Validators can request the original stage inputs for verification.
 // Support module for `driver::register`: drives per-body lowering, selection,
@@ -18,7 +18,8 @@ use target_lowering::{
 
 pub use target_lowering::NativeBodyPlanningError;
 
-/// Stage 02's abstract program goes straight to target lowering: the receiving
+/// Each ordered range projects one lowered graph at a time. Only explicit
+/// validation keeps the original target graphs. The receiving
 /// native lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
 pub fn plan_native_body(
     input: VerifiedNativeArtifactInput,

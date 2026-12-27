@@ -26,7 +26,8 @@ impl std::fmt::Display for OptimizedSelectionPipelineError {
 impl std::error::Error for OptimizedSelectionPipelineError {}
 
 pub(crate) fn selection_custody_core(
-    input: &legalized_operations::PreparedInstructionSelection,
+    selections: &optimization_core::OptimizationSelections,
+    budget_per_pass: optimization_core::OptimizationWorkBudget,
     register_environment: &ValidatedTargetRegisterEnvironment,
     bound: &BoundExecutionPlan<'_>,
 ) -> StagedOptimizedCustodyCore {
@@ -35,8 +36,8 @@ pub(crate) fn selection_custody_core(
         psi: plan.psi,
         target: plan.target,
         entry: plan.entry,
-        selection: input.selections.identity(),
-        budget_per_pass: input.budget_per_pass,
+        selection: selections.identity(),
+        budget_per_pass,
         optimization_unit: plan.optimization_unit,
         work_schedule: plan.work_schedule,
         register_environment: register_environment.identity(),

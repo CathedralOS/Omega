@@ -146,7 +146,9 @@ pub(crate) fn admit_abstract_body(
     let take_blocks = !retain_original && wants_inlining && plan.functions.len() >= 2;
     if take_blocks {
         optimization_unit::take_plan_blocks_for_inlining(&mut plan, &mut unit);
-    } else if retain_original || wants_inlining {
+    } else if retain_original {
+        // The inliner skips single-function plans. Only validators need
+        // a second copy of those blocks alongside the optimization unit.
         optimization_unit::restore_plan_blocks(&mut plan, &unit);
     }
     let modified_machines = crate::abstract_inlining::inline_acyclic_calls(

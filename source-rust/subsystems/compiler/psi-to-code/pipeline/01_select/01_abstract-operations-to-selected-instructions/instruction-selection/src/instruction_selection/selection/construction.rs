@@ -1,4 +1,4 @@
-// Selection shares immutable ABI and backing indexes. Each contiguous
+// Selection resolves caller backing proofs before consuming any blocks. Each contiguous
 // function range owns its layout resolver (which caches through RefCell)
 // and recyclable CFG scratch. Join in source order before caller proofs.
 // Scope boundary: `collect_external_entry_machines` marks the program entry,
@@ -16,17 +16,23 @@ pub(crate) use crate::instruction_selection::selection::constraints::require_key
 mod caller_ranges;
 
 #[cfg(feature = "test-support")]
-#[allow(dead_code)]
 pub(super) fn build_plan(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
-    build_plan_with_deferral::<crate::SingleRange>(legalized, environment, false)
+    let mut sources = legalized
+        .plan()
+        .scalar_functions
+        .iter()
+        .map(crate::input::FunctionSource::Retained)
+        .collect::<Vec<_>>();
+    build_plan_with_deferral::<crate::SingleRange>(legalized, &mut sources, environment, false)
         .map(|(plan, _)| plan)
 }
 
 pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     legalized: &BoundExecutionPlan<'_>,
+    sources: &mut [crate::input::FunctionSource<'_>],
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     allow_defer_contracts: bool,
 ) -> Result<(SelectedInstructionPlan, scalar_graph::ContractDeferral), SelectedInstructionError> {
@@ -41,7 +47,8 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     // builds per-thread `NativeGeometries` from the unique catalog set instead
     // of rescanning every function on every thread.
     let mut unique_catalogs = Vec::new();
-    for source in &target.scalar_functions {
+    for source in sources.iter() {
+        let source = source.function();
         let entry = source.native_layout_inputs();
         let key = (
             entry.0.as_ptr() as usize,
@@ -60,7 +67,15 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         {
             continue;
         }
-        unique_catalogs.push((key, entry));
+        // A catalog handle shares immutable declarations. No borrowed
+        // function row has to outlive its last selection pass.
+        unique_catalogs.push((
+            key,
+            source
+                .structural
+                .as_ref()
+                .map(|contract| contract.structural_types.clone()),
+        ));
     }
     if unique_catalogs.len() > 1 {
         unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
@@ -68,15 +83,25 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     }
     let geometry = || {
         crate::instruction_selection::native_geometry::NativeGeometries::new(
-            unique_catalogs.iter().map(|&(_, entry)| entry),
+            unique_catalogs.iter().map(|(_, catalog)| {
+                catalog
+                    .as_ref()
+                    .map_or((&[][..], Default::default()), |catalog| {
+                        (catalog.as_slice(), catalog.storage_inputs())
+                    })
+            }),
             target.target,
         )
         .map_err(|_| SelectedInstructionError::custody())
     };
     let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
-    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
+    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized, sources);
     let backings_result = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
         target,
+        sources
+            .iter()
+            .map(crate::input::FunctionSource::function)
+            .collect(),
         legalized.callable_invocations(),
         &external_entries,
     );
@@ -88,7 +113,27 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         target.execution.clone(),
     )
     .map_err(SelectedInstructionError::custody_because);
-    let backings_index = backings_result?;
+    let proofs = {
+        let index = backings_result?;
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            sources.len(),
+            |range| {
+                let layouts = geometry()?;
+                let analysis = super::foreign_scalar_backings::BackingAnalysis::with_index(
+                    std::sync::Arc::clone(&index),
+                    &layouts,
+                );
+                range
+                    .map(|index| analysis.proofs(index))
+                    .collect::<Result<Vec<_>, _>>()
+            },
+        );
+        let mut proofs = Vec::with_capacity(sources.len());
+        for part in parts {
+            proofs.extend(part?);
+        }
+        proofs
+    };
     let base_contracts = contracts_result?
         .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(legalized.x86_deployment_features)
@@ -115,21 +160,22 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         }
     };
     let analysis = dispatch.then(|| X86DispatchAnalysis::new(Some(&base_contracts), None));
-    let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-        target.scalar_functions.len(),
-        |range| {
+    let mut jobs: Vec<_> = sources.iter_mut().enumerate().collect();
+    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+        &mut jobs,
+        |chunk| {
             let native_geometry = geometry()?;
-            let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-                std::sync::Arc::clone(&backings_index),
-                &native_geometry,
-            );
             let mut instructions = Vec::new();
             let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
             let mut summaries = Vec::new();
             let mut callers = caller_ranges::CallerFacts::default();
-            let bundles = range
-                .map(|index| {
-                    let source = &target.scalar_functions[index];
+            let bundles = chunk
+                .iter_mut()
+                .map(|(ordinal, input)| {
+                    let index = *ordinal;
+                    let source = input.function();
+                    let backings =
+                        super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
                     let (declarations, inputs) = source.native_layout_inputs();
                     let normalize_entry_integers =
                         base_contracts.requires_entry_integer_normalization(source.machine);
@@ -157,13 +203,21 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                     } else {
                         record(&mut callers, &bundle);
                     }
+                    // Retain only blocks that could need a second width
+                    // selection after the caller feature proofs arrive.
+                    if !dispatch
+                        || !needs_wide_reselect(source, legalized.x86_deployment_features, None)
+                    {
+                        input.release_blocks();
+                    }
                     Ok::<_, SelectedInstructionError>(bundle)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok::<_, SelectedInstructionError>((bundles, summaries, callers))
         },
     );
-    let mut bundles = Vec::with_capacity(target.scalar_functions.len());
+    drop(jobs);
+    let mut bundles = Vec::with_capacity(sources.len());
     let mut summaries = Vec::new();
     let mut facts = Vec::new();
     for part in parts {
@@ -177,36 +231,33 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
     let mut entries = Vec::new();
     if dispatch {
-        use target::X86TargetFeature::Avx;
         summaries.sort_unstable_by_key(|summary| summary.machine());
         entries = dispatch_entries(&summaries, &base_contracts);
         drop(summaries);
         // Feature proofs are in machine order. Reassociate the mutable slots
         // with source ordinals so failures stay in source order and replacement
         // drops the old graph immediately, even if every function changes.
-        let mut indices: Vec<_> = (0..target.scalar_functions.len()).collect();
-        indices.sort_unstable_by_key(|&index| target.scalar_functions[index].machine);
-        let mut jobs: Vec<_> = indices
+        let mut inputs: Vec<_> = sources.iter_mut().enumerate().collect();
+        inputs.sort_unstable_by_key(|(_, source)| source.function().machine);
+        let mut jobs: Vec<_> = inputs
             .into_iter()
             .zip(bundles.iter_mut().zip(&entries))
             .collect();
-        jobs.sort_unstable_by_key(|job| job.0);
+        jobs.sort_unstable_by_key(|((index, _), _)| *index);
         let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
             &mut jobs,
             |chunk| {
                 let native_geometry = geometry()?;
                 let mut instructions = Vec::new();
                 let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
-                let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-                    std::sync::Arc::clone(&backings_index),
-                    &native_geometry,
-                );
                 // Rebuild the complete bundle before refining ranges. A different register
                 // width changes scratch registers, instruction identities and projections.
                 let mut callers = caller_ranges::CallerFacts::default();
-                for (ordinal, (bundle, entry)) in chunk {
+                for ((ordinal, input), (bundle, entry)) in chunk {
                     let index = *ordinal;
-                    let source = &target.scalar_functions[index];
+                    let source = input.function();
+                    let backings =
+                        super::foreign_scalar_backings::ForeignScalarBackings(&proofs[index]);
                     if bundle.function.machine != source.machine {
                         return Err(SelectedInstructionError::custody());
                     }
@@ -214,32 +265,10 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                         entry: **entry,
                         blocks: &bundle.local_wide_features,
                     };
-                    let deployment = legalized.x86_deployment_features.with_implied();
-                    use super::scalar_graph::structural::scalars::{packed_f32x8, packed_int256};
-                    let needs_wide_reselect =
-                        source
-                            .blocks
-                            .iter()
-                            .enumerate()
-                            .any(|(source_index, block)| {
-                                let features = proof.at(source_index).with_implied();
-                                if features == deployment {
-                                    return false;
-                                }
-                                let newly_avx = !deployment.contains(Avx) && features.contains(Avx);
-                                block.instructions.iter().any(|row| {
-                                    scalar_graph::wide_x86_feature(&row.kind).is_some_and(
-                                        |feature| {
-                                            !deployment.contains(feature)
-                                                && features.contains(feature)
-                                        },
-                                    ) || (newly_avx
-                                        && (packed_int256::is_int256_op(&row.kind)
-                                            || packed_f32x8::is_f32x8_op(&row.kind)))
-                                }) || (newly_avx && !block.structural_parameters.is_empty())
-                            });
-                    if !needs_wide_reselect {
+                    if !needs_wide_reselect(source, legalized.x86_deployment_features, Some(&proof))
+                    {
                         record(&mut callers, bundle);
+                        input.release_blocks();
                         continue;
                     }
                     let (declarations, inputs) = source.native_layout_inputs();
@@ -263,6 +292,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
                         &mut reselect_scratch,
                         &mut instructions,
                     )?;
+                    input.release_blocks();
                     **bundle = replacement;
                     record(&mut callers, bundle);
                 }
@@ -335,11 +365,40 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
     ))
 }
 
+/// Before dispatch entries are known, consider every feature possible.
+/// Once proved, test the same instruction and parameter requirements
+/// against the exact availability at each block.
+fn needs_wide_reselect(
+    source: &legalized_operations::LegalizedScalarFunction,
+    deployment: target::X86FeatureSet,
+    proof: Option<&scalar_graph::WideFeatures<'_>>,
+) -> bool {
+    use super::scalar_graph::structural::scalars::{packed_f32x8, packed_int256};
+    use target::X86TargetFeature::Avx;
+    let deployment = deployment.with_implied();
+    source.blocks.iter().enumerate().any(|(index, block)| {
+        let available = proof.map(|proof| proof.at(index).with_implied());
+        let gained = |feature| {
+            !deployment.contains(feature)
+                && available.is_none_or(|features| features.contains(feature))
+        };
+        let newly_avx = gained(Avx);
+        (newly_avx && !block.structural_parameters.is_empty())
+            || block.instructions.iter().any(|row| {
+                scalar_graph::wide_x86_feature(&row.kind).is_some_and(gained)
+                    || (newly_avx
+                        && (packed_int256::is_int256_op(&row.kind)
+                            || packed_f32x8::is_f32x8_op(&row.kind)))
+            })
+    })
+}
+
 /// Selection also excludes installation handlers and address-taken machines
 /// from the direct-call convention, and checks whether explicit AVX feature
 /// probes require caller proofs before wide reselection.
 fn scan_entry_and_dispatch_facts(
     legalized: &BoundExecutionPlan<'_>,
+    sources: &[crate::input::FunctionSource<'_>],
 ) -> (bool, Vec<semantic_vocabulary::MachineId>) {
     use legalized_operations::LegalizedScalarInstructionKind;
     let target = legalized.plan();
@@ -397,8 +456,8 @@ fn scan_entry_and_dispatch_facts(
         (has_avx_probe, local_entries)
     };
     let mut has_avx_probe = false;
-    for function in &target.scalar_functions {
-        let (found_probe, local_entries) = scan_function(function);
+    for function in sources {
+        let (found_probe, local_entries) = scan_function(function.function());
         has_avx_probe |= found_probe;
         entries.extend(local_entries);
     }
