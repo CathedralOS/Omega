@@ -6166,7 +6166,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
                                                     require_ok((fn_sym as u64) <= typed.sym_types.length);
                                                     require_ok(xs_sym > 0u32);
                                                     require_ok((xs_sym as u64) <= typed.sym_types.length);
-                                                    |tside|::sym_types_set(@mutable typed, (fn_sym - 1u32) as u64, fn_ty);
+                                                    |tside|::sym_types_set(@mutable typed, (fn_sym -| 1u32) as u64, fn_ty);
                                                     |tside|::sym_types_set(@mutable typed, (xs_sym - 1u32) as u64, arr_ty);
                                                     require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
 
@@ -6658,7 +6658,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
                                                     require_ok((step_sym as u64) <= typed.sym_types.length);
                                                     require_ok(cell_sym > 0u32);
                                                     require_ok((cell_sym as u64) <= typed.sym_types.length);
-                                                    |tside|::sym_types_set(@mutable typed, (fn_sym - 1u32) as u64, fn_ty);
+                                                    |tside|::sym_types_set(@mutable typed, (fn_sym -| 1u32) as u64, fn_ty);
                                                     |tside|::sym_types_set(@mutable typed, (step_sym - 1u32) as u64, step_ty);
                                                     |tside|::sym_types_set(@mutable typed, (cell_sym - 1u32) as u64, |tside|::TYPE_U32);
                                                     require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
@@ -11546,7 +11546,7 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
                                     require_ok((local_sym as u64) <= typed.sym_types.length);
                                     require_ok(marker_sym > 0u32);
                                     require_ok((marker_sym as u64) <= typed.sym_types.length);
-                                    |tside|::sym_types_set(@mutable typed, (fn_sym - 1u32) as u64, fn_ty);
+                                    |tside|::sym_types_set(@mutable typed, (fn_sym -| 1u32) as u64, fn_ty);
                                     |tside|::sym_types_set(@mutable typed, (local_sym - 1u32) as u64, |tside|::TYPE_U8);
                                     |tside|::sym_types_set(@mutable typed, (marker_sym - 1u32) as u64, |tside|::TYPE_NONE);
                                     require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
@@ -15788,8 +15788,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
             let field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, box_sym, field_name, true, 0u32, 12u64, 17u64);
             require_ok(fn_sym > 0u32);
             require_ok((fn_sym as u64) <= |rside|::MAX_SYMBOLS);
-            |rside|::type_parameters_set(@mutable resolved, (fn_sym - 1u32) as u64, make_span(0u64, 1u64));
-            |rside|::generic_binders_set(@mutable resolved, (fn_sym - 1u32) as u64, |rside|::GenericBinders { plain_types: false, bounded: false,.. });
+            |rside|::type_parameters_set(@mutable resolved, (fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |rside|::generic_binders_set(@mutable resolved, (fn_sym -| 1u32) as u64, |rside|::GenericBinders { plain_types: false, bounded: false,.. });
 
             match |tside|::typed_syntax_side_table_create() {
                 |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
@@ -16689,7 +16689,7 @@ public machine test_generic_slice_length_param_comparison_twins()
                                             require_ok(src_sym > 0u32);
                                             require_ok(dst_sym > 0u32);
                                             require_ok(idx_sym > 0u32);
-                                            |rside|::type_parameters_set(@mutable resolved, (fn_sym - 1u32) as u64, make_span(0, 1));
+                                            |rside|::type_parameters_set(@mutable resolved, (fn_sym -| 1u32) as u64, make_span(0, 1));
 
                                             let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, binder_sym, 0u32, 0u32);
                                             let slice_item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, item_ty, 0u32, 0u32);
@@ -19076,7 +19076,7 @@ machine run_atomic_case(
                 crash Trap;
             },
             true -> {
-                |tside|::sym_types_set(typed, (fn_sym - 1u32) as u64, fn_ty);
+                |tside|::sym_types_set(typed, (fn_sym -| 1u32) as u64, fn_ty);
             }
         };
         match cell_sym > 0u32 && (cell_sym as u64) <= typed.sym_types.length {
@@ -19814,6 +19814,112 @@ public machine test_static_const_literal_lowering()
         let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (inst_id - 1u32) as u64);
         require_ok(inst.op == expected_op && inst.type_id == carrier && inst.imm_u64 == expected_imm);
     }
+}
+
+public machine test_const_parameter_array_instance_types()
+    satisfies StaticConstLiteralLowerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "query_procargs2");
+            let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 0u64);
+            let cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Capacity");
+            let cap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fn_sym, cap_name, true, 0u32, 0u64, 0u64);
+            let other_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "other_fn");
+            let other_fn_sym: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_MACHINE,
+                |rside|::ROOT_SYMBOL,
+                other_fn_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let other_cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "OtherCap");
+            let other_cap_sym: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_GENERIC_PARAM,
+                other_fn_sym,
+                other_cap_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            require_ok(fn_sym != |rside|::SYMBOL_NONE && cap_sym != |rside|::SYMBOL_NONE && other_fn_sym != |rside|::SYMBOL_NONE && other_cap_sym != |rside|::SYMBOL_NONE);
+            |rside|::type_parameters_set(@mutable resolved, (fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |rside|::type_parameters_set(@mutable resolved, (other_fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+
+            mutable typed: |tside|::TypedSyntaxSideTable = test_typed();
+            init_test_typed(@mutable typed);
+            let open_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::ConstParameter { symbol: cap_sym });
+            let open_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, open_arr, |tside|::REF_ACCESS_MUTABLE, 0u32);
+            let closed_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4096u64 });
+            let closed_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, closed_arr, |tside|::REF_ACCESS_MUTABLE, 0u32);
+            let other_arr: u32 = |tside|::intern_array(
+                @mutable typed.pool,
+                |tside|::TYPE_U8,
+                |tside|::FixedArrayLength::ConstParameter { symbol: other_cap_sym }
+            );
+            let literal_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 16u64 });
+            let cap_4096: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 4096u64);
+            let cap_9999: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 9999u64);
+            require_ok(open_arr != |tside|::TYPE_NONE && open_ref != |tside|::TYPE_NONE && closed_arr != |tside|::TYPE_NONE && closed_ref != |tside|::TYPE_NONE
+                && other_arr != |tside|::TYPE_NONE && literal_arr != |tside|::TYPE_NONE && cap_4096 != |tside|::TYPE_NONE && cap_9999 != |tside|::TYPE_NONE);
+
+            match |pside|::prepared_syntax_side_table_create() {
+                |pside|::PreparedCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                    init_test_prepared(@mutable prepared);
+                    let type_syms: [u32; 1] = [0u32];
+                    let structures_ok: [u32; 1] = [cap_4096];
+                    let spec_ok: u32 = |pside|::register_application(@mutable prepared, fn_sym, 0u32, false, 1u64, @type_syms[..], @structures_ok[..]);
+                    let structures_missing: [u32; 1] = [cap_9999];
+                    let spec_missing: u32 = |pside|::register_application(@mutable prepared, fn_sym, 0u32, false, 1u64, @type_syms[..], @structures_missing[..]);
+                    require_ok(spec_ok != |pside|::SPEC_NONE && spec_missing != |pside|::SPEC_NONE);
+
+                    // Positive twin: [u8; Capacity] and @mutable [u8; Capacity] close to 4096.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, open_arr) == closed_arr);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, open_ref) == closed_ref);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, literal_arr) == literal_arr);
+
+                    mutable bindings_ok: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_ok, @mutable bindings_ok);
+                    require_ok(|instance_types|::lookup(@bindings_ok, open_arr) == closed_arr);
+                    require_ok(|instance_types|::lookup(@bindings_ok, open_ref) == closed_ref);
+                    require_ok(|instance_types|::lookup(@bindings_ok, literal_arr) == literal_arr);
+                    // Fail-closed negative twin: unrelated owner's ConstParameter stays TYPE_NONE.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, other_arr) == |tside|::TYPE_NONE);
+                    require_ok(|instance_types|::lookup(@bindings_ok, other_arr) == |tside|::TYPE_NONE);
+                    |instance_types|::substitution_release(move bindings_ok);
+
+                    // Fail-closed negative twin: uninterned closed length 9999 returns TYPE_NONE.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_missing, spec_missing, open_arr) == |tside|::TYPE_NONE);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_missing, spec_missing, open_ref) == |tside|::TYPE_NONE);
+                    mutable bindings_missing: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_missing, @mutable bindings_missing);
+                    require_ok(|instance_types|::lookup(@bindings_missing, open_arr) == |tside|::TYPE_NONE);
+                    require_ok(|instance_types|::lookup(@bindings_missing, open_ref) == |tside|::TYPE_NONE);
+                    |instance_types|::substitution_release(move bindings_missing);
+
+                    |pside|::prepared_syntax_side_table_release(move prepared);
+                }
+            };
+            |tside|::typed_syntax_side_table_release(move typed);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public trait ConstDestinationAndPreludeLowerTests {
