@@ -60,6 +60,7 @@ mod data_subjects;
 #[cfg(test)]
 #[path = "tests/law_arithmetic.rs"]
 mod law_arithmetic;
+pub(crate) mod online_stream;
 mod theorems;
 pub use data_subjects::{DataFieldShape, DataSubject, DataSubjectShape};
 pub use theorems::{
@@ -510,11 +511,28 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
 /// after the prefix and `CheckedIntegerPrefix::verify_proof_evidence` checks it.
 /// Proof evidence records that do not touch integers return `None` and start with an
 /// empty signature.
+pub(super) fn required_integer_theory_tier_for_premises(
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+) -> Option<mathematical_kernel::arithmetic::IntegerTheoryTier> {
+    required_integer_theory_tier_optional(goal, assumptions, semantic_axioms, None)
+}
+
 fn required_integer_theory_tier(
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
     proof: &ProofNode,
+) -> Option<mathematical_kernel::arithmetic::IntegerTheoryTier> {
+    required_integer_theory_tier_optional(goal, assumptions, semantic_axioms, Some(proof))
+}
+
+fn required_integer_theory_tier_optional(
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    proof: Option<&ProofNode>,
 ) -> Option<mathematical_kernel::arithmetic::IntegerTheoryTier> {
     use crate::PrimitiveJudgment;
     use mathematical_kernel::arithmetic::IntegerTheoryTier;
@@ -887,7 +905,26 @@ fn required_integer_theory_tier(
     scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
 
     let mut nodes = Vec::with_capacity(16);
-    nodes.push(proof);
+    match proof {
+        Some(root_proof) => nodes.push(root_proof),
+        None => {
+            for proposition in std::iter::once(goal)
+                .chain(assumptions)
+                .chain(semantic_axioms)
+            {
+                if matches!(
+                    proposition,
+                    Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                ) {
+                    needs.need(IntegerTheoryTier::Order);
+                }
+            }
+        }
+    }
     let mut visited = FlatU64Set::new();
     while let Some(node) = nodes.pop() {
         if !visited.insert(std::ptr::from_ref(node) as usize as u64) {

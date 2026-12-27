@@ -68,6 +68,7 @@ pub use module_analyses::{
     BorrowedStorageMachineSemantics, BoundaryProviderIndex, DescriptorRowFamily, DescriptorRowView,
     DescriptorRows, MachineSlots, ModuleAnalyses, ReusableModuleAnalyses, StructuralDomainIndex,
 };
+pub use proof_admission;
 pub(crate) use proofs::membership_facts;
 pub use proofs::{inhabitation, theorems};
 pub use references::reference_ends;

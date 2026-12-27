@@ -246,9 +246,9 @@ impl AcceptedRuleSet {
 }
 
 #[derive(Default)]
-struct AcceptanceBuilder {
-    ambient_assumption_count: usize, // Cutoff separating ambient assumptions (< count) from scoped locals (>= count).
-    rules: AcceptedRuleSet,
+pub(crate) struct AcceptanceBuilder {
+    pub(crate) ambient_assumption_count: usize, // Cutoff separating ambient assumptions (< count) from scoped locals (>= count).
+    pub(crate) rules: AcceptedRuleSet,
     assumptions: PremiseRoster,
     semantic_axioms: PremiseRoster,
 }
@@ -264,7 +264,10 @@ impl AcceptanceBuilder {
         self.semantic_axioms.record(index, proposition);
     }
 
-    fn finish(self, mathematical_core: MathematicalCoreDecision) -> ProofEvidenceAcceptance {
+    pub(crate) fn finish(
+        self,
+        mathematical_core: MathematicalCoreDecision,
+    ) -> ProofEvidenceAcceptance {
         ProofEvidenceAcceptance {
             rules: self.rules.into_vec(),
             assumptions: self.assumptions.premises,
@@ -626,9 +629,9 @@ pub(crate) fn cites_validated_premise_split(
 }
 
 #[derive(Clone, Copy)]
-struct AssumptionScope<'a> {
-    ambient: &'a [Proposition],   // Indices `0..ambient.len()`.
-    local: &'a [&'a Proposition], // Indices `ambient.len()..`, pushed by enclosing implications/disjunctions.
+pub(crate) struct AssumptionScope<'a> {
+    pub(crate) ambient: &'a [Proposition], // Indices `0..ambient.len()`.
+    pub(crate) local: &'a [&'a Proposition], // Indices `ambient.len()..`, pushed by enclosing implications/disjunctions.
 }
 
 impl<'a> AssumptionScope<'a> {
@@ -810,7 +813,7 @@ pub fn case_exhaustion_cases(
     Ok((root.ok_or(MISMATCH)?, cases))
 }
 
-fn check_node_locally(
+pub(crate) fn check_node_locally(
     context: &PropositionContext,
     assumptions: AssumptionScope<'_>,
     semantic_axioms: &[Proposition],

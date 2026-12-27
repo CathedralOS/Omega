@@ -17,6 +17,7 @@ pub mod catalogs;
 pub mod contracts;
 pub mod evidence;
 pub mod machine_declarations;
+pub mod oracle_bitstream;
 pub mod proof_declarations;
 pub mod proof_evidence;
 pub mod reach;

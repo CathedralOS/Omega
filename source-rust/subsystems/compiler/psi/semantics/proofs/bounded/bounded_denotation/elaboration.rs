@@ -180,7 +180,7 @@ pub(super) struct ChildEvidence<'p> {
     overflow: std::vec::IntoIter<(&'p ProofNode, TermHandle)>,
 }
 
-impl ChildEvidence<'_> {
+impl<'p> ChildEvidence<'p> {
     fn take(&mut self, expected: &ProofNode) -> TermHandle {
         let (child_proof, term) = if self.inline_pos < self.inline_len {
             let entry = self.inline[self.inline_pos]
@@ -197,7 +197,26 @@ impl ChildEvidence<'_> {
         );
         term
     }
-    fn finish(mut self) {
+    pub(super) fn from_pairs(pairs: Vec<(&'p ProofNode, TermHandle)>) -> Self {
+        let mut inline = [None; 3];
+        let mut inline_len = 0usize;
+        let mut overflow = Vec::new();
+        for pair in pairs {
+            if inline_len < 3 {
+                inline[inline_len] = Some(pair);
+                inline_len += 1;
+            } else {
+                overflow.push(pair);
+            }
+        }
+        Self {
+            inline,
+            inline_pos: 0,
+            inline_len,
+            overflow: overflow.into_iter(),
+        }
+    }
+    pub(super) fn finish(mut self) {
         assert!(
             self.inline_pos == self.inline_len && self.overflow.next().is_none(),
             "all child evidence consumed"
@@ -439,7 +458,7 @@ pub(super) struct Scope {
     pub(super) scope_id: u64,
 }
 impl Scope {
-    fn current(elaboration: &Elaboration<'_>) -> Self {
+    pub(super) fn current(elaboration: &Elaboration<'_>) -> Self {
         Self {
             depth: elaboration.depth,
             roster: elaboration.local_roster.len(),
@@ -447,27 +466,27 @@ impl Scope {
             scope_id: elaboration.scope_id,
         }
     }
-    fn restore(self, e: &mut Elaboration<'_>) {
+    pub(super) fn restore(self, e: &mut Elaboration<'_>) {
         e.depth = self.depth;
         e.local_positions.truncate(self.positions);
         e.local_roster.truncate(self.roster);
         e.scope_id = self.scope_id;
     }
-    fn close_hypothesis(self, e: &mut Elaboration<'_>) {
+    pub(super) fn close_hypothesis(self, e: &mut Elaboration<'_>) {
         assert_eq!(
             (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth + 1, self.roster + 1, self.positions + 1)
         );
         self.restore(e);
     }
-    fn close_intermediate(self, e: &mut Elaboration<'_>) {
+    pub(super) fn close_intermediate(self, e: &mut Elaboration<'_>) {
         assert_eq!(
             (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth + 1, self.roster, self.positions)
         );
         self.restore(e);
     }
-    fn assert_current(self, e: &Elaboration<'_>) {
+    pub(super) fn assert_current(self, e: &Elaboration<'_>) {
         assert_eq!(
             (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth, self.roster, self.positions)

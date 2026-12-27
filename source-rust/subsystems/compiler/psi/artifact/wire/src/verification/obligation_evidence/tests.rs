@@ -583,3 +583,184 @@ fn proof_evidence_decoder_rejects_marker_and_noncanonical_child_references() {
         Err(CodecError::NonCanonicalTermTable(_))
     ));
 }
+
+#[test]
+fn online_oracle_verifier_matches_proof_node_and_rejects_tampered_bitstreams() {
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, PropositionContext, ScalarTerm, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let val_a = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u64_ty));
+    let val_b = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty));
+    let lit_10 = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(10)).unwrap();
+
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(u64_ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)),
+    ])
+    .unwrap();
+
+    // Multi-rule proof: a < b, b <= 10 |- a <= 10 (via IntegerOrderWeakening + IntegerStrictOrderTransitivity)
+    let a_lt_b = Proposition::LessThan(val_a.clone(), val_b.clone());
+    let b_le_10 = Proposition::LessOrEqual(val_b.clone(), lit_10.clone());
+    let a_lt_10 = Proposition::LessThan(val_a.clone(), lit_10.clone());
+    let goal = Proposition::LessOrEqual(val_a, lit_10);
+    let assumptions = vec![a_lt_b.clone(), b_le_10.clone()];
+    let proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::IntegerOrderWeakening {
+            relation: Arc::new(ProofNode {
+                conclusion: a_lt_10,
+                rule: ProofRule::IntegerStrictOrderTransitivity {
+                    left_to_middle: Arc::new(ProofNode {
+                        conclusion: a_lt_b,
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    middle_to_right: Arc::new(ProofNode {
+                        conclusion: b_le_10,
+                        rule: ProofRule::Assumption { index: 1 },
+                    }),
+                },
+            }),
+        },
+    };
+    let envelope = ProofEvidenceEnvelope {
+        identity: EvidenceIdentity::new(7).unwrap(),
+        proof_system_marker: ProofSystemMarker::CURRENT,
+        proof,
+    };
+
+    let seal = ObligationEvidenceSeal::seal(
+        MachineId::new(1).unwrap(),
+        ObligationId::new(9).unwrap(),
+        &goal,
+        &assumptions,
+        &[],
+        &envelope,
+    )
+    .unwrap();
+
+    let decoded = seal.decode_hypotheses_and_oracle().unwrap();
+    assert_eq!(decoded.assumptions, assumptions);
+    assert!(decoded.axioms.is_empty());
+    // Both conclusions of `IntegerOrderWeakening` and `IntegerStrictOrderTransitivity`
+    // right child + root goal are synthesized; `Assumption` uses 1 bit; 0 literal bytes!
+    assert_eq!(decoded.literal_bytes.len(), 0);
+
+    let online_route = ObligationEvidenceSeal::verify_oracle_streams_online(
+        &context,
+        &goal,
+        &decoded.assumptions,
+        &decoded.axioms,
+        &decoded.axioms,
+        decoded.identity,
+        decoded.proof_system_marker,
+        decoded.bit_bytes,
+        decoded.literal_bytes,
+    )
+    .expect("online oracle verifier must accept valid proof");
+    let tree_route = terminal_semantics::proof_admission::verify_proof_evidence_borrowed(
+        &context,
+        &goal,
+        &assumptions,
+        &[],
+        envelope.as_ref(),
+    )
+    .expect("tree verifier must accept valid proof");
+    assert_eq!(online_route, tree_route);
+
+    // Every truncation of oracle bit_bytes fails closed.
+    for cut in 0..decoded.bit_bytes.len() {
+        assert!(
+            ObligationEvidenceSeal::verify_oracle_streams_online(
+                &context,
+                &goal,
+                &decoded.assumptions,
+                &decoded.axioms,
+                &decoded.axioms,
+                decoded.identity,
+                decoded.proof_system_marker,
+                &decoded.bit_bytes[..cut],
+                decoded.literal_bytes,
+            )
+            .is_err(),
+            "truncated oracle bitstream at {cut} must fail closed"
+        );
+    }
+
+    // Every single-bit flip in oracle bit_bytes fails closed at the kernel!
+    for byte_idx in 0..decoded.bit_bytes.len() {
+        for bit in 0..8u8 {
+            let mut flipped = decoded.bit_bytes.to_vec();
+            flipped[byte_idx] ^= 1 << bit;
+            assert!(
+                ObligationEvidenceSeal::verify_oracle_streams_online(
+                    &context,
+                    &goal,
+                    &decoded.assumptions,
+                    &decoded.axioms,
+                    &decoded.axioms,
+                    decoded.identity,
+                    decoded.proof_system_marker,
+                    &flipped,
+                    decoded.literal_bytes,
+                )
+                .is_err(),
+                "bit-flip at byte {byte_idx} bit {bit} must fail closed"
+            );
+        }
+    }
+
+    // Trailing garbage byte in either stream fails closed.
+    let mut extra_bits = decoded.bit_bytes.to_vec();
+    extra_bits.push(0);
+    assert!(
+        ObligationEvidenceSeal::verify_oracle_streams_online(
+            &context,
+            &goal,
+            &decoded.assumptions,
+            &decoded.axioms,
+            &decoded.axioms,
+            decoded.identity,
+            decoded.proof_system_marker,
+            &extra_bits,
+            decoded.literal_bytes,
+        )
+        .is_err()
+    );
+
+    let mut extra_lits = decoded.literal_bytes.to_vec();
+    extra_lits.push(0);
+    assert!(
+        ObligationEvidenceSeal::verify_oracle_streams_online(
+            &context,
+            &goal,
+            &decoded.assumptions,
+            &decoded.axioms,
+            &decoded.axioms,
+            decoded.identity,
+            decoded.proof_system_marker,
+            decoded.bit_bytes,
+            &extra_lits,
+        )
+        .is_err()
+    );
+
+    // Goal substitution with the same oracle bitstream fails closed.
+    assert!(
+        ObligationEvidenceSeal::verify_oracle_streams_online(
+            &context,
+            &Proposition::Falsehood,
+            &decoded.assumptions,
+            &decoded.axioms,
+            &decoded.axioms,
+            decoded.identity,
+            decoded.proof_system_marker,
+            decoded.bit_bytes,
+            decoded.literal_bytes,
+        )
+        .is_err()
+    );
+}

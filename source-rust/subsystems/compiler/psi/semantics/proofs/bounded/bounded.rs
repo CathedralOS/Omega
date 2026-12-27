@@ -54,6 +54,9 @@ pub use admission::{
     ProofSystemMarker, verify_obligation, verify_obligation_with_machine_parameters,
     verify_proof_evidence_borrowed,
 };
+pub use bounded_denotation::online_stream::{
+    OnlineProofRule, OnlineProofStream, verify_online_proof_stream,
+};
 pub use bounded_denotation::{
     BoundedDenotation, BoundedDenotationError, BoundedImplicationType, BoundedTheorem,
     BoundedTheoremError, DataFieldShape, DataSubject, DataSubjectShape, SourceContentTheory,

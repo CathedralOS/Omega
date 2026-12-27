@@ -323,7 +323,7 @@ fn stage06_obligation_evidence_digest_is_deterministic_non_zero_and_sensitive() 
         machine,
         obligation_one,
         &Proposition::Truth,
-        &[],
+        &[Proposition::Truth],
         &[],
         &proof_one,
     )
@@ -404,7 +404,7 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
             machine_id,
             obl,
             &goal,
-            &[],
+            std::slice::from_ref(&goal),
             &[],
             &ProofEvidenceEnvelope {
                 identity: EvidenceIdentity::new(1).unwrap(),

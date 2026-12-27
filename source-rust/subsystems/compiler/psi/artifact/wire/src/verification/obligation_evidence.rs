@@ -8,7 +8,7 @@
 // over their canonical wire encoding. `EvidenceSeals` binds a copy-on-write
 // `EvidenceSealList` (`Arc<Vec<_>>`) to a `TerminalPsiIdentity` so seals from one
 // build can never be reattached to a different module. Companion wire records use
-// the separate `PSIOEVD\0` magic (`OPERATION_EVIDENCE_FORMAT_MARKER = 2`) and
+// the separate `PSIOEVD\0` magic (`OPERATION_EVIDENCE_FORMAT_MARKER = 3`) and
 // encode/verify in weighted parallel chunks (`weighted_seal_ranges`) when worker
 // threads are available.
 //
@@ -40,17 +40,18 @@ use crate::semantic_module::Reader;
 use crate::semantic_module::{Writer, encode_proposition};
 use crate::wire_fields::Field;
 
-mod codec;
+pub(crate) mod codec;
 mod goals;
 mod type_lookup;
 mod validator;
 
-pub use codec::{decode_operation_evidence, encode_operation_evidence};
+pub use codec::{SealHypothesesAndOracle, decode_operation_evidence, encode_operation_evidence};
 use codec::{
-    decode_operation_evidence_goal, decode_operation_evidence_payload_parts,
+    decode_operation_evidence_goal, decode_operation_evidence_hypotheses_and_oracle,
+    decode_operation_evidence_payload_parts, verify_operation_evidence_oracle_online,
     write_operation_evidence_payload_parts,
 };
-pub(crate) use codec::{purge_thread_local_scratch, read_seals, write_seal_chunks};
+pub(crate) use codec::{purge_thread_local_scratch, read_seals};
 #[cfg(test)]
 use goals::WantedObligations;
 
@@ -177,7 +178,43 @@ impl ObligationEvidenceSeal {
     /// directly from the wire counts following the encoded `goal`.
     pub fn has_no_hypotheses(&self) -> bool {
         let start = self.goal_end as usize;
-        self.payload.get(start..start + 8) == Some(&[0u8; 8])
+        self.payload.get(start..start + 2) == Some(&[0u8, 0u8])
+    }
+
+    /// Decodes only this seal's `(assumptions, axioms)` and zero-copy oracle
+    /// bitstream slices without allocating a syntactic `ProofNode` AST.
+    pub fn decode_hypotheses_and_oracle(&self) -> Result<SealHypothesesAndOracle<'_>, CodecError> {
+        decode_operation_evidence_hypotheses_and_oracle(self)
+    }
+
+    /// Verifies oracle bitstream slices directly through `proof-admission`'s
+    /// constant-RAM online streaming verifier (zero `ProofNode` AST allocation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_oracle_streams_online(
+        context: &semantic_vocabulary::PropositionContext,
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        seal_axioms: &[Proposition],
+        verified_axioms: &[Proposition],
+        identity: semantic_vocabulary::EvidenceIdentity,
+        proof_system_marker: terminal_psi::ProofSystemMarker,
+        bit_bytes: &[u8],
+        literal_bytes: &[u8],
+    ) -> Result<
+        terminal_semantics::proof_admission::AcceptedFactRoute,
+        terminal_semantics::proof_admission::EvidenceError,
+    > {
+        verify_operation_evidence_oracle_online(
+            context,
+            goal,
+            assumptions,
+            seal_axioms,
+            verified_axioms,
+            identity,
+            proof_system_marker,
+            bit_bytes,
+            literal_bytes,
+        )
     }
 
     /// Decodes all payload parts (`goal`, `assumptions`, `axioms`, `proof_evidence`).
@@ -197,6 +234,24 @@ impl ObligationEvidenceSeal {
         digest.raw(&self.obligation.get().to_le_bytes());
         digest.raw(&self.payload);
         Ok(digest.finish())
+    }
+
+    /// Rebinds this verified seal's canonical payload to new `(machine, obligation)`
+    /// coordinates without decoding or re-encoding the oracle proof tree.
+    pub fn rebind_coordinates(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+    ) -> Result<Self, CodecError> {
+        let mut rebound = Self {
+            machine,
+            obligation,
+            payload: self.payload.clone(),
+            goal_end: self.goal_end,
+            fingerprint: [0; 32],
+        };
+        rebound.fingerprint = rebound.recompute()?;
+        Ok(rebound)
     }
 
     /// Whether the stored fingerprint is the fingerprint of the stored parts.
