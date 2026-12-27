@@ -22,6 +22,7 @@ use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encodi
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {wire}/cpu_feature_tags.omg as cpu_tags;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -39,7 +40,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -51,7 +53,8 @@ machine check(
 machine make_types(
 ) -> |typed_table|::LoweredTypes
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |typed_table|::lowered_types_create() {
         |typed_table|::LoweredTypesCreateOutcome::Failed -> {
             crash Trap;
@@ -67,7 +70,8 @@ machine make_types(
 machine make_publication(
 ) -> |resolved_table|::Publication
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |resolved_table|::publication_create() {
         |resolved_table|::PublicationCreateOutcome::Failed -> {
             crash Trap;
@@ -79,7 +83,8 @@ machine make_publication(
 machine make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -95,7 +100,8 @@ machine make_program(
 machine make_verdict(
 ) -> |cverdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -107,7 +113,8 @@ machine make_verdict(
 machine make_arenas(
 ) -> |arenas_mod|::Stage07TranslationArenas
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64, 3u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
@@ -186,10 +193,39 @@ machine validate_ext_ok(
     }
 }
 
+public machine cpu_pause_publishes_one_service_free_unit_event()
+    satisfies ExtendedOpcodeTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    reset_workspace(@mutable workspace);
+    mutable pause: |lpir|::LoweredInst = |lpir|::LoweredInst {
+        op: |lpir|::OP_CPU_PAUSE,
+        type_id: |typed_table|::TYPE_UNIT,
+        ..
+    };
+    let result: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_pause(pause, fresh_state(), @mutable workspace);
+    check(result.error_code == 0 && result.next_op_id == 2 && result.next_value_id == 10);
+    check(workspace.input.op_count == 1 && workspace.input.struct_op_count == 1 && workspace.input.struct_arg_count == 0);
+    let operation: |scalar_body|::ScalarOperation = workspace.input.ops[0];
+    check(operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant == 0 && operation.id == 1 && operation.result.id == 0);
+    let event: |codec|::PublishedStructOp = workspace.input.struct_ops[0];
+    check(event.op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && event.first_a == |call_ops|::TAG_CPU_PAUSE as u32
+        && event.id_a == 0 && validate_ext_ok(@workspace.input, event));
+    pause.selection = 1;
+    check(|scalar_operations|::emit_cpu_pause(pause, result, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    pause.selection = 0;
+    pause.type_id = |typed_table|::TYPE_BOOL;
+    check(|scalar_operations|::emit_cpu_pause(pause, result, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.op_count == 1 && workspace.input.struct_op_count == 1);
+}
+
 public machine test_scalar_bit_cpu_supports_and_float_op()
     satisfies ExtendedOpcodeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable program: |lpir|::LoweredProgram = make_program();
     mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
@@ -405,7 +441,8 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
 public machine test_byte_words_atomics_and_assembly_refusal()
     satisfies ExtendedOpcodeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lpir|::LoweredProgram = make_program();

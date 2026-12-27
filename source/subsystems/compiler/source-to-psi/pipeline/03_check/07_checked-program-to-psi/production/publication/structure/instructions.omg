@@ -351,6 +351,11 @@ machine emit_one_inst(
             let next: |block_state|::MachineBlockState = |scalar_operations|::emit_scalar_bit_op(typed, original, inst_slot, current, workspace, arenas);
             apply_next_state(state, next);
         },
+        |lowered_ir|::OP_CPU_PAUSE -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_pause(original, current, workspace);
+            apply_next_state(state, next);
+        },
         |lowered_ir|::OP_CPU_SUPPORTS -> {
             let current: |block_state|::MachineBlockState = $state;
             let next: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_supports_op(typed, original, inst_slot, current, workspace, arenas);

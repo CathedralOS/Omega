@@ -364,8 +364,8 @@ public machine valid_cpu_pause(
 ) -> bool8
     reaches none
 {
-    instruction.op == OP_CPU_PAUSE && instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a == 0
-        && instruction.arg_b == 0 && instruction.imm_u64 == 0 && instruction.selection == 0
+    instruction.op == OP_CPU_PAUSE && instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a == 0 && instruction.arg_b == 0 && instruction.imm_u64 == 0
+        && instruction.selection == 0
 }
 
 public machine needs_exact_arithmetic_proof(

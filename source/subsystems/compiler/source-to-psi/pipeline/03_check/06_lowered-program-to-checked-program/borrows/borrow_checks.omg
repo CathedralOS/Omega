@@ -29,7 +29,8 @@ machine derived_from_loan(
     loan_inst: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         current == 0u32 || loan_inst == 0u32 -> false,
         current == loan_inst -> true,
@@ -56,7 +57,8 @@ machine origin(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     slot: u64
 ) -> Projection
-    requires slot < |lpir|::MAX_LOWERED_INSTS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS
+{
     Projection {
         value: (slot + 1) as u32,
         root: |check_workspace|::val_origin_local_at(workspace, slot),
@@ -91,7 +93,8 @@ machine projection_depth(
     count: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || value == 0 || value > program.inst_count || value > program.insts.length -> 0,
         |bounds|::loaded_local(program, value) == root && root != 0 -> count,
@@ -129,7 +132,8 @@ machine different_fields(
     right: u32,
     second: u64
 ) -> bool8
-    terminates by (first, second) {
+    terminates by (first, second)
+{
     transition {
         first == 0 || second == 0 || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length -> false,
         _ -> {
@@ -200,7 +204,8 @@ machine args_contain_ssa(
     target: u32
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset == count {
         true -> false,
         false -> {
@@ -327,7 +332,8 @@ machine in_derived_list(
     value: u32
 ) -> bool8
     requires offset <= count && count <= derived.length
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset == count || value == 0u32 {
         true -> false,
         false ->
@@ -346,7 +352,8 @@ machine inst_uses_any_derived(
     offset: u64
 ) -> bool8
     requires offset <= count && count <= derived.length
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset == count {
         true -> false,
         false ->
@@ -372,7 +379,8 @@ machine find_unique_loan_store(
     found: UniqueLoanStore
 ) -> UniqueLoanStore
     requires slot <= end && end <= program.insts.length
-    terminates by end - slot {
+    terminates by end - slot
+{
     transition slot == end || slot >= 4294967294u64 {
         true -> found,
         false -> {
@@ -417,7 +425,8 @@ machine check_derived_use(
     inst: |lpir|::LoweredInst
 ) -> StepDerived
     requires derived_count <= derived.length
-    ensures result.next_count <= derived.length {
+    ensures result.next_count <= derived.length
+{
     let operation: u8 = inst.op;
     let a_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_a);
     let b_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_b);
@@ -454,7 +463,8 @@ machine scan_current_block_for_death(
 ) -> BlockDeathResult
     requires slot <= end && end <= program.insts.length && derived_count <= derived.length
     ensures result.derived_count <= derived.length
-    terminates by end - slot {
+    terminates by end - slot
+{
     transition slot == end || slot >= 4294967294u64 {
         true -> BlockDeathResult { ok: slot == end, derived_count: derived_count },
         false -> {
@@ -500,7 +510,8 @@ machine other_block_insts_clean(
     derived_count: u64
 ) -> bool8
     requires slot <= end && end <= program.insts.length && derived_count <= derived.length
-    terminates by end - slot {
+    terminates by end - slot
+{
     transition slot == end {
         true -> true,
         false -> {
@@ -527,7 +538,8 @@ machine other_blocks_clean(
     derived_count: u64
 ) -> bool8
     requires offset <= block_count && derived_count <= derived.length
-    terminates by block_count - offset {
+    terminates by block_count - offset
+{
     transition offset == block_count {
         true -> true,
         false -> {
@@ -575,7 +587,8 @@ machine scan_temp_block_for_death(
 ) -> BlockDeathResult
     requires slot <= end && end <= program.insts.length && derived_count <= derived.length
     ensures result.derived_count <= derived.length
-    terminates by end - slot {
+    terminates by end - slot
+{
     transition slot == end || slot >= 4294967294u64 {
         true -> BlockDeathResult { ok: slot == end, derived_count: derived_count },
         false -> {
@@ -612,7 +625,8 @@ machine block_loan_dead_before(
     storage_id: u32,
     store_id: u32
 ) -> bool8
-    requires start <= end && end <= program.insts.length {
+    requires start <= end && end <= program.insts.length
+{
     let needed: u64 = (end - start) +| 1u64;
     transition needed <= 128u64 {
         true -> {
@@ -656,7 +670,8 @@ machine block_loan_dead_before(
         store_id: u32,
         derived: @mutable [u32]
     ) -> bool8
-        requires start <= end && end <= program.insts.length {
+        requires start <= end && end <= program.insts.length
+    {
         transition derived.length == 0u64 {
             true -> false,
             false -> {
@@ -717,7 +732,8 @@ machine block_reaches(
         enter: u8
     ) -> bool8
         requires block_count > 0u64 && start_local < block_count && target_local < block_count && block_count < 18446744073709551615u64 && enter <= 1u8
-        terminates by 1u8 - enter {
+        terminates by 1u8 - enter
+    {
         transition enter == 0u8 {
             true -> block_reaches_large(workspace, block_count, start_local, target_local, 1u8),
             false ->
@@ -764,7 +780,8 @@ machine block_reaches(
             && block_count <= stack.length
             && stack_len <= block_count
         ensures result <= block_count + 1u64
-        terminates by end - edge {
+        terminates by end - edge
+    {
         transition edge == end {
             true -> stack_len,
             false -> {
@@ -797,7 +814,8 @@ machine block_reaches(
         fuel: u64
     ) -> bool8
         requires block_count < 18446744073709551615u64 && block_count <= visited.length && block_count <= stack.length && stack_len <= block_count
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             stack_len == 0u64 -> false,
             fuel == 0u64 -> true,
@@ -834,7 +852,8 @@ machine find_block_of_inst(
     target_slot: u64
 ) -> u64
     requires offset <= m_bcount
-    terminates by m_bcount - offset {
+    terminates by m_bcount - offset
+{
     transition offset == m_bcount {
         true -> program.blocks.length,
         false -> {
@@ -863,7 +882,8 @@ machine call_args_safe_for_dead_loan(
     count: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset == count {
         true -> true,
         false -> {
@@ -900,7 +920,8 @@ machine none_uses_ssa_in_range(
     target: u32
 ) -> bool8
     requires index <= end && end <= program.insts.length
-    terminates by end - index {
+    terminates by end - index
+{
     transition index == end {
         true -> true,
         false -> {
@@ -921,7 +942,8 @@ machine other_blocks_no_value_use(
     target: u32
 ) -> bool8
     requires offset <= block_count
-    terminates by block_count - offset {
+    terminates by block_count - offset
+{
     transition offset == block_count {
         true -> true,
         false -> {
@@ -958,7 +980,8 @@ machine find_unique_loan_call_store(
     slot: u64
 ) -> UniqueLoanStore
     requires slot <= b_end && b_end <= program.insts.length
-    terminates by b_end - slot {
+    terminates by b_end - slot
+{
     transition slot == b_end || slot >= 4294967294u64 || b_end >= 4294967294u64 {
         true -> UniqueLoanStore { .. },
         false -> {
@@ -1051,7 +1074,8 @@ machine multi_block_call_loan_dead_before(
         is_current_block: bool8
     ) -> bool8
         requires state <= entry && entry <= program.insts.length
-        terminates by entry - state {
+        terminates by entry - state
+    {
         transition state == entry || state >= 4294967294u64 {
             true -> true,
             false -> {
@@ -1089,7 +1113,8 @@ machine multi_block_call_loan_dead_before(
         store_id: u32
     ) -> bool8
         requires index <= entry && entry <= program.insts.length
-        terminates by entry - index {
+        terminates by entry - index
+    {
         transition index == entry || index >= 4294967294u64 {
             true -> true,
             false -> {
@@ -1171,7 +1196,8 @@ machine multi_block_call_loan_dead_before(
         offset: u64
     ) -> bool8
         requires offset <= m_bcount
-        terminates by m_bcount - offset {
+        terminates by m_bcount - offset
+    {
         transition offset == m_bcount {
             true -> true,
             false -> {
@@ -1314,7 +1340,8 @@ machine active_match(
     inst_id: u32,
     handle: u64
 ) -> bool8
-    terminates by handle {
+    terminates by handle
+{
     let invalid: bool8 = match query {
         LoanQuery::Inherited { .. } -> false,
         LoanQuery::Write -> true,
@@ -1516,7 +1543,8 @@ machine selected_reference(
     current: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
+    terminates by remaining
+{
     let block: u64 = current as u64;
     let first: u64 = callee.block_start as u64;
     transition {
@@ -1573,7 +1601,8 @@ machine selected_reference(
         end: u64,
         result: u32
     ) -> bool8
-        terminates by end {
+        terminates by end
+    {
         transition {
             end <= start -> true,
             end > program.insts.length -> false,
@@ -1615,7 +1644,8 @@ machine selected_reference(
         nested: |lpir|::LoweredInst,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             formal_position(program, callee, call_argument_id(program, nested, remaining)) as u64 != remaining -> false,
@@ -1714,7 +1744,8 @@ machine expose_reference_arguments(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > program.args.length -> {},
             _ -> {
@@ -1753,7 +1784,8 @@ machine forget_scalar(
     states: @mutable |check_workspace|::LocalStateTable,
     root: u64
 )
-    requires root < |lpir|::MAX_LOWERED_LOCALS {
+    requires root < |lpir|::MAX_LOWERED_LOCALS
+{
     |check_workspace|::set_state_range(states, root, |cverdict|::Interval { .. });
     |check_workspace|::set_state_kb(states, root, 0u64, 0u64, 64u32);
 }
@@ -1786,7 +1818,8 @@ machine find_local_owner_machine(
     machine_count: u64
 ) -> u64
     requires machine_count <= program.machines.length
-    terminates by machine_count -| machine_idx {
+    terminates by machine_count -| machine_idx
+{
     transition machine_idx >= machine_count {
         true -> machine_count,
         false -> {
@@ -1811,7 +1844,8 @@ machine scan_local_uses_in_block(
     expected_load_id: u32,
     state: LocalUseScan
 ) -> LocalUseScan
-    terminates by inst_count -| offset {
+    terminates by inst_count -| offset
+{
     transition !state.ok || offset >= inst_count {
         true -> state,
         false -> {
@@ -1856,7 +1890,8 @@ machine scan_local_uses_in_machine(
     expected_load_id: u32,
     state: LocalUseScan
 ) -> LocalUseScan
-    terminates by block_count -| offset {
+    terminates by block_count -| offset
+{
     transition !state.ok || offset >= block_count {
         true -> state,
         false -> {
@@ -1946,7 +1981,8 @@ machine retire_peeled_locals(
     peeled_locals: @[u32],
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || remaining > peeled_locals.length -> {},
         _ -> {
@@ -1982,7 +2018,8 @@ machine mark_preserved_range(
     mask: u64
 ) -> u64
     requires next_active <= active
-    terminates by active - next_active {
+    terminates by active - next_active
+{
     transition active == next_active {
         true -> mask,
         false -> {
@@ -2054,7 +2091,8 @@ machine peel_window_base_to_borrow(
     expected_loan_id: u32,
     fuel: u32
 ) -> bool8
-    terminates by fuel {
+    terminates by fuel
+{
     let idx: u64 = current_id as u64;
     transition fuel == 0u32 || idx == 0u64 || idx >= (consumer_id as u64) || idx > program.insts.length || !|check_workspace|::inst_slot_in_window(
             workspace,
@@ -2085,7 +2123,8 @@ machine peel_single_call_arg(
     arg_id: u32,
     arg_slot: u64
 ) -> PeelCallStep
-    requires arg_slot < program.insts.length {
+    requires arg_slot < program.insts.length
+{
     let argument: |lpir|::LoweredInst = |lpir|::insts_at(program, arg_slot);
     let inner_formal_shared: bool8 = match inner_call.op == |lpir|::OP_CALL {
         false -> false,
@@ -2186,7 +2225,8 @@ machine peel_call_loans(
         isolated: bool8,
         preserve_mask: u64
     ) -> PeelCallLoans
-        terminates by remaining {
+        terminates by remaining
+    {
         let offset: u64 = remaining -| 1;
         let at: u64 = (inner_call.arg_b as u64) +| offset;
         transition {
@@ -2269,7 +2309,8 @@ machine retire_peeled_values(
     peeled_values: @[u32],
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || remaining > peeled_values.length -> {},
         _ -> {
@@ -2294,7 +2335,8 @@ machine peel_window_base_call(
     block_idx: u32,
     active: u64
 ) -> PeelCallLoans
-    requires active > 0 {
+    requires active > 0
+{
     let base_idx: u64 = base_id as u64;
     let base_call: bool8 = active >= 2 && base_idx > 0 && base_idx < (id as u64) && base_idx <= program.insts.length && |check_workspace|::inst_slot_in_window(
         workspace,
@@ -2354,7 +2396,8 @@ machine any_unpeeled_deferred(
     index: u64
 ) -> bool8
     requires count <= deferred.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index >= count {
         true -> false,
         false ->
@@ -2390,7 +2433,8 @@ machine try_peel_one_deferred(
     index: u64
 ) -> DeferredPeelStep
     requires count <= deferred.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition index >= count {
         true ->
             DeferredPeelStep {
@@ -2480,7 +2524,8 @@ machine peel_deferred_local_calls(
     preserve_mask: u64
 ) -> TemporaryLoansResult
     requires count <= deferred.length
-    terminates by passes {
+    terminates by passes
+{
     let none: TemporaryLoansResult = TemporaryLoansResult {
         released: 0,
         peeled_count: 0,
@@ -2578,7 +2623,8 @@ machine finish_call_temporaries(
     preserve_mask: u64
 ) -> TemporaryLoansResult
     requires deferred_count <= deferred.length
-    terminates by remaining {
+    terminates by remaining
+{
     let offset: u64 = remaining -| 1;
     let at: u64 = (call.arg_b as u64) +| offset;
     let released: u64 = workspace.loan_count -| active;
@@ -3017,7 +3063,8 @@ machine retire_temporary_loans_masked(
     preserve_mask: u64,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     let count: u64 = workspace.loan_count;
     transition {
         remaining == 0 || count == 0 || count > workspace.loans.length -> {},
@@ -3058,7 +3105,8 @@ machine record_local_origin(
     slot: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires slot < |lpir|::MAX_LOWERED_INSTS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS
+{
     |check_workspace|::set_val_origin_local(workspace, slot, instruction.arg_a);
     |check_workspace|::set_val_origin_has_field(workspace, slot, false);
     |check_workspace|::set_val_projection_writable(
@@ -3081,7 +3129,8 @@ machine record_projection(
     parent: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires slot < |lpir|::MAX_LOWERED_INSTS && parent < |lpir|::MAX_LOWERED_INSTS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS && parent < |lpir|::MAX_LOWERED_INSTS
+{
     let writable: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
         facts,
         inst.type_id as u32
@@ -3234,7 +3283,8 @@ machine queue_contains_machine(
     index: u64
 ) -> bool8
     requires index <= tail && tail <= queue.length
-    terminates by tail - index {
+    terminates by tail - index
+{
     transition index >= tail {
         true -> false,
         false ->
@@ -3280,7 +3330,8 @@ machine call_passes_mutable_ref_carrier(
     count: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition offset >= count {
         true -> false,
         false ->
@@ -3298,7 +3349,8 @@ machine enqueue_callee_machine(
     spec_id: u32
 ) -> StoredRefScan
     requires tail <= queue.length
-    ensures result.tail <= queue.length {
+    ensures result.tail <= queue.length
+{
     let sub_id: u32 = |lpir|::find_machine_by_spec(program, spec_id);
     transition {
         sub_id == 0u32 || sub_id > program.machine_count || (sub_id as u64) > program.machines.length -> StoredRefScan { ok: false, tail: tail },
@@ -3336,7 +3388,8 @@ machine write_target_is_callee_local_value(
     target_val: u32,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let id: u64 = target_val as u64;
     transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> false,
@@ -3368,7 +3421,8 @@ machine inst_preserves_stored_references(
     tail: u64
 ) -> StoredRefScan
     requires tail <= queue.length
-    ensures result.tail <= queue.length {
+    ensures result.tail <= queue.length
+{
     transition {
         row.op == |lpir|::OP_FIELD_WRITE -> {
             let rhs: u64 = row.arg_b as u64;
@@ -3408,7 +3462,8 @@ machine scan_block_stored_references(
 ) -> StoredRefScan
     requires inst_idx <= inst_limit && inst_limit <= program.insts.length && state.tail <= queue.length
     ensures result.tail <= queue.length
-    terminates by inst_limit - inst_idx {
+    terminates by inst_limit - inst_idx
+{
     transition !state.ok || inst_idx >= inst_limit {
         true -> state,
         false -> {
@@ -3429,7 +3484,8 @@ machine scan_machine_stored_references(
     requires block_idx <= block_limit && block_limit <= program.
     blocks.length && state.tail <= queue.length
     ensures result.tail <= queue.length
-    terminates by block_limit - block_idx {
+    terminates by block_limit - block_idx
+{
     transition !state.ok || block_idx >= block_limit {
         true -> state,
         false -> {
@@ -3453,7 +3509,8 @@ machine scan_single_queued_machine(
     tail: u64
 ) -> StoredRefScan
     requires tail <= queue.length
-    ensures result.tail <= queue.length {
+    ensures result.tail <= queue.length
+{
     let mslot: u64 = (m_id as u64) -| 1u64;
     transition m_id == 0u32 || mslot >= program.machines.length {
         true -> StoredRefScan { ok: false, tail: tail },
@@ -3478,7 +3535,8 @@ machine walk_stored_ref_queue(
     fuel: u64
 ) -> bool8
     requires head <= tail && tail <= queue.length
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         head >= tail -> true,
         fuel == 0u64 -> false,
@@ -3525,7 +3583,8 @@ machine callee_preserves_stored_references(
         enter: u8
     ) -> bool8
         requires mcount > 0u64 && enter <= 1u8
-        terminates by 1u8 - enter {
+        terminates by 1u8 - enter
+    {
         transition enter == 0u8 {
             true -> walk_stored_ref_dynamic(program, facts, cid, mcount, 1u8),
             false ->
@@ -3665,7 +3724,8 @@ machine windows_provably_disjoint(
             limit: u64
         ) -> bool8
             requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             transition slot == limit {
                 true -> false,
                 false -> {
@@ -3693,7 +3753,8 @@ machine windows_provably_disjoint(
             limit: u64
         ) -> bool8
             requires slot <= limit && limit <= program.comparisons.length
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             transition slot == limit {
                 true -> false,
                 false -> {
@@ -3734,7 +3795,8 @@ machine windows_provably_disjoint(
             limit: u64
         ) -> bool8
             requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             transition slot == limit {
                 true -> false,
                 false -> {
@@ -3760,7 +3822,8 @@ machine windows_provably_disjoint(
         lo_loc: u32,
         hi_loc: u32
     ) -> bool8
-        requires block_local < workspace.dominators.length {
+        requires block_local < workspace.dominators.length
+    {
         let s06_dom_block_local: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local);
         let ord: |bounds|::Order = |bounds|::relative(
             |check_workspace|::branches_slice(workspace),
@@ -3843,7 +3906,8 @@ machine deferred_call_arg_non_overlapping(
         hits: u64
     ) -> u64
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition offset == count {
             true -> hits,
             false -> {
@@ -3887,7 +3951,8 @@ machine deferred_call_arg_non_overlapping(
         b_end: u64,
         target_id: u32
     ) -> UniqueCallUse
-        requires b_start <= b_end && b_end <= program.insts.length {
+        requires b_start <= b_end && b_end <= program.insts.length
+    {
         transition blk.term_val_a == target_id || blk.term_val_b == target_id || b_end > 4294967295u64 {
             true -> UniqueCallUse { .. },
             false -> scan(program, b_start, b_end, target_id, UniqueCallUse { .. })
@@ -3901,7 +3966,8 @@ machine deferred_call_arg_non_overlapping(
             found: UniqueCallUse
         ) -> UniqueCallUse
             requires cursor <= b_end && b_end <= program.insts.length && b_end <= 4294967295u64
-            terminates by b_end - cursor {
+            terminates by b_end - cursor
+        {
             transition cursor == b_end {
                 true -> found,
                 false -> {
@@ -3933,7 +3999,8 @@ machine deferred_call_arg_non_overlapping(
         target_id: u32
     ) -> bool8
         requires offset <= b_count
-        terminates by b_count - offset {
+        terminates by b_count - offset
+    {
         transition offset == b_count {
             true -> true,
             false -> {
@@ -3968,7 +4035,8 @@ machine deferred_call_arg_non_overlapping(
             target_id: u32
         ) -> bool8
             requires cursor <= i_end && i_end <= program.insts.length
-            terminates by i_end - cursor {
+            terminates by i_end - cursor
+        {
             transition cursor == i_end {
                 true -> true,
                 false ->
@@ -4032,7 +4100,8 @@ public machine borrow_preserves_opaque_owner(
         offset: u64
     ) -> bool8
         requires offset <= arg_count
-        terminates by arg_count - offset {
+        terminates by arg_count - offset
+    {
         transition offset >= arg_count {
             true -> false,
             false -> {
@@ -4059,7 +4128,8 @@ public machine borrow_preserves_opaque_owner(
         count: u64
     ) -> OpaqueCalleePush
         requires offset <= |lpir|::MAX_LOWERED_ARGS && callee_slot < program.machines.length && count <= 16u64
-        terminates by |lpir|::MAX_LOWERED_ARGS - offset {
+        terminates by |lpir|::MAX_LOWERED_ARGS - offset
+    {
         transition offset >= call_inst.imm_u64 || offset >= |lpir|::MAX_LOWERED_ARGS {
             true -> OpaqueCalleePush { ok: true, count: count },
             false -> {
@@ -4096,7 +4166,8 @@ public machine borrow_preserves_opaque_owner(
         saw_call: bool8
     ) -> OpaqueCalleePush
         requires cursor <= end && end <= program.insts.length && count <= 16u64
-        terminates by end - cursor {
+        terminates by end - cursor
+    {
         transition cursor >= end {
             true -> OpaqueCalleePush { ok: saw_call, count: count },
             false -> {
@@ -4172,7 +4243,8 @@ public machine borrow_preserves_opaque_owner(
         formal_local: u32,
         steps: u64
     ) -> bool8
-        terminates by steps {
+        terminates by steps
+    {
         let slot: u64 = (val_id as u64) -| 1u64;
         transition steps == 0u64 || val_id == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
             true -> false,
@@ -4209,7 +4281,8 @@ public machine borrow_preserves_opaque_owner(
         offset: u64
     ) -> bool8
         requires offset <= arg_count
-        terminates by arg_count - offset {
+        terminates by arg_count - offset
+    {
         transition offset >= arg_count {
             true -> false,
             false -> {
@@ -4239,7 +4312,8 @@ public machine borrow_preserves_opaque_owner(
         count: u64
     ) -> OpaqueCalleePush
         requires offset <= |lpir|::MAX_LOWERED_ARGS && sub_slot < program.machines.length && count <= 16u64
-        terminates by |lpir|::MAX_LOWERED_ARGS - offset {
+        terminates by |lpir|::MAX_LOWERED_ARGS - offset
+    {
         transition offset >= call_inst.imm_u64 || offset >= |lpir|::MAX_LOWERED_ARGS {
             true -> OpaqueCalleePush { ok: true, count: count },
             false -> {
@@ -4278,7 +4352,8 @@ public machine borrow_preserves_opaque_owner(
         count: u64
     ) -> OpaqueCalleePush
         requires cursor <= end && end <= program.insts.length && count <= 16u64
-        terminates by end - cursor {
+        terminates by end - cursor
+    {
         transition cursor >= end {
             true -> OpaqueCalleePush { ok: true, count: count },
             false -> {
@@ -4363,7 +4438,8 @@ public machine borrow_preserves_opaque_owner(
     ) -> OpaqueCalleePush
         requires b_idx <= b_end && b_end <= program.
         blocks.length && count <= 16u64
-        terminates by b_end - b_idx {
+        terminates by b_end - b_idx
+    {
         transition b_idx >= b_end {
             true -> OpaqueCalleePush { ok: true, count: count },
             false -> {
@@ -4399,7 +4475,8 @@ public machine borrow_preserves_opaque_owner(
         fuel: u64
     ) -> bool8
         requires count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             count == 0u64 -> true,
             fuel == 0u64 -> false,

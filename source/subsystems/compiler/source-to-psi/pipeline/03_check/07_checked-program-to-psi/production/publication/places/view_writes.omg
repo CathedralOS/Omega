@@ -34,7 +34,8 @@ public machine mark_projections(
     end: u64
 )
     requires end <= marks.length && end <= program.insts.length
-    terminates by end {
+    terminates by end
+{
     transition end == 0 {
         true -> {},
         false -> {
@@ -52,7 +53,8 @@ public machine mark_projections(
         left: u64
     )
         requires left <= marks.length
-        terminates by left {
+        terminates by left
+    {
         transition left == 0 {
             true -> {},
             false -> {
@@ -111,7 +113,8 @@ machine mark_args(
     start: u64,
     count: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> true,
         start >= program.arg_count as u64 || start >= program.args.length -> false,
