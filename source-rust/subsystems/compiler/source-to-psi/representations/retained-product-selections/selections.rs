@@ -217,7 +217,9 @@ mod tests {
             dependency_scope: Default::default(),
             origin: source_admission::SourceOrigin::User,
             resolution_stratum: source_admission::SourceResolutionStratum::Base,
-            source: Arc::from("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            source: source_admission::SlabStr::from(
+                "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            ),
         };
         RetainedDeclaration::from_retained_parts(source, Span::new(start, end), kind)
             .expect("valid retained declaration")

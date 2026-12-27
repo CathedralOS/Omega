@@ -170,7 +170,7 @@ pub(crate) fn build_request_with_core(
         source_parser::parse_with_shared_source(
             &mut syntax,
             core_id,
-            Arc::from(text.as_str()),
+            source_admission::SlabStr::from(text.as_str()),
             &lexed,
         )
         .expect("parse bundled core");
