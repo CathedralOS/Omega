@@ -5640,6 +5640,7 @@ machine run_subrecord_call_ensures_bound_case(
         value_param: c_n,
         lower: false,
         upper: true,
+        strict: mode == 3u8,
         guard_variant: match mode == 2u8 {
             true -> 146u32,
             false -> 145u32
@@ -5705,6 +5706,7 @@ public machine test_subrecord_call_ensures_bound_twins()
     require_ok(run_subrecord_call_ensures_bound_case(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_subrecord_call_ensures_bound_case(1u8) == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     require_ok(run_subrecord_call_ensures_bound_case(2u8) == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_subrecord_call_ensures_bound_case(3u8) == |checks|::CHECK_REFUSAL_POSTCONDITION);
 }
 
 // Twin 6 (Bucket 12D): `resolve_call_declared_path` preserves `views.machines.length`
@@ -5955,7 +5957,7 @@ machine check_repeated_element(
     _ = |ir|::set_machines_at(
         @mutable program,
         0,
-        |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 4u32))
+        |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, entry, 4u32))
     );
     program.machine_count = 1u32;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
