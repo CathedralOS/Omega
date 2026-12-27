@@ -339,6 +339,9 @@ impl PublishedEntryMetadata {
     }
 
     pub fn validate_declarations(&self, module: &terminal_psi::TerminalModule) -> bool {
+        if !self.provenance.references_known_machines(module) {
+            return false;
+        }
         if !self
             .calling_locations
             .windows(2)

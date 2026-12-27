@@ -3829,7 +3829,9 @@ Omit empty lists and their tags. Any bytes
 remaining in the section form one complete `PSIOEVD\0` operation-evidence
 record for the same semantic module. Ending the section immediately after the
 metadata encodes absent evidence. The receiver checks the declarations against
-the module and validates the evidence seals when present.
+the module and validates the evidence seals when present. Each provenance
+name and both endpoints of each caller row must identify a machine in the
+module's executable machine table or its retained unoptimized behavior table.
 
 The receiver validates the semantic module, rebinds the optimization and debug
 sections to it, and reconstructs the artifact manifest. It rejects unknown
