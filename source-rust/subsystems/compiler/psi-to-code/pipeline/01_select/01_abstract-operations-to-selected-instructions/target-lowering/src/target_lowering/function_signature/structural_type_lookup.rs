@@ -214,6 +214,45 @@ impl<'a> StructuralTypeLookup<'a> {
         })
     }
 
+    /// Capture immutable tables once. Each range gets private signature
+    /// caches and a resolver with its own layout scratch.
+    pub(crate) fn worker_factory(
+        &self,
+        target: NativeTarget,
+    ) -> impl Fn() -> Result<Self, NonDenseIdentities> + Sync + Send + use<'a> {
+        let source = self.catalog;
+        let leaf_types = Arc::clone(&self.leaf_types);
+        let reference_bearing_types = Arc::clone(&self.reference_bearing_types);
+        let home_layouts = Arc::clone(&self.home_layouts);
+        let borrowed_layouts = self.borrowed_layouts;
+        let borrowed_layouts_sorted = self.borrowed_layouts_sorted;
+        let verified = self.verified;
+        move || {
+            Ok(Self {
+                layouts: StructuralLayouts::with_storage_inputs(
+                    source.iter(),
+                    source.storage_inputs(),
+                )?,
+                leaf_types: Arc::clone(&leaf_types),
+                reference_bearing_types: Arc::clone(&reference_bearing_types),
+                home_layouts: Arc::clone(&home_layouts),
+                machine_signatures: RefCell::new(DenseIdMap::new()),
+                published_scalar_signatures: RefCell::new(DenseIdMap::new()),
+                projections:
+                    legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                        source,
+                        source.storage_inputs(),
+                        target,
+                    )?,
+                catalog: source,
+                borrowed_layouts,
+                borrowed_layouts_sorted,
+                carriers: runtime_abi::target_carrier_layout(target),
+                verified,
+            })
+        }
+    }
+
     #[inline]
     pub(crate) fn call_origins(
         &self,

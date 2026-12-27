@@ -44,6 +44,7 @@ pub(crate) struct PreparedCallbackBodies<'a> {
     order: Vec<usize>, // Producer occurrence order of placement indices for final output.
     bodies: Vec<Option<PlannedPrivateBody>>, // Filled in `before_root` then `after_root` order.
     after_root: Vec<usize>, // Placements deferred until after the root's frame is planned.
+    dependencies: handler_order::HandlerDependencyCsr,
     installed_plans: PreparedEntryPlans,
 }
 
@@ -182,16 +183,55 @@ impl<'contract> PreparedCallbackBodies<'contract> {
             target_bodies,
             order,
             after_root,
+            dependencies: edges,
             installed_plans,
             bodies: (0..placement_count).map(|_| None).collect(),
         };
-        for index in before_root {
-            bodies.plan(index)?;
-        }
+        bodies.plan(&before_root)?;
         Ok((root, bodies))
     }
 
-    fn plan(&mut self, index: usize) -> Result<(), Vec<Diagnostic>> {
+    /// Plan the longest ready prefix of the existing topological order.
+    /// A handler's measured frame must be visible before its installer starts.
+    fn plan(&mut self, mut order: &[usize]) -> Result<(), Vec<Diagnostic>> {
+        use worker_budget::prelude::*;
+        while !order.is_empty() {
+            let ready = order
+                .iter()
+                .take_while(|&&index| {
+                    self.dependencies
+                        .dependencies(index)
+                        .iter()
+                        .all(|&dependency| self.bodies[dependency as usize].is_some())
+                })
+                .count();
+            if ready == 0 {
+                return Err(realization_error(
+                    "installed handler stack",
+                    "handler dependency was not planned before its installer",
+                ));
+            }
+            let (batch, remaining) = order.split_at(ready);
+            let jobs: Vec<_> = batch.iter().map(|&index| self.take_job(index)).collect();
+            let outcomes: Vec<_> = jobs
+                .into_par_iter()
+                .map(|job| {
+                    let (target, settlement) = job?;
+                    plan_physical_callback(target, &settlement, self)
+                })
+                .collect();
+            for (&index, outcome) in batch.iter().zip(outcomes) {
+                self.bodies[index] = Some(outcome?);
+            }
+            order = remaining;
+        }
+        Ok(())
+    }
+
+    fn take_job(
+        &mut self,
+        index: usize,
+    ) -> Result<(CallableTargetProduct, PrivateEntryContract<'contract>), Vec<Diagnostic>> {
         let settlement = self.selected[index].ok_or_else(|| {
             realization_error(
                 "callback body closure",
@@ -204,8 +244,7 @@ impl<'contract> PreparedCallbackBodies<'contract> {
                 "retained private target is missing",
             )
         })?;
-        self.bodies[index] = Some(plan_physical_callback(target, &settlement, self)?);
-        Ok(())
+        Ok((target, settlement))
     }
 }
 
@@ -363,9 +402,8 @@ pub(crate) fn prepare_installed_callbacks(
 
 impl PreparedCallbackBodies<'_> {
     pub fn finish_physical(mut self) -> Result<Vec<PlannedPrivateBody>, Vec<Diagnostic>> {
-        for index in std::mem::take(&mut self.after_root) {
-            self.plan(index)?;
-        }
+        let after_root = std::mem::take(&mut self.after_root);
+        self.plan(&after_root)?;
         self.order
             .into_iter()
             .map(|index| {

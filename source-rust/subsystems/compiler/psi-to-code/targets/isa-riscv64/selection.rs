@@ -25,8 +25,7 @@ mod vector;
 
 use super::{
     A0, A7, Access, Alu, Block, Condition, FA0, FP, FT0, FloatBinaryOp, FloatCompareOp,
-    FloatConvertOp, FloatMoveOp, FloatPrecision, Function, Label, MachineId, Operation, Program,
-    Register,
+    FloatConvertOp, FloatMoveOp, FloatPrecision, Function, Label, MachineId, Operation, Register,
     Register::{Fixed, FixedFloat, Parameter, Value},
     RoundingMode, SP, Selected, VectorBinaryOp, VectorElementWidth, VectorTailPolicy, ZERO,
 };
@@ -72,7 +71,7 @@ struct LocalSlot {
     structural_type: Option<StructuralTypeId>, // Needed for path projection and view-descriptor detection.
 }
 
-struct Selector<'a> {
+pub(super) struct Selector<'a> {
     machine: MachineId,
     code: Vec<Selected>, // Scratch buffer drained into `prologue` or each `Block::code`.
     /// Sorted by `PlaceId`.
@@ -90,13 +89,11 @@ struct Selector<'a> {
     value_types: Vec<(ValueId, ClosedScalarType)>,
     resolver: Option<StructuralLayoutResolver<'a>>,
     layouts: Option<StructuralLayouts<'a>>,
-    data: &'a mut Vec<Vec<u8>>, // Program-wide interned `.rodata` byte blobs.
+    data: &'a mut Vec<Vec<u8>>, // Range-local interned `.rodata` byte blobs.
     label_count: usize,         // Monotonic counter for `Label::Local(machine, id)`.
 }
 
-pub(crate) fn select(body: native_body_plan::NativeBodyPlan) -> Result<(Program, u64), String> {
-    let (selection, facts, _) = body.into_selection();
-    let plan = selection.plan.plan();
+pub(super) fn validate(plan: &legalized_operations::LegalizedOperationPlan) -> Result<(), String> {
     let entry = plan
         .scalar_functions
         .iter()
@@ -111,22 +108,7 @@ pub(crate) fn select(body: native_body_plan::NativeBodyPlan) -> Result<(Program,
             "linux_riscv64 requires a parameterless unit entry without installations".into(),
         );
     }
-    let mut data = Vec::new();
-    let functions = plan
-        .scalar_functions
-        .iter()
-        .map(|function| Selector::function(function, &mut data))
-        .collect::<Result<_, _>>()?;
-    let program = Program {
-        publication: facts
-            .retains_stage_inputs()
-            .then(|| std::sync::Arc::new(facts)),
-        entry: plan.entry,
-        functions,
-        data,
-    };
-    let count = program.count();
-    Ok((program, count))
+    Ok(())
 }
 
 fn is_float_type(ty: ClosedScalarType) -> bool {
@@ -148,7 +130,7 @@ fn is_trivial_edge(edge: &LegalizedScalarSuccessor) -> bool {
 }
 
 impl<'a> Selector<'a> {
-    fn function(
+    pub(super) fn function(
         function: &'a LegalizedScalarFunction,
         data: &'a mut Vec<Vec<u8>>,
     ) -> Result<Function, String> {
@@ -715,7 +697,7 @@ impl<'a> Selector<'a> {
             .map(|index| self.value_types[index].1)
     }
 
-    pub(super) fn local_slot(&self, place: PlaceId) -> Result<LocalSlot, String> {
+    fn local_slot(&self, place: PlaceId) -> Result<LocalSlot, String> {
         self.locals
             .binary_search_by_key(&place, |slot| slot.place)
             .map(|index| self.locals[index])

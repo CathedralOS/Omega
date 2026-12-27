@@ -11,6 +11,14 @@ Start at the [driver](driver/driver.rs). It admits the program and providers and
 - [Register machines](driver/register/mod.rs) use the [body driver](driver/register/compile_body.rs) for target lowering, instruction selection, selected rewrites and register allocation. Follow the [image driver](driver/image/image.rs) for x86-64 and AArch64, the [scalar RISC-V driver](targets/isa-riscv64/README.md) for Linux RV64GC or the [Alpha driver](driver/register/alpha.rs) for a [raw bootstrap tape](targets/isa-alpha/README.md).
 - [Stack machines](driver/stack.rs) lower admitted operations to [WebAssembly](targets/wasm/src/lib.rs). This path structures control flow and places operands on the stack or in locals.
 
+## Register pipeline memory and scheduling
+
+The [range scheduler](representations/target-operations/legalized-operations/src/function_ranges.rs) partitions the source roster into contiguous ranges on the invocation's worker pool. The driver joins results in source order, so the first diagnostic is independent of completion order. Target lowering shares immutable layout tables. Each worker owns the mutable layout resolver. Ordinary builds release the abstract graphs after projecting callable and emission facts. Explicit validators retain their original inputs.
+
+[Alpha](driver/register/alpha.rs) and [RISC-V](targets/isa-riscv64/mod.rs) select, optimize and allocate one function at a time. Alpha merges physical instructions before pooling constants. RISC-V merges words and relocation sites, rebases data IDs in first-use order and relaxes branches after the merge. Each range rewinds its typed scratch vector to length zero between functions. Oversized functions can grow the buffer, and the next reset trims retained capacity to 256 KiB.
+
+Hosted selection uses a separate reusable slab for control-flow ordering. The 256 KiB retention policy applies to these buffers only. The hosted path still uses complete rosters for entry feature proofs, caller ranges, interprocedural rewrites, allocation and stack measurements. Installed callbacks wait for the frames of the handlers they depend on.
+
 ## Follow a compilation
 
 On Linux x86-64, preparing a fixed activation measures the worker's frames, reachable calls and entry adapter. Its two saved contexts, job, result and stack must fit inside the caller's byte view. A rejected preparation returns the job and the original view. [Fixed activation layout](pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/fixed_activation/fixed_activation.rs)

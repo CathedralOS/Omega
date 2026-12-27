@@ -15,9 +15,8 @@
 //     via `image::prepare_program_image`, attaches component products and
 //     optional stage originals, and emits the final `FinishedNativeImage`.
 //
-// All register targets share `compile_body::prepare_register_body` for stages
-// 05-07 (selection, selected optimization, register allocation) and timing
-// instrumentation.
+// Hosted targets retain a roster for interprocedural analysis. Alpha and
+// RISC-V stream selection through allocation via compile_body::stream_functions.
 
 // Scope Boundary
 //
@@ -34,6 +33,18 @@ use super::observations::{NativePipelineObservation, NativePipelineStage};
 use super::{AdmittedRealization, Cohort, Produced, image};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use diagnostics::Diagnostic;
+
+pub(crate) struct RegisterWorkers;
+
+impl instruction_selection::FunctionRanges for RegisterWorkers {
+    fn workers() -> usize {
+        worker_budget::current_workers()
+    }
+    fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+        use worker_budget::prelude::*;
+        jobs.into_par_iter().map(run).collect()
+    }
+}
 
 pub(super) fn produce(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
@@ -148,4 +159,40 @@ pub(super) fn produce(
     )?;
     observation.complete();
     Ok(Produced::Image(image, stage_inputs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RegisterWorkers;
+    use legalized_operations::function_ranges::{map_chunks_mut, map_ranges};
+
+    #[test]
+    fn flat_ranges_preserve_function_and_error_order() {
+        for workers in [1, 2, 4] {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    for count in [0, 1, 2, 17, 4097] {
+                        let parts = map_ranges::<RegisterWorkers, _>(count, |range| range);
+                        assert!(parts.len() <= workers);
+                        assert_eq!(
+                            parts.into_iter().flatten().collect::<Vec<_>>(),
+                            (0..count).collect::<Vec<_>>()
+                        );
+                    }
+                    let mut rows: Vec<_> = (0..31).collect();
+                    let failures = map_chunks_mut::<RegisterWorkers, _, _>(&mut rows, |chunk| {
+                        for value in chunk {
+                            if *value == 3 || *value == 29 {
+                                return Err(*value);
+                            }
+                            *value += 10;
+                        }
+                        Ok(())
+                    });
+                    assert_eq!(failures.into_iter().collect::<Result<Vec<_>, _>>(), Err(3));
+                    assert_eq!(&rows[..3], &[10, 11, 12]);
+                });
+        }
+    }
 }

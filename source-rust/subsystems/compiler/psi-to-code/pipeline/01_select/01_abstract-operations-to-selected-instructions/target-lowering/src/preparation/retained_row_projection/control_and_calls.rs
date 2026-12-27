@@ -290,7 +290,9 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
             &interrupts,
         );
     let mut consumed = target.clone();
-    let rosters = crate::preparation::prepare_function_rosters_taking(
+    let rosters = crate::preparation::prepare_function_rosters_taking::<
+        legalized_operations::function_ranges::SingleRange,
+    >(
         &mut consumed,
         evidence,
         origins,

@@ -94,6 +94,22 @@ pub fn lower_abstract_body(
     request: OptimizedTargetLoweringRequest<'_>,
     retain_original: bool,
 ) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
+    lower_abstract_body_in::<legalized_operations::function_ranges::SingleRange>(
+        input,
+        selections,
+        budget_per_pass,
+        request,
+        retain_original,
+    )
+}
+
+pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
+    input: verified_optimization_input::VerifiedPsiOptimizationInput,
+    selections: &optimization_core::OptimizationSelections,
+    budget_per_pass: optimization_core::OptimizationWorkBudget,
+    request: OptimizedTargetLoweringRequest<'_>,
+    retain_original: bool,
+) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
     let (optimized, lowering_facts, modified_machines) = abstract_input::admit_abstract_body(
         input,
         request.target,
@@ -102,7 +118,7 @@ pub fn lower_abstract_body(
         retain_original,
     )
     .map_err(NativeBodyPlanningError::AbstractInput)?;
-    target_lowering::lower_native_body(
+    target_lowering::lower_native_body::<Workers>(
         optimized,
         lowering_facts,
         request,

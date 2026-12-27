@@ -2,7 +2,7 @@
 // Support module for `driver::register`: compiles a standalone `linux_riscv64`
 // program without linked components, callbacks, or native foreign adapters.
 
-use super::compile_body::prepare_register_body;
+use super::compile_body::checked_target;
 use crate::driver::image::plan_callables::{NativeProgramPlanningRequest, plan_program};
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use crate::driver::{AdmittedRealization, Produced};
@@ -26,18 +26,10 @@ pub(super) fn produce<'contract>(
             "linux_riscv64 cannot link native providers or callbacks",
         )]);
     }
-    let (framed, retained) = prepare_register_body(
-        root,
-        observation,
-        String::from,
-        isa_riscv64::select,
-        |program| Ok(program.optimize()),
-        isa_riscv64::bind,
-    )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    observation.enter(NativePipelineStage::SelectedFormEncoding);
-    let (text, publication) =
-        isa_riscv64::encode(framed).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let (body, retained) =
+        checked_target(root).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let (text, publication) = isa_riscv64::compile(body, observation)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let providers = NativeImageProviders::from_admission(
         planned.providers,
         planning.admission.providers.selected_provider_plans,

@@ -68,6 +68,17 @@ impl NativeBodyPlan {
         &self.selection.selections
     }
 
+    /// Scalar ISAs consume graphs in function order and keep descriptor IDs
+    /// available until selection of the last indirect call.
+    pub fn into_scalar_selection(
+        self,
+    ) -> (
+        legalized_operations::PreparedInstructionSelection,
+        Vec<(MachineDescriptorId, MachineId)>,
+    ) {
+        (self.selection, self.descriptors)
+    }
+
     pub fn into_selection(
         self,
     ) -> (

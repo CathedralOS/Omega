@@ -36,7 +36,7 @@ pub fn plan_native_body(
     observation.timings.measure_counted(
         StageMeta::new("Native 03", "AbstractOperations", "TargetOperations"),
         || {
-            target_lowering::lower_abstract_body(
+            target_lowering::lower_abstract_body_in::<super::RegisterWorkers>(
                 input.into_optimization_input(),
                 selections.selections(),
                 budget,
@@ -176,6 +176,179 @@ impl PreparedPhysicalBody {
     }
 }
 
+pub(crate) fn checked_target(
+    target: TargetLoweringOutput,
+) -> Result<
+    (
+        native_body_plan::NativeBodyPlan,
+        Option<RetainedTargetOperations>,
+    ),
+    &'static str,
+> {
+    let TargetLoweringOutput {
+        plan,
+        replay: target_operations,
+    } = target;
+    if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
+        || target_operations
+            .as_ref()
+            .is_some_and(|original| !original.belongs_to(plan.semantic_facts()))
+    {
+        return Err(
+            "target replay belongs to another publication or disagrees with stage retention",
+        );
+    }
+
+    Ok((plan, target_operations))
+}
+
+/// Scalar targets have function-local allocation. A worker holds one selected
+/// function at a time and appends directly to its range output. Delay errors
+/// from later stages until all earlier stages have succeeded in source order.
+pub(crate) trait FunctionEmitter: Send + Sized {
+    type Selected;
+    fn select(
+        &mut self,
+        source: &legalized_operations::LegalizedScalarFunction,
+    ) -> Result<Self::Selected, String>;
+    fn count(function: &Self::Selected) -> u64;
+    fn optimize(function: &mut Self::Selected);
+    fn allocate(&mut self, function: Self::Selected) -> Result<u64, String>;
+    fn encode(&mut self) -> Result<(), String>;
+}
+
+pub(crate) struct EmittedRange<Output> {
+    pub output: Output,
+    pub allocation_error: Option<String>,
+    pub encoding_error: Option<String>,
+}
+
+enum Sources<'a> {
+    Owned(&'a mut [legalized_operations::LegalizedScalarFunction]),
+    Retained(&'a [legalized_operations::LegalizedScalarFunction]),
+}
+
+impl Sources<'_> {
+    fn rows(&self) -> &[legalized_operations::LegalizedScalarFunction] {
+        match self {
+            Self::Owned(rows) => rows,
+            Self::Retained(rows) => rows,
+        }
+    }
+}
+
+pub(crate) fn stream_functions<Output: FunctionEmitter>(
+    plan: std::sync::Arc<legalized_operations::PreparedExecutionPlan>,
+    observation: &NativePipelineObservation,
+    init: impl Fn() -> Output + Sync + Send,
+) -> Result<Vec<EmittedRange<Output>>, String> {
+    use legalized_operations::function_ranges::map_ranges;
+    let run = |mut sources: Sources<'_>| {
+        let mut output = init();
+        let mut allocation_error = None;
+        let mut encoding_error = None;
+        let timings = observation.timings.child();
+        for index in 0..sources.rows().len() {
+            let source = &sources.rows()[index];
+            let mut function = timings.measure_counted(
+                StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
+                || output.select(source),
+                |result| {
+                    let count = source
+                        .blocks
+                        .iter()
+                        .map(|block| block.instructions.len() as u64)
+                        .sum();
+                    match result {
+                        Ok(function) => BoundaryCounts::new(
+                            count,
+                            "target_ops",
+                            Output::count(function),
+                            "machine_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(count, "target_ops"),
+                    }
+                },
+            )?;
+            if let Sources::Owned(rows) = &mut sources {
+                let consumed = &mut rows[index];
+                consumed.blocks = Vec::new();
+                consumed.structural = None;
+                consumed.provenance = Default::default();
+            }
+            if allocation_error.is_some() {
+                continue;
+            }
+            let selected = instruction_count(observation, || Output::count(&function));
+            let optimized = timings.measure_counted(
+                StageMeta::new("Native 05", "SelectedInstructions", "OptimizedInstructions"),
+                || {
+                    Output::optimize(&mut function);
+                    instruction_count(observation, || Output::count(&function))
+                },
+                |count| {
+                    BoundaryCounts::new(
+                        selected,
+                        "machine_instructions",
+                        *count,
+                        "machine_instructions",
+                    )
+                },
+            );
+            let result = timings.measure_counted(
+                StageMeta::new("Native 06", "OptimizedInstructions", "FramedBody"),
+                || output.allocate(function),
+                |result| match result {
+                    Ok(count) => BoundaryCounts::new(
+                        optimized,
+                        "machine_instructions",
+                        *count,
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(optimized, "machine_instructions"),
+                },
+            );
+            if let Err(reason) = result {
+                allocation_error = Some(reason);
+            } else if encoding_error.is_none() {
+                encoding_error = output.encode().err();
+            }
+        }
+        Ok::<_, String>((
+            EmittedRange {
+                output,
+                allocation_error,
+                encoding_error,
+            },
+            timings,
+        ))
+    };
+    let outcomes = match std::sync::Arc::try_unwrap(plan) {
+        Ok(prepared) => {
+            let mut functions = prepared.into_plan().scalar_functions;
+            legalized_operations::function_ranges::map_chunks_mut::<super::RegisterWorkers, _, _>(
+                &mut functions,
+                |rows| run(Sources::Owned(rows)),
+            )
+        }
+        Err(retained) => {
+            let functions = &retained.plan().scalar_functions;
+            map_ranges::<super::RegisterWorkers, _>(functions.len(), |range| {
+                run(Sources::Retained(&functions[range]))
+            })
+        }
+    };
+    let mut ranges = Vec::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        let (range, timings) = outcome?;
+        observation.timings.include(timings);
+        ranges.push(range);
+    }
+    observation.enter(NativePipelineStage::SelectedOptimization);
+    observation.enter(NativePipelineStage::RegisterAllocation);
+    Ok(ranges)
+}
+
 /// The register pipeline owns target custody and all three stage transitions.
 /// Each ISA supplies its selected forms, rewrites and physical binding.
 pub(super) fn prepare_register_body<S, O, F, E>(
@@ -186,19 +359,7 @@ pub(super) fn prepare_register_body<S, O, F, E>(
     optimize: impl FnOnce(S) -> Result<(O, u64), E>,
     allocate: impl FnOnce(O) -> Result<(F, u64), E>,
 ) -> Result<(F, Option<RetainedTargetOperations>), E> {
-    let TargetLoweringOutput {
-        plan,
-        replay: target_operations,
-    } = target;
-    if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
-        || target_operations
-            .as_ref()
-            .is_some_and(|original| !original.belongs_to(plan.semantic_facts()))
-    {
-        return Err(invalid(
-            "target replay belongs to another publication or disagrees with stage retention",
-        ));
-    }
+    let (plan, target_operations) = checked_target(target).map_err(invalid)?;
 
     fn counts<T, E>(
         input: u64,
@@ -260,25 +421,26 @@ pub(crate) fn prepare_physical_body(
         observation,
         body_error,
         |plan| {
-            let selected =
-                instruction_selection::select_instructions(instruction_selection::SelectionInput {
+            let selected = instruction_selection::select_instructions_in::<super::RegisterWorkers>(
+                instruction_selection::SelectionInput {
                     body: plan,
                     entry_execution,
                     stack: requirements,
-                })
-                .map_err(|error| match error {
-                    OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
-                        OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
-                    }
-                    OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
-                    OptimizedSelectionPipelineError::Installation(reason) => {
-                        BodyEmissionError::Installation(reason)
-                    }
-                    other @ OptimizedSelectionPipelineError::Binding(_)
-                    | other @ OptimizedSelectionPipelineError::Selection(_) => {
-                        OptimizedVerifiedPhysicalPipelineError::Selection(other).into()
-                    }
-                })?;
+                },
+            )
+            .map_err(|error| match error {
+                OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
+                    OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
+                }
+                OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
+                OptimizedSelectionPipelineError::Installation(reason) => {
+                    BodyEmissionError::Installation(reason)
+                }
+                other @ OptimizedSelectionPipelineError::Binding(_)
+                | other @ OptimizedSelectionPipelineError::Selection(_) => {
+                    OptimizedVerifiedPhysicalPipelineError::Selection(other).into()
+                }
+            })?;
 
             let count = instruction_count(observation, || selected.instruction_count());
             Ok((selected, count))

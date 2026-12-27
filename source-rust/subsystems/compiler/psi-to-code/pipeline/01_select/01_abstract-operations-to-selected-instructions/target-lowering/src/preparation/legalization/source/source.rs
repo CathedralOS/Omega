@@ -447,7 +447,9 @@ pub(crate) fn derive_target_function_rosters_validated(
 /// `StructuralOperationResult` metadata vectors and block structural parameter
 /// lists out of `target.functions` when the caller will drop `target` without
 /// retaining an audit archive.
-pub(crate) fn derive_target_function_rosters_taking_validated(
+pub(crate) fn derive_target_function_rosters_taking_validated<
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     target: &mut TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
@@ -463,12 +465,13 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
     let uses = super::OperationUses::collect(target);
     let function_count = target.functions.len();
     let mut owned_functions = std::mem::take(&mut target.functions);
-    let result = {
-        let catalogs = collect_unique_catalogs(&owned_functions);
-        {
+    let catalogs = collect_unique_catalogs(&owned_functions);
+    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
+        &mut owned_functions,
+        |functions| {
             let geometries = build_geometries_from(&catalogs, target.target)?;
-            let mut projected = Vec::with_capacity(function_count);
-            for function in &mut owned_functions {
+            let mut projected = Vec::with_capacity(functions.len());
+            for function in functions {
                 projected.push(project_function_taking(
                     target,
                     evidence,
@@ -482,11 +485,15 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
                 // preparation, but release the blocks before projecting the next function.
                 function.graph.blocks = std::sync::Arc::from([]);
             }
-            finalize_rosters(uses, projected)
-        }
-    };
+            Ok::<_, LegalizationError>(projected)
+        },
+    );
     target.functions = owned_functions;
-    result
+    let mut projected = Vec::with_capacity(function_count);
+    for part in parts {
+        projected.extend(part?);
+    }
+    finalize_rosters(uses, projected)
 }
 
 fn finalize_rosters(

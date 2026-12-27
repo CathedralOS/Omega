@@ -222,11 +222,23 @@ impl<'contract> PlannedProgramBodies<'contract> {
         let mut demand = PrivateBodyDemand::new(occurrences)?;
         demand.enqueue(&root.plan)?;
         let mut bodies = Vec::with_capacity(demand.pending.len());
-        while let Some(&index) = demand.pending.get(bodies.len()) {
-            let occurrence = &occurrences[index as usize];
-            let target = plan_callback_target(request, occurrence, program_provider_context)?;
-            demand.enqueue(&target.target.plan)?;
-            bodies.push((PrivateEntryContract::from(occurrence), target));
+        // Lower a breadth-first frontier concurrently. Only ordered admission
+        // can extend the queue, preserving sibling order and first refusal.
+        while bodies.len() < demand.pending.len() {
+            use worker_budget::prelude::*;
+            let outcomes: Vec<_> = demand.pending[bodies.len()..]
+                .par_iter()
+                .map(|&index| {
+                    let occurrence = &occurrences[index as usize];
+                    plan_callback_target(request, occurrence, program_provider_context)
+                        .map(|target| (PrivateEntryContract::from(occurrence), target))
+                })
+                .collect();
+            for outcome in outcomes {
+                let (contract, target) = outcome?;
+                demand.enqueue(&target.target.plan)?;
+                bodies.push((contract, target));
+            }
         }
         Ok(Self {
             root,

@@ -126,7 +126,9 @@ pub(crate) mod optimized {
         pub installation: Option<AdmittedProviderInstallation>, // Present when the plan installs provider gates/interrupts.
     }
 
-    pub(crate) fn lower_native_body(
+    pub(crate) fn lower_native_body<
+        Workers: legalized_operations::function_ranges::FunctionRanges,
+    >(
         optimized: OptimizedAbstractProgram,
         mut lowering_facts: AdmittedLoweringFacts,
         request: OptimizedTargetLoweringRequest<'_>,
@@ -146,88 +148,107 @@ pub(crate) mod optimized {
             .selections()
             .contains(optimization_core::Optimization::TargetScalarCleanup);
         let unit = optimized.unit();
-        let evidence = crate::preparation::PreparationEvidence {
-            optimization_unit: unit.identity,
-            work_schedule: unit.work_schedule,
-            accepted_obligation_facts: &unit.accepted_obligation_facts,
-        };
         let reusable_reference_graph = lowering_facts.take_reusable_reference_graph();
-        let lower = || {
-            let mut program = super::coordination::lower_to_target_operations(
-                optimized.plan(),
-                unit,
-                target,
-                super::coordination::TargetLoweringOptions {
-                    settlement_bindings: &bindings,
-                    installation: installation.as_ref(),
-                    native_callbacks: lowering_facts.native_callbacks().callbacks(),
-                    verified_input: Some(&lowering_facts),
-                    allow_scalar_cleanup,
+        let mut program = super::coordination::lower_to_target_operations::<Workers>(
+            optimized.plan(),
+            unit,
+            target,
+            super::coordination::TargetLoweringOptions {
+                settlement_bindings: &bindings,
+                installation: installation.as_ref(),
+                native_callbacks: lowering_facts.native_callbacks().callbacks(),
+                verified_input: Some(&lowering_facts),
+                allow_scalar_cleanup,
+            },
+        )
+        .map_err(|error| error.with_boundary_context(optimized.plan()))?;
+        let types = crate::preparation::accepted_types(
+            lowering_facts.closed_module(),
+            program.psi,
+            lowering_facts.module(),
+        )
+        .ok_or_else(|| {
+            preparation_error(crate::preparation::TargetOperationAuditError::custody())
+        })?;
+        NativeCallableBindings::require_target(&lowering_facts, &program).map_err(|reason| {
+            preparation_error(
+                crate::preparation::TargetOperationAuditError::CallableBindings {
+                    reason: reason.into(),
                 },
             )
-            .map_err(|error| error.with_boundary_context(optimized.plan()))?;
-            let types = crate::preparation::accepted_types(
-                lowering_facts.closed_module(),
-                program.psi,
-                lowering_facts.module(),
-            )
-            .ok_or_else(|| {
-                preparation_error(crate::preparation::TargetOperationAuditError::custody())
-            })?;
-            NativeCallableBindings::require_target(&lowering_facts, &program).map_err(
-                |reason| {
-                    preparation_error(
-                        crate::preparation::TargetOperationAuditError::CallableBindings {
-                            reason: reason.into(),
-                        },
-                    )
-                },
-            )?;
-            // Keep projection errors pending until callable admission succeeds.
-            let eliminate_invariants = optimized
-                .selections()
-                .contains(optimization_core::Optimization::InvariantBlockParameterElimination);
-            let origins = boundary_origins(&lowering_facts, installation.as_ref());
-            let rosters = if retain_original {
-                crate::preparation::prepare_function_rosters(
-                    &program,
-                    evidence,
-                    origins,
-                    lowering_facts.installed_interrupts(),
-                    lowering_facts.interrupt_helpers(),
-                    &types,
-                    eliminate_invariants,
-                )
-            } else {
-                crate::preparation::prepare_function_rosters_taking(
-                    &mut program,
-                    evidence,
-                    origins,
-                    lowering_facts.installed_interrupts(),
-                    lowering_facts.interrupt_helpers(),
-                    &types,
-                    eliminate_invariants,
-                )
-            };
-            Ok::<_, LoweringError>((program, types, rosters))
-        };
-        let reach = || {
-            PreparedCallableInvocations::new_reusing(
-                unit,
-                &NativeCallableBindings::from_admission(&lowering_facts),
-                reusable_reference_graph,
-                invalidated_machines,
-            )
-        };
-        let emit = || crate::emission_facts::project(&optimized, &lowering_facts);
-        let (mut program, types, rosters) = lower()?;
-        let invocations = reach();
-        let mut facts = emit();
-        let invocations = invocations.map_err(|reason| {
+        })?;
+        let invocations = PreparedCallableInvocations::new_reusing(
+            unit,
+            &NativeCallableBindings::from_admission(&lowering_facts),
+            reusable_reference_graph,
+            invalidated_machines,
+        )
+        .map_err(|reason| {
             preparation_error(
                 crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
             )
         })?;
+        let mut facts = crate::emission_facts::project::<Workers>(&optimized, &lowering_facts);
+        let mut descriptors: Vec<_> = optimized
+            .plan()
+            .callables
+            .descriptors
+            .iter()
+            .map(|descriptor| (descriptor.id, descriptor.machine))
+            .collect();
+        if !descriptors.is_sorted_by_key(|row| row.0) {
+            descriptors.sort_unstable_by_key(|row| row.0);
+        }
+        // The roster only needs the seals, obligations and optimization policy.
+        // Release both abstract graphs before allocating legalized functions.
+        let optimization_unit = unit.identity;
+        let work_schedule = unit.work_schedule;
+        let budget_per_pass = optimized.budget_per_pass();
+        let (archive, selections, obligations) = if retain_original {
+            let selections = optimized.selections().clone();
+            (Some(optimized), selections, Vec::new())
+        } else {
+            let OptimizedAbstractProgram {
+                plan,
+                unit,
+                selections,
+                ..
+            } = optimized;
+            drop((plan, unit.functions));
+            (None, selections, unit.accepted_obligation_facts)
+        };
+        let evidence = crate::preparation::PreparationEvidence {
+            optimization_unit,
+            work_schedule,
+            accepted_obligation_facts: match &archive {
+                Some(original) => &original.unit.accepted_obligation_facts,
+                None => &obligations,
+            },
+        };
+        let eliminate_invariants = selections
+            .contains(optimization_core::Optimization::InvariantBlockParameterElimination);
+        let origins = boundary_origins(&lowering_facts, installation.as_ref());
+        let rosters = if retain_original {
+            crate::preparation::prepare_function_rosters(
+                &program,
+                evidence,
+                origins,
+                lowering_facts.installed_interrupts(),
+                lowering_facts.interrupt_helpers(),
+                &types,
+                eliminate_invariants,
+            )
+        } else {
+            crate::preparation::prepare_function_rosters_taking::<Workers>(
+                &mut program,
+                evidence,
+                origins,
+                lowering_facts.installed_interrupts(),
+                lowering_facts.interrupt_helpers(),
+                &types,
+                eliminate_invariants,
+            )
+        };
         let rosters = rosters.map_err(preparation_error)?;
         let prepared = Arc::new(
             if retain_original {
@@ -237,8 +258,8 @@ pub(crate) mod optimized {
                     rosters,
                     &invocations,
                     &types,
-                    optimized.selections().identity(),
-                    optimized.budget_per_pass(),
+                    selections.identity(),
+                    budget_per_pass,
                 )
             } else {
                 crate::preparation::seal_execution_plan_taking(
@@ -247,8 +268,8 @@ pub(crate) mod optimized {
                     rosters,
                     &invocations,
                     &types,
-                    optimized.selections().identity(),
-                    optimized.budget_per_pass(),
+                    selections.identity(),
+                    budget_per_pass,
                 )
             }
             .map_err(preparation_error)?,
@@ -264,20 +285,10 @@ pub(crate) mod optimized {
         let selection = legalized_operations::PreparedInstructionSelection {
             plan: Arc::clone(&prepared),
             target_rules,
-            selections: optimized.selections().clone(),
-            budget_per_pass: optimized.budget_per_pass(),
+            selections,
+            budget_per_pass,
         };
-        let mut descriptors: Vec<_> = optimized
-            .plan()
-            .callables
-            .descriptors
-            .iter()
-            .map(|descriptor| (descriptor.id, descriptor.machine))
-            .collect();
-        if !descriptors.is_sorted_by_key(|row| row.0) {
-            descriptors.sort_unstable_by_key(|row| row.0);
-        }
-        let replay = if retain_original {
+        let replay = if let Some(optimized) = archive {
             Some(
                 crate::target_replay::retain_target_operations(
                     &mut facts,
@@ -293,7 +304,7 @@ pub(crate) mod optimized {
                 })?,
             )
         } else {
-            drop((program, optimized));
+            drop(program);
             None
         };
         Ok(crate::TargetLoweringOutput {

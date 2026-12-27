@@ -368,6 +368,7 @@ fn wide_vector_pressure_emits_direct_stack_spills_and_agrees_with_psi() {
     for (mnemonic, bank) in [("vmovdqu", "ymm"), ("vmovdqu64", "zmm")] {
         let mut stores = Vec::new();
         let mut paired = 0;
+        let mut result_lanes = 0u16;
         for line in text.lines() {
             let Some((_, instruction)) = line.split_once(':') else {
                 continue;
@@ -382,16 +383,51 @@ fn wide_vector_pressure_emits_direct_stack_spills_and_agrees_with_psi() {
                     "address materialized inside {bank} spill interval: {line}"
                 );
             }
-            if opcode != mnemonic {
-                continue;
-            }
             let Some((destination, source)) = operands.trim().split_once(',') else {
                 continue;
             };
-            if source.starts_with(bank) && destination.contains("[rsp") {
-                stores.push(destination);
+            // The final AVX-512 result is unpacked into 16 scalar checks.
+            // Require every lane load before retiring that store. It does
+            // not count toward the two full-width spill pairs.
+            if opcode == "mov" && stores.last() == Some(&"ZMMWORD PTR [rsp]") {
+                let offset = if source == "DWORD PTR [rsp]" {
+                    Some(0)
+                } else {
+                    source
+                        .strip_prefix("DWORD PTR [rsp+0x")
+                        .and_then(|text| text.strip_suffix(']'))
+                        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                };
+                if let Some(offset) = offset
+                    && offset < 64
+                    && offset.is_multiple_of(4)
+                {
+                    result_lanes |= 1 << (offset / 4);
+                    if result_lanes == u16::MAX {
+                        stores.pop();
+                        result_lanes = 0;
+                    }
+                }
             }
-            if destination.starts_with(bank) && source.contains("[rsp") {
+            if opcode == mnemonic && source.starts_with(bank) && destination.contains("[rsp") {
+                stores.push(destination);
+                result_lanes = 0;
+            }
+            // An arithmetic instruction can consume the spill directly.
+            // Match the same full-width frame operand as a standalone move.
+            let reload = if opcode == mnemonic {
+                Some(source)
+            } else if opcode == "vaddps" {
+                source
+                    .split_once(',')
+                    .filter(|(register, _)| register.starts_with(bank))
+                    .map(|(_, slot)| slot)
+            } else {
+                None
+            };
+            if destination.starts_with(bank)
+                && let Some(source) = reload.filter(|slot| slot.contains("[rsp"))
+            {
                 let position = stores
                     .iter()
                     .position(|slot| *slot == source)
