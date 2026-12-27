@@ -31,8 +31,7 @@ for the corresponding side tables and return type.
 ## Storage readers
 
 The [array storage reader](read/storage/array_storage/argument_types.omg)
-checks forwarded extents. [Calls and places](lower/calls_and_places)
-handles arguments and reads. Links marked Mark 3 document the original
+checks forwarded extents. Links marked Mark 3 document the original
 algorithm for comparison.
 
 ## Layout queries
