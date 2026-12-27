@@ -945,9 +945,10 @@ public machine needs_space(
         cur_index: u64
     ) -> bool8 {
         let prev_kind: u8 = prev.kind;
+        let contextual_name: bool8 = prev_kind == |stream|::FK_KW_STATE || prev_kind == |stream|::FK_KW_DATA || prev_kind == |stream|::FK_KW_STRUCT;
         let prev_is_lifetime: bool8 = prev_index > 0 && prev_index - 1 < tokens.length && tokens[prev_index - 1].kind == |stream|::FK_APOSTROPHE;
         match {
-            prev_kind == |stream|::FK_IDENT ->
+            prev_kind == |stream|::FK_IDENT || contextual_name ->
                 !(prev_is_lifetime || is_attribute_bracket(source, tokens, token_count, cur_index) || is_keyword_like_space_before_bracket(
                     source,
                     prev.start as u64,
@@ -1484,17 +1485,18 @@ public machine is_decl_with_block(
         true -> false,
         _ -> {
             let kind: u8 = tok_kind(tokens, after_boundary);
-            let is_decl_kw: bool8 = kind == |stream|::FK_KW_DATA || kind == |stream|::FK_KW_STATE || kind == |stream|::FK_KW_STRUCT || is_ident(
+            // A later match brace does not turn an operand such as
+            // state.length into a declaration. Check the head first.
+            let named_block: bool8 = kind == |stream|::FK_KW_DATA || kind == |stream|::FK_KW_STATE || kind == |stream|::FK_KW_STRUCT;
+            let next_kind: u8 = tok_kind(tokens, after_boundary + 1);
+            let has_name: bool8 = after_boundary + 1 < end && (next_kind == |stream|::FK_IDENT || |stream|::is_keyword(next_kind));
+            let generic_data: bool8 = after_boundary + 1 < end && kind == |stream|::FK_KW_DATA && next_kind == |stream|::FK_LT;
+            let is_decl_kw: bool8 = (named_block && has_name) || generic_data || is_ident(source, tokens, after_boundary, @kw_trait[..]) || is_ident(
                 source,
                 tokens,
                 after_boundary,
-                @kw_trait[..]
-            ) || is_ident(source, tokens, after_boundary, @kw_namespace[..]) || is_ident(source, tokens, after_boundary, @kw_proof[..]) || is_ident(
-                source,
-                tokens,
-                after_boundary,
-                @kw_lemma[..]
-            );
+                @kw_namespace[..]
+            ) || is_ident(source, tokens, after_boundary, @kw_proof[..]) || is_ident(source, tokens, after_boundary, @kw_lemma[..]);
             let delim_pos: u64 = find_decl_body_or_semi(tokens, delim_match, position, end);
             let opens_brace: bool8 = delim_pos > 0 && tok_kind(tokens, delim_pos - 1) == |stream|::FK_LBRACE;
             match {

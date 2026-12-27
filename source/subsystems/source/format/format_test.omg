@@ -143,6 +143,9 @@ public machine fmt_machine_vertical_params_clauses_hybrid_braces(
     let nested: @[u8] = "data Limit requires true { value: u32; }\nmachine outer() blocks? { machine registers(x: u64) requires true { } }\n";
     let aligned: @[u8] = "data Limit\n    requires true\n{\n    value: u32;\n}\n\nmachine outer()\n    blocks?\n{\n    machine registers(\n        x: u64\n    )\n        requires true\n    {\n    }\n}\n";
     require_true(check_format_exact(bufs, nested, aligned));
+    let lookup: @[u8] = "capability Device { state sample() { requires true; } }\nmachine lookup(state: @[u64], index: u64) -> u64 { let value: u64 = match index < state.length { true -> state[index], false -> 0 }; value }\n";
+    let formatted_lookup: @[u8] = "capability Device { state sample() { requires true; } }\n\nmachine lookup(\n    state: @[u64],\n    index: u64\n) -> u64 {\n    let value: u64 = match index < state.length {\n        true -> state[index],\n        false -> 0\n    };\n    value\n}\n";
+    require_true(check_format_exact(bufs, lookup, formatted_lookup));
 }
 
 // 1:1 port of `compacts_only_empty_transition_and_match_arms`
