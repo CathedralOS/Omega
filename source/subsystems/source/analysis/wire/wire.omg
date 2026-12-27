@@ -1,11 +1,10 @@
 // 1:1 Omega port of `source-rust/subsystems/source/analysis/wire/wire.rs`:
 // version 1 (`OMANALY\0`) wire constants, error codes, enum tag codecs,
-// self-contained little-endian byte helpers, UTF-8 validator, and finding
-// structural validation. Zero external crate dependencies.
+// little-endian byte helpers, UTF-8 validator, and finding structural validation.
 
-use {omega_source_text}/source_text.omg as st;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/cursor.omg as cur;
+use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg as wire_cursor;
 use model.omg;
 use layout/ordering.omg;
 
@@ -67,22 +66,25 @@ public data WireIdentityEntry [copy] {
     name_slice: |model|::TextSlice;
 }
 
+machine tag_ok(
+    tag_value: u8
+) -> TagDecodeOutcome {
+    TagDecodeOutcome { ok: true, value: tag_value }
+}
+
+machine tag_invalid(
+) -> TagDecodeOutcome {
+    TagDecodeOutcome { ok: false, value: 0u8 }
+}
+
 public machine confidence_to_tag(
     confidence: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match confidence == |model|::CONFIDENCE_ESTABLISHED {
-        true -> TagDecodeOutcome { ok: true, value: 1u8 },
-        false -> {
-            match confidence == |model|::CONFIDENCE_OPPORTUNITY {
-                true -> TagDecodeOutcome { ok: true, value: 2u8 },
-                false -> {
-                    match confidence == |model|::CONFIDENCE_HEURISTIC {
-                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
-                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        confidence == |model|::CONFIDENCE_ESTABLISHED -> tag_ok(1u8),
+        confidence == |model|::CONFIDENCE_OPPORTUNITY -> tag_ok(2u8),
+        confidence == |model|::CONFIDENCE_HEURISTIC -> tag_ok(3u8),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -90,19 +92,11 @@ public machine confidence_to_tag(
 public machine confidence_from_tag(
     tag: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match tag == 1u8 {
-        true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_ESTABLISHED },
-        false -> {
-            match tag == 2u8 {
-                true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_OPPORTUNITY },
-                false -> {
-                    match tag == 3u8 {
-                        true -> TagDecodeOutcome { ok: true, value: |model|::CONFIDENCE_HEURISTIC },
-                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        tag == 1u8 -> tag_ok(|model|::CONFIDENCE_ESTABLISHED),
+        tag == 2u8 -> tag_ok(|model|::CONFIDENCE_OPPORTUNITY),
+        tag == 3u8 -> tag_ok(|model|::CONFIDENCE_HEURISTIC),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -110,19 +104,11 @@ public machine confidence_from_tag(
 public machine rule_to_tag(
     rule: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match rule == |model|::RULE_PADDING {
-        true -> TagDecodeOutcome { ok: true, value: 1u8 },
-        false -> {
-            match rule == |model|::RULE_SPARSE {
-                true -> TagDecodeOutcome { ok: true, value: 2u8 },
-                false -> {
-                    match rule == |model|::RULE_ALLOCATION {
-                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
-                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        rule == |model|::RULE_PADDING -> tag_ok(1u8),
+        rule == |model|::RULE_SPARSE -> tag_ok(2u8),
+        rule == |model|::RULE_ALLOCATION -> tag_ok(3u8),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -130,19 +116,11 @@ public machine rule_to_tag(
 public machine rule_from_tag(
     tag: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match tag == 1u8 {
-        true -> TagDecodeOutcome { ok: true, value: |model|::RULE_PADDING },
-        false -> {
-            match tag == 2u8 {
-                true -> TagDecodeOutcome { ok: true, value: |model|::RULE_SPARSE },
-                false -> {
-                    match tag == 3u8 {
-                        true -> TagDecodeOutcome { ok: true, value: |model|::RULE_ALLOCATION },
-                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        tag == 1u8 -> tag_ok(|model|::RULE_PADDING),
+        tag == 2u8 -> tag_ok(|model|::RULE_SPARSE),
+        tag == 3u8 -> tag_ok(|model|::RULE_ALLOCATION),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -152,7 +130,7 @@ public machine rule_subject_kind(
 ) -> u8 {
     transition rule == |model|::RULE_PADDING {
         true -> IDENTITY_KIND_RECORD,
-        _ -> IDENTITY_KIND_MACHINE
+        false -> IDENTITY_KIND_MACHINE
     }
 }
 
@@ -160,29 +138,13 @@ public machine rule_subject_kind(
 public machine lifetime_to_tag(
     lifetime: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match lifetime == |model|::LIFETIME_CALL {
-        true -> TagDecodeOutcome { ok: true, value: 1u8 },
-        false -> {
-            match lifetime == |model|::LIFETIME_ACTIVATION {
-                true -> TagDecodeOutcome { ok: true, value: 2u8 },
-                false -> {
-                    match lifetime == |model|::LIFETIME_UNKNOWN {
-                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
-                        false -> {
-                            match lifetime == |model|::LIFETIME_ITERATION {
-                                true -> TagDecodeOutcome { ok: true, value: 4u8 },
-                                false -> {
-                                    match lifetime == |model|::LIFETIME_CARRIED {
-                                        true -> TagDecodeOutcome { ok: true, value: 5u8 },
-                                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        lifetime == |model|::LIFETIME_CALL -> tag_ok(1u8),
+        lifetime == |model|::LIFETIME_ACTIVATION -> tag_ok(2u8),
+        lifetime == |model|::LIFETIME_UNKNOWN -> tag_ok(3u8),
+        lifetime == |model|::LIFETIME_ITERATION -> tag_ok(4u8),
+        lifetime == |model|::LIFETIME_CARRIED -> tag_ok(5u8),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -190,29 +152,13 @@ public machine lifetime_to_tag(
 public machine lifetime_from_tag(
     tag: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match tag == 1u8 {
-        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_CALL },
-        false -> {
-            match tag == 2u8 {
-                true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_ACTIVATION },
-                false -> {
-                    match tag == 3u8 {
-                        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_UNKNOWN },
-                        false -> {
-                            match tag == 4u8 {
-                                true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_ITERATION },
-                                false -> {
-                                    match tag == 5u8 {
-                                        true -> TagDecodeOutcome { ok: true, value: |model|::LIFETIME_CARRIED },
-                                        false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        tag == 1u8 -> tag_ok(|model|::LIFETIME_CALL),
+        tag == 2u8 -> tag_ok(|model|::LIFETIME_ACTIVATION),
+        tag == 3u8 -> tag_ok(|model|::LIFETIME_UNKNOWN),
+        tag == 4u8 -> tag_ok(|model|::LIFETIME_ITERATION),
+        tag == 5u8 -> tag_ok(|model|::LIFETIME_CARRIED),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -220,24 +166,12 @@ public machine lifetime_from_tag(
 public machine allocation_kind_to_tag(
     kind: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match kind == |model|::ALLOCATION_ACTIVATION {
-        true -> TagDecodeOutcome { ok: true, value: 1u8 },
-        false -> {
-            match kind == |model|::ALLOCATION_BUMP {
-                true -> TagDecodeOutcome { ok: true, value: 2u8 },
-                false -> {
-                    match kind == |model|::ALLOCATION_COLLECTION_GROWTH {
-                        true -> TagDecodeOutcome { ok: true, value: 3u8 },
-                        false -> {
-                            match kind == |model|::ALLOCATION_VIRTUAL_MEMORY {
-                                true -> TagDecodeOutcome { ok: true, value: 4u8 },
-                                false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        kind == |model|::ALLOCATION_ACTIVATION -> tag_ok(1u8),
+        kind == |model|::ALLOCATION_BUMP -> tag_ok(2u8),
+        kind == |model|::ALLOCATION_COLLECTION_GROWTH -> tag_ok(3u8),
+        kind == |model|::ALLOCATION_VIRTUAL_MEMORY -> tag_ok(4u8),
+        _ -> tag_invalid()
     };
     outcome
 }
@@ -245,37 +179,30 @@ public machine allocation_kind_to_tag(
 public machine allocation_kind_from_tag(
     tag: u8
 ) -> TagDecodeOutcome {
-    let outcome: TagDecodeOutcome = match tag == 1u8 {
-        true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_ACTIVATION },
-        false -> {
-            match tag == 2u8 {
-                true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_BUMP },
-                false -> {
-                    match tag == 3u8 {
-                        true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_COLLECTION_GROWTH },
-                        false -> {
-                            match tag == 4u8 {
-                                true -> TagDecodeOutcome { ok: true, value: |model|::ALLOCATION_VIRTUAL_MEMORY },
-                                false -> TagDecodeOutcome { ok: false, value: 0u8 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: TagDecodeOutcome = match {
+        tag == 1u8 -> tag_ok(|model|::ALLOCATION_ACTIVATION),
+        tag == 2u8 -> tag_ok(|model|::ALLOCATION_BUMP),
+        tag == 3u8 -> tag_ok(|model|::ALLOCATION_COLLECTION_GROWTH),
+        tag == 4u8 -> tag_ok(|model|::ALLOCATION_VIRTUAL_MEMORY),
+        _ -> tag_invalid()
     };
     outcome
 }
 
 // --- Little-endian wire read/write & UTF-8 helpers via `{wire}` & `{omega_source_text}` ---
 
+machine write_outcome_from_codec(
+    written: |codec_bytes|::WriteResult
+) -> WriteOutcome {
+    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+}
+
 public machine write_byte(
     output: @mutable [u8],
     cursor: u64,
     value: u8
 ) -> WriteOutcome {
-    let written: |cb|::WriteResult = |cb|::write_byte(output, cursor, value);
-    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+    write_outcome_from_codec(|codec_bytes|::write_byte(output, cursor, value))
 }
 
 public machine write_u32_le(
@@ -283,8 +210,7 @@ public machine write_u32_le(
     cursor: u64,
     value: u32
 ) -> WriteOutcome {
-    let written: |cb|::WriteResult = |cb|::write_u32(output, cursor, value);
-    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+    write_outcome_from_codec(|codec_bytes|::write_u32(output, cursor, value))
 }
 
 public machine patch_u32_le(
@@ -292,7 +218,7 @@ public machine patch_u32_le(
     offset: u64,
     value: u32
 ) -> bool8 {
-    |cb|::write_u32(output, offset, value).ok
+    |codec_bytes|::write_u32(output, offset, value).ok
 }
 
 public machine write_u64_le(
@@ -300,8 +226,7 @@ public machine write_u64_le(
     cursor: u64,
     value: u64
 ) -> WriteOutcome {
-    let written: |cb|::WriteResult = |cb|::write_u64(output, cursor, value);
-    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+    write_outcome_from_codec(|codec_bytes|::write_u64(output, cursor, value))
 }
 
 public machine write_option_u64_le(
@@ -310,16 +235,14 @@ public machine write_option_u64_le(
     present: bool8,
     value: u64
 ) -> WriteOutcome {
-    let written: |cb|::WriteResult = |cb|::encode_option_u64(output, cursor, present, value);
-    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+    write_outcome_from_codec(|codec_bytes|::encode_option_u64(output, cursor, present, value))
 }
 
 public machine write_header_magic_and_version(
     output: @mutable [u8],
     cursor: u64
 ) -> WriteOutcome {
-    let written: |cb|::WriteResult = |cb|::encode_header(output, cursor, @ANALYSIS_MAGIC, WIRE_VERSION);
-    WriteOutcome { ok: written.ok, next_cursor: written.next_pos }
+    write_outcome_from_codec(|codec_bytes|::encode_header(output, cursor, @ANALYSIS_MAGIC, WIRE_VERSION))
 }
 
 public machine read_byte(
@@ -329,8 +252,8 @@ public machine read_byte(
 ) -> ReadByteOutcome
     requires end_limit <= input.length
 {
-    mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
-    let read_result: |cur|::ReadU8Result = |cur|::cursor_byte(@input[0u64..end_limit], @mutable read_cursor);
+    mutable read_cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: cursor };
+    let read_result: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(@input[0u64..end_limit], @mutable read_cursor);
     ReadByteOutcome {
         ok: read_result.ok,
         value: read_result.value,
@@ -345,8 +268,8 @@ public machine read_u32_le(
 ) -> ReadU32Outcome
     requires end_limit <= input.length
 {
-    mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
-    let read_result: |cur|::ReadU32Result = |cur|::cursor_u32(@input[0u64..end_limit], @mutable read_cursor);
+    mutable read_cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: cursor };
+    let read_result: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(@input[0u64..end_limit], @mutable read_cursor);
     ReadU32Outcome {
         ok: read_result.ok,
         value: read_result.value,
@@ -361,8 +284,8 @@ public machine read_u64_le(
 ) -> ReadU64Outcome
     requires end_limit <= input.length
 {
-    mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
-    let read_result: |cur|::ReadU64Result = |cur|::cursor_u64(@input[0u64..end_limit], @mutable read_cursor);
+    mutable read_cursor: |wire_cursor|::Cursor = |wire_cursor|::Cursor { offset: cursor };
+    let read_result: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(@input[0u64..end_limit], @mutable read_cursor);
     ReadU64Outcome {
         ok: read_result.ok,
         value: read_result.value,
@@ -379,11 +302,11 @@ public machine magic_matches(
 {
     transition end_limit >= 8u64 && cursor <= end_limit - 8u64 {
         true ->
-            |st|::source_bytes_eq(
+            |source_text|::source_bytes_eq(
                 input,
-                |st|::SourceByteRange { start: cursor, end: cursor + 8u64 },
+                |source_text|::SourceByteRange { start: cursor, end: cursor + 8u64 },
                 @ANALYSIS_MAGIC[..],
-                |st|::SourceByteRange { start: 0u64, end: 8u64 }
+                |source_text|::SourceByteRange { start: 0u64, end: 8u64 }
             ),
         false -> false
     }
@@ -398,7 +321,7 @@ public machine utf8_is_valid(
     requires end_limit <= bytes.length
     requires cursor <= end_limit
 {
-    |st|::is_valid_utf8_range(bytes, cursor, end_limit)
+    |source_text|::is_valid_utf8_range(bytes, cursor, end_limit)
 }
 
 // --- Structural validation (`wire.rs::validate`, `valid_allocation`, `valid_padding`) ---
@@ -406,36 +329,16 @@ public machine utf8_is_valid(
 public machine valid_allocation_evidence(
     row: |model|::AllocationEvidence
 ) -> bool8 {
-    let outcome: bool8 = match !allocation_kind_to_tag(row.kind).ok || row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 || (row.has_requested
-            && row.requested == 0u64) || (row.has_max_visits && row.max_visits == 0u64) {
-        true -> false,
-        false -> {
-            match row.kind != |model|::ALLOCATION_ACTIVATION {
-                true -> {
-                    !row.has_bound && row.has_via && (row.lifetime == |model|::LIFETIME_UNKNOWN || row.lifetime == |model|::LIFETIME_CARRIED)
-                },
-                false -> {
-                    match !row.has_bound || row.bound == 0u64 || (row.has_requested && row.requested > row.bound) {
-                        true -> false,
-                        false -> {
-                            match row.lifetime == |model|::LIFETIME_CALL {
-                                true -> row.has_via,
-                                false -> {
-                                    match row.lifetime == |model|::LIFETIME_ACTIVATION || row.lifetime == |model|::LIFETIME_ITERATION {
-                                        true -> {
-                                            !row.has_via
-                                        },
-                                        false -> {
-                                            row.lifetime == |model|::LIFETIME_UNKNOWN
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let outcome: bool8 = match {
+        !allocation_kind_to_tag(row.kind).ok || row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 -> false,
+        (row.has_requested && row.requested == 0u64) || (row.has_max_visits && row.max_visits == 0u64) -> false,
+        row.kind != |model|::ALLOCATION_ACTIVATION ->
+            !row.has_bound && row.has_via && (row.lifetime == |model|::LIFETIME_UNKNOWN || row.lifetime == |model|::LIFETIME_CARRIED),
+        !row.has_bound || row.bound == 0u64 || (row.has_requested && row.requested > row.bound) -> false,
+        row.lifetime == |model|::LIFETIME_CALL -> row.has_via,
+        row.lifetime == |model|::LIFETIME_ACTIVATION || row.lifetime == |model|::LIFETIME_ITERATION -> !row.has_via,
+        row.lifetime == |model|::LIFETIME_UNKNOWN -> true,
+        _ -> false
     };
     outcome
 }
@@ -448,90 +351,81 @@ data PaddingFieldScan [copy] {
 
 machine scan_padding_fields(
     fields: @[|model|::Field],
-    start: u64,
-    cursor: u64,
-    count: u64,
+    start_index: u64,
+    field_index: u64,
+    field_count: u64,
     record_size: u32,
     current_end: u32,
     current_storage: u32
 ) -> PaddingFieldScan
-    requires start <= fields.length
-    requires count <= fields.length - start
-    requires cursor <= count
-    terminates by count - cursor
+    requires start_index <= fields.length
+    requires field_count <= fields.length - start_index
+    requires field_index <= field_count
+    terminates by field_count - field_index
 {
-    let outcome: PaddingFieldScan = match cursor == count {
+    let outcome: PaddingFieldScan = match field_index == field_count {
         true -> PaddingFieldScan { ok: true, end_offset: current_end, storage: current_storage },
         false -> {
-            let field: |model|::Field = fields[start + cursor];
+            let field: |model|::Field = fields[start_index + field_index];
             let next_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(field.offset, field.size);
-            match !next_end.ok || field.alignment == 0u32 || field.offset < current_end || next_end.value > record_size {
-                true -> PaddingFieldScan { ok: false, end_offset: 0u32, storage: 0u32 },
-                false -> {
-                    let next_storage: |ordering|::CheckedU32 = |ordering|::checked_add_u32(current_storage, field.size);
-                    match !next_storage.ok {
-                        true -> PaddingFieldScan { ok: false, end_offset: 0u32, storage: 0u32 },
-                        false -> scan_padding_fields(fields, start, cursor + 1u64, count, record_size, next_end.value, next_storage.value)
-                    }
-                }
+            let next_storage: |ordering|::CheckedU32 = |ordering|::checked_add_u32(current_storage, field.size);
+            match !next_end.ok || !next_storage.ok || field.alignment == 0u32 || field.offset < current_end || next_end.value > record_size {
+                true -> PaddingFieldScan { ok: false, .. },
+                false -> scan_padding_fields(fields, start_index, field_index + 1u64, field_count, record_size, next_end.value, next_storage.value)
             }
         }
     };
     outcome
 }
 
-machine order_contains_ordinal(
+// Verify `orders[start_index .. start_index + order_count]` is a bijection on `0..order_count` with zero scratch allocation.
+machine verify_permutation(
     orders: @[u32],
-    start: u64,
-    cursor: u64,
-    count: u64,
-    target_ordinal: u32
+    start_index: u64,
+    entry_index: u64,
+    order_count: u64
 ) -> bool8
-    requires start <= orders.length
-    requires count <= orders.length - start
-    requires cursor <= count
-    terminates by count - cursor
+    requires start_index <= orders.length
+    requires order_count <= orders.length - start_index
+    requires entry_index <= order_count
+    terminates by order_count - entry_index
 {
-    let outcome: bool8 = match cursor == count {
-        true -> false,
-        false -> {
-            match orders[start + cursor] == target_ordinal {
-                true -> true,
-                false -> order_contains_ordinal(orders, start, cursor + 1u64, count, target_ordinal)
-            }
-        }
-    };
-    outcome
-}
-
-// Verify `orders[start .. start + count]` is a bijection on `0..count` with zero scratch allocation.
-machine verify_permutation_step(
-    orders: @[u32],
-    start: u64,
-    cursor: u64,
-    count: u64
-) -> bool8
-    requires start <= orders.length
-    requires count <= orders.length - start
-    requires cursor <= count
-    terminates by count - cursor
-{
-    let outcome: bool8 = match cursor == count {
+    let outcome: bool8 = match entry_index == order_count {
         true -> true,
         false -> {
-            let ordinal: u32 = orders[start + cursor];
-            match (ordinal as u64) >= count || cursor > orders.length - start {
+            let ordinal: u32 = orders[start_index + entry_index];
+            match (ordinal as u64) >= order_count || prefix_contains_ordinal(orders, start_index, 0u64, entry_index, order_count, ordinal) {
                 true -> false,
-                false -> {
-                    match order_contains_ordinal(orders, start, 0u64, cursor, ordinal) {
-                        true -> false,
-                        false -> verify_permutation_step(orders, start, cursor + 1u64, count)
-                    }
-                }
+                false -> verify_permutation(orders, start_index, entry_index + 1u64, order_count)
             }
         }
     };
     outcome
+
+    machine prefix_contains_ordinal(
+        values: @[u32],
+        base_index: u64,
+        probe_index: u64,
+        prefix_length: u64,
+        total_count: u64,
+        target_ordinal: u32
+    ) -> bool8
+        requires base_index <= values.length
+        requires total_count <= values.length - base_index
+        requires prefix_length <= total_count
+        requires probe_index <= prefix_length
+        terminates by prefix_length - probe_index
+    {
+        let found: bool8 = match probe_index == prefix_length {
+            true -> false,
+            false ->
+                match values[base_index + probe_index] == target_ordinal {
+                    true -> true,
+                    false -> prefix_contains_ordinal(values, base_index, probe_index + 1u64, prefix_length, total_count, target_ordinal)
+                }
+        };
+        found
+    }
 }
 
 public machine valid_padding_summary(
@@ -557,15 +451,11 @@ public machine valid_padding_evidence(
         true -> false,
         false -> {
             let scanned: PaddingFieldScan = scan_padding_fields(padding_fields, fields_start, 0u64, field_count, padding.size, 0u32, 0u32);
-            match !scanned.ok {
-                true -> false,
-                false -> {
-                    match !verify_permutation_step(padding_orders, orders_start, 0u64, order_count) {
-                        true -> false,
-                        false -> valid_padding_summary(padding, scanned.end_offset, scanned.storage)
-                    }
-                }
-            }
+            scanned.ok && verify_permutation(padding_orders, orders_start, 0u64, order_count) && valid_padding_summary(
+                padding,
+                scanned.end_offset,
+                scanned.storage
+            )
         }
     };
     outcome
@@ -577,29 +467,19 @@ public machine validate_finding(
     padding_fields: @[|model|::Field],
     padding_orders: @[u32]
 ) -> u8 {
-    let outcome: u8 = match !|model|::rule_selected(finding.rule, config) {
-        true -> WIRE_ERR_INVALID_CONFIG,
-        false -> {
-            let evidence_valid: bool8 = match finding.rule == |model|::RULE_PADDING {
-                true -> valid_padding_evidence(finding.padding, padding_fields, padding_orders),
-                _ ->
-                    match finding.rule == |model|::RULE_SPARSE {
-                        true ->
-                            finding.sparse.cycle != 0u64 && finding.sparse.element != 0u64 && finding.sparse.fields_count > 0u32 && finding.sparse.accessed_bytes >= 1u32
-                                && finding.sparse.accessed_bytes < finding.sparse.element_size,
-                        _ ->
-                            match finding.rule == |model|::RULE_ALLOCATION {
-                                true -> valid_allocation_evidence(finding.allocation),
-                                _ -> false
-                            }
-                    }
-            };
-            let bad_location: bool8 = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
-            match !evidence_valid || finding.subject_id == 0u64 || bad_location {
-                true -> WIRE_ERR_INVALID_EVIDENCE,
-                false -> WIRE_OK
-            }
-        }
+    let evidence_valid: bool8 = match {
+        finding.rule == |model|::RULE_PADDING -> valid_padding_evidence(finding.padding, padding_fields, padding_orders),
+        finding.rule == |model|::RULE_SPARSE ->
+            finding.sparse.cycle != 0u64 && finding.sparse.element != 0u64 && finding.sparse.fields_count > 0u32 && finding.sparse.accessed_bytes >= 1u32
+                && finding.sparse.accessed_bytes < finding.sparse.element_size,
+        finding.rule == |model|::RULE_ALLOCATION -> valid_allocation_evidence(finding.allocation),
+        _ -> false
+    };
+    let bad_location: bool8 = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
+    let outcome: u8 = match {
+        !|model|::rule_selected(finding.rule, config) -> WIRE_ERR_INVALID_CONFIG,
+        !evidence_valid || finding.subject_id == 0u64 || bad_location -> WIRE_ERR_INVALID_EVIDENCE,
+        _ -> WIRE_OK
     };
     outcome
 }

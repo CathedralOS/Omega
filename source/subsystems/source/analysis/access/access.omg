@@ -86,92 +86,14 @@ public data SparseCollectOutcome [copy] {
     peak_scratch_bytes: u64;
 }
 
-// Mirrors `access.rs::independent`: indirect or boundary calls can access
-// storage beyond their explicit operands.
-public machine operation_is_independent(
-    op_kind: u8,
-    uses_storage: bool8
-) -> bool8 {
-    transition op_kind == ACCESS_OP_BORROW_AT || op_kind == ACCESS_OP_BOUNDARY_CALL || op_kind == ACCESS_OP_CALL_MACHINE {
-        true -> false,
-        _ -> !uses_storage
-    }
-}
-
-machine path_has_index_segment(
-    segments: @[PathSegment],
-    cursor: u64,
-    end_index: u64
-) -> bool8
-    requires end_index <= segments.length
-    requires cursor <= end_index
-    terminates by end_index - cursor
-{
-    let outcome: bool8 = match cursor == end_index {
-        true -> false,
-        false -> {
-            let seg_kind: u8 = segments[cursor].kind;
-            match seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
-                true -> true,
-                false -> path_has_index_segment(segments, cursor + 1u64, end_index)
-            }
-        }
-    };
-    outcome
-}
-
-data IndexPosOutcome [copy] {
-    found: bool8;
-    position: u64;
-}
-
-machine find_first_index_segment(
-    segments: @[PathSegment],
-    cursor: u64,
-    end_index: u64
-) -> IndexPosOutcome
-    requires end_index <= segments.length
-    requires cursor <= end_index
-    terminates by end_index - cursor
-{
-    let outcome: IndexPosOutcome = match cursor == end_index {
-        true -> IndexPosOutcome { found: false, position: 0u64 },
-        false -> {
-            let seg_kind: u8 = segments[cursor].kind;
-            match seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
-                true -> IndexPosOutcome { found: true, position: cursor },
-                false -> find_first_index_segment(segments, cursor + 1u64, end_index)
-            }
-        }
-    };
-    outcome
-}
-
-machine tail_only_field_or_fixed_index(
-    segments: @[PathSegment],
-    cursor: u64,
-    end_index: u64
-) -> bool8
-    requires end_index <= segments.length
-    requires cursor <= end_index
-    terminates by end_index - cursor
-{
-    let outcome: bool8 = match cursor == end_index {
-        true -> true,
-        false -> {
-            let seg_kind: u8 = segments[cursor].kind;
-            match seg_kind != SEGMENT_FIELD && seg_kind != SEGMENT_FIXED_INDEX {
-                true -> false,
-                false -> tail_only_field_or_fixed_index(segments, cursor + 1u64, end_index)
-            }
-        }
-    };
-    outcome
-}
-
 public data DirectBlockOpsOutcome [copy] {
     ok: bool8;
     access_count: u64;
+}
+
+data IndexSearchOutcome [copy] {
+    found: bool8;
+    position: u64;
 }
 
 data SingleOpOutcome [copy] {
@@ -180,56 +102,107 @@ data SingleOpOutcome [copy] {
     access: DirectAccess;
 }
 
-machine empty_direct_access(
-) -> DirectAccess {
-    DirectAccess {
-        element_type_id: 0u64,
-        field_id: 0u64,
-        has_index: false,
-        index_value_id: 0u64,
-        operation_id: 0u64,
-        block_id: 0u64,
-        has_location: false,
-        location: |model|::empty_location()
+data SteppingSiteOutcome [copy] {
+    found: bool8;
+    site_index: u64;
+    peak_scratch_bytes: u64;
+}
+
+data SummarizeFieldsOutcome [copy] {
+    ok: bool8;
+    accessed_bytes: u32;
+    skipped: bool8;
+    written_names: u32;
+}
+
+// Mirrors `access.rs::independent`: indirect or boundary calls can access
+// storage beyond their explicit operands.
+public machine operation_is_independent(
+    op_kind: u8,
+    uses_storage: bool8
+) -> bool8 {
+    transition op_kind == ACCESS_OP_BORROW_AT || op_kind == ACCESS_OP_BOUNDARY_CALL || op_kind == ACCESS_OP_CALL_MACHINE {
+        true -> false,
+        false -> !uses_storage
     }
 }
 
-machine skip_op_outcome(
-) -> SingleOpOutcome {
-    SingleOpOutcome { ok: true, added: false, access: empty_direct_access() }
-}
-
-machine fail_op_outcome(
-) -> SingleOpOutcome {
-    SingleOpOutcome { ok: false, added: false, access: empty_direct_access() }
-}
-
-machine segment_at_in_range(
+machine find_first_index_segment(
     segments: @[PathSegment],
-    position: u64,
+    segment_index: u64,
     end_index: u64
-) -> PathSegment
-    requires end_index <= segments.length
-    requires position < end_index
+) -> IndexSearchOutcome
+    requires end_index <= segments.length && segment_index <= end_index
+    terminates by end_index - segment_index
 {
-    segments[position]
+    let outcome: IndexSearchOutcome = match segment_index == end_index {
+        true -> IndexSearchOutcome { .. },
+        false -> {
+            let segment_kind: u8 = segments[segment_index].kind;
+            match segment_kind == SEGMENT_RUNTIME_INDEX || segment_kind == SEGMENT_FIXED_INDEX {
+                true -> IndexSearchOutcome { found: true, position: segment_index },
+                false -> find_first_index_segment(segments, segment_index + 1u64, end_index)
+            }
+        }
+    };
+    outcome
 }
 
 machine suffix_starts_with_field_and_fixed_tail(
     segments: @[PathSegment],
-    start: u64,
+    start_index: u64,
     end_index: u64
 ) -> bool8
-    requires end_index <= segments.length
-    requires start <= end_index
+    requires end_index <= segments.length && start_index <= end_index
 {
-    let outcome: bool8 = match start == end_index {
-        true -> false,
-        false -> {
-            segments[start].kind == SEGMENT_FIELD && tail_only_field_or_fixed_index(segments, start + 1u64, end_index)
-        }
+    transition start_index < end_index && segments[start_index].kind == SEGMENT_FIELD {
+        true -> tail_only_field_or_fixed_index(segments, start_index + 1u64, end_index),
+        false -> false
+    }
+
+    machine tail_only_field_or_fixed_index(
+        path_segments: @[PathSegment],
+        segment_index: u64,
+        limit_index: u64
+    ) -> bool8
+        requires limit_index <= path_segments.length && segment_index <= limit_index
+        terminates by limit_index - segment_index
+    {
+        let outcome: bool8 = match segment_index == limit_index {
+            true -> true,
+            false -> {
+                let segment_kind: u8 = path_segments[segment_index].kind;
+                match segment_kind != SEGMENT_FIELD && segment_kind != SEGMENT_FIXED_INDEX {
+                    true -> false,
+                    false -> tail_only_field_or_fixed_index(path_segments, segment_index + 1u64, limit_index)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine build_direct_access(
+    operation: CycleAccessOp,
+    has_index: bool8,
+    index_value_id: u64,
+    block_has_location: bool8,
+    block_location: |model|::Location
+) -> DirectAccess {
+    let site_location: |model|::Location = match operation.has_location {
+        true -> operation.location,
+        false -> block_location
     };
-    outcome
+    DirectAccess {
+        element_type_id: operation.collection_element_type_id,
+        field_id: operation.resolved_field_id,
+        has_index: has_index,
+        index_value_id: index_value_id,
+        operation_id: operation.operation_id,
+        block_id: operation.block_id,
+        has_location: operation.has_location || block_has_location,
+        location: site_location
+    }
 }
 
 machine process_view_access_op(
@@ -238,58 +211,29 @@ machine process_view_access_op(
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    let outcome: SingleOpOutcome = match !operation.has_collection_element {
-        true -> fail_op_outcome(),
-        false -> {
-            match operation.access_path_start <= segments.length {
-                false -> fail_op_outcome(),
-                true -> {
-                    match operation.access_path_count <= segments.length - operation.access_path_start {
-                        false -> fail_op_outcome(),
-                        true -> {
-                            match !operation.collection_is_record {
-                                true -> skip_op_outcome(),
-                                false -> {
-                                    match operation.resolved_field_id == 0u64 {
-                                        true -> fail_op_outcome(),
-                                        false -> {
-                                            let site_has_loc: bool8 = operation.has_location || block_has_location;
-                                            let site_loc: |model|::Location = match operation.has_location {
-                                                true -> operation.location,
-                                                _ -> block_location
-                                            };
-                                            let emitted: DirectAccess = DirectAccess {
-                                                element_type_id: operation.collection_element_type_id,
-                                                field_id: operation.resolved_field_id,
-                                                has_index: operation.has_explicit_index,
-                                                index_value_id: operation.explicit_index_value_id,
-                                                operation_id: operation.operation_id,
-                                                block_id: operation.block_id,
-                                                has_location: site_has_loc,
-                                                location: site_loc
-                                            };
-                                            match operation.access_path_count > 0u64 {
-                                                true -> {
-                                                    let path_end: u64 = operation.access_path_start + operation.access_path_count;
-                                                    match suffix_starts_with_field_and_fixed_tail(segments, operation.access_path_start, path_end) {
-                                                        true -> SingleOpOutcome { ok: true, added: true, access: emitted },
-                                                        false -> fail_op_outcome()
-                                                    }
-                                                },
-                                                false -> {
-                                                    match operation.has_explicit_field_id {
-                                                        true -> SingleOpOutcome { ok: true, added: true, access: emitted },
-                                                        false -> fail_op_outcome()
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let skip_outcome: SingleOpOutcome = SingleOpOutcome { ok: true, .. };
+    let fail_outcome: SingleOpOutcome = SingleOpOutcome { .. };
+    let outcome: SingleOpOutcome = match {
+        !operation.has_collection_element || operation.access_path_start > segments.length || operation.access_path_count > segments.length - operation.access_path_start ->
+            fail_outcome,
+        !operation.collection_is_record -> skip_outcome,
+        operation.resolved_field_id == 0u64 -> fail_outcome,
+        _ -> {
+            let emitted: DirectAccess = build_direct_access(
+                operation,
+                operation.has_explicit_index,
+                operation.explicit_index_value_id,
+                block_has_location,
+                block_location
+            );
+            let valid_field_path: bool8 = match operation.access_path_count > 0u64 {
+                true ->
+                    suffix_starts_with_field_and_fixed_tail(segments, operation.access_path_start, operation.access_path_start + operation.access_path_count),
+                false -> operation.has_explicit_field_id
+            };
+            match valid_field_path {
+                true -> SingleOpOutcome { ok: true, added: true, access: emitted },
+                false -> fail_outcome
             }
         }
     };
@@ -302,72 +246,41 @@ machine process_scalar_access_op(
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    let outcome: SingleOpOutcome = match operation.access_path_start <= segments.length {
-        false -> fail_op_outcome(),
-        true -> {
-            match operation.access_path_count <= segments.length - operation.access_path_start {
-                false -> fail_op_outcome(),
-                true -> {
-                    let path_end: u64 = operation.access_path_start + operation.access_path_count;
-                    let index_pos: IndexPosOutcome = find_first_index_segment(segments, operation.access_path_start, path_end);
-                    match !index_pos.found {
-                        true -> skip_op_outcome(),
-                        false -> {
-                            match index_pos.position < path_end {
-                                false -> skip_op_outcome(),
-                                true -> {
-                                    match !operation.has_collection_element {
-                                        true -> fail_op_outcome(),
-                                        false -> {
-                                            match !operation.collection_is_record {
-                                                true -> skip_op_outcome(),
-                                                false -> {
-                                                    match operation.resolved_field_id == 0u64 {
-                                                        true -> fail_op_outcome(),
-                                                        false -> {
-                                                            let suffix_start: u64 = index_pos.position +% 1u64;
-                                                            let idx_seg: PathSegment = segment_at_in_range(segments, index_pos.position, path_end);
-                                                            let has_runtime_idx: bool8 = idx_seg.kind == SEGMENT_RUNTIME_INDEX;
-                                                            let site_has_loc: bool8 = operation.has_location || block_has_location;
-                                                            let site_loc: |model|::Location = match operation.has_location {
-                                                                true -> operation.location,
-                                                                _ -> block_location
-                                                            };
-                                                            let emitted: DirectAccess = DirectAccess {
-                                                                element_type_id: operation.collection_element_type_id,
-                                                                field_id: operation.resolved_field_id,
-                                                                has_index: has_runtime_idx,
-                                                                index_value_id: idx_seg.runtime_index_value_id,
-                                                                operation_id: operation.operation_id,
-                                                                block_id: operation.block_id,
-                                                                has_location: site_has_loc,
-                                                                location: site_loc
-                                                            };
-                                                            match suffix_start < path_end {
-                                                                true -> {
-                                                                    match suffix_starts_with_field_and_fixed_tail(segments, suffix_start, path_end) {
-                                                                        true -> SingleOpOutcome { ok: true, added: true, access: emitted },
-                                                                        false -> fail_op_outcome()
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    match operation.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.has_explicit_field_id {
-                                                                        true -> SingleOpOutcome { ok: true, added: true, access: emitted },
-                                                                        false -> fail_op_outcome()
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+    let skip_outcome: SingleOpOutcome = SingleOpOutcome { ok: true, .. };
+    let fail_outcome: SingleOpOutcome = SingleOpOutcome { .. };
+    let outcome: SingleOpOutcome = match operation.access_path_start > segments.length || operation.access_path_count > segments.length - operation.access_path_start {
+        true -> fail_outcome,
+        false -> {
+            let path_end: u64 = operation.access_path_start + operation.access_path_count;
+            let index_search: IndexSearchOutcome = find_first_index_segment(segments, operation.access_path_start, path_end);
+            let position: u64 = index_search.position;
+            match index_search.found && position < path_end && position < segments.length {
+                false -> skip_outcome,
+                true ->
+                    match {
+                        !operation.has_collection_element -> fail_outcome,
+                        !operation.collection_is_record -> skip_outcome,
+                        operation.resolved_field_id == 0u64 -> fail_outcome,
+                        _ -> {
+                            let index_segment: PathSegment = segments[position];
+                            let suffix_start: u64 = position + 1u64;
+                            let emitted: DirectAccess = build_direct_access(
+                                operation,
+                                index_segment.kind == SEGMENT_RUNTIME_INDEX,
+                                index_segment.runtime_index_value_id,
+                                block_has_location,
+                                block_location
+                            );
+                            let valid_field_path: bool8 = match suffix_start < path_end {
+                                true -> suffix_starts_with_field_and_fixed_tail(segments, suffix_start, path_end),
+                                false -> operation.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.has_explicit_field_id
+                            };
+                            match valid_field_path {
+                                true -> SingleOpOutcome { ok: true, added: true, access: emitted },
+                                false -> fail_outcome
                             }
                         }
                     }
-                }
             }
         }
     };
@@ -380,60 +293,30 @@ machine process_single_access_op(
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    let kind: u8 = operation.op_kind;
-    let outcome: SingleOpOutcome = match kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && operation.source_path_count == 0u64 && operation.source_is_borrowed_descriptor {
-        true -> skip_op_outcome(),
-        false -> {
-            let is_len_op: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || kind == ACCESS_OP_FIXED_ARRAY_LENGTH;
-            match is_len_op {
-                true -> {
-                    match operation.source_path_start <= segments.length {
-                        false -> fail_op_outcome(),
-                        true -> {
-                            match operation.source_path_count <= segments.length - operation.source_path_start {
-                                false -> fail_op_outcome(),
-                                true -> {
-                                    match !path_has_index_segment(
-                                            segments,
-                                            operation.source_path_start,
-                                            operation.source_path_start + operation.source_path_count
-                                        ) {
-                                        true -> skip_op_outcome(),
-                                        false -> fail_op_outcome()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let is_view_access: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_READ || kind == ACCESS_OP_ELEMENT_VIEW_WRITE;
-                    let is_scalar_path_access: bool8 = kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
-                        || kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE;
-                    match is_view_access {
-                        true -> process_view_access_op(operation, segments, block_has_location, block_location),
-                        false -> {
-                            match is_scalar_path_access {
-                                true -> process_scalar_access_op(operation, segments, block_has_location, block_location),
-                                false -> {
-                                    match operation_is_independent(kind, operation.uses_storage) {
-                                        true -> skip_op_outcome(),
-                                        false -> fail_op_outcome()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let skip_outcome: SingleOpOutcome = SingleOpOutcome { ok: true, .. };
+    let fail_outcome: SingleOpOutcome = SingleOpOutcome { .. };
+    let operation_kind: u8 = operation.op_kind;
+    let outcome: SingleOpOutcome = match {
+        operation_kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && operation.source_path_count == 0u64 && operation.source_is_borrowed_descriptor -> skip_outcome,
+        operation_kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || operation_kind == ACCESS_OP_FIXED_ARRAY_LENGTH ->
+            match operation.source_path_start <= segments.length && operation.source_path_count <= segments.length - operation.source_path_start
+                    && !find_first_index_segment(segments, operation.source_path_start, operation.source_path_start + operation.source_path_count).found {
+                true -> skip_outcome,
+                false -> fail_outcome
+            },
+        operation_kind == ACCESS_OP_ELEMENT_VIEW_READ || operation_kind == ACCESS_OP_ELEMENT_VIEW_WRITE ->
+            process_view_access_op(operation, segments, block_has_location, block_location),
+        operation_kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || operation_kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE || operation_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE ->
+            process_scalar_access_op(operation, segments, block_has_location, block_location),
+        operation_is_independent(operation_kind, operation.uses_storage) -> skip_outcome,
+        _ -> fail_outcome
     };
     outcome
 }
 
 machine scan_block_direct_accesses(
-    ops: @[CycleAccessOp],
-    cursor: u64,
+    operations: @[CycleAccessOp],
+    operation_index: u64,
     end_index: u64,
     segments: @[PathSegment],
     block_has_location: bool8,
@@ -441,45 +324,44 @@ machine scan_block_direct_accesses(
     accesses_out: @mutable [DirectAccess],
     access_count: u64
 ) -> DirectBlockOpsOutcome
-    requires end_index <= ops.length
-    requires cursor <= end_index
-    requires access_count <= accesses_out.length
-    terminates by end_index - cursor
+    requires end_index <= operations.length && operation_index <= end_index && access_count <= accesses_out.length
+    terminates by end_index - operation_index
 {
-    let selected_outcome: DirectBlockOpsOutcome = match cursor == end_index {
+    let outcome: DirectBlockOpsOutcome = match operation_index == end_index {
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
-            let outcome: SingleOpOutcome = process_single_access_op(ops[cursor], segments, block_has_location, block_location);
-            match !outcome.ok {
-                true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                false -> {
-                    match outcome.added {
-                        false ->
-                            scan_block_direct_accesses(ops, cursor + 1u64, end_index, segments, block_has_location, block_location, accesses_out, access_count),
-                        true -> {
-                            match access_count < accesses_out.length {
-                                false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                                true -> {
-                                    accesses_out[access_count] = outcome.access;
-                                    scan_block_direct_accesses(
-                                        ops,
-                                        cursor + 1u64,
-                                        end_index,
-                                        segments,
-                                        block_has_location,
-                                        block_location,
-                                        accesses_out,
-                                        access_count + 1u64
-                                    )
-                                }
-                            }
-                        }
-                    }
+            let single_outcome: SingleOpOutcome = process_single_access_op(operations[operation_index], segments, block_has_location, block_location);
+            match {
+                !single_outcome.ok -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
+                !single_outcome.added ->
+                    scan_block_direct_accesses(
+                        operations,
+                        operation_index + 1u64,
+                        end_index,
+                        segments,
+                        block_has_location,
+                        block_location,
+                        accesses_out,
+                        access_count
+                    ),
+                access_count >= accesses_out.length -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
+                _ -> {
+                    accesses_out[access_count] = single_outcome.access;
+                    scan_block_direct_accesses(
+                        operations,
+                        operation_index + 1u64,
+                        end_index,
+                        segments,
+                        block_has_location,
+                        block_location,
+                        accesses_out,
+                        access_count + 1u64
+                    )
                 }
             }
         }
     };
-    selected_outcome
+    outcome
 }
 
 public machine collect_direct_accesses(
@@ -502,191 +384,158 @@ public machine collect_direct_accesses(
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
             let block: CycleAccessBlock = blocks[cursor];
-            let valid_term: bool8 = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
-            match !valid_term {
+            let valid_terminator: bool8 = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
+            match !valid_terminator || block.ops_start > ops.length || block.ops_count > ops.length - block.ops_start {
                 true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                 false -> {
-                    match block.ops_start <= ops.length {
-                        false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                        true -> {
-                            match block.ops_count <= ops.length - block.ops_start {
-                                false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                                true -> {
-                                    let block_res: DirectBlockOpsOutcome = scan_block_direct_accesses(
-                                        ops,
-                                        block.ops_start,
-                                        block.ops_start + block.ops_count,
-                                        segments,
-                                        block.has_location,
-                                        block.location,
-                                        accesses_out,
-                                        access_count
-                                    );
-                                    match !block_res.ok || block_res.access_count > accesses_out.length {
-                                        true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                                        false ->
-                                            collect_direct_accesses(blocks, cursor + 1u64, block_count, ops, segments, accesses_out, block_res.access_count)
-                                    }
-                                }
-                            }
-                        }
+                    let block_outcome: DirectBlockOpsOutcome = scan_block_direct_accesses(
+                        ops,
+                        block.ops_start,
+                        block.ops_start + block.ops_count,
+                        segments,
+                        block.has_location,
+                        block.location,
+                        accesses_out,
+                        access_count
+                    );
+                    match !block_outcome.ok || block_outcome.access_count > accesses_out.length {
+                        true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
+                        false -> collect_direct_accesses(blocks, cursor + 1u64, block_count, ops, segments, accesses_out, block_outcome.access_count)
                     }
                 }
             }
         }
     };
     outcome
-}
-
-machine accesses_non_decreasing_loop(
-    accesses: @[DirectAccess],
-    count: u64,
-    index: u64
-) -> bool8
-    requires count <= accesses.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match index < count {
-        false -> true,
-        true -> {
-            match index > 0u64 && accesses[index].element_type_id < accesses[index - 1u64].element_type_id {
-                true -> false,
-                false -> accesses_non_decreasing_loop(accesses, count, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine sift_down_accesses_loop(
-    accesses: @mutable [DirectAccess],
-    root_index: u64,
-    heap_size: u64
-)
-    requires heap_size <= accesses.length
-    requires root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                false -> left_child,
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match accesses[left_child].element_type_id < accesses[right_child].element_type_id {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                }
-            };
-            match heap_size - largest_child < heap_size - root_index && accesses[root_index].element_type_id < accesses[largest_child].element_type_id {
-                false -> {},
-                true -> {
-                    let saved_access: DirectAccess = accesses[root_index];
-                    accesses[root_index] = accesses[largest_child];
-                    accesses[largest_child] = saved_access;
-                    sift_down_accesses_loop(accesses, largest_child, heap_size)
-                }
-            }
-        }
-    };
-}
-
-machine build_accesses_heap_loop(
-    accesses: @mutable [DirectAccess],
-    count: u64,
-    next_start: u64
-)
-    requires count <= accesses.length
-    requires next_start <= count
-    terminates by next_start
-{
-    match next_start == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = next_start - 1u64;
-            sift_down_accesses_loop(accesses, root_index, count);
-            build_accesses_heap_loop(accesses, count, root_index)
-        }
-    };
-}
-
-machine drain_accesses_heap_loop(
-    accesses: @mutable [DirectAccess],
-    heap_size: u64
-)
-    requires heap_size <= accesses.length
-    terminates by heap_size
-{
-    match heap_size <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_size - 1u64;
-            let top_access: DirectAccess = accesses[0u64];
-            accesses[0u64] = accesses[last_index];
-            accesses[last_index] = top_access;
-            sift_down_accesses_loop(accesses, 0u64, last_index);
-            drain_accesses_heap_loop(accesses, last_index)
-        }
-    };
 }
 
 machine sort_accesses_by_element(
     accesses: @mutable [DirectAccess],
-    cursor: u64,
     count: u64
 )
     requires count <= accesses.length
-    requires cursor <= count
 {
-    let _unused_cursor: u64 = cursor;
-    match count > 1u64 && !accesses_non_decreasing_loop(@accesses[..], count, 1u64) {
+    match count > 1u64 && !is_non_decreasing(@accesses[..], count, 1u64) {
         true -> {
-            build_accesses_heap_loop(accesses, count, count / 2u64);
-            drain_accesses_heap_loop(accesses, count);
+            build_heap(accesses, count, count / 2u64);
+            drain_heap(accesses, count);
         },
         false -> {}
     };
+
+    machine is_non_decreasing(
+        entries: @[DirectAccess],
+        total_count: u64,
+        entry_index: u64
+    ) -> bool8
+        requires total_count <= entries.length && entry_index <= total_count
+        terminates by total_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < total_count {
+            false -> true,
+            true ->
+                match entry_index > 0u64 && entries[entry_index].element_type_id < entries[entry_index - 1u64].element_type_id {
+                    true -> false,
+                    false -> is_non_decreasing(entries, total_count, entry_index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine sift_down(
+        entries: @mutable [DirectAccess],
+        root_index: u64,
+        heap_size: u64
+    )
+        requires heap_size <= entries.length && root_index < heap_size
+        terminates by heap_size - root_index
+    {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 && entries[left_child].element_type_id < entries[heap_size - (tail_count - 1u64)].element_type_id {
+                    true -> heap_size - (tail_count - 1u64),
+                    false -> left_child
+                };
+                match heap_size - largest_child < heap_size - root_index && entries[root_index].element_type_id < entries[largest_child].element_type_id {
+                    false -> {},
+                    true -> {
+                        let saved_entry: DirectAccess = entries[root_index];
+                        entries[root_index] = entries[largest_child];
+                        entries[largest_child] = saved_entry;
+                        sift_down(entries, largest_child, heap_size)
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        entries: @mutable [DirectAccess],
+        total_count: u64,
+        next_root: u64
+    )
+        requires total_count <= entries.length && next_root <= total_count
+        terminates by next_root
+    {
+        match next_root == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_root - 1u64;
+                sift_down(entries, root_index, total_count);
+                build_heap(entries, total_count, root_index)
+            }
+        };
+    }
+
+    machine drain_heap(
+        entries: @mutable [DirectAccess],
+        heap_size: u64
+    )
+        requires heap_size <= entries.length
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let top_entry: DirectAccess = entries[0u64];
+                entries[0u64] = entries[last_index];
+                entries[last_index] = top_entry;
+                sift_down(entries, 0u64, last_index);
+                drain_heap(entries, last_index)
+            }
+        };
+    }
 }
 
 machine find_group_end(
     accesses: @[DirectAccess],
-    cursor: u64,
-    count: u64,
+    entry_index: u64,
+    total_count: u64,
     element_type_id: u64
 ) -> u64
-    requires count <= accesses.length
-    requires cursor <= count
-    ensures result <= count
-    ensures result >= cursor
-    terminates by count - cursor
+    requires total_count <= accesses.length && entry_index <= total_count
+    ensures result <= total_count && result >= entry_index
+    terminates by total_count - entry_index
 {
-    let outcome: u64 = match cursor == count {
-        true -> count,
-        false -> {
-            match accesses[cursor].element_type_id != element_type_id {
-                true -> cursor,
-                false -> find_group_end(accesses, cursor + 1u64, count, element_type_id)
+    let outcome: u64 = match entry_index == total_count {
+        true -> total_count,
+        false ->
+            match accesses[entry_index].element_type_id != element_type_id {
+                true -> entry_index,
+                false -> find_group_end(accesses, entry_index + 1u64, total_count, element_type_id)
             }
-        }
     };
     outcome
 }
 
-data SteppingSiteOutcome [copy] {
-    found: bool8;
-    site_index: u64;
-    peak_scratch_bytes: u64;
-}
-
 machine find_stepping_site(
     accesses: @[DirectAccess],
-    cursor: u64,
+    entry_index: u64,
     group_end: u64,
     transfers: @[|induction|::TransferEdge],
     transfer_count: u64,
@@ -694,22 +543,16 @@ machine find_stepping_site(
     seen_scratch: @mutable [|induction|::SeenPair],
     peak_bytes: u64
 ) -> SteppingSiteOutcome
-    requires group_end <= accesses.length
-    requires cursor <= group_end
-    requires transfer_count <= transfers.length
-    requires transfer_count <= seen_scratch.length
-    terminates by group_end - cursor
+    requires group_end <= accesses.length && entry_index <= group_end
+    requires transfer_count <= transfers.length && transfer_count <= seen_scratch.length
+    terminates by group_end - entry_index
 {
-    let outcome: SteppingSiteOutcome = match cursor == group_end {
-        true -> SteppingSiteOutcome {
-                found: false,
-                site_index: 0u64,
-                peak_scratch_bytes: peak_bytes
-            },
+    let outcome: SteppingSiteOutcome = match entry_index == group_end {
+        true -> SteppingSiteOutcome { peak_scratch_bytes: peak_bytes, .. },
         false -> {
-            let access: DirectAccess = accesses[cursor];
+            let access: DirectAccess = accesses[entry_index];
             match !access.has_index {
-                true -> find_stepping_site(accesses, cursor + 1u64, group_end, transfers, transfer_count, pending_scratch, seen_scratch, peak_bytes),
+                true -> find_stepping_site(accesses, entry_index + 1u64, group_end, transfers, transfer_count, pending_scratch, seen_scratch, peak_bytes),
                 false -> {
                     let stepped: |induction|::StepsOutcome = |induction|::transfers_steps(
                         transfers,
@@ -722,13 +565,13 @@ machine find_stepping_site(
                     match stepped.found {
                         true -> SteppingSiteOutcome {
                                 found: true,
-                                site_index: cursor,
+                                site_index: entry_index,
                                 peak_scratch_bytes: stepped.peak_scratch_bytes
                             },
                         false ->
                             find_stepping_site(
                                 accesses,
-                                cursor + 1u64,
+                                entry_index + 1u64,
                                 group_end,
                                 transfers,
                                 transfer_count,
@@ -746,36 +589,27 @@ machine find_stepping_site(
 
 machine group_touches_field(
     accesses: @[DirectAccess],
-    cursor: u64,
+    entry_index: u64,
     group_end: u64,
     field_id: u64
 ) -> bool8
-    requires group_end <= accesses.length
-    requires cursor <= group_end
-    terminates by group_end - cursor
+    requires group_end <= accesses.length && entry_index <= group_end
+    terminates by group_end - entry_index
 {
-    let outcome: bool8 = match cursor == group_end {
+    let outcome: bool8 = match entry_index == group_end {
         true -> false,
-        false -> {
-            match accesses[cursor].field_id == field_id {
+        false ->
+            match accesses[entry_index].field_id == field_id {
                 true -> true,
-                false -> group_touches_field(accesses, cursor + 1u64, group_end, field_id)
+                false -> group_touches_field(accesses, entry_index + 1u64, group_end, field_id)
             }
-        }
     };
     outcome
 }
 
-data SummarizeFieldsOutcome [copy] {
-    ok: bool8;
-    accessed_bytes: u32;
-    skipped: bool8;
-    written_names: u32;
-}
-
 machine summarize_record_fields(
     field_specs: @[|layout|::FieldSpec],
-    cursor: u64,
+    field_index: u64,
     end_index: u64,
     accesses: @[DirectAccess],
     group_start: u64,
@@ -791,14 +625,11 @@ machine summarize_record_fields(
     sparse_fields_used: u32,
     written_names: u32
 ) -> SummarizeFieldsOutcome
-    requires end_index <= field_specs.length
-    requires cursor <= end_index
-    requires group_end <= accesses.length
-    requires group_start <= group_end
-    requires record_count <= records.length
-    terminates by end_index - cursor
+    requires end_index <= field_specs.length && field_index <= end_index
+    requires group_end <= accesses.length && group_start <= group_end && record_count <= records.length
+    terminates by end_index - field_index
 {
-    let outcome: SummarizeFieldsOutcome = match cursor == end_index {
+    let outcome: SummarizeFieldsOutcome = match field_index == end_index {
         true -> SummarizeFieldsOutcome {
                 ok: true,
                 accessed_bytes: accessed_bytes,
@@ -806,12 +637,12 @@ machine summarize_record_fields(
                 written_names: written_names
             },
         false -> {
-            let field: |layout|::FieldSpec = field_specs[cursor];
-            match field.is_erased {
-                true ->
+            let field: |layout|::FieldSpec = field_specs[field_index];
+            match {
+                field.is_erased ->
                     summarize_record_fields(
                         field_specs,
-                        cursor + 1u64,
+                        field_index + 1u64,
                         end_index,
                         accesses,
                         group_start,
@@ -827,56 +658,46 @@ machine summarize_record_fields(
                         sparse_fields_used,
                         written_names
                     ),
-                false -> {
-                    match group_touches_field(accesses, group_start, group_end, field.field_id) {
-                        true -> {
-                            let fsize: |layout|::SizeLookup = |layout|::layout_field_size(
-                                records,
-                                record_count,
-                                first_type_id,
-                                placements,
-                                element_type_id,
-                                field.field_id
-                            );
-                            let summed: |ordering|::CheckedU32 = match fsize.found {
-                                true -> |ordering|::checked_add_u32(accessed_bytes, fsize.size),
-                                _ -> |ordering|::CheckedU32 { ok: false, value: 0u32 }
-                            };
-                            let write_pos: u64 = (sparse_fields_used as u64) + (written_names as u64);
-                            match !summed.ok || written_names == 4294967295u32 || written_names >= 4294967295u32 - sparse_fields_used || write_pos >= sparse_fields_out.length {
-                                true -> SummarizeFieldsOutcome {
-                                        ok: false,
-                                        accessed_bytes: 0u32,
-                                        skipped: false,
-                                        written_names: 0u32
-                                    },
-                                false -> {
-                                    sparse_fields_out[write_pos] = field.name;
-                                    summarize_record_fields(
-                                        field_specs,
-                                        cursor + 1u64,
-                                        end_index,
-                                        accesses,
-                                        group_start,
-                                        group_end,
-                                        records,
-                                        record_count,
-                                        first_type_id,
-                                        placements,
-                                        element_type_id,
-                                        summed.value,
-                                        skipped,
-                                        sparse_fields_out,
-                                        sparse_fields_used,
-                                        written_names + 1u32
-                                    )
-                                }
-                            }
-                        },
-                        false ->
+                !group_touches_field(accesses, group_start, group_end, field.field_id) ->
+                    summarize_record_fields(
+                        field_specs,
+                        field_index + 1u64,
+                        end_index,
+                        accesses,
+                        group_start,
+                        group_end,
+                        records,
+                        record_count,
+                        first_type_id,
+                        placements,
+                        element_type_id,
+                        accessed_bytes,
+                        true,
+                        sparse_fields_out,
+                        sparse_fields_used,
+                        written_names
+                    ),
+                _ -> {
+                    let field_size: |layout|::SizeLookup = |layout|::layout_field_size(
+                        records,
+                        record_count,
+                        first_type_id,
+                        placements,
+                        element_type_id,
+                        field.field_id
+                    );
+                    let summed: |ordering|::CheckedU32 = match field_size.found {
+                        true -> |ordering|::checked_add_u32(accessed_bytes, field_size.size),
+                        false -> |ordering|::CheckedU32 { .. }
+                    };
+                    let write_offset: u64 = (sparse_fields_used as u64) + (written_names as u64);
+                    match !summed.ok || written_names == 4294967295u32 || written_names >= 4294967295u32 - sparse_fields_used || write_offset >= sparse_fields_out.length {
+                        true -> SummarizeFieldsOutcome { .. },
+                        false -> {
+                            sparse_fields_out[write_offset] = field.name;
                             summarize_record_fields(
                                 field_specs,
-                                cursor + 1u64,
+                                field_index + 1u64,
                                 end_index,
                                 accesses,
                                 group_start,
@@ -886,12 +707,13 @@ machine summarize_record_fields(
                                 first_type_id,
                                 placements,
                                 element_type_id,
-                                accessed_bytes,
-                                true,
+                                summed.value,
+                                skipped,
                                 sparse_fields_out,
                                 sparse_fields_used,
-                                written_names
+                                written_names + 1u32
                             )
+                        }
                     }
                 }
             }
@@ -902,151 +724,21 @@ machine summarize_record_fields(
 
 machine find_decl_index_by_type_id(
     declarations: @[|layout|::RecordDeclSpec],
-    cursor: u64,
+    entry_index: u64,
     decl_count: u64,
     target_type_id: u64
 ) -> u64
-    requires decl_count <= declarations.length
-    requires cursor <= decl_count
+    requires decl_count <= declarations.length && entry_index <= decl_count
     ensures result <= decl_count
-    terminates by decl_count - cursor
+    terminates by decl_count - entry_index
 {
-    let outcome: u64 = match cursor == decl_count {
+    let outcome: u64 = match entry_index == decl_count {
         true -> decl_count,
-        false -> {
-            match declarations[cursor].type_id == target_type_id {
-                true -> cursor,
-                false -> find_decl_index_by_type_id(declarations, cursor + 1u64, decl_count, target_type_id)
+        false ->
+            match declarations[entry_index].type_id == target_type_id {
+                true -> entry_index,
+                false -> find_decl_index_by_type_id(declarations, entry_index + 1u64, decl_count, target_type_id)
             }
-        }
-    };
-    outcome
-}
-
-machine process_single_access_group(
-    machine_id: u64,
-    machine_name: |model|::TextSlice,
-    cycle_representative_block_id: u64,
-    declarations: @[|layout|::RecordDeclSpec],
-    decl_count: u64,
-    field_specs: @[|layout|::FieldSpec],
-    records: @[|layout|::MeasuredRecord],
-    record_count: u64,
-    first_type_id: u64,
-    placements: @[|ordering|::Placement],
-    accesses: @[DirectAccess],
-    group_start: u64,
-    group_end: u64,
-    access_count: u64,
-    element_type_id: u64,
-    transfers: @[|induction|::TransferEdge],
-    transfer_count: u64,
-    pending_scratch: @mutable [|induction|::PendingStep],
-    seen_scratch: @mutable [|induction|::SeenPair],
-    config: |model|::Config,
-    findings_out: @mutable [|model|::Finding],
-    finding_count: u32,
-    sparse_fields_out: @mutable [|model|::TextSlice],
-    sparse_fields_used: u32,
-    transfer_peak_bytes: u64
-) -> SparseCollectOutcome
-    requires decl_count <= declarations.length
-    requires record_count <= records.length
-    requires access_count <= accesses.length
-    requires group_start <= group_end
-    requires group_end <= access_count
-    requires transfer_count <= transfers.length
-    requires transfer_count <= seen_scratch.length
-{
-    let stepping: SteppingSiteOutcome = find_stepping_site(
-        accesses,
-        group_start,
-        group_end,
-        transfers,
-        transfer_count,
-        pending_scratch,
-        seen_scratch,
-        transfer_peak_bytes
-    );
-    let unchanged: SparseCollectOutcome = SparseCollectOutcome {
-        finding_count: finding_count,
-        sparse_fields_used: sparse_fields_used,
-        peak_scratch_bytes: stepping.peak_scratch_bytes
-    };
-    let outcome: SparseCollectOutcome = match !stepping.found || stepping.site_index >= access_count {
-        true -> unchanged,
-        false -> {
-            let elem_size: |layout|::SizeLookup = |layout|::layout_record_size(records, record_count, first_type_id, element_type_id);
-            let decl_idx: u64 = find_decl_index_by_type_id(declarations, 0u64, decl_count, element_type_id);
-            match !elem_size.found || elem_size.size < config.min_element_size || decl_idx >= decl_count {
-                true -> unchanged,
-                false -> {
-                    let decl: |layout|::RecordDeclSpec = declarations[decl_idx];
-                    match decl.fields_start <= field_specs.length {
-                        false -> unchanged,
-                        true -> {
-                            match decl.fields_count <= field_specs.length - decl.fields_start {
-                                false -> unchanged,
-                                true -> {
-                                    let summarized: SummarizeFieldsOutcome = summarize_record_fields(
-                                        field_specs,
-                                        decl.fields_start,
-                                        decl.fields_start + decl.fields_count,
-                                        accesses,
-                                        group_start,
-                                        group_end,
-                                        records,
-                                        record_count,
-                                        first_type_id,
-                                        placements,
-                                        element_type_id,
-                                        0u32,
-                                        false,
-                                        sparse_fields_out,
-                                        sparse_fields_used,
-                                        0u32
-                                    );
-                                    let passes_threshold: bool8 = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < elem_size.size
-                                        && ((summarized.accessed_bytes as u64) *% 100u64) <= ((elem_size.size as u64) *% (config.max_access_percent as u64));
-                                    let finding_slot: u64 = finding_count as u64;
-                                    match !passes_threshold || finding_slot >= findings_out.length || finding_count == 4294967295u32 {
-                                        true -> unchanged,
-                                        false -> {
-                                            let site: DirectAccess = accesses[stepping.site_index];
-                                            findings_out[finding_slot] = |model|::Finding {
-                                                subject_id: machine_id,
-                                                subject: machine_name,
-                                                has_location: site.has_location,
-                                                location: site.location,
-                                                observation: |model|::CONFIDENCE_ESTABLISHED,
-                                                advice: |model|::CONFIDENCE_HEURISTIC,
-                                                rule: |model|::RULE_SPARSE,
-                                                padding: |model|::empty_padding_evidence(),
-                                                sparse: |model|::SparseEvidence {
-                                                    element: element_type_id,
-                                                    name: decl.name,
-                                                    cycle: cycle_representative_block_id,
-                                                    element_size: elem_size.size,
-                                                    accessed_bytes: summarized.accessed_bytes,
-                                                    fields_start: sparse_fields_used,
-                                                    fields_count: summarized.written_names
-                                                },
-                                                allocation: |model|::empty_allocation_evidence()
-                                            };
-                                            SparseCollectOutcome {
-                                                finding_count: finding_count +% 1u32,
-                                                sparse_fields_used: sparse_fields_used +% summarized.written_names,
-                                                peak_scratch_bytes: stepping.peak_scratch_bytes
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     };
     outcome
 }
@@ -1071,56 +763,92 @@ machine process_access_groups(
     seen_scratch: @mutable [|induction|::SeenPair],
     config: |model|::Config,
     findings_out: @mutable [|model|::Finding],
-    finding_count: u32,
     sparse_fields_out: @mutable [|model|::TextSlice],
-    sparse_fields_used: u32,
-    transfer_peak_bytes: u64,
+    state: @mutable SparseCollectOutcome,
     remaining_groups: u64
-) -> SparseCollectOutcome
-    requires decl_count <= declarations.length
-    requires record_count <= records.length
-    requires access_count <= accesses.length
-    requires group_start <= access_count
-    requires transfer_count <= transfers.length
-    requires transfer_count <= seen_scratch.length
+)
+    requires decl_count <= declarations.length && record_count <= records.length && access_count <= accesses.length
+    requires group_start <= access_count && transfer_count <= transfers.length && transfer_count <= seen_scratch.length
     terminates by remaining_groups
 {
-    let outcome: SparseCollectOutcome = match group_start == access_count || remaining_groups == 0u64 {
-        true -> SparseCollectOutcome {
-                finding_count: finding_count,
-                sparse_fields_used: sparse_fields_used,
-                peak_scratch_bytes: transfer_peak_bytes
-            },
+    match group_start == access_count || remaining_groups == 0u64 {
+        true -> {},
         false -> {
             let element_type_id: u64 = accesses[group_start].element_type_id;
             let group_end: u64 = find_group_end(accesses, group_start + 1u64, access_count, element_type_id);
-            let step: SparseCollectOutcome = process_single_access_group(
-                machine_id,
-                machine_name,
-                cycle_representative_block_id,
-                declarations,
-                decl_count,
-                field_specs,
-                records,
-                record_count,
-                first_type_id,
-                placements,
+            let stepping: SteppingSiteOutcome = find_stepping_site(
                 accesses,
                 group_start,
                 group_end,
-                access_count,
-                element_type_id,
                 transfers,
                 transfer_count,
                 pending_scratch,
                 seen_scratch,
-                config,
-                findings_out,
-                finding_count,
-                sparse_fields_out,
-                sparse_fields_used,
-                transfer_peak_bytes
+                state.peak_scratch_bytes
             );
+            state.peak_scratch_bytes = stepping.peak_scratch_bytes;
+            let element_size: |layout|::SizeLookup = |layout|::layout_record_size(records, record_count, first_type_id, element_type_id);
+            let declaration_index: u64 = find_decl_index_by_type_id(declarations, 0u64, decl_count, element_type_id);
+            match stepping.found && stepping.site_index < access_count && element_size.found && element_size.size >= config.min_element_size && declaration_index < decl_count {
+                false -> {},
+                true -> {
+                    let declaration: |layout|::RecordDeclSpec = declarations[declaration_index];
+                    match declaration.fields_start <= field_specs.length && declaration.fields_count <= field_specs.length - declaration.fields_start {
+                        false -> {},
+                        true -> {
+                            let summarized: SummarizeFieldsOutcome = summarize_record_fields(
+                                field_specs,
+                                declaration.fields_start,
+                                declaration.fields_start + declaration.fields_count,
+                                accesses,
+                                group_start,
+                                group_end,
+                                records,
+                                record_count,
+                                first_type_id,
+                                placements,
+                                element_type_id,
+                                0u32,
+                                false,
+                                sparse_fields_out,
+                                state.sparse_fields_used,
+                                0u32
+                            );
+                            let passes_threshold: bool8 = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < element_size.size
+                                && ((summarized.accessed_bytes as u64) *% 100u64) <= ((element_size.size as u64) *% (config.max_access_percent as u64));
+                            let finding_slot: u64 = state.finding_count as u64;
+                            match passes_threshold && finding_slot < findings_out.length && state.finding_count < 4294967295u32 {
+                                false -> {},
+                                true -> {
+                                    let site: DirectAccess = accesses[stepping.site_index];
+                                    findings_out[finding_slot] = |model|::Finding {
+                                        subject_id: machine_id,
+                                        subject: machine_name,
+                                        has_location: site.has_location,
+                                        location: site.location,
+                                        observation: |model|::CONFIDENCE_ESTABLISHED,
+                                        advice: |model|::CONFIDENCE_HEURISTIC,
+                                        rule: |model|::RULE_SPARSE,
+                                        padding: |model|::empty_padding_evidence(),
+                                        sparse: |model|::SparseEvidence {
+                                            element: element_type_id,
+                                            name: declaration.name,
+                                            cycle: cycle_representative_block_id,
+                                            element_size: element_size.size,
+                                            accessed_bytes: summarized.accessed_bytes,
+                                            fields_start: state.sparse_fields_used,
+                                            fields_count: summarized.written_names
+                                        },
+                                        allocation: |model|::empty_allocation_evidence()
+                                    };
+                                    state.finding_count = state.finding_count +% 1u32;
+                                    state.sparse_fields_used = state.sparse_fields_used +% summarized.written_names;
+                                }
+                            };
+                        }
+                    };
+                }
+            };
             process_access_groups(
                 machine_id,
                 machine_name,
@@ -1141,15 +869,12 @@ machine process_access_groups(
                 seen_scratch,
                 config,
                 findings_out,
-                step.finding_count,
                 sparse_fields_out,
-                step.sparse_fields_used,
-                step.peak_scratch_bytes,
+                state,
                 remaining_groups - 1u64
             )
         }
     };
-    outcome
 }
 
 // Mirrors `access.rs::findings`.
@@ -1194,12 +919,13 @@ public machine collect_sparse_findings(
 {
     let direct: DirectBlockOpsOutcome = collect_direct_accesses(cycle_blocks, 0u64, cycle_block_count, access_ops, segments, accesses_scratch, 0u64);
     let access_bytes: u64 = |timings|::buffer_scratch_bytes(direct.access_count, 64u64);
-    let outcome: SparseCollectOutcome = match !direct.ok || direct.access_count == 0u64 || direct.access_count > accesses_scratch.length {
-        true -> SparseCollectOutcome {
-                finding_count: initial_finding_count,
-                sparse_fields_used: initial_sparse_fields_used,
-                peak_scratch_bytes: access_bytes
-            },
+    mutable state: SparseCollectOutcome = SparseCollectOutcome {
+        finding_count: initial_finding_count,
+        sparse_fields_used: initial_sparse_fields_used,
+        peak_scratch_bytes: access_bytes
+    };
+    match !direct.ok || direct.access_count == 0u64 || direct.access_count > accesses_scratch.length {
+        true -> {},
         false -> {
             let collected_transfers: |induction|::CollectTransfersOutcome = |induction|::collect_transfers(
                 scalar_ops,
@@ -1211,16 +937,12 @@ public machine collect_sparse_findings(
                 units_scratch,
                 transfers_scratch
             );
+            state.peak_scratch_bytes = collected_transfers.peak_scratch_bytes;
             match collected_transfers.edge_count > transfers_scratch.length || collected_transfers.edge_count > seen_scratch.length {
-                true ->
-                    SparseCollectOutcome {
-                        finding_count: initial_finding_count,
-                        sparse_fields_used: initial_sparse_fields_used,
-                        peak_scratch_bytes: access_bytes +% collected_transfers.peak_scratch_bytes
-                    },
+                true -> {},
                 false -> {
-                    sort_accesses_by_element(accesses_scratch, 0u64, direct.access_count);
-                    let grouped: SparseCollectOutcome = process_access_groups(
+                    sort_accesses_by_element(accesses_scratch, direct.access_count);
+                    process_access_groups(
                         machine_id,
                         machine_name,
                         cycle_representative_block_id,
@@ -1240,20 +962,14 @@ public machine collect_sparse_findings(
                         seen_scratch,
                         config,
                         findings_out,
-                        initial_finding_count,
                         sparse_fields_out,
-                        initial_sparse_fields_used,
-                        collected_transfers.peak_scratch_bytes,
+                        @mutable state,
                         direct.access_count
                     );
-                    SparseCollectOutcome {
-                        finding_count: grouped.finding_count,
-                        sparse_fields_used: grouped.sparse_fields_used,
-                        peak_scratch_bytes: access_bytes +% grouped.peak_scratch_bytes
-                    }
                 }
-            }
+            };
+            state.peak_scratch_bytes = access_bytes +% state.peak_scratch_bytes;
         }
     };
-    outcome
+    state
 }

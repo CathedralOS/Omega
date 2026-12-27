@@ -1,10 +1,11 @@
-use work_algebra.omg as wa;
-use lengths_and_summaries.omg as ls;
-use inputs_and_estimate.omg as ie;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use work_algebra.omg;
+use lengths_and_summaries.omg;
+use inputs_and_estimate.omg;
 use paths.omg;
 use report.omg;
-use helper_selection.omg as helpers;
-use complexity.omg as cep;
+use helper_selection.omg;
+use complexity.omg as complexity_entry;
 
 public trait SourceComplexityTests {
     machine run()
@@ -12,16 +13,16 @@ public trait SourceComplexityTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
+    transition condition {
+        true -> pass(),
+        false -> fail()
     }
 
-    machine ok() {
+    machine pass() {
     }
 
     machine fail()
@@ -31,75 +32,242 @@ machine require_true(
     }
 }
 
-machine test_analyze_paths(
+machine make_int_const_op(
+    op_id: u64,
+    result_id: u64,
+    const_value: u64
+) -> |inputs_and_estimate|::BlockOp {
+    |inputs_and_estimate|::BlockOp {
+        op_id: op_id,
+        kind: |inputs_and_estimate|::OP_INT_CONST,
+        has_unsigned_result: true,
+        result_id: result_id,
+        const_value: const_value,
+        ..
+    }
+}
+
+machine make_binary_op(
+    op_id: u64,
+    kind: u8,
+    has_unsigned_result: bool8,
+    result_id: u64,
+    left_id: u64,
+    right_id: u64
+) -> |inputs_and_estimate|::BlockOp {
+    |inputs_and_estimate|::BlockOp {
+        op_id: op_id,
+        kind: kind,
+        has_unsigned_result: has_unsigned_result,
+        result_id: result_id,
+        left_id: left_id,
+        right_id: right_id,
+        ..
+    }
+}
+
+machine blank_block_op(
+) -> |inputs_and_estimate|::BlockOp {
+    |inputs_and_estimate|::BlockOp { kind: |inputs_and_estimate|::OP_OTHER, .. }
+}
+
+machine simple_path_op(
+    block_op: |inputs_and_estimate|::BlockOp,
+    work_units: u64,
+    has_scalar_result: bool8
+) -> |paths|::PathOperation {
+    |paths|::PathOperation {
+        block_op: block_op,
+        work_units: work_units,
+        has_scalar_result: has_scalar_result,
+        call_kind: |paths|::CALL_NONE,
+        ..
+    }
+}
+
+machine make_call_op(
+    work_units: u64,
+    call_kind: u8,
+    callee_machine_id: u64
+) -> |paths|::PathOperation {
+    |paths|::PathOperation {
+        block_op: blank_block_op(),
+        work_units: work_units,
+        call_kind: call_kind,
+        callee_machine_id: callee_machine_id,
+        ..
+    }
+}
+
+machine make_block(
+    block_id: u64,
+    ops_start: u64,
+    ops_count: u64,
+    terminator_kind: u8,
+    terminator_work_units: u64,
+    edges_start: u64,
+    edges_count: u64
+) -> |paths|::PathBlock {
+    |paths|::PathBlock {
+        block_id: block_id,
+        ops_start: ops_start,
+        ops_count: ops_count,
+        terminator_kind: terminator_kind,
+        terminator_work_units: terminator_work_units,
+        edges_start: edges_start,
+        edges_count: edges_count,
+        ..
+    }
+}
+
+machine make_edge(
+    edge_id: u64,
+    target_block_id: u64,
+    is_true_branch: bool8
+) -> |paths|::PathEdge {
+    |paths|::PathEdge {
+        edge_id: edge_id,
+        target_block_id: target_block_id,
+        is_true_branch: is_true_branch,
+        ..
+    }
+}
+
+machine make_machine(
+    machine_id: u64,
+    entry_block_id: u64,
+    blocks_start: u64,
+    blocks_count: u64,
+    cycle_start: u64,
+    cycle_count: u64
+) -> |paths|::PathMachine {
+    |paths|::PathMachine {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        blocks_start: blocks_start,
+        blocks_count: blocks_count,
+        cycle_start: cycle_start,
+        cycle_count: cycle_count
+    }
+}
+
+machine make_units_summary_arg(
+    units: u64
+) -> |lengths_and_summaries|::SummaryArg {
+    |lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_units(units), .. }
+}
+
+machine run_paths_with_legacy_stacks(
     machines: @[|paths|::PathMachine],
-    machine_count: u64,
     blocks: @[|paths|::PathBlock],
-    header_params: @[|ie|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
     operations: @[|paths|::PathOperation],
     edges: @[|paths|::PathEdge],
     scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
     entry_machine_id: u64,
-    initial_args: @[|ls|::SummaryArg],
+    initial_args: @[|lengths_and_summaries|::SummaryArg],
     initial_arg_count: u64,
-    initial_lengths: @[|ls|::SummaryLength],
-    initial_length_count: u64,
-    summary_table: @mutable [|ls|::SummaryRecord],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     config: |paths|::WalkConfig,
-    initial_fuel: |wa|::FuelState
+    fuel_remaining: u64
 ) -> |paths|::WalkOutcome
-    requires machine_count <= machines.length
     requires initial_arg_count <= initial_args.length
     requires initial_arg_count <= 8u64
-    requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64
 {
+    let empty_struct_params: [|paths|::StructuralParam; 0] = [];
+    let empty_views: [|paths|::StructuralViewArg; 0] = [];
+    let empty_init_lengths: [|lengths_and_summaries|::SummaryLength; 0] = [];
     mutable call_frames: [|paths|::CallFrameState; 16];
     mutable walk_frames: [|paths|::WalkFrame; 24];
     mutable active_loops: [|paths|::LoopEntry; 16];
     |paths|::analyze_machine_paths_slice(
         machines,
-        machine_count,
+        machines.length,
         blocks,
         header_params,
-        structural_params,
+        @empty_struct_params[..],
         operations,
         edges,
         scalar_args,
-        view_args,
+        @empty_views[..],
         cleanup_actions,
         cycle_blocks,
         entry_machine_id,
         initial_args,
         initial_arg_count,
-        initial_lengths,
-        initial_length_count,
+        @empty_init_lengths[..],
+        0u64,
         summary_table,
         config,
-        initial_fuel,
+        |work_algebra|::FuelState { remaining: fuel_remaining },
         @mutable call_frames[..],
         @mutable walk_frames[..],
         @mutable active_loops[..]
     )
 }
 
-machine test_detect_cycle(
+machine run_paths_with_custom_stacks(
+    machines: @[|paths|::PathMachine],
+    blocks: @[|paths|::PathBlock],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    entry_machine_id: u64,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    config: |paths|::WalkConfig,
+    fuel_remaining: u64,
+    call_frames: @mutable [|paths|::CallFrameState],
+    walk_frames: @mutable [|paths|::WalkFrame],
+    active_loops: @mutable [|paths|::LoopEntry]
+) -> |paths|::WalkOutcome {
+    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_struct_params: [|paths|::StructuralParam; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_views: [|paths|::StructuralViewArg; 0] = [];
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let empty_init_lengths: [|lengths_and_summaries|::SummaryLength; 0] = [];
+    |paths|::analyze_machine_paths_slice(
+        machines,
+        machines.length,
+        blocks,
+        @empty_params[..],
+        @empty_struct_params[..],
+        operations,
+        edges,
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        entry_machine_id,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lengths[..],
+        0u64,
+        summary_table,
+        config,
+        |work_algebra|::FuelState { remaining: fuel_remaining },
+        call_frames,
+        walk_frames,
+        active_loops
+    )
+}
+
+machine detect_cycle_legacy(
     blocks: @[|paths|::PathBlock],
     blocks_start: u64,
     blocks_count: u64,
     edges: @[|paths|::PathEdge],
-    out_cycle_blocks: @mutable [u64],
-    out_start: u64
+    destination_cycle_blocks: @mutable [u64],
+    destination_start: u64
 ) -> |report|::CycleDetectOutcome
     requires blocks_start <=
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length
+    requires destination_start <= destination_cycle_blocks.length
 {
     mutable disc_index_scratch: [u64; 16];
     mutable lowlink_scratch: [u64; 16];
@@ -118,23 +286,15 @@ machine test_detect_cycle(
         @mutable tarjan_stack_scratch[..],
         @mutable dfs_node_scratch[..],
         @mutable dfs_edge_cursor_scratch[..],
-        out_cycle_blocks,
-        out_start
+        destination_cycle_blocks,
+        destination_start
     )
 }
 
-machine test_analyze_program(
+machine run_program_simple(
     machines: @[|paths|::PathMachine],
-    machine_count: u64,
     blocks: @[|paths|::PathBlock],
-    header_params: @[|ie|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
     operations: @[|paths|::PathOperation],
-    edges: @[|paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
-    cleanup_actions: @[|paths|::CleanupAction],
-    cycle_blocks: @[u64],
     has_entry: bool8,
     entry_machine_index: u64,
     entry_machine_id: u64,
@@ -143,26 +303,31 @@ machine test_analyze_program(
     has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |paths|::WalkConfig,
-    summary_table: @mutable [|ls|::SummaryRecord],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    call_frames: @mutable [|paths|::CallFrameState],
+    walk_frames: @mutable [|paths|::WalkFrame],
+    active_loops: @mutable [|paths|::LoopEntry],
     partial_helpers_out: @mutable [|report|::PartialHelperEntry]
-) -> |report|::ComplexityReport
-    requires machine_count <= machines.length
-{
-    mutable call_frames: [|paths|::CallFrameState; 16];
-    mutable walk_frames: [|paths|::WalkFrame; 24];
-    mutable active_loops: [|paths|::LoopEntry; 16];
-    |report|::analyze_complexity_program_slices(
+) -> |report|::ComplexityReport {
+    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_struct_params: [|paths|::StructuralParam; 0] = [];
+    let empty_edges: [|paths|::PathEdge; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_views: [|paths|::StructuralViewArg; 0] = [];
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    |complexity_entry|::complexity_analyze_complexity_program_slices(
         machines,
-        machine_count,
+        machines.length,
         blocks,
-        header_params,
-        structural_params,
+        @empty_params[..],
+        @empty_struct_params[..],
         operations,
-        edges,
-        scalar_args,
-        view_args,
-        cleanup_actions,
-        cycle_blocks,
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
         has_entry,
         entry_machine_index,
         entry_machine_id,
@@ -172,11 +337,22 @@ machine test_analyze_program(
         analysis_limit,
         config,
         summary_table,
-        @mutable call_frames[..],
-        @mutable walk_frames[..],
-        @mutable active_loops[..],
+        call_frames,
+        walk_frames,
+        active_loops,
         partial_helpers_out
     )
+}
+
+machine expect_walk_maximum(
+    outcome: |paths|::WalkOutcome,
+    expected_maximum: u64
+)
+    crashes? Trap
+{
+    require_true(outcome.status == |work_algebra|::STATUS_OK);
+    let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(outcome.channels);
+    require_true(total.status == |work_algebra|::STATUS_OK && total.bound.has_maximum && total.bound.maximum == expected_maximum);
 }
 
 public machine test_work_algebra_channels_and_report_review()
@@ -184,57 +360,60 @@ public machine test_work_algebra_channels_and_report_review()
     crashes? Trap
 {
     // 1. Mirrors `work.rs::tests::crash_skips_caller_tail`.
-    let crash_ch: |wa|::WorkChannels = |wa|::channels_stopped(12u64);
-    let call_out: |wa|::ChannelsOutcome = |wa|::channels_choice(|wa|::channels_charge(2u64), crash_ch);
-    require_true(call_out.status == |wa|::STATUS_OK);
-    let seq_out: |wa|::ChannelsOutcome = |wa|::channels_then(call_out.channels, |wa|::channels_charge(9u64));
-    require_true(seq_out.status == |wa|::STATUS_OK);
-    let tot: |wa|::BoundOutcome = |wa|::channels_total(seq_out.channels);
-    require_true(tot.status == |wa|::STATUS_OK && tot.bound.has_maximum && tot.bound.maximum == 12u64);
+    let call_outcome: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_choice(
+        |work_algebra|::channels_charge(2u64),
+        |work_algebra|::channels_stopped(12u64)
+    );
+    require_true(call_outcome.status == |work_algebra|::STATUS_OK);
+    let sequence_outcome: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(call_outcome.channels, |work_algebra|::channels_charge(9u64));
+    require_true(sequence_outcome.status == |work_algebra|::STATUS_OK);
+    let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(sequence_outcome.channels);
+    require_true(total.status == |work_algebra|::STATUS_OK && total.bound.has_maximum && total.bound.maximum == 12u64);
 
     // 2. Mirrors `work.rs::tests::scalar_transfers_cannot_grow_expressions_indefinitely`.
-    let full_input: |wa|::WorkBound = |wa|::bound_input(|wa|::MAX_EXPRESSION_BYTES, 7u64, false, 0u64);
-    let st_ok: |wa|::StepsOutcome = |wa|::bound_storage_steps(full_input);
-    require_true(st_ok.status == |wa|::STATUS_OK && st_ok.steps == 128u64);
-    let reduced_over: |wa|::WorkBound = |wa|::bound_reduced(full_input);
-    let st_err: |wa|::StepsOutcome = |wa|::bound_storage_steps(reduced_over);
-    require_true(st_err.status == |wa|::STATUS_LIMIT);
+    let full_input: |work_algebra|::WorkBound = |work_algebra|::bound_input(|work_algebra|::MAX_EXPRESSION_BYTES, 7u64, false, 0u64);
+    let steps_ok: |work_algebra|::StepsOutcome = |work_algebra|::bound_storage_steps(full_input);
+    require_true(steps_ok.status == |work_algebra|::STATUS_OK && steps_ok.steps == 128u64);
+    let steps_limit: |work_algebra|::StepsOutcome = |work_algebra|::bound_storage_steps(|work_algebra|::bound_reduced(full_input));
+    require_true(steps_limit.status == |work_algebra|::STATUS_LIMIT);
 
     // 3. Mirrors `work.rs::tests::overflow_never_saturates`.
-    let huge: |wa|::WorkBound = |wa|::bound_units(18446744073709551615u64);
-    require_true(|wa|::bound_times(huge, |wa|::bound_units(2u64)).status == |wa|::STATUS_OVERFLOW);
-    require_true(|wa|::bound_plus(huge, |wa|::bound_units(1u64)).status == |wa|::STATUS_OVERFLOW);
+    let max_u64_bound: |work_algebra|::WorkBound = |work_algebra|::bound_units(18446744073709551615u64);
+    require_true(|work_algebra|::bound_times(max_u64_bound, |work_algebra|::bound_units(2u64)).status == |work_algebra|::STATUS_OVERFLOW);
+    require_true(|work_algebra|::bound_plus(max_u64_bound, |work_algebra|::bound_units(1u64)).status == |work_algebra|::STATUS_OVERFLOW);
 
     // 4. Loop finish (`count * back + exit`): 5 iterations of 3 units + 4 exit units = 19 units.
-    let loop_body: |wa|::WorkChannels = |wa|::WorkChannels {
-        normal: |wa|::opt_some(|wa|::bound_units(4u64)),
-        stopped: |wa|::opt_none(),
-        back: |wa|::opt_some(|wa|::bound_units(3u64))
+    let loop_body: |work_algebra|::WorkChannels = |work_algebra|::WorkChannels {
+        normal: |work_algebra|::opt_some(|work_algebra|::bound_units(4u64)),
+        stopped: |work_algebra|::opt_none(),
+        back: |work_algebra|::opt_some(|work_algebra|::bound_units(3u64))
     };
-    let finished: |wa|::ChannelsOutcome = |wa|::channels_finish(loop_body, |wa|::bound_units(5u64));
-    require_true(finished.status == |wa|::STATUS_OK);
-    let loop_tot: |wa|::BoundOutcome = |wa|::channels_total(finished.channels);
-    require_true(loop_tot.status == |wa|::STATUS_OK && loop_tot.bound.has_maximum && loop_tot.bound.maximum == 19u64);
+    let finished: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_finish(loop_body, |work_algebra|::bound_units(5u64));
+    require_true(finished.status == |work_algebra|::STATUS_OK);
+    let loop_total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(finished.channels);
+    require_true(loop_total.status == |work_algebra|::STATUS_OK && loop_total.bound.has_maximum && loop_total.bound.maximum == 19u64);
 
     // 5. Triangular pairs `choose(n, 2)` and overflow check.
-    let p10: |wa|::PairsOutcome = |wa|::choose_two_pairs(10u64);
-    require_true(p10.status == |wa|::STATUS_OK && p10.pairs == 45u64);
-    let p_huge: |wa|::PairsOutcome = |wa|::choose_two_pairs(18446744073709551615u64);
-    require_true(p_huge.status == |wa|::STATUS_OVERFLOW);
+    let pairs_ten: |work_algebra|::PairsOutcome = |work_algebra|::choose_two_pairs(10u64);
+    require_true(pairs_ten.status == |work_algebra|::STATUS_OK && pairs_ten.pairs == 45u64);
+    require_true(|work_algebra|::choose_two_pairs(18446744073709551615u64).status == |work_algebra|::STATUS_OVERFLOW);
 
     // 6. Report review precedence & budget comparison.
-    let num10: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 10u64 };
-    let num20: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 20u64 };
-    let sym: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_SYMBOLIC, maximum: 0u64 };
-    let inc: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_INCOMPLETE, maximum: 0u64 };
-    require_true(|wa|::review_against(num20, num10, true) == |wa|::REVIEW_CEILING_INCREASED);
-    require_true(|wa|::review_against(num10, num20, true) == |wa|::REVIEW_CEILING_DECREASED);
-    require_true(|wa|::review_against(num10, sym, true) == |wa|::REVIEW_COVERAGE_CHANGED);
-    require_true(|wa|::review_against(num10, inc, true) == |wa|::REVIEW_INCOMPLETE);
-    require_true(|wa|::review_against(num10, num10, false) == |wa|::REVIEW_EVIDENCE_CHANGED);
-    require_true(|wa|::review_against(num10, num10, true) == |wa|::REVIEW_UNCHANGED);
-    require_true(|wa|::compare_budget(10u64, 10u64) == |wa|::BUDGET_COVERED);
-    require_true(|wa|::compare_budget(11u64, 10u64) == |wa|::BUDGET_ABOVE_NOT_ESTABLISHED);
+    let numeric_ten: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let numeric_twenty: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_NUMERIC, maximum: 20u64 };
+    let symbolic_conclusion: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_SYMBOLIC, maximum: 0u64 };
+    let incomplete_conclusion: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion {
+        kind: |work_algebra|::CONCLUSION_INCOMPLETE,
+        maximum: 0u64
+    };
+    require_true(|work_algebra|::review_against(numeric_twenty, numeric_ten, true) == |work_algebra|::REVIEW_CEILING_INCREASED);
+    require_true(|work_algebra|::review_against(numeric_ten, numeric_twenty, true) == |work_algebra|::REVIEW_CEILING_DECREASED);
+    require_true(|work_algebra|::review_against(numeric_ten, symbolic_conclusion, true) == |work_algebra|::REVIEW_COVERAGE_CHANGED);
+    require_true(|work_algebra|::review_against(numeric_ten, incomplete_conclusion, true) == |work_algebra|::REVIEW_INCOMPLETE);
+    require_true(|work_algebra|::review_against(numeric_ten, numeric_ten, false) == |work_algebra|::REVIEW_EVIDENCE_CHANGED);
+    require_true(|work_algebra|::review_against(numeric_ten, numeric_ten, true) == |work_algebra|::REVIEW_UNCHANGED);
+    require_true(|work_algebra|::compare_budget(10u64, 10u64) == |work_algebra|::BUDGET_COVERED);
+    require_true(|work_algebra|::compare_budget(11u64, 10u64) == |work_algebra|::BUDGET_ABOVE_NOT_ESTABLISHED);
 }
 
 public machine test_lengths_fuel_and_summary_table()
@@ -242,62 +421,132 @@ public machine test_lengths_fuel_and_summary_table()
     crashes? Trap
 {
     // 1. Mirrors `views.rs::tests::a_branch_pays_only_for_lengths_on_its_path`.
-    mutable entries: [|ls|::SlotLengthEntry; 8];
-    let fuel0: |wa|::FuelState = |wa|::FuelState { remaining: 4u64 };
+    mutable entries: [|lengths_and_summaries|::SlotLengthEntry; 8];
+    let initial_fuel: |work_algebra|::FuelState = |work_algebra|::FuelState { remaining: 4u64 };
     // Insert slot 500_000 -> cost 1 + 0 = 1, remaining 3.
-    let s1: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], 0u64, 500000u64, true, 2u64, fuel0);
-    require_true(s1.status == |wa|::STATUS_OK && s1.count == 1u64 && s1.fuel.remaining == 3u64);
+    let insert_first: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+        @mutable entries[..],
+        0u64,
+        500000u64,
+        true,
+        2u64,
+        initial_fuel
+    );
+    require_true(insert_first.status == |work_algebra|::STATUS_OK && insert_first.count == 1u64 && insert_first.fuel.remaining == 3u64);
     // Insert slot 1 before 500_000 -> cost 1 + 1 = 2, remaining 1.
-    let s2: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s1.count, 1u64, true, 0u64, s1.fuel);
-    require_true(s2.status == |wa|::STATUS_OK && s2.count == 2u64 && s2.fuel.remaining == 1u64);
-    let g1: |ls|::LengthLookup = |ls|::lengths_argument(@entries[..], s2.count, 1u64, true, |ls|::ACCESS_SHARED_BORROW);
-    let g1_mut: |ls|::LengthLookup = |ls|::lengths_argument(@entries[..], s2.count, 1u64, true, |ls|::ACCESS_MUTABLE_BORROW);
-    require_true(g1.found && g1.length == 0u64 && !g1_mut.found);
+    let insert_second: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+        @mutable entries[..],
+        insert_first.count,
+        1u64,
+        true,
+        0u64,
+        insert_first.fuel
+    );
+    require_true(insert_second.status == |work_algebra|::STATUS_OK && insert_second.count == 2u64 && insert_second.fuel.remaining == 1u64);
+    let shared_lookup: |lengths_and_summaries|::LengthLookup = |lengths_and_summaries|::lengths_argument(
+        @entries[..],
+        insert_second.count,
+        1u64,
+        true,
+        |lengths_and_summaries|::ACCESS_SHARED_BORROW
+    );
+    let mutable_lookup: |lengths_and_summaries|::LengthLookup = |lengths_and_summaries|::lengths_argument(
+        @entries[..],
+        insert_second.count,
+        1u64,
+        true,
+        |lengths_and_summaries|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(shared_lookup.found && shared_lookup.length == 0u64 && !mutable_lookup.found);
 
     // Header check passes when unchanged and fails when slot 500_000 mutates.
-    let header_ok: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 500000u64, length: 2u64 }];
-    require_true(|ls|::lengths_check_header(@entries[..], s2.count, @header_ok[..], 1u64) == |wa|::STATUS_OK);
-    let header_bad: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 500000u64, length: 9u64 }];
-    require_true(|ls|::lengths_check_header(@entries[..], s2.count, @header_bad[..], 1u64) == |wa|::STATUS_UNSUPPORTED);
+    let header_matching: [|lengths_and_summaries|::SlotLengthEntry; 1] = [|lengths_and_summaries|::SlotLengthEntry { slot_id: 500000u64, length: 2u64 }];
+    require_true(|lengths_and_summaries|::lengths_check_header(@entries[..], insert_second.count, @header_matching[..], 1u64) == |work_algebra|::STATUS_OK);
+    let header_mismatched: [|lengths_and_summaries|::SlotLengthEntry; 1] = [|lengths_and_summaries|::SlotLengthEntry { slot_id: 500000u64, length: 9u64 }];
+    require_true(|lengths_and_summaries|::lengths_check_header(@entries[..], insert_second.count, @header_mismatched[..], 1u64) == |work_algebra|::STATUS_UNSUPPORTED);
 
     // Remove slot 1 shifts 1 element (cost 1 -> remaining 0), then removing slot 500_000 shifts 0 elements (cost 0 -> OK).
-    let s3: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s2.count, 1u64, false, 0u64, s2.fuel);
-    require_true(s3.status == |wa|::STATUS_OK && s3.count == 1u64 && s3.fuel.remaining == 0u64);
-    let s4: |ls|::LengthsMutOutcome = |ls|::lengths_set(@mutable entries[..], s3.count, 500000u64, false, 0u64, s3.fuel);
-    require_true(s4.status == |wa|::STATUS_OK && s4.count == 0u64);
+    let remove_first: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+        @mutable entries[..],
+        insert_second.count,
+        1u64,
+        false,
+        0u64,
+        insert_second.fuel
+    );
+    require_true(remove_first.status == |work_algebra|::STATUS_OK && remove_first.count == 1u64 && remove_first.fuel.remaining == 0u64);
+    let remove_second: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+        @mutable entries[..],
+        remove_first.count,
+        500000u64,
+        false,
+        0u64,
+        remove_first.fuel
+    );
+    require_true(remove_second.status == |work_algebra|::STATUS_OK && remove_second.count == 0u64);
 
     // 2. Direct-mapped summary table (`summaries.rs`): remember, hit, wide/long skip, collision eviction.
-    mutable table: [|ls|::SummaryRecord; 16];
-    let ctx_a: |ls|::SummaryContext = |ls|::SummaryContext {
-        machine_id: 3u64,
-        depth: 1u64,
-        has_enclosing: false,
-        enclosing_serial: 0u64
-    };
-    let ctx_collide: |ls|::SummaryContext = |ls|::SummaryContext {
-        machine_id: 19u64, // 19 % 16 == 3 % 16 == 3
-        depth: 1u64,
-        has_enclosing: false,
-        enclosing_serial: 0u64
-    };
-    let arg_ok: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_input(32u64, 99u64, true, 100u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let arg_too_long: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_input(200u64, 88u64, false, 0u64), // ceil(200/16) = 13 > 8 steps
-    has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: true, length: 64u64 }];
-    let saved_ch: |wa|::WorkChannels = |wa|::channels_charge(42u64);
+    mutable table: [|lengths_and_summaries|::SummaryRecord; 16];
+    let context_primary: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 3u64, depth: 1u64, .. };
+    let context_colliding: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 19u64, depth: 1u64, .. };
+    let arg_bounded: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(32u64, 99u64, true, 100u64),.. }];
+    let arg_too_long: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(200u64, 88u64, false, 0u64),.. }];
+    let summary_lengths: [|lengths_and_summaries|::SummaryLength; 1] = [|lengths_and_summaries|::SummaryLength { present: true, length: 64u64 }];
+    let saved_channels: |work_algebra|::WorkChannels = |work_algebra|::channels_charge(42u64);
 
     // Long symbolic input (> 8 storage steps) is skipped without failing.
-    require_true(!|ls|::summary_remember(@mutable table[..], ctx_a, @arg_too_long[..], 1u64, @lens[..], 1u64, saved_ch, false));
+    require_true(!|lengths_and_summaries|::summary_remember(
+        @mutable table[..],
+        context_primary,
+        @arg_too_long[..],
+        1u64,
+        @summary_lengths[..],
+        1u64,
+        saved_channels,
+        false
+    ));
     // Bounded input is remembered and retrieved on exact match.
-    require_true(|ls|::summary_remember(@mutable table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64, saved_ch, true));
-    let hit: |ls|::SummaryLookup = |ls|::summary_get(@table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64);
-    require_true(hit.hit && hit.traversed && hit.channels.normal.present && hit.channels.normal.bound.offset == 42u64);
+    require_true(|lengths_and_summaries|::summary_remember(
+        @mutable table[..],
+        context_primary,
+        @arg_bounded[..],
+        1u64,
+        @summary_lengths[..],
+        1u64,
+        saved_channels,
+        true
+    ));
+    let hit_primary: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
+        @table[..],
+        context_primary,
+        @arg_bounded[..],
+        1u64,
+        @summary_lengths[..],
+        1u64
+    );
+    require_true(hit_primary.hit && hit_primary.traversed && hit_primary.channels.normal.present && hit_primary.channels.normal.bound.offset == 42u64);
 
-    // Collision on slot 3 evicts ctx_a cleanly.
-    require_true(|ls|::summary_remember(@mutable table[..], ctx_collide, @arg_ok[..], 1u64, @lens[..], 1u64, |wa|::channels_charge(7u64), false));
-    require_true(!|ls|::summary_get(@table[..], ctx_a, @arg_ok[..], 1u64, @lens[..], 1u64).hit);
-    let hit_b: |ls|::SummaryLookup = |ls|::summary_get(@table[..], ctx_collide, @arg_ok[..], 1u64, @lens[..], 1u64);
-    require_true(hit_b.hit && !hit_b.traversed && hit_b.channels.normal.bound.offset == 7u64);
+    // Collision on slot 3 evicts context_primary cleanly.
+    require_true(|lengths_and_summaries|::summary_remember(
+        @mutable table[..],
+        context_colliding,
+        @arg_bounded[..],
+        1u64,
+        @summary_lengths[..],
+        1u64,
+        |work_algebra|::channels_charge(7u64),
+        false
+    ));
+    require_true(!|lengths_and_summaries|::summary_get(@table[..], context_primary, @arg_bounded[..], 1u64, @summary_lengths[..], 1u64).hit);
+    let hit_colliding: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
+        @table[..],
+        context_colliding,
+        @arg_bounded[..],
+        1u64,
+        @summary_lengths[..],
+        1u64
+    );
+    require_true(hit_colliding.hit && !hit_colliding.traversed && hit_colliding.channels.normal.bound.offset == 7u64);
 }
 
 public machine test_inputs_traversals_and_triangular_estimate()
@@ -305,179 +554,104 @@ public machine test_inputs_traversals_and_triangular_estimate()
     crashes? Trap
 {
     // 1. Conjunctive requires maximum extraction: `v <= 100 && v < 65 && v == 80` -> min(100, 64, 80) = 64.
-    let clauses: [|ie|::RequiresClause; 3] = [
-        |ie|::RequiresClause {
-            kind: |ie|::CLAUSE_LE,
+    let clauses: [|inputs_and_estimate|::RequiresClause; 3] = [
+        |inputs_and_estimate|::RequiresClause {
+            kind: |inputs_and_estimate|::CLAUSE_LE,
             subject_id: 2u64,
             has_literal: true,
             upper_literal: 100u64
         },
-        |ie|::RequiresClause {
-            kind: |ie|::CLAUSE_LT,
+        |inputs_and_estimate|::RequiresClause {
+            kind: |inputs_and_estimate|::CLAUSE_LT,
             subject_id: 2u64,
             has_literal: true,
             upper_literal: 65u64
         },
-        |ie|::RequiresClause {
-            kind: |ie|::CLAUSE_EQ_LEFT,
+        |inputs_and_estimate|::RequiresClause {
+            kind: |inputs_and_estimate|::CLAUSE_EQ_LEFT,
             subject_id: 2u64,
             has_literal: true,
             upper_literal: 80u64
         }
     ];
-    let m_out: |ie|::MaximumOutcome = |ie|::maximum_from_clauses(@clauses[..], 3u64, 2u64, |wa|::FuelState { remaining: 10u64 });
-    require_true(m_out.status == |wa|::STATUS_OK && m_out.has_maximum && m_out.maximum == 64u64 && m_out.fuel.remaining == 7u64);
+    let maximum_outcome: |inputs_and_estimate|::MaximumOutcome = |inputs_and_estimate|::maximum_from_clauses(
+        @clauses[..],
+        3u64,
+        2u64,
+        |work_algebra|::FuelState { remaining: 10u64 }
+    );
+    require_true(maximum_outcome.status == |work_algebra|::STATUS_OK && maximum_outcome.has_maximum && maximum_outcome.maximum == 64u64 && maximum_outcome.fuel.remaining == 7u64);
 
     // 2. Countdown traversal recognition (`0 < n`), decrement transfer (`n - 1`), successor marking, and transfer check.
-    mutable facts: [|ie|::NumberFact; 16];
-    let lengths: [|ls|::SlotLengthEntry; 1] = [|ls|::SlotLengthEntry { slot_id: 1u64, length: 16u64 }];
-    // v1 = const 0, v2 = header param (bound 64), v3 = const 1, v4 = (0 < v2), v5 = v2 - v3.
-    let f0: |wa|::FuelState = |wa|::FuelState { remaining: 100u64 };
-    let op_zero: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 1u64,
-        kind: |ie|::OP_INT_CONST,
-        has_unsigned_result: true,
-        result_id: 1u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_one: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 2u64,
-        kind: |ie|::OP_INT_CONST,
-        has_unsigned_result: true,
-        result_id: 3u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 1u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_guard: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 3u64,
-        kind: |ie|::OP_INT_LT,
-        has_unsigned_result: false,
-        result_id: 4u64,
-        left_id: 1u64,
-        right_id: 2u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let f_zero: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_zero, @lengths[..], 1u64, |ie|::traversal_none());
-    let f_one: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_one, @lengths[..], 1u64, |ie|::traversal_none());
-    let s1: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 1u64, f_zero, f0);
-    let s2: |ie|::FactSetOutcome = |ie|::facts_set(
+    mutable facts: [|inputs_and_estimate|::NumberFact; 16];
+    let lengths: [|lengths_and_summaries|::SlotLengthEntry; 1] = [|lengths_and_summaries|::SlotLengthEntry { slot_id: 1u64, length: 16u64 }];
+    let op_zero: |inputs_and_estimate|::BlockOp = make_int_const_op(1u64, 1u64, 0u64);
+    let op_one: |inputs_and_estimate|::BlockOp = make_int_const_op(2u64, 3u64, 1u64);
+    let op_guard: |inputs_and_estimate|::BlockOp = make_binary_op(3u64, |inputs_and_estimate|::OP_INT_LT, false, 4u64, 1u64, 2u64);
+    let fact_zero: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_observe_op(
+        @facts[..],
+        op_zero,
+        @lengths[..],
+        1u64,
+        |inputs_and_estimate|::traversal_none()
+    );
+    let fact_one: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_observe_op(
+        @facts[..],
+        op_one,
+        @lengths[..],
+        1u64,
+        |inputs_and_estimate|::traversal_none()
+    );
+    let stored_zero: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
+        @mutable facts[..],
+        1u64,
+        fact_zero,
+        |work_algebra|::FuelState { remaining: 100u64 }
+    );
+    let stored_counter: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
         @mutable facts[..],
         2u64,
-        |ie|::number_mark_header(|ie|::number_new(|wa|::bound_units(64u64)), 2u64),
-        s1.fuel
+        |inputs_and_estimate|::number_mark_header(|inputs_and_estimate|::number_new(|work_algebra|::bound_units(64u64)), 2u64),
+        stored_zero.fuel
     );
-    let s3: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 3u64, f_one, s2.fuel);
-    require_true(s3.status == |wa|::STATUS_OK);
+    let stored_one: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(@mutable facts[..], 3u64, fact_one, stored_counter.fuel);
+    require_true(stored_one.status == |work_algebra|::STATUS_OK);
 
-    let hdr_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 2u64, is_unsigned: true }];
-    let hdr_ops: [|ie|::BlockOp; 2] = [op_zero, op_guard];
-    let trav: |ie|::TraversalSpec = |ie|::recognize_traversal(@hdr_params[..], 1u64, @hdr_ops[..], 2u64, 4u64, @facts[..], 11u64);
-    require_true(trav.found && trav.counter == 2u64 && trav.step == -1i8 && trav.repeat_on_true && trav.count.maximum == 64u64);
+    let header_params: [|inputs_and_estimate|::HeaderParam; 1] = [|inputs_and_estimate|::HeaderParam { value_id: 2u64, is_unsigned: true }];
+    let header_ops: [|inputs_and_estimate|::BlockOp; 2] = [op_zero, op_guard];
+    let traversal: |inputs_and_estimate|::TraversalSpec = |inputs_and_estimate|::recognize_traversal(
+        @header_params[..],
+        1u64,
+        @header_ops[..],
+        2u64,
+        4u64,
+        @facts[..],
+        11u64
+    );
+    require_true(traversal.found && traversal.counter == 2u64 && traversal.step == -1i8 && traversal.repeat_on_true && traversal.count.maximum == 64u64);
 
     // Observe `v5 = v2 - 1`: gets transfer `(2, -1)` and `successor_serial == 11`.
-    let op_dec: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 4u64,
-        kind: |ie|::OP_EXACT_SUB,
-        has_unsigned_result: true,
-        result_id: 5u64,
-        left_id: 2u64,
-        right_id: 3u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let f_dec: |ie|::NumberFact = |ie|::facts_observe_op(@facts[..], op_dec, @lengths[..], 1u64, trav);
-    require_true(f_dec.present && f_dec.has_transfer && f_dec.transfer_origin == 2u64 && f_dec.transfer_step == -1i8 && f_dec.has_successor && f_dec.successor_serial == 11u64);
+    let op_decrement: |inputs_and_estimate|::BlockOp = make_binary_op(4u64, |inputs_and_estimate|::OP_EXACT_SUB, true, 5u64, 2u64, 3u64);
+    let fact_decrement: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_observe_op(@facts[..], op_decrement, @lengths[..], 1u64, traversal);
+    require_true(fact_decrement.present && fact_decrement.has_transfer && fact_decrement.transfer_origin == 2u64 && fact_decrement.transfer_step == -1i8
+        && fact_decrement.has_successor && fact_decrement.successor_serial == 11u64);
 
-    // Before updating header slot 2 to `f_dec`, backedge transfer check fails (step is 0, expected -1); after updating, passes!
-    require_true(|ie|::check_traversal_transfer(trav, @hdr_params[..], 1u64, @facts[..]) == |wa|::STATUS_UNSUPPORTED);
-    let s4: |ie|::FactSetOutcome = |ie|::facts_set(@mutable facts[..], 2u64, f_dec, s3.fuel);
-    require_true(s4.status == |wa|::STATUS_OK);
-    require_true(|ie|::check_traversal_transfer(trav, @hdr_params[..], 1u64, @facts[..]) == |wa|::STATUS_OK);
+    // Before updating header slot 2 to `fact_decrement`, backedge transfer check fails (step is 0, expected -1); after updating, passes.
+    require_true(|inputs_and_estimate|::check_traversal_transfer(traversal, @header_params[..], 1u64, @facts[..]) == |work_algebra|::STATUS_UNSUPPORTED);
+    let stored_decrement: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(@mutable facts[..], 2u64, fact_decrement, stored_one.fuel);
+    require_true(stored_decrement.status == |work_algebra|::STATUS_OK);
+    require_true(|inputs_and_estimate|::check_traversal_transfer(traversal, @header_params[..], 1u64, @facts[..]) == |work_algebra|::STATUS_OK);
 
     // 3. Nested triangular scan estimate (`j = i + 1`, both `i < 20` and `j < 20` -> 190 pairs).
-    let op_add: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 5u64,
-        kind: |ie|::OP_EXACT_ADD,
-        has_unsigned_result: true,
-        result_id: 7u64,
-        left_id: 6u64,
-        right_id: 3u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_lim20: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 6u64,
-        kind: |ie|::OP_INT_CONST,
-        has_unsigned_result: true,
-        result_id: 9u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 20u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_lt_i: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 7u64,
-        kind: |ie|::OP_INT_LT,
-        has_unsigned_result: false,
-        result_id: 10u64,
-        left_id: 6u64,
-        right_id: 9u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_lt_j: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 8u64,
-        kind: |ie|::OP_INT_LT,
-        has_unsigned_result: false,
-        result_id: 11u64,
-        left_id: 8u64,
-        right_id: 9u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let jump_ops: [|ie|::BlockOp; 2] = [op_one, op_add];
+    let op_add: |inputs_and_estimate|::BlockOp = make_binary_op(5u64, |inputs_and_estimate|::OP_EXACT_ADD, true, 7u64, 6u64, 3u64);
+    let op_limit_twenty: |inputs_and_estimate|::BlockOp = make_int_const_op(6u64, 9u64, 20u64);
+    let op_lt_outer: |inputs_and_estimate|::BlockOp = make_binary_op(7u64, |inputs_and_estimate|::OP_INT_LT, false, 10u64, 6u64, 9u64);
+    let op_lt_inner: |inputs_and_estimate|::BlockOp = make_binary_op(8u64, |inputs_and_estimate|::OP_INT_LT, false, 11u64, 8u64, 9u64);
+    let jump_ops: [|inputs_and_estimate|::BlockOp; 2] = [op_one, op_add];
     let jump_args: [u64; 2] = [6u64, 7u64];
     let dest_params: [u64; 2] = [6u64, 8u64];
-    let guard_ops: [|ie|::BlockOp; 3] = [op_lim20, op_lt_i, op_lt_j];
-    let est: |ie|::NestedEstimateOutcome = |ie|::estimate_nested_triangular(
+    let guard_ops: [|inputs_and_estimate|::BlockOp; 3] = [op_limit_twenty, op_lt_outer, op_lt_inner];
+    let estimate: |inputs_and_estimate|::NestedEstimateOutcome = |inputs_and_estimate|::estimate_nested_triangular(
         @jump_ops[..],
         2u64,
         @jump_args[..],
@@ -485,787 +659,392 @@ public machine test_inputs_traversals_and_triangular_estimate()
         2u64,
         @guard_ops[..],
         3u64,
-        |wa|::FuelState { remaining: 50u64 }
+        |work_algebra|::FuelState { remaining: 50u64 }
     );
-    require_true(est.status == |wa|::STATUS_OK && est.found && est.limit == 20u64 && est.pairs == 190u64);
-}
-
-machine blank_block_op(
-) -> |ie|::BlockOp {
-    |ie|::BlockOp {
-        op_id: 0u64,
-        kind: |ie|::OP_OTHER,
-        has_unsigned_result: false,
-        result_id: 0u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    }
-}
-
-machine simple_path_op(
-    block_op: |ie|::BlockOp,
-    work_units: u64,
-    has_scalar_result: bool8
-) -> |paths|::PathOperation {
-    |paths|::PathOperation {
-        block_op: block_op,
-        work_units: work_units,
-        has_scalar_result: has_scalar_result,
-        call_kind: |paths|::CALL_NONE,
-        callee_machine_id: 0u64,
-        call_args_start: 0u64,
-        call_args_count: 0u64,
-        call_views_start: 0u64,
-        call_views_count: 0u64,
-        sets_length: false,
-        length_slot_id: 0u64,
-        length_has_value: false,
-        length_value: 0u64
-    }
-}
-
-machine empty_path_block(
-    block_id: u64,
-    terminator_kind: u8,
-    terminator_work_units: u64
-) -> |paths|::PathBlock {
-    |paths|::PathBlock {
-        block_id: block_id,
-        params_start: 0u64,
-        params_count: 0u64,
-        structural_params_start: 0u64,
-        structural_params_count: 0u64,
-        ops_start: 0u64,
-        ops_count: 0u64,
-        terminator_kind: terminator_kind,
-        terminator_work_units: terminator_work_units,
-        condition_value_id: 0u64,
-        invoke_callee_id: 0u64,
-        invoke_args_start: 0u64,
-        invoke_args_count: 0u64,
-        invoke_views_start: 0u64,
-        invoke_views_count: 0u64,
-        edges_start: 0u64,
-        edges_count: 0u64,
-        return_cleanup_start: 0u64,
-        return_cleanup_count: 0u64
-    }
-}
-
-machine empty_path_edge(
-    edge_id: u64,
-    target_block_id: u64,
-    is_true_branch: bool8
-) -> |paths|::PathEdge {
-    |paths|::PathEdge {
-        edge_id: edge_id,
-        target_block_id: target_block_id,
-        is_true_branch: is_true_branch,
-        scalar_args_start: 0u64,
-        scalar_args_count: 0u64,
-        view_args_start: 0u64,
-        view_args_count: 0u64,
-        cleanup_start: 0u64,
-        cleanup_count: 0u64
-    }
+    require_true(estimate.status == |work_algebra|::STATUS_OK && estimate.found && estimate.limit == 20u64 && estimate.pairs == 190u64);
 }
 
 public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    // 1. Acyclic diamond CFG: B1 (2u + 1u term) -> B2 (4u + 1u) or B3 (9u + 1u) -> B4 (3u + 1u return).
-    // Expected max path: B1(3) + B3(10) + B4(4) = 17. B4 is reused via suffix cache on second visit.
-    let op_work2: |paths|::PathOperation = simple_path_op(blank_block_op(), 2u64, false);
-    let op_work4: |paths|::PathOperation = simple_path_op(blank_block_op(), 4u64, false);
-    let op_work9: |paths|::PathOperation = simple_path_op(blank_block_op(), 9u64, false);
-    let op_work3: |paths|::PathOperation = simple_path_op(blank_block_op(), 3u64, false);
-    let diamond_ops: [|paths|::PathOperation; 4] = [op_work2, op_work4, op_work9, op_work3];
-
-    let diamond_edges: [|paths|::PathEdge; 4] = [
-        empty_path_edge(1u64, 2u64, true),
-        empty_path_edge(2u64, 3u64, false),
-        empty_path_edge(3u64, 4u64, true),
-        empty_path_edge(4u64, 4u64, true)
-    ];
-
-    mutable block1: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_CONDITIONAL, 1u64);
-    block1.ops_start = 0u64;
-    block1.ops_count = 1u64;
-    block1.edges_start = 0u64;
-    block1.edges_count = 2u64;
-
-    mutable block2: |paths|::PathBlock = empty_path_block(2u64, |paths|::TERM_JUMP, 1u64);
-    block2.ops_start = 1u64;
-    block2.ops_count = 1u64;
-    block2.edges_start = 2u64;
-    block2.edges_count = 1u64;
-
-    mutable block3: |paths|::PathBlock = empty_path_block(3u64, |paths|::TERM_JUMP, 1u64);
-    block3.ops_start = 2u64;
-    block3.ops_count = 1u64;
-    block3.edges_start = 3u64;
-    block3.edges_count = 1u64;
-
-    mutable block4: |paths|::PathBlock = empty_path_block(4u64, |paths|::TERM_RETURN, 1u64);
-    block4.ops_start = 3u64;
-    block4.ops_count = 1u64;
-
-    let diamond_blocks: [|paths|::PathBlock; 4] = [block1, block2, block3, block4];
-    let diamond_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 4u64, cycle_start: 0u64, cycle_count: 0u64 }];
-    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
-    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
-    let empty_scalars: [u64; 1] = [0u64];
-    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
-    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 }];
-    let empty_cycles: [u64; 1] = [0u64];
-    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
-    mutable summary_table: [|ls|::SummaryRecord; 16];
+    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
-    let diamond_out: |paths|::WalkOutcome = test_analyze_paths(
+    // 1. Acyclic diamond CFG: B1 (2u + 1u term) -> B2 (4u + 1u) or B3 (9u + 1u) -> B4 (3u + 1u return).
+    // Expected max path: B1(3) + B3(10) + B4(4) = 17. B4 is reused via suffix cache on second visit.
+    let diamond_ops: [|paths|::PathOperation; 4] = [
+        simple_path_op(blank_block_op(), 2u64, false),
+        simple_path_op(blank_block_op(), 4u64, false),
+        simple_path_op(blank_block_op(), 9u64, false),
+        simple_path_op(blank_block_op(), 3u64, false)
+    ];
+    let diamond_edges: [|paths|::PathEdge; 4] = [
+        make_edge(1u64, 2u64, true),
+        make_edge(2u64, 3u64, false),
+        make_edge(3u64, 4u64, true),
+        make_edge(4u64, 4u64, true)
+    ];
+    let diamond_blocks: [|paths|::PathBlock; 4] = [
+        make_block(1u64, 0u64, 1u64, |paths|::TERM_CONDITIONAL, 1u64, 0u64, 2u64),
+        make_block(2u64, 1u64, 1u64, |paths|::TERM_JUMP, 1u64, 2u64, 1u64),
+        make_block(3u64, 2u64, 1u64, |paths|::TERM_JUMP, 1u64, 3u64, 1u64),
+        make_block(4u64, 3u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64)
+    ];
+    let diamond_machines: [|paths|::PathMachine; 1] = [make_machine(1u64, 1u64, 0u64, 4u64, 0u64, 0u64)];
+    let diamond_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @diamond_machines[..],
-        1u64,
         @diamond_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @diamond_ops[..],
         @diamond_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
         @empty_init_args[..],
         0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(diamond_out.status == |wa|::STATUS_OK);
-    let diamond_total: |wa|::BoundOutcome = |wa|::channels_total(diamond_out.channels);
-    require_true(diamond_total.status == |wa|::STATUS_OK && diamond_total.bound.has_maximum && diamond_total.bound.maximum == 17u64);
+    expect_walk_maximum(diamond_outcome, 17u64);
 
-    // 2. Countdown loop:
-    // Header B1(param v2 = 5): v1 = const 0 (1u), v4 = (0 < v2) (1u), cond term (1u) -> total header 3u.
-    //   True -> B2: v3 = const 1 (1u), v5 = v2 - v3 (2u), jump(v5) to B1 (1u) -> total body 4u.
-    //   False -> B3: return (2u).
-    // Back cost per iteration = 3 + 4 = 7u; exit cost = 3 + 2 = 5u.
-    // Total for 5 iterations = 5 * 7 + 5 = 40u!
-    let header_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 2u64, is_unsigned: true }];
-    let op_const_zero: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 1u64,
-        kind: |ie|::OP_INT_CONST,
-        has_unsigned_result: true,
-        result_id: 1u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_guard_lt: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 2u64,
-        kind: |ie|::OP_INT_LT,
-        has_unsigned_result: false,
-        result_id: 4u64,
-        left_id: 1u64,
-        right_id: 2u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_const_one: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 3u64,
-        kind: |ie|::OP_INT_CONST,
-        has_unsigned_result: true,
-        result_id: 3u64,
-        left_id: 0u64,
-        right_id: 0u64,
-        const_value: 1u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
-    let op_dec_counter: |ie|::BlockOp = |ie|::BlockOp {
-        op_id: 4u64,
-        kind: |ie|::OP_EXACT_SUB,
-        has_unsigned_result: true,
-        result_id: 5u64,
-        left_id: 2u64,
-        right_id: 3u64,
-        const_value: 0u64,
-        seq_slot_id: 0u64,
-        seq_path_empty: false,
-        seq_access: 0u8,
-        seq_shape: 0u8,
-        seq_capacity: 0u64
-    };
+    // 2. Countdown loop: 5 * (3u header + 4u body) + (3u header + 2u exit) = 40u.
+    let header_params: [|inputs_and_estimate|::HeaderParam; 1] = [|inputs_and_estimate|::HeaderParam { value_id: 2u64, is_unsigned: true }];
+    let op_const_zero: |inputs_and_estimate|::BlockOp = make_int_const_op(1u64, 1u64, 0u64);
+    let op_guard_lt: |inputs_and_estimate|::BlockOp = make_binary_op(2u64, |inputs_and_estimate|::OP_INT_LT, false, 4u64, 1u64, 2u64);
+    let op_const_one: |inputs_and_estimate|::BlockOp = make_int_const_op(3u64, 3u64, 1u64);
+    let op_decrement_counter: |inputs_and_estimate|::BlockOp = make_binary_op(4u64, |inputs_and_estimate|::OP_EXACT_SUB, true, 5u64, 2u64, 3u64);
     let loop_ops: [|paths|::PathOperation; 4] = [
         simple_path_op(op_const_zero, 1u64, true),
         simple_path_op(op_guard_lt, 1u64, true),
         simple_path_op(op_const_one, 1u64, true),
-        simple_path_op(op_dec_counter, 2u64, true)
+        simple_path_op(op_decrement_counter, 2u64, true)
     ];
     let backedge_args: [u64; 1] = [5u64];
-    mutable back_edge: |paths|::PathEdge = empty_path_edge(3u64, 1u64, true);
-    back_edge.scalar_args_start = 0u64;
-    back_edge.scalar_args_count = 1u64;
     let loop_edges: [|paths|::PathEdge; 3] = [
-        empty_path_edge(1u64, 2u64, true),
-        empty_path_edge(2u64, 3u64, false),
-        back_edge
+        make_edge(1u64, 2u64, true),
+        make_edge(2u64, 3u64, false),
+        |paths|::PathEdge {
+            edge_id: 3u64,
+            target_block_id: 1u64,
+            is_true_branch: true,
+            scalar_args_start: 0u64,
+            scalar_args_count: 1u64,
+            ..
+        }
     ];
-
-    mutable loop_header: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_CONDITIONAL, 1u64);
-    loop_header.params_start = 0u64;
-    loop_header.params_count = 1u64;
-    loop_header.ops_start = 0u64;
-    loop_header.ops_count = 2u64;
-    loop_header.condition_value_id = 4u64;
-    loop_header.edges_start = 0u64;
-    loop_header.edges_count = 2u64;
-
-    mutable loop_body: |paths|::PathBlock = empty_path_block(2u64, |paths|::TERM_JUMP, 1u64);
-    loop_body.ops_start = 2u64;
-    loop_body.ops_count = 2u64;
-    loop_body.edges_start = 2u64;
-    loop_body.edges_count = 1u64;
-
-    let loop_exit: |paths|::PathBlock = empty_path_block(3u64, |paths|::TERM_RETURN, 2u64);
-    let loop_blocks: [|paths|::PathBlock; 3] = [loop_header, loop_body, loop_exit];
+    let loop_blocks: [|paths|::PathBlock; 3] = [
+        |paths|::PathBlock {
+            block_id: 1u64,
+            params_start: 0u64,
+            params_count: 1u64,
+            ops_start: 0u64,
+            ops_count: 2u64,
+            terminator_kind: |paths|::TERM_CONDITIONAL,
+            terminator_work_units: 1u64,
+            condition_value_id: 4u64,
+            edges_start: 0u64,
+            edges_count: 2u64,
+            ..
+        },
+        make_block(2u64, 2u64, 2u64, |paths|::TERM_JUMP, 1u64, 2u64, 1u64),
+        make_block(3u64, 0u64, 0u64, |paths|::TERM_RETURN, 2u64, 0u64, 0u64)
+    ];
     let loop_cycle_blocks: [u64; 2] = [1u64, 2u64];
-    let loop_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 2u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 3u64, cycle_start: 0u64, cycle_count: 2u64 }];
-    let init_counter_five: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(5u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let loop_out: |paths|::WalkOutcome = test_analyze_paths(
+    let loop_machines: [|paths|::PathMachine; 1] = [make_machine(2u64, 1u64, 0u64, 3u64, 0u64, 2u64)];
+    let init_counter_five: [|lengths_and_summaries|::SummaryArg; 1] = [make_units_summary_arg(5u64)];
+    let loop_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
-        1u64,
         @loop_blocks[..],
         @header_params[..],
-        @empty_struct_params[..],
         @loop_ops[..],
         @loop_edges[..],
         @backedge_args[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
         @init_counter_five[..],
         1u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(loop_out.status == |wa|::STATUS_OK && loop_out.serial == 1u64);
-    let loop_total: |wa|::BoundOutcome = |wa|::channels_total(loop_out.channels);
-    require_true(loop_total.status == |wa|::STATUS_OK && loop_total.bound.has_maximum && loop_total.bound.maximum == 40u64);
+    require_true(loop_outcome.serial == 1u64);
+    expect_walk_maximum(loop_outcome, 40u64);
 
-    // 3. Zero-trip countdown loop (counter = 0): skips body edge entirely, pays only exit cost = 5u!
-    let init_counter_zero: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let zero_trip_out: |paths|::WalkOutcome = test_analyze_paths(
+    // 3. Zero-trip countdown loop (counter = 0): skips body edge entirely, pays only exit cost = 5u.
+    let init_counter_zero: [|lengths_and_summaries|::SummaryArg; 1] = [make_units_summary_arg(0u64)];
+    let zero_trip_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
-        1u64,
         @loop_blocks[..],
         @header_params[..],
-        @empty_struct_params[..],
         @loop_ops[..],
         @loop_edges[..],
         @backedge_args[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
         @init_counter_zero[..],
         1u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(zero_trip_out.status == |wa|::STATUS_OK);
-    let zero_total: |wa|::BoundOutcome = |wa|::channels_total(zero_trip_out.channels);
-    require_true(zero_total.status == |wa|::STATUS_OK && zero_total.bound.has_maximum && zero_total.bound.maximum == 5u64);
+    expect_walk_maximum(zero_trip_outcome, 5u64);
 
     // 4. Compound header op (OP_OTHER inside cycle header) is rejected with STATUS_UNSUPPORTED.
     let bad_header_ops: [|paths|::PathOperation; 4] = [
         simple_path_op(blank_block_op(), 1u64, false),
         simple_path_op(op_guard_lt, 1u64, true),
         simple_path_op(op_const_one, 1u64, true),
-        simple_path_op(op_dec_counter, 2u64, true)
+        simple_path_op(op_decrement_counter, 2u64, true)
     ];
-    let bad_header_out: |paths|::WalkOutcome = test_analyze_paths(
+    let bad_header_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @loop_machines[..],
-        1u64,
         @loop_blocks[..],
         @header_params[..],
-        @empty_struct_params[..],
         @bad_header_ops[..],
         @loop_edges[..],
         @backedge_args[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @loop_cycle_blocks[..],
         2u64,
         @init_counter_five[..],
         1u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(bad_header_out.status == |wa|::STATUS_UNSUPPORTED);
+    require_true(bad_header_outcome.status == |work_algebra|::STATUS_UNSUPPORTED);
 }
 
 public machine test_paths_calls_cleanup_terminators_and_limits()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    // Machine 10 (caller): calls Machine 11 twice (via op_call), then returns with cleanup calling Machine 12.
-    // Machine 11 (helper): 6u op + 1u return = 7u. Second call hits summary table!
-    // Machine 12 (cleanup): 3u op + 1u return = 4u.
-    // Total for Machine 10 = (1u + 7u) + (1u + 7u) + 1u return + 4u cleanup = 21u, cleanup_call_notes == 1.
-    mutable op_call_helper: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-    op_call_helper.call_kind = |paths|::CALL_MODULE;
-    op_call_helper.callee_machine_id = 11u64;
-
-    let op_helper_body: |paths|::PathOperation = simple_path_op(blank_block_op(), 6u64, false);
-    let op_cleanup_body: |paths|::PathOperation = simple_path_op(blank_block_op(), 3u64, false);
-
-    mutable op_blocking_boundary: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-    op_blocking_boundary.call_kind = |paths|::CALL_BOUNDARY_BLOCKING;
-
-    mutable op_pure_boundary: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-    op_pure_boundary.call_kind = |paths|::CALL_BOUNDARY_PURE;
-
-    mutable op_indirect: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-    op_indirect.call_kind = |paths|::CALL_INDIRECT;
-
-    mutable op_recursive_self: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-    op_recursive_self.call_kind = |paths|::CALL_MODULE;
-    op_recursive_self.callee_machine_id = 16u64;
-
+    let op_call_helper: |paths|::PathOperation = make_call_op(1u64, |paths|::CALL_MODULE, 11u64);
     let all_ops: [|paths|::PathOperation; 8] = [
         op_call_helper,
         op_call_helper,
-        op_helper_body,
-        op_cleanup_body,
-        op_blocking_boundary,
-        op_pure_boundary,
-        op_indirect,
-        op_recursive_self
+        simple_path_op(blank_block_op(), 6u64, false),
+        simple_path_op(blank_block_op(), 3u64, false),
+        make_call_op(1u64, |paths|::CALL_BOUNDARY_BLOCKING, 0u64),
+        make_call_op(1u64, |paths|::CALL_BOUNDARY_PURE, 0u64),
+        make_call_op(1u64, |paths|::CALL_INDIRECT, 0u64),
+        make_call_op(1u64, |paths|::CALL_MODULE, 16u64)
     ];
     let cleanups: [|paths|::CleanupAction; 2] = [
         |paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 },
         |paths|::CleanupAction { has_callee: true, callee_machine_id: 12u64 }
     ];
-
-    // Block 0 (machine 10): 2 calls to 11, return with cleanup 12.
-    mutable m10_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m10_block.ops_start = 0u64;
-    m10_block.ops_count = 2u64;
-    m10_block.return_cleanup_start = 0u64;
-    m10_block.return_cleanup_count = 2u64;
-
-    // Block 1 (machine 11): 6u + 1u return = 7u.
-    mutable m11_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m11_block.ops_start = 2u64;
-    m11_block.ops_count = 1u64;
-
-    // Block 2 (machine 12): 3u + 1u return = 4u.
-    mutable m12_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m12_block.ops_start = 3u64;
-    m12_block.ops_count = 1u64;
-
-    // Block 3 (machine 13): blocking boundary call -> STATUS_EXTERNAL.
-    mutable m13_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m13_block.ops_start = 4u64;
-    m13_block.ops_count = 1u64;
-
-    // Block 4 (machine 14): pure boundary call -> STATUS_MISSING_SUMMARY.
-    mutable m14_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m14_block.ops_start = 5u64;
-    m14_block.ops_count = 1u64;
-
-    // Block 5 (machine 15): indirect call -> STATUS_UNSUPPORTED.
-    mutable m15_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m15_block.ops_start = 6u64;
-    m15_block.ops_count = 1u64;
-
-    // Block 6 (machine 16): recursive self-call -> STATUS_UNSUPPORTED.
-    mutable m16_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-    m16_block.ops_start = 7u64;
-    m16_block.ops_count = 1u64;
-
-    // Block 7 (machine 17): InvokeNoNormal calling machine 11 (7u) + 2u term -> stopped(9u).
-    mutable m17_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_INVOKE_NO_NORMAL, 2u64);
-    m17_block.invoke_callee_id = 11u64;
-
-    // Block 8 (machine 18): ExternalCompletion -> STATUS_MISSING_SUMMARY.
-    let m18_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_EXTERNAL_COMPLETION, 1u64);
-
     let all_blocks: [|paths|::PathBlock; 9] = [
-        m10_block,
-        m11_block,
-        m12_block,
-        m13_block,
-        m14_block,
-        m15_block,
-        m16_block,
-        m17_block,
-        m18_block
+        |paths|::PathBlock {
+            block_id: 1u64,
+            ops_start: 0u64,
+            ops_count: 2u64,
+            terminator_kind: |paths|::TERM_RETURN,
+            terminator_work_units: 1u64,
+            return_cleanup_start: 0u64,
+            return_cleanup_count: 2u64,
+            ..
+        },
+        make_block(1u64, 2u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(1u64, 3u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(1u64, 4u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(1u64, 5u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(1u64, 6u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(1u64, 7u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        |paths|::PathBlock {
+            block_id: 1u64,
+            terminator_kind: |paths|::TERM_INVOKE_NO_NORMAL,
+            terminator_work_units: 2u64,
+            invoke_callee_id: 11u64,
+            ..
+        },
+        make_block(1u64, 0u64, 0u64, |paths|::TERM_EXTERNAL_COMPLETION, 1u64, 0u64, 0u64)
     ];
     let all_machines: [|paths|::PathMachine; 9] = [
-        |paths|::PathMachine {
-            machine_id: 10u64,
-            entry_block_id: 1u64,
-            blocks_start: 0u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 11u64,
-            entry_block_id: 1u64,
-            blocks_start: 1u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 12u64,
-            entry_block_id: 1u64,
-            blocks_start: 2u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 13u64,
-            entry_block_id: 1u64,
-            blocks_start: 3u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 14u64,
-            entry_block_id: 1u64,
-            blocks_start: 4u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 15u64,
-            entry_block_id: 1u64,
-            blocks_start: 5u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 16u64,
-            entry_block_id: 1u64,
-            blocks_start: 6u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 17u64,
-            entry_block_id: 1u64,
-            blocks_start: 7u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        },
-        |paths|::PathMachine {
-            machine_id: 18u64,
-            entry_block_id: 1u64,
-            blocks_start: 8u64,
-            blocks_count: 1u64,
-            cycle_start: 0u64,
-            cycle_count: 0u64
-        }
+        make_machine(10u64, 1u64, 0u64, 1u64, 0u64, 0u64),
+        make_machine(11u64, 1u64, 1u64, 1u64, 0u64, 0u64),
+        make_machine(12u64, 1u64, 2u64, 1u64, 0u64, 0u64),
+        make_machine(13u64, 1u64, 3u64, 1u64, 0u64, 0u64),
+        make_machine(14u64, 1u64, 4u64, 1u64, 0u64, 0u64),
+        make_machine(15u64, 1u64, 5u64, 1u64, 0u64, 0u64),
+        make_machine(16u64, 1u64, 6u64, 1u64, 0u64, 0u64),
+        make_machine(17u64, 1u64, 7u64, 1u64, 0u64, 0u64),
+        make_machine(18u64, 1u64, 8u64, 1u64, 0u64, 0u64)
     ];
-    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
-    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
-    let empty_edges: [|paths|::PathEdge; 1] = [empty_path_edge(0u64, 0u64, false)];
-    let empty_scalars: [u64; 1] = [0u64];
-    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
-    let empty_cycles: [u64; 1] = [0u64];
-    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
-    mutable summary_table: [|ls|::SummaryRecord; 16];
+    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_edges: [|paths|::PathEdge; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
     // Interprocedural calls + cleanup note.
-    let call_out: |paths|::WalkOutcome = test_analyze_paths(
+    let call_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
-        9u64,
         @all_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
         @empty_init_args[..],
         0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(call_out.status == |wa|::STATUS_OK && call_out.cleanup_call_notes == 1u64);
-    let call_total: |wa|::BoundOutcome = |wa|::channels_total(call_out.channels);
-    require_true(call_total.status == |wa|::STATUS_OK && call_total.bound.has_maximum && call_total.bound.maximum == 21u64);
+    require_true(call_outcome.cleanup_call_notes == 1u64);
+    expect_walk_maximum(call_outcome, 21u64);
 
     // InvokeNoNormal routes callee total into `stopped` channel (no `normal`).
-    let no_normal_out: |paths|::WalkOutcome = test_analyze_paths(
+    let no_normal_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
-        9u64,
         @all_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @cleanups[..],
         @empty_cycles[..],
         17u64,
         @empty_init_args[..],
         0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable summary_table[..],
         config,
-        |wa|::FuelState { remaining: 500u64 }
+        500u64
     );
-    require_true(no_normal_out.status == |wa|::STATUS_OK && !no_normal_out.channels.normal.present && no_normal_out.channels.stopped.present && no_normal_out.channels.stopped.bound.maximum == 9u64);
+    require_true(no_normal_outcome.status == |work_algebra|::STATUS_OK && !no_normal_outcome.channels.normal.present && no_normal_outcome.channels.stopped.present
+        && no_normal_outcome.channels.stopped.bound.maximum == 9u64);
 
     // Blocking boundary -> STATUS_EXTERNAL, pure boundary -> STATUS_MISSING_SUMMARY, indirect -> STATUS_UNSUPPORTED, recursion -> STATUS_UNSUPPORTED, ExternalCompletion -> STATUS_MISSING_SUMMARY.
-    require_true(test_analyze_paths(
+    let failure_cases: [u64; 5] = [13u64, 14u64, 15u64, 16u64, 18u64];
+    let expected_statuses: [u8; 5] = [
+        |work_algebra|::STATUS_EXTERNAL,
+        |work_algebra|::STATUS_MISSING_SUMMARY,
+        |work_algebra|::STATUS_UNSUPPORTED,
+        |work_algebra|::STATUS_UNSUPPORTED,
+        |work_algebra|::STATUS_MISSING_SUMMARY
+    ];
+    verify_failure_cases(
         @all_machines[..],
-        9u64,
         @all_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @all_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
         @cleanups[..],
-        @empty_cycles[..],
-        13u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
+        @failure_cases[..],
+        @expected_statuses[..],
         0u64,
         @mutable summary_table[..],
-        config,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |wa|::STATUS_EXTERNAL);
-    require_true(test_analyze_paths(
-        @all_machines[..],
-        9u64,
-        @all_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @all_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @cleanups[..],
-        @empty_cycles[..],
-        14u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable summary_table[..],
-        config,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |wa|::STATUS_MISSING_SUMMARY);
-    require_true(test_analyze_paths(
-        @all_machines[..],
-        9u64,
-        @all_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @all_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @cleanups[..],
-        @empty_cycles[..],
-        15u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable summary_table[..],
-        config,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |wa|::STATUS_UNSUPPORTED);
-    require_true(test_analyze_paths(
-        @all_machines[..],
-        9u64,
-        @all_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @all_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @cleanups[..],
-        @empty_cycles[..],
-        16u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable summary_table[..],
-        config,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |wa|::STATUS_UNSUPPORTED);
-    require_true(test_analyze_paths(
-        @all_machines[..],
-        9u64,
-        @all_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @all_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @cleanups[..],
-        @empty_cycles[..],
-        18u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable summary_table[..],
-        config,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |wa|::STATUS_MISSING_SUMMARY);
+        config
+    );
 
     // Depth limit exhaustion (depth_limit == 0 on machine 10 which invokes machine 11 at depth 1).
-    let tight_depth: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 0u64, max_steps: 200u64 };
-    mutable fresh_summary: [|ls|::SummaryRecord; 16];
-    require_true(test_analyze_paths(
+    mutable fresh_summary: [|lengths_and_summaries|::SummaryRecord; 16];
+    let depth_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
-        9u64,
         @all_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
         @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
         0u64,
         @mutable fresh_summary[..],
-        tight_depth,
-        |wa|::FuelState { remaining: 500u64 }
-    ).status == |paths|::STATUS_DEPTH);
+        |paths|::WalkConfig { depth_limit: 0u64, max_steps: 200u64 },
+        500u64
+    );
+    require_true(depth_outcome.status == |paths|::STATUS_DEPTH);
 
     // Fuel exhaustion -> STATUS_LIMIT.
-    require_true(test_analyze_paths(
+    let fuel_outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
         @all_machines[..],
-        9u64,
         @all_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @all_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @cleanups[..],
         @empty_cycles[..],
         10u64,
         @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
         0u64,
         @mutable fresh_summary[..],
         config,
-        |wa|::FuelState { remaining: 1u64 }
-    ).status == |wa|::STATUS_LIMIT);
-}
+        1u64
+    );
+    require_true(fuel_outcome.status == |work_algebra|::STATUS_LIMIT);
 
-machine bytes_equal_test(
-    left: @[u8],
-    right: @[u8]
-) -> bool8 {
-    transition left.length != right.length {
-        true -> false,
-        false -> bytes_equal_test_loop(left, right, 0u64)
+    machine verify_failure_cases(
+        machines: @[|paths|::PathMachine],
+        blocks: @[|paths|::PathBlock],
+        operations: @[|paths|::PathOperation],
+        cleanups: @[|paths|::CleanupAction],
+        entry_ids: @[u64],
+        statuses: @[u8],
+        case_index: u64,
+        summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+        config: |paths|::WalkConfig
+    )
+        requires entry_ids.length == statuses.length
+        requires case_index <= entry_ids.length
+        terminates by entry_ids.length - case_index
+        crashes? Trap
+    {
+        match case_index == entry_ids.length {
+            true -> {},
+            false -> {
+                let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+                let empty_edges: [|paths|::PathEdge; 0] = [];
+                let empty_scalars: [u64; 0] = [];
+                let empty_cycles: [u64; 0] = [];
+                let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+                let outcome: |paths|::WalkOutcome = run_paths_with_legacy_stacks(
+                    machines,
+                    blocks,
+                    @empty_params[..],
+                    operations,
+                    @empty_edges[..],
+                    @empty_scalars[..],
+                    cleanups,
+                    @empty_cycles[..],
+                    entry_ids[case_index],
+                    @empty_init_args[..],
+                    0u64,
+                    summary_table,
+                    config,
+                    500u64
+                );
+                require_true(outcome.status == statuses[case_index]);
+                verify_failure_cases(machines, blocks, operations, cleanups, entry_ids, statuses, case_index + 1u64, summary_table, config)
+            }
+        };
     }
 }
 
-machine bytes_equal_test_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length
-    requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match byte_index == left.length {
-        true -> true,
-        false -> {
-            match left[byte_index] != right[byte_index] {
-                true -> false,
-                false -> bytes_equal_test_loop(left, right, byte_index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine selected_helper(
-    selected: |helpers|::Selection,
+    selected: |helper_selection|::Selection,
     expected_index: u64,
     expected_id: u64
 ) -> bool8 {
     transition selected {
-        |helpers|::Selection::Found { machine_index, machine_id } -> machine_index == expected_index && machine_id == expected_id,
-        |helpers|::Selection::NotFound -> false,
-        |helpers|::Selection::Ambiguous -> false
+        |helper_selection|::Selection::Found { machine_index, machine_id } -> machine_index == expected_index && machine_id == expected_id,
+        |helper_selection|::Selection::NotFound -> false,
+        |helper_selection|::Selection::Ambiguous -> false
     }
 }
 
@@ -1277,17 +1056,17 @@ public machine test_only_a_full_path_or_unique_leaf_selects_a_published_helper()
     mutable machine_ids: [u64; 3] = [10, 20, 30];
     let starts: [u64; 3] = [0, 16, 31];
     let lengths: [u64; 3] = [16, 15, 18];
-    mutable empty: |helpers|::Selection;
-    require_true(empty in |helpers|::Selection::NotFound);
-    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "pkg::beta::work"), 1, 20));
-    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "unique"), 2, 30));
-    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work") in |helpers|::Selection::Ambiguous);
-    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "absent") in |helpers|::Selection::NotFound);
-    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "") in |helpers|::Selection::NotFound);
-    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "beta::work") in |helpers|::Selection::NotFound);
-    require_true(|helpers|::select(@names[..32], @machine_ids[..], @starts[..], @lengths[..], 3, "unique") in |helpers|::Selection::NotFound);
+    mutable empty: |helper_selection|::Selection;
+    require_true(empty in |helper_selection|::Selection::NotFound);
+    require_true(selected_helper(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "pkg::beta::work"), 1, 20));
+    require_true(selected_helper(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "unique"), 2, 30));
+    require_true(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work") in |helper_selection|::Selection::Ambiguous);
+    require_true(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "absent") in |helper_selection|::Selection::NotFound);
+    require_true(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "") in |helper_selection|::Selection::NotFound);
+    require_true(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "beta::work") in |helper_selection|::Selection::NotFound);
+    require_true(|helper_selection|::select(@names[..32], @machine_ids[..], @starts[..], @lengths[..], 3, "unique") in |helper_selection|::Selection::NotFound);
     machine_ids[0] = 0;
-    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work"), 1, 20));
+    require_true(selected_helper(|helper_selection|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work"), 1, 20));
 }
 
 machine expect_identity(
@@ -1302,180 +1081,104 @@ machine expect_identity(
             crash Trap;
         },
         true -> {
-            require_true(bytes_equal_test(@identity[..expected_path.length], expected_path));
-            require_true(bytes_equal_test(@identity[expected_path.length..], "[m10]"));
+            require_true(|slice_ops|::bytes_equal(@identity[..expected_path.length], expected_path));
+            require_true(|slice_ops|::bytes_equal(@identity[expected_path.length..], "[m10]"));
         }
     };
+}
+
+machine expect_rendered_prefix(
+    report: @|report|::ComplexityReport,
+    names: @[u8],
+    starts: @[u64],
+    lengths: @[u64],
+    partial_helpers: @[|report|::PartialHelperEntry],
+    expected_prefix: @[u8],
+    require_exact: bool8,
+    text_buffer: @mutable [u8]
+) -> |report|::RenderedReport
+    crashes? Trap
+{
+    let rendered: |report|::RenderedReport = |report|::render_complexity_report(report, names, starts, lengths, partial_helpers, text_buffer);
+    require_true(rendered.ok && rendered.written_length >= expected_prefix.length);
+    match require_exact {
+        true -> require_true(rendered.written_length == expected_prefix.length),
+        false -> {}
+    };
+    match expected_prefix.length <= text_buffer.length {
+        true -> require_true(|slice_ops|::bytes_equal(@text_buffer[0u64..expected_prefix.length], expected_prefix)),
+        false -> {
+            crash Trap;
+        }
+    };
+    rendered
 }
 
 public machine test_report_cycles_partial_helpers_and_rendering()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    // Single-cycle SCC detection and rejection of multiple cycles.
-    // Graph A (single cycle): b0 -> b1 -> b2 -> b1, b1 -> b3 (return).
-    // Expected cycle blocks: b1 (101), b2 (102).
-    let edge_0_1: |paths|::PathEdge = |paths|::PathEdge { edge_id: 1u64, target_block_id: 101u64, .. };
-    let edge_1_2: |paths|::PathEdge = |paths|::PathEdge { edge_id: 2u64, target_block_id: 102u64, .. };
-    let edge_1_3: |paths|::PathEdge = |paths|::PathEdge { edge_id: 3u64, target_block_id: 103u64, .. };
-    let edge_2_1: |paths|::PathEdge = |paths|::PathEdge { edge_id: 4u64, target_block_id: 101u64, .. };
-    let single_edges: [|paths|::PathEdge; 4] = [edge_0_1, edge_1_2, edge_1_3, edge_2_1];
+    // Single-cycle SCC detection: b0 -> b1 -> b2 -> b1, b1 -> b3 (return) -> cycle {101, 102}.
+    let single_edges: [|paths|::PathEdge; 4] = [
+        make_edge(1u64, 101u64, false),
+        make_edge(2u64, 102u64, false),
+        make_edge(3u64, 103u64, false),
+        make_edge(4u64, 101u64, false)
+    ];
     let single_blocks: [|paths|::PathBlock; 4] = [
-        |paths|::PathBlock {
-            block_id: 100u64,
-            terminator_kind: |paths|::TERM_JUMP,
-            edges_start: 0u64,
-            edges_count: 1u64,
-            ..
-        },
-        |paths|::PathBlock {
-            block_id: 101u64,
-            terminator_kind: |paths|::TERM_CONDITIONAL,
-            edges_start: 1u64,
-            edges_count: 2u64,
-            ..
-        },
-        |paths|::PathBlock {
-            block_id: 102u64,
-            terminator_kind: |paths|::TERM_JUMP,
-            edges_start: 3u64,
-            edges_count: 1u64,
-            ..
-        },
-        |paths|::PathBlock { block_id: 103u64, terminator_kind: |paths|::TERM_RETURN, .. }
+        make_block(100u64, 0u64, 0u64, |paths|::TERM_JUMP, 0u64, 0u64, 1u64),
+        make_block(101u64, 0u64, 0u64, |paths|::TERM_CONDITIONAL, 0u64, 1u64, 2u64),
+        make_block(102u64, 0u64, 0u64, |paths|::TERM_JUMP, 0u64, 3u64, 1u64),
+        make_block(103u64, 0u64, 0u64, |paths|::TERM_RETURN, 0u64, 0u64, 0u64)
     ];
     mutable detected_cycles: [u64; 16];
-    let single_detect: |report|::CycleDetectOutcome = test_detect_cycle(@single_blocks[..], 0u64, 4u64, @single_edges[..], @mutable detected_cycles[..], 0u64);
+    let single_detect: |report|::CycleDetectOutcome = detect_cycle_legacy(@single_blocks[..], 0u64, 4u64, @single_edges[..], @mutable detected_cycles[..], 0u64);
     require_true(single_detect.status == |report|::CYCLE_OK && single_detect.cycle_count == 2u64 && detected_cycles[0u64] == 101u64 && detected_cycles[1u64] == 102u64);
 
-    // Graph B (negative twin — two disjoint self-loops: b0 -> b0, b0 -> b1, b1 -> b1).
+    // Negative twin: two disjoint self-loops -> CYCLE_MULTIPLE_CYCLES.
     let multi_edges: [|paths|::PathEdge; 3] = [
-        |paths|::PathEdge { edge_id: 10u64, target_block_id: 200u64, .. },
-        |paths|::PathEdge { edge_id: 11u64, target_block_id: 201u64, .. },
-        |paths|::PathEdge { edge_id: 12u64, target_block_id: 201u64, .. }
+        make_edge(10u64, 200u64, false),
+        make_edge(11u64, 201u64, false),
+        make_edge(12u64, 201u64, false)
     ];
     let multi_blocks: [|paths|::PathBlock; 2] = [
-        |paths|::PathBlock {
-            block_id: 200u64,
-            terminator_kind: |paths|::TERM_CONDITIONAL,
-            edges_start: 0u64,
-            edges_count: 2u64,
-            ..
-        },
-        |paths|::PathBlock {
-            block_id: 201u64,
-            terminator_kind: |paths|::TERM_JUMP,
-            edges_start: 2u64,
-            edges_count: 1u64,
-            ..
-        }
+        make_block(200u64, 0u64, 0u64, |paths|::TERM_CONDITIONAL, 0u64, 0u64, 2u64),
+        make_block(201u64, 0u64, 0u64, |paths|::TERM_JUMP, 0u64, 2u64, 1u64)
     ];
-    let multi_detect: |report|::CycleDetectOutcome = test_detect_cycle(@multi_blocks[..], 0u64, 2u64, @multi_edges[..], @mutable detected_cycles[..], 0u64);
-    require_true(multi_detect.status == |report|::CYCLE_MULTIPLE_CYCLES);
+    require_true(detect_cycle_legacy(@multi_blocks[..], 0u64, 2u64, @multi_edges[..], @mutable detected_cycles[..], 0u64).status == |report|::CYCLE_MULTIPLE_CYCLES);
 
-    // 3. Full entry analysis, budget rendering, review comparison, no-entry twin,
-    //    and failed-entry partial-helper fuel-splitting fallback.
-    // Machine 10 (`app::main`, index 0): 1 op (work 4) + return (work 1) = 5 units.
-    // Machine 20 (`app::helper`, index 1): 1 op (work 2) + return (work 1) = 3 units.
-    // Machine 30 (`app::blocking`, index 2): 1 blocking boundary call -> STATUS_EXTERNAL.
+    // Full entry analysis, budget rendering, review comparison, no-entry twin, and partial helpers.
     let report_names: @[u8] = "app::mainapp::helperapp::blocking";
     let report_starts: [u64; 3] = [0u64, 9u64, 20u64];
-    let report_lens: [u64; 3] = [9u64, 11u64, 13u64];
-
-    let empty_block_op: |ie|::BlockOp = |ie|::BlockOp { .. };
-    let ops: [|paths|::PathOperation; 3] = [
-        |paths|::PathOperation {
-            block_op: empty_block_op,
-            work_units: 4u64,
-            call_kind: |paths|::CALL_NONE,
-            ..
-        },
-        |paths|::PathOperation {
-            block_op: empty_block_op,
-            work_units: 2u64,
-            call_kind: |paths|::CALL_NONE,
-            ..
-        },
-        |paths|::PathOperation {
-            block_op: empty_block_op,
-            work_units: 1u64,
-            call_kind: |paths|::CALL_BOUNDARY_BLOCKING,
-            ..
-        }
+    let report_lengths: [u64; 3] = [9u64, 11u64, 13u64];
+    let operations: [|paths|::PathOperation; 3] = [
+        make_call_op(4u64, |paths|::CALL_NONE, 0u64),
+        make_call_op(2u64, |paths|::CALL_NONE, 0u64),
+        make_call_op(1u64, |paths|::CALL_BOUNDARY_BLOCKING, 0u64)
     ];
     let blocks: [|paths|::PathBlock; 3] = [
-        |paths|::PathBlock {
-            block_id: 1u64,
-            ops_start: 0u64,
-            ops_count: 1u64,
-            terminator_kind: |paths|::TERM_RETURN,
-            terminator_work_units: 1u64,
-            ..
-        },
-        |paths|::PathBlock {
-            block_id: 2u64,
-            ops_start: 1u64,
-            ops_count: 1u64,
-            terminator_kind: |paths|::TERM_RETURN,
-            terminator_work_units: 1u64,
-            ..
-        },
-        |paths|::PathBlock {
-            block_id: 3u64,
-            ops_start: 2u64,
-            ops_count: 1u64,
-            terminator_kind: |paths|::TERM_RETURN,
-            terminator_work_units: 1u64,
-            ..
-        }
+        make_block(1u64, 0u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(2u64, 1u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64),
+        make_block(3u64, 2u64, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64)
     ];
     let machines: [|paths|::PathMachine; 3] = [
-        |paths|::PathMachine {
-            machine_id: 10u64,
-            entry_block_id: 1u64,
-            blocks_start: 0u64,
-            blocks_count: 1u64,
-            ..
-        },
-        |paths|::PathMachine {
-            machine_id: 20u64,
-            entry_block_id: 2u64,
-            blocks_start: 1u64,
-            blocks_count: 1u64,
-            ..
-        },
-        |paths|::PathMachine {
-            machine_id: 30u64,
-            entry_block_id: 3u64,
-            blocks_start: 2u64,
-            blocks_count: 1u64,
-            ..
-        }
+        make_machine(10u64, 1u64, 0u64, 1u64, 0u64, 0u64),
+        make_machine(20u64, 2u64, 1u64, 1u64, 0u64, 0u64),
+        make_machine(30u64, 3u64, 2u64, 1u64, 0u64, 0u64)
     ];
-    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { .. }];
-    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { .. }];
-    let empty_edges: [|paths|::PathEdge; 1] = [|paths|::PathEdge { .. }];
-    let empty_scalars: [u64; 1] = [0u64];
-    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { .. }];
-    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { .. }];
-    let empty_cycles: [u64; 1] = [0u64];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 8u64, max_steps: 200u64 };
-    mutable summary_table: [|ls|::SummaryRecord; 16];
+    mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
+    mutable call_frames: [|paths|::CallFrameState; 16];
+    mutable walk_frames: [|paths|::WalkFrame; 24];
+    mutable active_loops: [|paths|::LoopEntry; 16];
     mutable partial_helpers: [|report|::PartialHelperEntry; 8];
+    mutable text_buffer: [u8; 2048];
 
     // Positive: numeric report with covered budget (ceiling 5 <= budget 10).
-    let main_report: |report|::ComplexityReport = test_analyze_program(
+    let main_report: |report|::ComplexityReport = run_program_simple(
         @machines[..],
-        3u64,
         @blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
+        @operations[..],
         true,
         0u64,
         10u64,
@@ -1485,65 +1188,55 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         1000u64,
         config,
         @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
         @mutable partial_helpers[..]
     );
-    require_true(main_report.status == |wa|::STATUS_OK && main_report.conclusion.kind == |wa|::CONCLUSION_NUMERIC && main_report.conclusion.maximum == 5u64
+    require_true(main_report.status == |work_algebra|::STATUS_OK && main_report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC && main_report.conclusion.maximum == 5u64
         && main_report.steps_used > 0u64 && main_report.step_limit == 1000u64);
 
-    mutable text_buf: [u8; 2048];
-    let rendered: |report|::RenderedReport = |report|::render_complexity_report(
+    let rendered: |report|::RenderedReport = expect_rendered_prefix(
         @main_report,
         report_names,
         @report_starts[..],
-        @report_lens[..],
+        @report_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 10 units \xC2\xB7 covered by ceiling\n",
+        false,
+        @mutable text_buffer[..]
     );
-    require_true(rendered.ok && rendered.written_length > 0u64);
-    let expected_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 10 units \xC2\xB7 covered by ceiling\n";
-    require_true(rendered.written_length >= expected_prefix.length && bytes_equal_test(@text_buf[0u64..expected_prefix.length], expected_prefix));
+    require_true(|slice_ops|::bytes_equal(|report|::selection_text(rendered, @text_buffer[..]), "app::main[m10]"));
+    require_true(|report|::selection_text(rendered, @text_buffer[..1]).length == 0);
 
-    require_true(bytes_equal_test(|report|::selection_text(rendered, @text_buf[..]), "app::main[m10]"));
-    require_true(|report|::selection_text(rendered, @text_buf[..1]).length == 0);
-
-    // The former 512-byte selection buffer lost long but valid paths.
+    // Long entry path exceeding former 512-byte selection buffer.
     let long_path: @[u8] = "module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::retained";
-    let starts: [u64; 1] = [0];
-    let lengths: [u64; 1] = [long_path.length];
+    let long_starts: [u64; 1] = [0];
+    let long_lengths: [u64; 1] = [long_path.length];
     let long_report: |report|::RenderedReport = |report|::render_complexity_report(
         @main_report,
         long_path,
-        @starts[..],
-        @lengths[..],
+        @long_starts[..],
+        @long_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        @mutable text_buffer[..]
     );
-    let identity: @[u8] = |report|::selection_text(long_report, @text_buf[..]);
-    expect_identity(identity, long_path);
+    expect_identity(|report|::selection_text(long_report, @text_buffer[..]), long_path);
     let too_short: |report|::RenderedReport = |report|::render_complexity_report(
         @main_report,
         long_path,
-        @starts[..],
-        @lengths[..],
+        @long_starts[..],
+        @long_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..512]
+        @mutable text_buffer[..512]
     );
-    require_true(!too_short.ok && |report|::selection_text(too_short, @text_buf[..]).length == 0);
+    require_true(!too_short.ok && |report|::selection_text(too_short, @text_buffer[..]).length == 0);
 
-    // Review comparison: same report -> unchanged; cheaper helper (3 vs 5) -> decreased;
-    // more expensive (5 vs 3) -> increased.
-    let helper_report: |report|::ComplexityReport = test_analyze_program(
+    // Review comparison and review-line rendering.
+    let helper_report: |report|::ComplexityReport = run_program_simple(
         @machines[..],
-        3u64,
         @blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
+        @operations[..],
         true,
         1u64,
         20u64,
@@ -1553,30 +1246,28 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         1000u64,
         config,
         @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
         @mutable partial_helpers[..]
     );
-    require_true(|report|::review_complexity_reports(@main_report, @main_report) == |wa|::REVIEW_UNCHANGED);
-    require_true(|report|::review_complexity_reports(@helper_report, @main_report) == |wa|::REVIEW_CEILING_DECREASED);
-    require_true(|report|::review_complexity_reports(@main_report, @helper_report) == |wa|::REVIEW_CEILING_INCREASED);
+    require_true(|report|::review_complexity_reports(@main_report, @main_report) == |work_algebra|::REVIEW_UNCHANGED);
+    require_true(|report|::review_complexity_reports(@helper_report, @main_report) == |work_algebra|::REVIEW_CEILING_DECREASED);
+    require_true(|report|::review_complexity_reports(@main_report, @helper_report) == |work_algebra|::REVIEW_CEILING_INCREASED);
 
-    let unchanged_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_UNCHANGED, @mutable text_buf[..]);
-    require_true(unchanged_line.ok && bytes_equal_test(@text_buf[0u64..unchanged_line.written_length], "Unchanged advisory evidence\n"));
-    let increased_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_CEILING_INCREASED, @mutable text_buf[..]);
-    require_true(increased_line.ok && bytes_equal_test(@text_buf[0u64..increased_line.written_length], "Review required \xC2\xB7 work ceiling increased\n"));
+    let unchanged_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|work_algebra|::REVIEW_UNCHANGED, @mutable text_buffer[..]);
+    require_true(unchanged_line.ok && |slice_ops|::bytes_equal(@text_buffer[0u64..unchanged_line.written_length], "Unchanged advisory evidence\n"));
+    let increased_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|work_algebra|::REVIEW_CEILING_INCREASED, @mutable text_buffer[..]);
+    require_true(increased_line.ok && |slice_ops|::bytes_equal(
+        @text_buffer[0u64..increased_line.written_length],
+        "Review required \xC2\xB7 work ceiling increased\n"
+    ));
 
     // No-entry report twin.
-    let no_entry_report: |report|::ComplexityReport = test_analyze_program(
+    let no_entry_report: |report|::ComplexityReport = run_program_simple(
         @machines[..],
-        3u64,
         @blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
+        @operations[..],
         false,
         0u64,
         0u64,
@@ -1586,35 +1277,29 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         0u64,
         config,
         @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
         @mutable partial_helpers[..]
     );
-    let no_entry_rendered: |report|::RenderedReport = |report|::render_complexity_report(
+    let no_entry_rendered: |report|::RenderedReport = expect_rendered_prefix(
         @no_entry_report,
         report_names,
         @report_starts[..],
-        @report_lens[..],
+        @report_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nUnknown: no executable entry. Select --machine.\n",
+        true,
+        @mutable text_buffer[..]
     );
-    let expected_no_entry: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nUnknown: no executable entry. Select --machine.\n";
-    require_true(bytes_equal_test(|report|::selection_text(no_entry_rendered, @text_buf[..]), "none"));
-    require_true(no_entry_rendered.ok && bytes_equal_test(@text_buf[0u64..no_entry_rendered.written_length], expected_no_entry));
-    require_true(|report|::review_complexity_reports(@no_entry_report, @main_report) == |wa|::REVIEW_INCOMPLETE);
+    require_true(|slice_ops|::bytes_equal(|report|::selection_text(no_entry_rendered, @text_buffer[..]), "none"));
+    require_true(|report|::review_complexity_reports(@no_entry_report, @main_report) == |work_algebra|::REVIEW_INCOMPLETE);
 
-    // Failed entry (blocking boundary call on machine 30) triggers partial-helper
-    // fallback over machines 10 (5 units) and 20 (3 units) with fair fuel splitting.
-    let failed_report: |report|::ComplexityReport = test_analyze_program(
+    // Failed entry triggers partial-helper fuel-splitting fallback.
+    let failed_report: |report|::ComplexityReport = run_program_simple(
         @machines[..],
-        3u64,
         @blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
+        @operations[..],
         true,
         2u64,
         30u64,
@@ -1624,135 +1309,122 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         500u64,
         config,
         @mutable summary_table[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
         @mutable partial_helpers[..]
     );
-    require_true(failed_report.status == |wa|::STATUS_EXTERNAL && failed_report.conclusion.kind == |wa|::CONCLUSION_INCOMPLETE && failed_report.partial_helper_count == 2u64
-        && !failed_report.partial_helpers_truncated && partial_helpers[0u64].machine_id == 10u64 && partial_helpers[0u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
-        && partial_helpers[0u64].bound.maximum == 5u64 && partial_helpers[1u64].machine_id == 20u64 && partial_helpers[1u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
-        && partial_helpers[1u64].bound.maximum == 3u64);
-    let failed_rendered: |report|::RenderedReport = |report|::render_complexity_report(
+    require_true(failed_report.status == |work_algebra|::STATUS_EXTERNAL && failed_report.conclusion.kind == |work_algebra|::CONCLUSION_INCOMPLETE
+        && failed_report.partial_helper_count == 2u64 && !failed_report.partial_helpers_truncated && partial_helpers[0u64].machine_id == 10u64
+        && partial_helpers[0u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC && partial_helpers[0u64].bound.maximum == 5u64 && partial_helpers[1u64].machine_id == 20u64
+        && partial_helpers[1u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC && partial_helpers[1u64].bound.maximum == 3u64);
+    _ = expect_rendered_prefix(
         @failed_report,
         report_names,
         @report_starts[..],
-        @report_lens[..],
+        @report_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] \xE2\x89\xA4 5 units\n  app::helper[m20] \xE2\x89\xA4 3 units\n",
+        false,
+        @mutable text_buffer[..]
     );
-    let expected_failed_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] \xE2\x89\xA4 5 units\n  app::helper[m20] \xE2\x89\xA4 3 units\n";
-    require_true(failed_rendered.ok && failed_rendered.written_length >= expected_failed_prefix.length && bytes_equal_test(
-        @text_buf[0u64..expected_failed_prefix.length],
-        expected_failed_prefix
-    ));
 
-    // Budget above ceiling (ceiling 5 > budget 2) renders "ceiling above budget, overrun not established".
+    // Budget above ceiling renders "ceiling above budget, overrun not established".
     mutable over_budget_report: |report|::ComplexityReport = main_report;
     over_budget_report.budget = 2u64;
-    let over_rendered: |report|::RenderedReport = |report|::render_complexity_report(
+    _ = expect_rendered_prefix(
         @over_budget_report,
         report_names,
         @report_starts[..],
-        @report_lens[..],
+        @report_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 2 units \xC2\xB7 ceiling above budget, overrun not established\n",
+        false,
+        @mutable text_buffer[..]
     );
-    let expected_over: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 2 units \xC2\xB7 ceiling above budget, overrun not established\n";
-    require_true(over_rendered.ok && over_rendered.written_length >= expected_over.length && bytes_equal_test(
-        @text_buf[0u64..expected_over.length],
-        expected_over
-    ));
 
     // Symbolic + failed partial helper rendering arms.
     partial_helpers[0u64] = |report|::PartialHelperEntry {
         machine_index: 0u64,
         machine_id: 10u64,
         outcome_kind: |report|::PARTIAL_OUTCOME_SYMBOLIC,
-        failure_status: |wa|::STATUS_OK,
-        bound: |wa|::bound_input(1u64, 99u64, false, 0u64)
+        failure_status: |work_algebra|::STATUS_OK,
+        bound: |work_algebra|::bound_input(1u64, 99u64, false, 0u64)
     };
     partial_helpers[1u64] = |report|::PartialHelperEntry {
         machine_index: 1u64,
         machine_id: 20u64,
         outcome_kind: |report|::PARTIAL_OUTCOME_FAILED,
-        failure_status: |wa|::STATUS_LIMIT,
-        bound: |wa|::bound_units(0u64)
+        failure_status: |work_algebra|::STATUS_LIMIT,
+        bound: |work_algebra|::bound_units(0u64)
     };
-    let mixed_partials_rendered: |report|::RenderedReport = |report|::render_complexity_report(
+    _ = expect_rendered_prefix(
         @failed_report,
         report_names,
         @report_starts[..],
-        @report_lens[..],
+        @report_lengths[..],
         @partial_helpers[..],
-        @mutable text_buf[..]
+        "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] symbolic \xE2\x89\xA4 symbolic units (missing input bound)\n  app::helper[m20] \xC2\xB7 Unknown: analysis limit exhausted\n",
+        false,
+        @mutable text_buffer[..]
     );
-    let expected_mixed_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] symbolic \xE2\x89\xA4 symbolic units (missing input bound)\n  app::helper[m20] \xC2\xB7 Unknown: analysis limit exhausted\n";
-    require_true(mixed_partials_rendered.ok && mixed_partials_rendered.written_length >= expected_mixed_prefix.length && bytes_equal_test(
-        @text_buf[0u64..expected_mixed_prefix.length],
-        expected_mixed_prefix
-    ));
 }
 
 public machine test_wired_all_complexity_entrypoints()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    // 1. inputs_and_estimate.omg
-    let nf: |ie|::NumberFact = |cep|::complexity_fact_absent();
-    require_true(!nf.present);
+    let absent_fact: |inputs_and_estimate|::NumberFact = |complexity_entry|::complexity_fact_absent();
+    require_true(!absent_fact.present);
 
-    // 2. lengths_and_summaries.omg (fail-closed empty table)
-    let empty_entries: [|ls|::SlotLengthEntry; 0] = [];
-    require_true(!|cep|::complexity_lengths_get(@empty_entries[..], 0u64, 7u64).found);
+    let empty_entries: [|lengths_and_summaries|::SlotLengthEntry; 0] = [];
+    require_true(!|complexity_entry|::complexity_lengths_get(@empty_entries[..], 0u64, 7u64).found);
 
-    // 3. paths.omg (zeroed PathOperation)
-    mutable zero_op: |paths|::PathOperation;
-    let simple: bool8 = |cep|::complexity_operation_is_simple_header_op(zero_op);
-    require_true(simple || !simple);
+    mutable zero_operation: |paths|::PathOperation;
+    let is_simple: bool8 = |complexity_entry|::complexity_operation_is_simple_header_op(zero_operation);
+    require_true(is_simple || !is_simple);
 
-    // The package entry point preserves the selected row and the failure case.
     let names: @[u8] = "app::main";
     let machine_ids: [u64; 1] = [10u64];
     let starts: [u64; 1] = [0u64];
     let lengths: [u64; 1] = [9u64];
-    let selected: |helpers|::Selection = |cep|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::main");
-    let missing: |helpers|::Selection = |cep|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::other");
-    require_true(selected_helper(selected, 0, 10));
-    require_true(missing in |helpers|::Selection::NotFound);
+    require_true(selected_helper(
+        |complexity_entry|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::main"),
+        0,
+        10
+    ));
+    require_true(|complexity_entry|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::other") in |helper_selection|::Selection::NotFound);
 
-    // 5. work_algebra.omg
-    let def_lim: u64 = |cep|::complexity_effective_analysis_limit(false, 0u64);
-    let ov_lim: u64 = |cep|::complexity_effective_analysis_limit(true, 1234u64);
-    require_true(def_lim > 0u64 && ov_lim == 1234u64);
+    require_true(|complexity_entry|::complexity_effective_analysis_limit(false, 0u64) > 0u64);
+    require_true(|complexity_entry|::complexity_effective_analysis_limit(true, 1234u64) == 1234u64);
 }
 
 machine fill_linear_chain_blocks(
     blocks: @mutable [|paths|::PathBlock],
     edges: @mutable [|paths|::PathEdge],
-    index: u64
+    block_index: u64
 )
     requires
     blocks.length >= 2u64
     requires edges.length ==
     blocks.length - 1u64
-    requires index <=
+    requires block_index <=
     blocks.length
     terminates by
-    blocks.length - index
+    blocks.length - block_index
 {
-    match index == blocks.length {
+    match block_index == blocks.length {
         true -> {},
         false -> {
-            let block_id: u64 = index + 1u64;
-            match index + 1u64 == blocks.length {
+            let block_id: u64 = block_index + 1u64;
+            match block_index + 1u64 == blocks.length {
                 true -> {
-                    blocks[index] = empty_path_block(block_id, |paths|::TERM_RETURN, 1u64);
+                    blocks[block_index] = make_block(block_id, 0u64, 0u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64);
                 },
                 false -> {
-                    mutable jump_block: |paths|::PathBlock = empty_path_block(block_id, |paths|::TERM_JUMP, 1u64);
-                    jump_block.edges_start = index;
-                    jump_block.edges_count = 1u64;
-                    blocks[index] = jump_block;
-                    edges[index] = empty_path_edge(block_id, block_id + 1u64, true);
-                    fill_linear_chain_blocks(blocks, edges, index + 1u64)
+                    blocks[block_index] = make_block(block_id, 0u64, 0u64, |paths|::TERM_JUMP, 1u64, block_index, 1u64);
+                    edges[block_index] = make_edge(block_id, block_id + 1u64, true);
+                    fill_linear_chain_blocks(blocks, edges, block_index + 1u64)
                 }
             }
         }
@@ -1762,42 +1434,29 @@ machine fill_linear_chain_blocks(
 machine fill_call_chain_machines(
     machines: @mutable [|paths|::PathMachine],
     blocks: @mutable [|paths|::PathBlock],
-    ops: @mutable [|paths|::PathOperation],
-    index: u64
+    operations: @mutable [|paths|::PathOperation],
+    machine_index: u64
 )
     requires machines.length >= 2u64
     requires
     blocks.length == machines.length
-    requires ops.length == machines.length - 1u64
-    requires index <= machines.length
-    terminates by machines.length - index
+    requires operations.length == machines.length - 1u64
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
 {
-    match index == machines.length {
+    match machine_index == machines.length {
         true -> {},
         false -> {
-            let machine_id: u64 = index + 1u64;
-            machines[index] = |paths|::PathMachine {
-                machine_id: machine_id,
-                entry_block_id: 1u64,
-                blocks_start: index,
-                blocks_count: 1u64,
-                cycle_start: 0u64,
-                cycle_count: 0u64
-            };
-            match index + 1u64 == machines.length {
+            let machine_id: u64 = machine_index + 1u64;
+            machines[machine_index] = make_machine(machine_id, 1u64, machine_index, 1u64, 0u64, 0u64);
+            match machine_index + 1u64 == machines.length {
                 true -> {
-                    blocks[index] = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+                    blocks[machine_index] = make_block(1u64, 0u64, 0u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64);
                 },
                 false -> {
-                    mutable call_op: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
-                    call_op.call_kind = |paths|::CALL_MODULE;
-                    call_op.callee_machine_id = machine_id + 1u64;
-                    ops[index] = call_op;
-                    mutable call_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
-                    call_block.ops_start = index;
-                    call_block.ops_count = 1u64;
-                    blocks[index] = call_block;
-                    fill_call_chain_machines(machines, blocks, ops, index + 1u64)
+                    operations[machine_index] = make_call_op(1u64, |paths|::CALL_MODULE, machine_id + 1u64);
+                    blocks[machine_index] = make_block(1u64, machine_index, 1u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64);
+                    fill_call_chain_machines(machines, blocks, operations, machine_index + 1u64)
                 }
             }
         }
@@ -1808,255 +1467,167 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
-    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
-    let empty_ops: [|paths|::PathOperation; 1] = [simple_path_op(blank_block_op(), 0u64, false)];
-    let empty_edges: [|paths|::PathEdge; 1] = [empty_path_edge(0u64, 0u64, false)];
-    let empty_scalars: [u64; 1] = [0u64];
-    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
-    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 }];
-    let empty_cycles: [u64; 1] = [0u64];
-    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
+    let empty_params: [|inputs_and_estimate|::HeaderParam; 0] = [];
+    let empty_ops: [|paths|::PathOperation; 0] = [];
+    let empty_edges: [|paths|::PathEdge; 0] = [];
+    let empty_scalars: [u64; 0] = [];
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let chain_config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 500u64 };
 
     // 1. Linear 28-block jump chain exceeds legacy MAX_WALK_STACK (24).
     mutable chain_blocks: [|paths|::PathBlock; 28];
     mutable chain_edges: [|paths|::PathEdge; 27];
     fill_linear_chain_blocks(@mutable chain_blocks[..], @mutable chain_edges[..], 0u64);
-    let chain_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 28u64, cycle_start: 0u64, cycle_count: 0u64 }];
-    mutable chain_summaries: [|ls|::SummaryRecord; 8];
-    let chain_config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 500u64 };
-
+    let chain_machines: [|paths|::PathMachine; 1] = [make_machine(1u64, 1u64, 0u64, 28u64, 0u64, 0u64)];
+    mutable chain_summaries: [|lengths_and_summaries|::SummaryRecord; 8];
     mutable wide_call_frames: [|paths|::CallFrameState; 20];
     mutable wide_walk_frames: [|paths|::WalkFrame; 32];
     mutable wide_active_loops: [|paths|::LoopEntry; 4];
 
-    let chain_slice_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
-        @chain_machines[..],
-        1u64,
-        @chain_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @empty_ops[..],
-        @chain_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
-        1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable chain_summaries[..],
-        chain_config,
-        |wa|::FuelState { remaining: 2000u64 },
-        @mutable wide_call_frames[..],
-        @mutable wide_walk_frames[..],
-        @mutable wide_active_loops[..]
+    expect_walk_maximum(
+        run_paths_with_custom_stacks(
+            @chain_machines[..],
+            @chain_blocks[..],
+            @empty_ops[..],
+            @chain_edges[..],
+            1u64,
+            @mutable chain_summaries[..],
+            chain_config,
+            2000u64,
+            @mutable wide_call_frames[..],
+            @mutable wide_walk_frames[..],
+            @mutable wide_active_loops[..]
+        ),
+        28u64
     );
-    require_true(chain_slice_out.status == |wa|::STATUS_OK);
-    let chain_total: |wa|::BoundOutcome = |wa|::channels_total(chain_slice_out.channels);
-    require_true(chain_total.status == |wa|::STATUS_OK && chain_total.bound.has_maximum && chain_total.bound.maximum == 28u64);
 
     // Dirty-scratch reuse with fresh summary table produces identical result.
-    mutable fresh_chain_summaries: [|ls|::SummaryRecord; 8];
-    let chain_reuse_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
-        @chain_machines[..],
-        1u64,
-        @chain_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @empty_ops[..],
-        @chain_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
-        1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable fresh_chain_summaries[..],
-        chain_config,
-        |wa|::FuelState { remaining: 2000u64 },
-        @mutable wide_call_frames[..],
-        @mutable wide_walk_frames[..],
-        @mutable wide_active_loops[..]
+    mutable fresh_chain_summaries: [|lengths_and_summaries|::SummaryRecord; 8];
+    expect_walk_maximum(
+        run_paths_with_custom_stacks(
+            @chain_machines[..],
+            @chain_blocks[..],
+            @empty_ops[..],
+            @chain_edges[..],
+            1u64,
+            @mutable fresh_chain_summaries[..],
+            chain_config,
+            2000u64,
+            @mutable wide_call_frames[..],
+            @mutable wide_walk_frames[..],
+            @mutable wide_active_loops[..]
+        ),
+        28u64
     );
-    require_true(chain_reuse_out.status == |wa|::STATUS_OK);
-    let chain_reuse_total: |wa|::BoundOutcome = |wa|::channels_total(chain_reuse_out.channels);
-    require_true(chain_reuse_total.status == |wa|::STATUS_OK && chain_reuse_total.bound.has_maximum && chain_reuse_total.bound.maximum == 28u64);
 
     // Negative twin: legacy fixed-24-frame wrapper fails closed with TABLE_ERR_CAPACITY.
-    mutable legacy_chain_summaries: [|ls|::SummaryRecord; 8];
-    let legacy_chain_out: |paths|::WalkOutcome = test_analyze_paths(
+    mutable legacy_chain_summaries: [|lengths_and_summaries|::SummaryRecord; 8];
+    require_true(run_paths_with_legacy_stacks(
         @chain_machines[..],
-        1u64,
         @chain_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @empty_ops[..],
         @chain_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
         @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
         0u64,
         @mutable legacy_chain_summaries[..],
         chain_config,
-        |wa|::FuelState { remaining: 2000u64 }
-    );
-    require_true(legacy_chain_out.status == |ls|::TABLE_ERR_CAPACITY);
+        2000u64
+    ).status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
 
     // Negative twin: zero-length call or walk slices fail closed with TABLE_ERR_CAPACITY.
     mutable empty_call_frames: [|paths|::CallFrameState; 0];
     mutable empty_walk_frames: [|paths|::WalkFrame; 0];
-    let zero_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+    require_true(run_paths_with_custom_stacks(
         @chain_machines[..],
-        1u64,
         @chain_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @empty_ops[..],
         @chain_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable legacy_chain_summaries[..],
         chain_config,
-        |wa|::FuelState { remaining: 2000u64 },
+        2000u64,
         @mutable empty_call_frames[..],
         @mutable wide_walk_frames[..],
         @mutable wide_active_loops[..]
-    );
-    require_true(zero_call_out.status == |ls|::TABLE_ERR_CAPACITY);
-
-    let zero_walk_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+    ).status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
+    require_true(run_paths_with_custom_stacks(
         @chain_machines[..],
-        1u64,
         @chain_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @empty_ops[..],
         @chain_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable legacy_chain_summaries[..],
         chain_config,
-        |wa|::FuelState { remaining: 2000u64 },
+        2000u64,
         @mutable wide_call_frames[..],
         @mutable empty_walk_frames[..],
         @mutable wide_active_loops[..]
-    );
-    require_true(zero_walk_out.status == |ls|::TABLE_ERR_CAPACITY);
+    ).status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
 
-    // 2. 18-deep call chain exceeds legacy MAX_CALL_STACK (16).
-    // 17 callers (1u call op + 1u return) + 1 leaf (1u return) = 35u.
+    // 2. 18-deep call chain exceeds legacy MAX_CALL_STACK (16): 17 * 2 + 1 = 35u.
     mutable call_machines: [|paths|::PathMachine; 18];
     mutable call_blocks: [|paths|::PathBlock; 18];
     mutable call_ops: [|paths|::PathOperation; 17];
     fill_call_chain_machines(@mutable call_machines[..], @mutable call_blocks[..], @mutable call_ops[..], 0u64);
-    mutable call_summaries: [|ls|::SummaryRecord; 32];
-
-    let deep_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
-        @call_machines[..],
-        18u64,
-        @call_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
-        @call_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
-        1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
-        @mutable call_summaries[..],
-        chain_config,
-        |wa|::FuelState { remaining: 4000u64 },
-        @mutable wide_call_frames[..],
-        @mutable wide_walk_frames[..],
-        @mutable wide_active_loops[..]
+    mutable call_summaries: [|lengths_and_summaries|::SummaryRecord; 32];
+    expect_walk_maximum(
+        run_paths_with_custom_stacks(
+            @call_machines[..],
+            @call_blocks[..],
+            @call_ops[..],
+            @empty_edges[..],
+            1u64,
+            @mutable call_summaries[..],
+            chain_config,
+            4000u64,
+            @mutable wide_call_frames[..],
+            @mutable wide_walk_frames[..],
+            @mutable wide_active_loops[..]
+        ),
+        35u64
     );
-    require_true(deep_call_out.status == |wa|::STATUS_OK);
-    let deep_call_total: |wa|::BoundOutcome = |wa|::channels_total(deep_call_out.channels);
-    require_true(deep_call_total.status == |wa|::STATUS_OK && deep_call_total.bound.has_maximum && deep_call_total.bound.maximum == 35u64);
 
     // Negative twin: legacy 16-frame wrapper fails closed on 18-deep call chain.
-    mutable legacy_call_summaries: [|ls|::SummaryRecord; 32];
-    let legacy_call_out: |paths|::WalkOutcome = test_analyze_paths(
+    mutable legacy_call_summaries: [|lengths_and_summaries|::SummaryRecord; 32];
+    require_true(run_paths_with_legacy_stacks(
         @call_machines[..],
-        18u64,
         @call_blocks[..],
         @empty_params[..],
-        @empty_struct_params[..],
         @call_ops[..],
         @empty_edges[..],
         @empty_scalars[..],
-        @empty_views[..],
         @empty_cleanups[..],
         @empty_cycles[..],
         1u64,
         @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
         0u64,
         @mutable legacy_call_summaries[..],
         chain_config,
-        |wa|::FuelState { remaining: 4000u64 }
-    );
-    require_true(legacy_call_out.status == |ls|::TABLE_ERR_CAPACITY);
+        4000u64
+    ).status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
 
     // Negative twin: 17-frame call slice (one short of 18) fails closed with TABLE_ERR_CAPACITY.
-    mutable tight_call_summaries: [|ls|::SummaryRecord; 32];
-    let tight_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+    mutable tight_call_summaries: [|lengths_and_summaries|::SummaryRecord; 32];
+    require_true(run_paths_with_custom_stacks(
         @call_machines[..],
-        18u64,
         @call_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @call_ops[..],
         @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
         1u64,
-        @empty_init_args[..],
-        0u64,
-        @empty_init_lens[..],
-        0u64,
         @mutable tight_call_summaries[..],
         chain_config,
-        |wa|::FuelState { remaining: 4000u64 },
+        4000u64,
         @mutable wide_call_frames[0u64..17u64],
         @mutable wide_walk_frames[..],
         @mutable wide_active_loops[..]
-    );
-    require_true(tight_call_out.status == |ls|::TABLE_ERR_CAPACITY);
+    ).status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
 }
 
 machine fill_tarjan_40_blocks(
@@ -2074,132 +1645,60 @@ machine fill_tarjan_40_blocks(
         true -> {},
         false -> {
             let block_id: u64 = 1000u64 + block_index;
-            // Base chain: block i -> block i+1 (edges[0..38]).
-            // Optional cycle back-edge: block 34 -> block 10 at edges[39] (25-block SCC: 10..34).
-            // Optional second cycle: self-loop block 38 -> block 38 at edges[40].
             match block_index < 39u64 {
                 true -> {
-                    edges[block_index] = |paths|::PathEdge {
-                        edge_id: block_index,
-                        target_block_id: 1000u64 + block_index + 1u64,
-                        is_true_branch: true,
-                        scalar_args_start: 0u64,
-                        scalar_args_count: 0u64,
-                        view_args_start: 0u64,
-                        view_args_count: 0u64,
-                        cleanup_start: 0u64,
-                        cleanup_count: 0u64
-                    };
+                    edges[block_index] = make_edge(block_index, 1000u64 + block_index + 1u64, true);
                 },
                 false -> {}
             };
             let is_cycle_tail: bool8 = block_index == 34u64 && add_cycle_back_edge;
             let is_second_cycle: bool8 = block_index == 38u64 && add_second_self_loop;
-            let edge_start: u64 = match is_cycle_tail {
-                true -> 39u64,
-                false ->
-                    match is_second_cycle {
-                        true -> 41u64,
-                        false -> block_index
-                    }
+            let edge_start: u64 = match {
+                is_cycle_tail -> 39u64,
+                is_second_cycle -> 41u64,
+                _ -> block_index
             };
-            let edge_count: u64 = match block_index == 39u64 {
-                true -> 0u64,
-                false ->
-                    match is_cycle_tail {
-                        true -> 2u64,
-                        false ->
-                            match is_second_cycle {
-                                true -> 1u64,
-                                false -> 1u64
-                            }
-                    }
+            let edge_count: u64 = match {
+                block_index == 39u64 -> 0u64,
+                is_cycle_tail -> 2u64,
+                _ -> 1u64
             };
             match is_cycle_tail {
                 true -> {
-                    edges[39u64] = |paths|::PathEdge {
-                        edge_id: 39u64,
-                        target_block_id: 1035u64,
-                        is_true_branch: true,
-                        scalar_args_start: 0u64,
-                        scalar_args_count: 0u64,
-                        view_args_start: 0u64,
-                        view_args_count: 0u64,
-                        cleanup_start: 0u64,
-                        cleanup_count: 0u64
-                    };
-                    edges[40u64] = |paths|::PathEdge {
-                        edge_id: 40u64,
-                        target_block_id: 1010u64,
-                        is_true_branch: false,
-                        scalar_args_start: 0u64,
-                        scalar_args_count: 0u64,
-                        view_args_start: 0u64,
-                        view_args_count: 0u64,
-                        cleanup_start: 0u64,
-                        cleanup_count: 0u64
-                    };
+                    edges[39u64] = make_edge(39u64, 1035u64, true);
+                    edges[40u64] = make_edge(40u64, 1010u64, false);
                 },
                 false -> {}
             };
             match is_second_cycle {
                 true -> {
-                    edges[41u64] = |paths|::PathEdge {
-                        edge_id: 41u64,
-                        target_block_id: 1038u64,
-                        is_true_branch: true,
-                        scalar_args_start: 0u64,
-                        scalar_args_count: 0u64,
-                        view_args_start: 0u64,
-                        view_args_count: 0u64,
-                        cleanup_start: 0u64,
-                        cleanup_count: 0u64
-                    };
+                    edges[41u64] = make_edge(41u64, 1038u64, true);
                 },
                 false -> {}
             };
-            blocks[block_index] = |paths|::PathBlock {
-                block_id: block_id,
-                params_start: 0u64,
-                params_count: 0u64,
-                structural_params_start: 0u64,
-                structural_params_count: 0u64,
-                ops_start: 0u64,
-                ops_count: 0u64,
-                terminator_kind: match block_index == 39u64 {
-                    true -> |paths|::TERM_RETURN,
-                    false -> |paths|::TERM_JUMP
-                },
-                terminator_work_units: 1u64,
-                condition_value_id: 0u64,
-                invoke_callee_id: 0u64,
-                invoke_args_start: 0u64,
-                invoke_args_count: 0u64,
-                invoke_views_start: 0u64,
-                invoke_views_count: 0u64,
-                edges_start: edge_start,
-                edges_count: edge_count,
-                return_cleanup_start: 0u64,
-                return_cleanup_count: 0u64
+            let terminator: u8 = match block_index == 39u64 {
+                true -> |paths|::TERM_RETURN,
+                false -> |paths|::TERM_JUMP
             };
+            blocks[block_index] = make_block(block_id, 0u64, 0u64, terminator, 1u64, edge_start, edge_count);
             fill_tarjan_40_blocks(blocks, edges, add_cycle_back_edge, add_second_self_loop, block_index + 1u64)
         }
     };
 }
 
 machine verify_cycle_blocks_25(
-    out_cycle_blocks: @[u64],
+    destination_cycle_blocks: @[u64],
     slot_index: u64
 )
-    requires out_cycle_blocks.length >= 25u64 && slot_index <= 25u64
+    requires destination_cycle_blocks.length >= 25u64 && slot_index <= 25u64
     terminates by 25u64 - slot_index
     crashes? Trap
 {
     match slot_index == 25u64 {
         true -> {},
         false -> {
-            require_true(out_cycle_blocks[slot_index] == 1010u64 + slot_index);
-            verify_cycle_blocks_25(out_cycle_blocks, slot_index + 1u64)
+            require_true(destination_cycle_blocks[slot_index] == 1010u64 + slot_index);
+            verify_cycle_blocks_25(destination_cycle_blocks, slot_index + 1u64)
         }
     };
 }
@@ -2216,39 +1715,12 @@ machine fill_71_partial_helper_machines(
     match machine_index == 71u64 {
         true -> {},
         false -> {
-            machines[machine_index] = |paths|::PathMachine {
-                machine_id: 2000u64 + machine_index,
-                entry_block_id: 3000u64 + machine_index,
-                blocks_start: machine_index,
-                blocks_count: 1u64,
-                cycle_start: 0u64,
-                cycle_count: 0u64
+            machines[machine_index] = make_machine(2000u64 + machine_index, 3000u64 + machine_index, machine_index, 1u64, 0u64, 0u64);
+            let terminator: u8 = match machine_index == 0u64 {
+                true -> |paths|::TERM_EXTERNAL_COMPLETION,
+                false -> |paths|::TERM_RETURN
             };
-            // Machine 0 (entry) stops via external completion -> triggers partial helper analysis across all 70 helpers (> 64 legacy MAX_PARTIAL_HELPERS).
-            blocks[machine_index] = |paths|::PathBlock {
-                block_id: 3000u64 + machine_index,
-                params_start: 0u64,
-                params_count: 0u64,
-                structural_params_start: 0u64,
-                structural_params_count: 0u64,
-                ops_start: 0u64,
-                ops_count: 0u64,
-                terminator_kind: match machine_index == 0u64 {
-                    true -> |paths|::TERM_EXTERNAL_COMPLETION,
-                    false -> |paths|::TERM_RETURN
-                },
-                terminator_work_units: 2u64,
-                condition_value_id: 0u64,
-                invoke_callee_id: 0u64,
-                invoke_args_start: 0u64,
-                invoke_args_count: 0u64,
-                invoke_views_start: 0u64,
-                invoke_views_count: 0u64,
-                edges_start: 0u64,
-                edges_count: 0u64,
-                return_cleanup_start: 0u64,
-                return_cleanup_count: 0u64
-            };
+            blocks[machine_index] = make_block(3000u64 + machine_index, 0u64, 0u64, terminator, 2u64, 0u64, 0u64);
             fill_71_partial_helper_machines(machines, blocks, machine_index + 1u64)
         }
     };
@@ -2267,11 +1739,10 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
     mutable tarjan_stack_scratch: [u64; 40];
     mutable dfs_node_scratch: [u64; 40];
     mutable dfs_edge_cursor_scratch: [u64; 40];
-    mutable out_cycle_blocks: [u64; 40];
+    mutable destination_cycle_blocks: [u64; 40];
 
-    // 1a. Single 25-block cycle inside 40-block CFG -> CYCLE_OK with 25 sorted cycle members.
     fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], true, false, 0u64);
-    let single_cycle: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+    let single_cycle: |report|::CycleDetectOutcome = |complexity_entry|::complexity_detect_machine_control_cycle_slices(
         @blocks[..],
         0u64,
         40u64,
@@ -2282,15 +1753,14 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
         @mutable tarjan_stack_scratch[..],
         @mutable dfs_node_scratch[..],
         @mutable dfs_edge_cursor_scratch[..],
-        @mutable out_cycle_blocks[..],
+        @mutable destination_cycle_blocks[..],
         0u64
     );
     require_true(single_cycle.status == |report|::CYCLE_OK && single_cycle.cycle_count == 25u64);
-    verify_cycle_blocks_25(@out_cycle_blocks[..], 0u64);
+    verify_cycle_blocks_25(@destination_cycle_blocks[..], 0u64);
 
-    // 1b. Acyclic 40-block chain -> CYCLE_OK with cycle_count == 0.
     fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], false, false, 0u64);
-    let dag_outcome: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+    let dag_outcome: |report|::CycleDetectOutcome = |complexity_entry|::complexity_detect_machine_control_cycle_slices(
         @blocks[..],
         0u64,
         40u64,
@@ -2301,14 +1771,13 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
         @mutable tarjan_stack_scratch[..],
         @mutable dfs_node_scratch[..],
         @mutable dfs_edge_cursor_scratch[..],
-        @mutable out_cycle_blocks[..],
+        @mutable destination_cycle_blocks[..],
         0u64
     );
     require_true(dag_outcome.status == |report|::CYCLE_OK && dag_outcome.cycle_count == 0u64);
 
-    // 1c. Two disjoint cycles (25-block SCC + self-loop at block 38) -> CYCLE_MULTIPLE_CYCLES.
     fill_tarjan_40_blocks(@mutable blocks[..], @mutable edges[..], true, true, 0u64);
-    let multi_cycle: |report|::CycleDetectOutcome = |cep|::complexity_detect_machine_control_cycle_slices(
+    let multi_cycle: |report|::CycleDetectOutcome = |complexity_entry|::complexity_detect_machine_control_cycle_slices(
         @blocks[..],
         0u64,
         40u64,
@@ -2319,48 +1788,28 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
         @mutable tarjan_stack_scratch[..],
         @mutable dfs_node_scratch[..],
         @mutable dfs_edge_cursor_scratch[..],
-        @mutable out_cycle_blocks[..],
+        @mutable destination_cycle_blocks[..],
         0u64
     );
     require_true(multi_cycle.status == |report|::CYCLE_MULTIPLE_CYCLES);
+    require_true(detect_cycle_legacy(@blocks[..], 0u64, 40u64, @edges[..], @mutable destination_cycle_blocks[..], 0u64).status == |report|::CYCLE_CAPACITY);
 
-    // 1d. Legacy 16-block wrapper fails closed with CYCLE_CAPACITY on 40 blocks.
-    let legacy_cycle: |report|::CycleDetectOutcome = test_detect_cycle(@blocks[..], 0u64, 40u64, @edges[..], @mutable out_cycle_blocks[..], 0u64);
-    require_true(legacy_cycle.status == |report|::CYCLE_CAPACITY);
-
-    // 2. Unbounded analyze_complexity_program_slices over 70 partial helpers (> 64 legacy MAX_PARTIAL_HELPERS) + 18-deep call chain (> 16 legacy MAX_CALL_STACK).
+    // 2. Unbounded analyze_complexity_program_slices over 70 partial helpers + 18-deep call chain.
     mutable helper_machines: [|paths|::PathMachine; 71];
     mutable helper_blocks: [|paths|::PathBlock; 71];
     fill_71_partial_helper_machines(@mutable helper_machines[..], @mutable helper_blocks[..], 0u64);
-
-    let empty_params: [|ie|::HeaderParam; 0] = [];
-    let empty_struct_params: [|paths|::StructuralParam; 0] = [];
     let empty_ops: [|paths|::PathOperation; 0] = [];
-    let empty_edges: [|paths|::PathEdge; 0] = [];
-    let empty_scalars: [u64; 0] = [];
-    let empty_views: [|paths|::StructuralViewArg; 0] = [];
-    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
-    let empty_cycles: [u64; 0] = [];
-
-    mutable summary_table: [|ls|::SummaryRecord; 96];
+    mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 96];
     mutable call_frames: [|paths|::CallFrameState; 24];
     mutable walk_frames: [|paths|::WalkFrame; 32];
     mutable active_loops: [|paths|::LoopEntry; 24];
     mutable partial_helpers_70: [|report|::PartialHelperEntry; 70];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 4000u64 };
 
-    let helpers_report: |report|::ComplexityReport = |cep|::complexity_analyze_complexity_program_slices(
+    let helpers_report: |report|::ComplexityReport = run_program_simple(
         @helper_machines[..],
-        71u64,
         @helper_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @empty_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
         true,
         0u64,
         2000u64,
@@ -2375,27 +1824,17 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
         @mutable active_loops[..],
         @mutable partial_helpers_70[..]
     );
-    require_true(helpers_report.status == |wa|::STATUS_MISSING_SUMMARY);
-    require_true(helpers_report.partial_helper_count == 70u64 && !helpers_report.partial_helpers_truncated);
+    require_true(helpers_report.status == |work_algebra|::STATUS_MISSING_SUMMARY && helpers_report.partial_helper_count == 70u64 && !helpers_report.partial_helpers_truncated);
     require_true(partial_helpers_70[69u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC && partial_helpers_70[69u64].bound.maximum == 2u64);
 
-    // 18-deep call chain via complexity_analyze_complexity_program_slices succeeds with bound 35.
     mutable call_machines: [|paths|::PathMachine; 18];
     mutable call_blocks: [|paths|::PathBlock; 18];
     mutable call_ops: [|paths|::PathOperation; 17];
     fill_call_chain_machines(@mutable call_machines[..], @mutable call_blocks[..], @mutable call_ops[..], 0u64);
-    let deep_report: |report|::ComplexityReport = |cep|::complexity_analyze_complexity_program_slices(
+    let deep_report: |report|::ComplexityReport = run_program_simple(
         @call_machines[..],
-        18u64,
         @call_blocks[..],
-        @empty_params[..],
-        @empty_struct_params[..],
         @call_ops[..],
-        @empty_edges[..],
-        @empty_scalars[..],
-        @empty_views[..],
-        @empty_cleanups[..],
-        @empty_cycles[..],
         true,
         0u64,
         1u64,
@@ -2410,205 +1849,180 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
         @mutable active_loops[..],
         @mutable partial_helpers_70[..]
     );
-    require_true(deep_report.status == |wa|::STATUS_OK && deep_report.bound.has_maximum && deep_report.bound.maximum == 35u64);
+    require_true(deep_report.status == |work_algebra|::STATUS_OK && deep_report.bound.has_maximum && deep_report.bound.maximum == 35u64);
 }
 
-machine fill_complexity_sentinel_loop(
+machine fill_sentinel_bytes(
     buffer: @mutable [u8],
-    value: u8,
-    cursor: u64
+    sentinel: u8,
+    byte_index: u64
 )
-    requires cursor <= buffer.length
-    terminates by buffer.length - cursor
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index
 {
-    match cursor == buffer.length {
+    match byte_index == buffer.length {
         true -> {},
         false -> {
-            buffer[cursor] = value;
-            fill_complexity_sentinel_loop(buffer, value, cursor + 1u64)
+            buffer[byte_index] = sentinel;
+            fill_sentinel_bytes(buffer, sentinel, byte_index + 1u64)
         }
     };
 }
 
-machine all_complexity_bytes_equal_loop(
+machine all_bytes_equal(
     buffer: @[u8],
-    value: u8,
-    cursor: u64
+    sentinel: u8,
+    byte_index: u64
 ) -> bool8
-    requires cursor <= buffer.length
-    terminates by buffer.length - cursor
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index
 {
-    let outcome: bool8 = match cursor == buffer.length {
-        true -> true,
+    transition {
+        byte_index == buffer.length -> true,
+        buffer[byte_index] != sentinel -> false,
+        _ -> all_bytes_equal(buffer, sentinel, byte_index + 1u64)
+    }
+}
+
+machine assert_report_render_atomicity(
+    report: @|report|::ComplexityReport,
+    names: @[u8],
+    starts: @[u64],
+    lengths: @[u64],
+    sentinel: u8,
+    check_exact_fit: bool8
+)
+    crashes? Trap
+{
+    let empty_helpers: [|report|::PartialHelperEntry; 0] = [];
+    mutable expected_buffer: [u8; 512];
+    let baseline: |report|::RenderedReport = |report|::render_complexity_report(
+        report,
+        names,
+        starts,
+        lengths,
+        @empty_helpers[..],
+        @mutable expected_buffer[..]
+    );
+    require_true(baseline.ok);
+    match baseline.written_length > 1u64 && baseline.written_length < 512u64 {
         false -> {
-            match buffer[cursor] != value {
-                true -> false,
-                false -> all_complexity_bytes_equal_loop(buffer, value, cursor + 1u64)
-            }
+            crash Trap;
+        },
+        true -> {
+            mutable sentinel_buffer: [u8; 512];
+            fill_sentinel_bytes(@mutable sentinel_buffer[..], sentinel, 0u64);
+            let short_render: |report|::RenderedReport = |report|::render_complexity_report(
+                report,
+                names,
+                starts,
+                lengths,
+                @empty_helpers[..],
+                @mutable sentinel_buffer[0u64..baseline.written_length - 1u64]
+            );
+            require_true(!short_render.ok && short_render.written_length == 0u64 && short_render.selection_start == 0u64 && short_render.selection_end == 0u64);
+            require_true(all_bytes_equal(@sentinel_buffer[..], sentinel, 0u64));
+            match check_exact_fit {
+                false -> {},
+                true -> {
+                    let exact_render: |report|::RenderedReport = |report|::render_complexity_report(
+                        report,
+                        names,
+                        starts,
+                        lengths,
+                        @empty_helpers[..],
+                        @mutable sentinel_buffer[0u64..baseline.written_length]
+                    );
+                    require_true(exact_render.ok && exact_render.written_length == baseline.written_length && exact_render.selection_start == baseline.selection_start
+                        && exact_render.selection_end == baseline.selection_end);
+                    require_true(|slice_ops|::bytes_equal(@sentinel_buffer[0u64..exact_render.written_length], @expected_buffer[0u64..baseline.written_length]));
+                    require_true(all_bytes_equal(@sentinel_buffer[exact_render.written_length..512u64], sentinel, 0u64));
+                }
+            };
         }
     };
-    outcome
 }
 
 public machine test_review_fail_closed_and_render_atomicity_hardening()
     satisfies SourceComplexityTests::run
     crashes? Trap
 {
-    // 1. Unknown conclusion kinds in `review_against` fail closed to REVIEW_INCOMPLETE (never clear review!).
-    let num10: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 10u64 };
-    let bad99: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: 99u8, maximum: 10u64 };
-    require_true(|wa|::review_against(bad99, bad99, true) == |wa|::REVIEW_INCOMPLETE);
-    require_true(|wa|::review_against(bad99, num10, true) == |wa|::REVIEW_INCOMPLETE);
-    require_true(|wa|::review_against(num10, bad99, true) == |wa|::REVIEW_INCOMPLETE);
+    // 1. Unknown conclusion kinds in `review_against` fail closed to REVIEW_INCOMPLETE.
+    let numeric_ten: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let invalid_conclusion: |work_algebra|::ReportConclusion = |work_algebra|::ReportConclusion { kind: 99u8, maximum: 10u64 };
+    require_true(|work_algebra|::review_against(invalid_conclusion, invalid_conclusion, true) == |work_algebra|::REVIEW_INCOMPLETE);
+    require_true(|work_algebra|::review_against(invalid_conclusion, numeric_ten, true) == |work_algebra|::REVIEW_INCOMPLETE);
+    require_true(|work_algebra|::review_against(numeric_ten, invalid_conclusion, true) == |work_algebra|::REVIEW_INCOMPLETE);
 
-    // 2. Defense-in-depth in `review_complexity_reports`: non-OK status, missing entry, or inconsistent numeric/symbolic bound fails closed.
+    // 2. Defense-in-depth in `review_complexity_reports`: non-OK status, missing entry, or inconsistent bound fails closed.
     let valid_numeric: |report|::ComplexityReport = |report|::ComplexityReport {
         schedule_marker: |report|::CURRENT_SCHEDULE_MARKER,
         has_entry: true,
-        entry_machine_index: 0u64,
         entry_machine_id: 10u64,
         has_budget: true,
         budget: 100u64,
-        status: |wa|::STATUS_OK,
-        bound: |wa|::bound_units(10u64),
-        conclusion: num10,
+        status: |work_algebra|::STATUS_OK,
+        bound: |work_algebra|::bound_units(10u64),
+        conclusion: numeric_ten,
         steps_used: 4u64,
         step_limit: 1000u64,
-        cleanup_call_notes: 0u64,
-        partial_helper_count: 0u64,
-        partial_helpers_truncated: false
+        ..
     };
-    require_true(|report|::review_complexity_reports(@valid_numeric, @valid_numeric) == |wa|::REVIEW_UNCHANGED);
+    require_true(|report|::review_complexity_reports(@valid_numeric, @valid_numeric) == |work_algebra|::REVIEW_UNCHANGED);
 
     mutable bad_status_report: |report|::ComplexityReport = valid_numeric;
-    bad_status_report.status = |wa|::STATUS_LIMIT;
-    require_true(|report|::review_complexity_reports(@bad_status_report, @bad_status_report) == |wa|::REVIEW_INCOMPLETE);
-    require_true(|report|::review_complexity_reports(@bad_status_report, @valid_numeric) == |wa|::REVIEW_INCOMPLETE);
+    bad_status_report.status = |work_algebra|::STATUS_LIMIT;
+    require_true(|report|::review_complexity_reports(@bad_status_report, @bad_status_report) == |work_algebra|::REVIEW_INCOMPLETE);
+    require_true(|report|::review_complexity_reports(@bad_status_report, @valid_numeric) == |work_algebra|::REVIEW_INCOMPLETE);
 
-    mutable no_entry_but_numeric: |report|::ComplexityReport = valid_numeric;
-    no_entry_but_numeric.has_entry = false;
-    require_true(|report|::review_complexity_reports(@no_entry_but_numeric, @no_entry_but_numeric) == |wa|::REVIEW_INCOMPLETE);
+    mutable no_entry_report: |report|::ComplexityReport = valid_numeric;
+    no_entry_report.has_entry = false;
+    require_true(|report|::review_complexity_reports(@no_entry_report, @no_entry_report) == |work_algebra|::REVIEW_INCOMPLETE);
 
     mutable mismatched_max_report: |report|::ComplexityReport = valid_numeric;
-    mismatched_max_report.bound = |wa|::bound_input(4u64, 1u64, false, 0u64);
-    require_true(|report|::review_complexity_reports(@mismatched_max_report, @mismatched_max_report) == |wa|::REVIEW_INCOMPLETE);
+    mismatched_max_report.bound = |work_algebra|::bound_input(4u64, 1u64, false, 0u64);
+    require_true(|report|::review_complexity_reports(@mismatched_max_report, @mismatched_max_report) == |work_algebra|::REVIEW_INCOMPLETE);
 
     mutable mismatched_value_report: |report|::ComplexityReport = valid_numeric;
-    mismatched_value_report.conclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 99u64 };
-    require_true(|report|::review_complexity_reports(@mismatched_value_report, @mismatched_value_report) == |wa|::REVIEW_INCOMPLETE);
+    mismatched_value_report.conclusion = |work_algebra|::ReportConclusion { kind: |work_algebra|::CONCLUSION_NUMERIC, maximum: 99u64 };
+    require_true(|report|::review_complexity_reports(@mismatched_value_report, @mismatched_value_report) == |work_algebra|::REVIEW_INCOMPLETE);
 
     // 3. `render_complexity_review_line` rejects unknown review codes and preserves sentinel bytes on 1-byte-short overflow.
-    mutable review_buf: [u8; 128];
-    fill_complexity_sentinel_loop(@mutable review_buf[..], 165u8, 0u64);
-    let bad_review_render: |report|::RenderOutcome = |report|::render_complexity_review_line(99u8, @mutable review_buf[..]);
+    mutable review_buffer: [u8; 128];
+    fill_sentinel_bytes(@mutable review_buffer[..], 165u8, 0u64);
+    let bad_review_render: |report|::RenderOutcome = |report|::render_complexity_review_line(99u8, @mutable review_buffer[..]);
     require_true(!bad_review_render.ok && bad_review_render.written_length == 0u64);
-    require_true(all_complexity_bytes_equal_loop(@review_buf[..], 165u8, 0u64));
+    require_true(all_bytes_equal(@review_buffer[..], 165u8, 0u64));
 
     mutable full_review: [u8; 128];
-    let ok_review: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_EVIDENCE_CHANGED, @mutable full_review[..]);
+    let ok_review: |report|::RenderOutcome = |report|::render_complexity_review_line(|work_algebra|::REVIEW_EVIDENCE_CHANGED, @mutable full_review[..]);
     require_true(ok_review.ok);
     match ok_review.written_length > 1u64 && ok_review.written_length < 128u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            let short_rev_len: u64 = ok_review.written_length - 1u64;
-            let short_rev: |report|::RenderOutcome = |report|::render_complexity_review_line(
-                |wa|::REVIEW_EVIDENCE_CHANGED,
-                @mutable review_buf[0u64..short_rev_len]
+            let short_review: |report|::RenderOutcome = |report|::render_complexity_review_line(
+                |work_algebra|::REVIEW_EVIDENCE_CHANGED,
+                @mutable review_buffer[0u64..ok_review.written_length - 1u64]
             );
-            require_true(!short_rev.ok && short_rev.written_length == 0u64);
-            require_true(all_complexity_bytes_equal_loop(@review_buf[..], 165u8, 0u64));
+            require_true(!short_review.ok && short_review.written_length == 0u64);
+            require_true(all_bytes_equal(@review_buffer[..], 165u8, 0u64));
 
-            let exact_rev: |report|::RenderOutcome = |report|::render_complexity_review_line(
-                |wa|::REVIEW_EVIDENCE_CHANGED,
-                @mutable review_buf[0u64..ok_review.written_length]
+            let exact_review: |report|::RenderOutcome = |report|::render_complexity_review_line(
+                |work_algebra|::REVIEW_EVIDENCE_CHANGED,
+                @mutable review_buffer[0u64..ok_review.written_length]
             );
-            require_true(exact_rev.ok && exact_rev.written_length == ok_review.written_length);
-            require_true(bytes_equal_test(@review_buf[0u64..exact_rev.written_length], @full_review[0u64..ok_review.written_length]));
-            require_true(all_complexity_bytes_equal_loop(@review_buf[exact_rev.written_length..128u64], 165u8, 0u64));
+            require_true(exact_review.ok && exact_review.written_length == ok_review.written_length);
+            require_true(|slice_ops|::bytes_equal(@review_buffer[0u64..exact_review.written_length], @full_review[0u64..ok_review.written_length]));
+            require_true(all_bytes_equal(@review_buffer[exact_review.written_length..128u64], 165u8, 0u64));
         }
     };
 
-    // 4. `render_complexity_report` atomicity: 1-byte-short fails with ok=false, written=0, selection=0..0, all sentinels untouched; exact-fit succeeds!
+    // 4 & 5. `render_complexity_report` atomicity for numeric and no-entry reports.
     let names: @[u8] = "app::main";
     let starts: [u64; 1] = [0u64];
     let lengths: [u64; 1] = [names.length];
-    let empty_helpers: [|report|::PartialHelperEntry; 0] = [];
-    mutable expected_buf: [u8; 512];
-    let baseline_render: |report|::RenderedReport = |report|::render_complexity_report(
-        @valid_numeric,
-        names,
-        @starts[..],
-        @lengths[..],
-        @empty_helpers[..],
-        @mutable expected_buf[..]
-    );
-    require_true(baseline_render.ok);
-    match baseline_render.written_length > 1u64 && baseline_render.written_length < 512u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            mutable sentinel_buf: [u8; 512];
-            fill_complexity_sentinel_loop(@mutable sentinel_buf[..], 90u8, 0u64);
-            let short_rep_len: u64 = baseline_render.written_length - 1u64;
-            let short_render: |report|::RenderedReport = |report|::render_complexity_report(
-                @valid_numeric,
-                names,
-                @starts[..],
-                @lengths[..],
-                @empty_helpers[..],
-                @mutable sentinel_buf[0u64..short_rep_len]
-            );
-            require_true(!short_render.ok && short_render.written_length == 0u64 && short_render.selection_start == 0u64 && short_render.selection_end == 0u64);
-            require_true(all_complexity_bytes_equal_loop(@sentinel_buf[..], 90u8, 0u64));
-
-            let exact_render: |report|::RenderedReport = |report|::render_complexity_report(
-                @valid_numeric,
-                names,
-                @starts[..],
-                @lengths[..],
-                @empty_helpers[..],
-                @mutable sentinel_buf[0u64..baseline_render.written_length]
-            );
-            require_true(exact_render.ok && exact_render.written_length == baseline_render.written_length);
-            require_true(exact_render.selection_start == baseline_render.selection_start && exact_render.selection_end == baseline_render.selection_end);
-            require_true(bytes_equal_test(@sentinel_buf[0u64..exact_render.written_length], @expected_buf[0u64..baseline_render.written_length]));
-            require_true(all_complexity_bytes_equal_loop(@sentinel_buf[exact_render.written_length..512u64], 90u8, 0u64));
-        }
-    };
-
-    // 5. No-entry report 1-byte-short also preserves all sentinel bytes.
-    mutable no_entry_rep: |report|::ComplexityReport = valid_numeric;
-    no_entry_rep.has_entry = false;
-    let no_entry_ok: |report|::RenderedReport = |report|::render_complexity_report(
-        @no_entry_rep,
-        names,
-        @starts[..],
-        @lengths[..],
-        @empty_helpers[..],
-        @mutable expected_buf[..]
-    );
-    require_true(no_entry_ok.ok);
-    match no_entry_ok.written_length > 1u64 && no_entry_ok.written_length < 512u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            mutable sentinel_no_entry: [u8; 512];
-            fill_complexity_sentinel_loop(@mutable sentinel_no_entry[..], 170u8, 0u64);
-            let short_ne_len: u64 = no_entry_ok.written_length - 1u64;
-            let short_ne: |report|::RenderedReport = |report|::render_complexity_report(
-                @no_entry_rep,
-                names,
-                @starts[..],
-                @lengths[..],
-                @empty_helpers[..],
-                @mutable sentinel_no_entry[0u64..short_ne_len]
-            );
-            require_true(!short_ne.ok && short_ne.written_length == 0u64 && short_ne.selection_start == 0u64 && short_ne.selection_end == 0u64);
-            require_true(all_complexity_bytes_equal_loop(@sentinel_no_entry[..], 170u8, 0u64));
-        }
-    };
+    assert_report_render_atomicity(@valid_numeric, names, @starts[..], @lengths[..], 90u8, true);
+    assert_report_render_atomicity(@no_entry_report, names, @starts[..], @lengths[..], 170u8, false);
 }
