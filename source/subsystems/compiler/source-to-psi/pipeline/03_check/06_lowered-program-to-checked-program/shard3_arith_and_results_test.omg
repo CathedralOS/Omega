@@ -9,7 +9,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine s06_test_make_program(
 machine s06_test_make_verdict(
 ) -> |cverdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -33,7 +35,8 @@ machine s06_test_make_verdict(
 machine require_ok(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -53,7 +56,8 @@ public trait Shard3ArithAndResultsTests {
 public machine test_sub_gap_fits_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(25u64, true, true);
     run_case(26u64, true, false);
     run_case(25u64, false, false);
@@ -64,7 +68,8 @@ public machine test_sub_gap_fits_sum_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_39_run_case(@mutable s06_w_prog, @mutable s06_w_verd, add_const, guard_le, expect_admit);
@@ -80,7 +85,8 @@ public machine test_sub_gap_fits_sum_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(program);
         let len_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -133,7 +139,8 @@ public machine test_sub_gap_fits_sum_twins()
 public machine test_step_const_upper_sub_margin_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_margin(3u64, true);
     run_margin(4u64, false);
     run_shifted_lt(2u64, true);
@@ -144,7 +151,8 @@ public machine test_step_const_upper_sub_margin_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -205,7 +213,8 @@ public machine test_step_const_upper_sub_margin_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -261,28 +270,32 @@ public machine test_step_const_upper_sub_margin_twins()
 public machine test_upper_param_field_bound_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_find_case(0u8, true);
 }
 
 public machine test_upper_param_field_bound_neg_unguarded()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_find_case(1u8, false);
 }
 
 public machine test_upper_param_field_bound_neg_bad_guard()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_find_case(2u8, false);
 }
 
 public machine test_upper_param_field_bound_neg_bad_callee()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_find_case(3u8, false);
 }
 
@@ -291,7 +304,8 @@ machine run_find_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_40_run_find_case(@mutable s06_w_prog, @mutable s06_w_verd, mode, expect_admit);
@@ -306,7 +320,8 @@ machine s06_wrap_40_run_find_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
     let ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
@@ -453,7 +468,8 @@ machine s06_wrap_40_run_find_case(
 public machine test_u128_bit_and_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_mask(126u64, true);
     run_mask(65536u64, false);
 
@@ -462,7 +478,8 @@ public machine test_u128_bit_and_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         let u128_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32);
@@ -496,7 +513,8 @@ public machine test_u128_bit_and_cast_twins()
 public machine test_disj_upper_mul_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_mul(10u64, true);
     run_mul(26u64, false);
 
@@ -505,7 +523,8 @@ public machine test_disj_upper_mul_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -558,7 +577,8 @@ public machine test_disj_upper_mul_twins()
 public machine test_u128_nonzero_div_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_div(0u8, true);
     run_div(1u8, true);
     run_div(2u8, false);
@@ -568,7 +588,8 @@ public machine test_u128_nonzero_div_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_41_run_div(@mutable s06_w_prog, @mutable s06_w_verd, mode, expect_admit);
@@ -583,7 +604,8 @@ public machine test_u128_nonzero_div_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let u128_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32);
         |lpir|::init_lowered_program(program);
@@ -646,7 +668,8 @@ public machine test_u128_nonzero_div_twins()
 public machine test_bool_guard_call_forwarding_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_fwd(0u8, true);
     run_fwd(1u8, false);
 
@@ -655,7 +678,8 @@ public machine test_bool_guard_call_forwarding_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_42_run_fwd(@mutable s06_w_prog, @mutable s06_w_verd, mode, expect_admit);
@@ -670,7 +694,8 @@ public machine test_bool_guard_call_forwarding_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let arr_ty: u32 = |fixture_types|::intern_array(
             @mutable program.types.pool,
@@ -805,7 +830,8 @@ public machine test_bool_guard_call_forwarding_twins()
 public machine test_direct_sub_const_upper_add_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_direct(3u64, true);
     run_direct(4u64, false);
 
@@ -814,7 +840,8 @@ public machine test_direct_sub_const_upper_add_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -862,21 +889,24 @@ public machine test_direct_sub_const_upper_add_twins()
 public machine test_field_cast_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_field_cast_case(0u8, true);
 }
 
 public machine test_field_cast_neg_unguarded()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_field_cast_case(1u8, false);
 }
 
 public machine test_field_cast_neg_bound_plus_one()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_field_cast_case(2u8, false);
 }
 
@@ -885,7 +915,8 @@ machine run_field_cast_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_43_run_field_cast_case(@mutable s06_w_prog, @mutable s06_w_verd, mode, expect_admit);
@@ -900,7 +931,8 @@ machine s06_wrap_43_run_field_cast_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
     let ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
@@ -971,7 +1003,8 @@ machine s06_wrap_43_run_field_cast_case(
 public machine test_const_le_nonzero_param_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_ret(1u64, true, true);
     run_ret(2u64, true, false);
     run_ret(1u64, false, false);
@@ -982,7 +1015,8 @@ public machine test_const_le_nonzero_param_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_44_run_ret(@mutable s06_w_prog, @mutable s06_w_verd, ret_const, guard_ne, expect_admit);
@@ -998,7 +1032,8 @@ public machine test_const_le_nonzero_param_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(program);
         let cnt_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -1040,7 +1075,8 @@ public machine test_const_le_nonzero_param_twins()
 public machine test_entry_guard_ordered_field_sub_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(true, true);
     run_case(false, false);
 
@@ -1049,7 +1085,8 @@ public machine test_entry_guard_ordered_field_sub_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_45_run_case(@mutable s06_w_prog, @mutable s06_w_verd, with_guard, expect_admit);
@@ -1064,7 +1101,8 @@ public machine test_entry_guard_ordered_field_sub_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
         let ref_rec_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
@@ -1123,7 +1161,8 @@ public machine test_entry_guard_ordered_field_sub_twins()
 public machine test_transitive_sub_gap_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(true, true);
     run_case(false, false);
 
@@ -1132,7 +1171,8 @@ public machine test_transitive_sub_gap_sum_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -1197,7 +1237,8 @@ public machine test_transitive_sub_gap_sum_twins()
 public machine test_sub_const_upper_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(4294967295u64, true);
     run_case(4294967296u64, false);
 
@@ -1206,7 +1247,8 @@ public machine test_sub_const_upper_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -1255,7 +1297,8 @@ public machine test_sub_const_upper_cast_twins()
 public machine test_field_bound_add_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(true, true);
     run_case(false, false);
 
@@ -1264,7 +1307,8 @@ public machine test_field_bound_add_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_46_run_case(@mutable s06_w_prog, @mutable s06_w_verd, with_ne, expect_admit);
@@ -1279,7 +1323,8 @@ public machine test_field_bound_add_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(program);
         let idx_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -1330,7 +1375,8 @@ public machine test_field_bound_add_cast_twins()
 public machine test_exact_add_sub_gap_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(4294967295u64, true);
     run_case(4294967296u64, false);
 
@@ -1339,7 +1385,8 @@ public machine test_exact_add_sub_gap_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -1404,7 +1451,8 @@ public machine test_exact_add_sub_gap_cast_twins()
 public machine test_linear_relation_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(4294967295u64, true);
     run_case(4294967296u64, false);
 
@@ -1413,7 +1461,8 @@ public machine test_linear_relation_cast_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         |lpir|::init_lowered_program(@mutable program);
@@ -1466,7 +1515,8 @@ machine run_lower_join_sub_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
@@ -1561,14 +1611,16 @@ machine run_lower_join_sub_case(
 public machine test_lower_join_sub_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_lower_join_sub_case(1u64, true);
 }
 
 public machine test_lower_join_sub_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_lower_join_sub_case(2u64, false);
 }
 
@@ -1577,7 +1629,8 @@ public machine test_lower_join_sub_neg()
 public machine test_lower_add_strict_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(1u64, true);
     run_case(0u64, false);
 
@@ -1586,7 +1639,8 @@ public machine test_lower_add_strict_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |lpir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
@@ -1697,7 +1751,8 @@ public machine test_lower_add_strict_twins()
 public machine test_window_field_peer_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(true, true);
     run_case(false, false);
 
@@ -1706,7 +1761,8 @@ public machine test_window_field_peer_sum_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
         mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         s06_wrap_47_run_case(@mutable s06_w_prog, @mutable s06_w_verd, with_peer, expect_admit);
@@ -1721,7 +1777,8 @@ public machine test_window_field_peer_sum_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
@@ -1869,7 +1926,8 @@ machine run_result_sub_bound_window_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_48_run_result_sub_bound_window_case(@mutable s06_w_prog, @mutable s06_w_verd, ret_val, need_len, expect_admit);
@@ -1885,7 +1943,8 @@ machine s06_wrap_48_run_result_sub_bound_window_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
@@ -1956,7 +2015,8 @@ machine s06_wrap_48_run_result_sub_bound_window_case(
 public machine test_result_sub_bound_window_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_result_sub_bound_window_case(2u64, 2u64, true);
     run_result_sub_bound_window_case(1u64, 4u64, true);
 }
@@ -1964,7 +2024,8 @@ public machine test_result_sub_bound_window_pos()
 public machine test_result_sub_bound_window_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_result_sub_bound_window_case(2u64, 1u64, false);
 }
 
@@ -1976,7 +2037,8 @@ machine run_callee_sub_bound_add_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_49_run_callee_sub_bound_add_case(@mutable s06_w_prog, @mutable s06_w_verd, with_sub, expect_admit);
@@ -1991,7 +2053,8 @@ machine s06_wrap_49_run_callee_sub_bound_add_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
@@ -2083,14 +2146,16 @@ machine s06_wrap_49_run_callee_sub_bound_add_case(
 public machine test_callee_sub_bound_add_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_callee_sub_bound_add_case(true, true);
 }
 
 public machine test_callee_sub_bound_add_neg_missing_sub()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_callee_sub_bound_add_case(false, false);
 }
 
@@ -2102,7 +2167,8 @@ machine run_bit_and_param_upper_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -2146,7 +2212,8 @@ machine run_bit_and_param_upper_case(
 public machine test_bit_and_param_upper_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bit_and_param_upper_case(|lpir|::OP_BIT_AND, true);
     run_bit_and_param_upper_case(|lpir|::OP_MOD, true);
 }
@@ -2154,7 +2221,8 @@ public machine test_bit_and_param_upper_pos()
 public machine test_bit_and_param_upper_neg_xor()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bit_and_param_upper_case(|lpir|::OP_BIT_XOR, false);
 }
 
@@ -2166,7 +2234,8 @@ machine run_bool_guard_direct_conj_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_50_run_bool_guard_direct_conj_case(@mutable s06_w_prog, @mutable s06_w_verd, include_diff, expect_admit);
@@ -2181,7 +2250,8 @@ machine s06_wrap_50_run_bool_guard_direct_conj_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let s_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -2245,14 +2315,16 @@ machine s06_wrap_50_run_bool_guard_direct_conj_case(
 public machine test_bool_guard_direct_conj_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bool_guard_direct_conj_case(true, true);
 }
 
 public machine test_bool_guard_direct_conj_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bool_guard_direct_conj_case(false, false);
 }
 
@@ -2264,7 +2336,8 @@ machine run_bool_guard_field_slice_call_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_51_run_bool_guard_field_slice_call_case(@mutable s06_w_prog, @mutable s06_w_verd, wrong_field, expect_admit);
@@ -2279,7 +2352,8 @@ machine s06_wrap_51_run_bool_guard_field_slice_call_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U32, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
@@ -2360,14 +2434,16 @@ machine s06_wrap_51_run_bool_guard_field_slice_call_case(
 public machine test_bool_guard_field_slice_call_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bool_guard_field_slice_call_case(false, true);
 }
 
 public machine test_bool_guard_field_slice_call_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_bool_guard_field_slice_call_case(true, false);
 }
 
@@ -2379,7 +2455,8 @@ machine run_param_field_diff_sum_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     s06_wrap_52_run_param_field_diff_sum_case(@mutable s06_w_prog, @mutable s06_w_verd, with_lt, expect_admit);
@@ -2394,7 +2471,8 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
     expect_admit: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
     let ref_rec_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
@@ -2457,14 +2535,16 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
 public machine test_param_field_diff_sum_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_param_field_diff_sum_case(true, true);
 }
 
 public machine test_param_field_diff_sum_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_param_field_diff_sum_case(false, false);
 }
 
@@ -2491,7 +2571,8 @@ machine run_lang01_ctrl_write_case(
     asm_sel: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_53_run_lang01_ctrl_write_case(@mutable s06_w_prog, @mutable s06_w_verd, mode, asm_sel);
@@ -2507,7 +2588,8 @@ machine s06_wrap_53_run_lang01_ctrl_write_case(
     asm_sel: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // mode 0: branch cpu_supports(Avx2) -> call BEFORE asm -> admit
     // mode 1: branch cpu_supports(Avx2) -> asm -> call -> refused if asm_sel == INVALIDATES
     // mode 2: branch cpu_supports(Avx2) -> mid block(asm) -> call block -> refused if asm_sel == INVALIDATES
@@ -2603,7 +2685,8 @@ machine s06_wrap_53_run_lang01_ctrl_write_case(
 public machine test_lang01_same_block_ctrl_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_lang01_ctrl_write_case(0u8, |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_lang01_ctrl_write_case(1u8, |lpir|::ASM_SEL_NONE) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_lang01_ctrl_write_case(1u8, |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
@@ -2612,7 +2695,8 @@ public machine test_lang01_same_block_ctrl_write_twins()
 public machine test_lang01_cross_block_ctrl_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_lang01_ctrl_write_case(2u8, |lpir|::ASM_SEL_NONE) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_lang01_ctrl_write_case(2u8, |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2620,7 +2704,8 @@ public machine test_lang01_cross_block_ctrl_write_twins()
 public machine test_lang01_entry_guard_ctrl_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_lang01_ctrl_write_case(3u8, |lpir|::ASM_SEL_NONE) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_lang01_ctrl_write_case(3u8, |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2628,7 +2713,8 @@ public machine test_lang01_entry_guard_ctrl_write_twins()
 public machine test_lang01_unknown_asm_selection_refused()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_lang01_ctrl_write_case(0u8, 2u32) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
@@ -2641,7 +2727,8 @@ machine run_sub_upper_fits_sum_case(
     use_field_cast: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_54_run_sub_upper_fits_sum_case(@mutable s06_w_prog, @mutable s06_w_verd, with_guard, use_field_cast);
@@ -2657,7 +2744,8 @@ machine s06_wrap_54_run_sub_upper_fits_sum_case(
     use_field_cast: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 0u32, 0u32, 0u32);
@@ -2714,7 +2802,8 @@ machine s06_wrap_54_run_sub_upper_fits_sum_case(
 public machine test_sub_upper_fits_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_sub_upper_fits_sum_case(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_upper_fits_sum_case(false, true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -2724,7 +2813,8 @@ machine run_div_nz_entry_range_case(
     min_val: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -2755,7 +2845,8 @@ machine run_div_nz_entry_range_case(
 public machine test_div_nz_entry_range_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_div_nz_entry_range_case(1i128) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_div_nz_entry_range_case(0i128) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
@@ -2765,7 +2856,8 @@ machine run_div_nz_phi_case(
     true_arm_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -2808,7 +2900,8 @@ machine run_div_nz_phi_case(
 public machine test_div_nz_phi_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_div_nz_phi_case(1u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_div_nz_phi_case(0u64) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
@@ -2818,7 +2911,8 @@ machine run_signed_div_exc_case(
     guard_overflow: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_55_run_signed_div_exc_case(@mutable s06_w_prog, @mutable s06_w_verd, guard_overflow);
@@ -2833,7 +2927,8 @@ machine s06_wrap_55_run_signed_div_exc_case(
     guard_overflow: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let n_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_I64, true, false);
@@ -2878,7 +2973,8 @@ machine s06_wrap_55_run_signed_div_exc_case(
 public machine test_signed_div_overflow_excluded_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_signed_div_exc_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_signed_div_exc_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -2889,7 +2985,8 @@ machine run_exact_offset_call_chain_case(
     expected_offset: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -2936,7 +3033,8 @@ machine run_exact_offset_call_chain_case(
 public machine test_exact_offset_call_chain_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_exact_offset_call_chain_case(8u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_exact_offset_call_chain_case(7u64) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -2947,7 +3045,8 @@ machine run_i128_widened_mul_case(
     src_ty: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -2979,7 +3078,8 @@ machine run_i128_widened_mul_case(
 public machine test_i128_widened_mul_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_i128_widened_mul_case(|lowered_types|::TYPE_I64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_i128_widened_mul_case(|lowered_types|::TYPE_U64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -2991,7 +3091,8 @@ machine run_shift_sub_width_case(
     with_nz: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_56_run_shift_sub_width_case(@mutable s06_w_prog, @mutable s06_w_verd, with_nz);
@@ -3006,7 +3107,8 @@ machine s06_wrap_56_run_shift_sub_width_case(
     with_nz: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let w_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U32, true, false);
@@ -3048,7 +3150,8 @@ machine s06_wrap_56_run_shift_sub_width_case(
 public machine test_shift_sub_width_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_shift_sub_width_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_shift_sub_width_case(false) == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
 }
@@ -3058,7 +3161,8 @@ machine run_phi_shift_width_case(
     capacity: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -3101,7 +3205,8 @@ machine run_phi_shift_width_case(
 public machine test_phi_shift_below_width_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_phi_shift_width_case(64u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_phi_shift_width_case(65u64) == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
 }
@@ -3111,7 +3216,8 @@ machine run_conj_disj_mul_case(
     with_eq: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_57_run_conj_disj_mul_case(@mutable s06_w_prog, @mutable s06_w_verd, with_eq);
@@ -3126,7 +3232,8 @@ machine s06_wrap_57_run_conj_disj_mul_case(
     with_eq: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let acc_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -3171,7 +3278,8 @@ machine s06_wrap_57_run_conj_disj_mul_case(
 public machine test_conj_disj_upper_mul_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_conj_disj_mul_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_conj_disj_mul_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3181,7 +3289,8 @@ machine run_i128_bounded_mul_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_58_run_i128_bounded_mul_case(@mutable s06_w_prog, @mutable s06_w_verd, with_guard);
@@ -3196,7 +3305,8 @@ machine s06_wrap_58_run_i128_bounded_mul_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let i128_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 128u32, 0u32);
@@ -3243,7 +3353,8 @@ machine s06_wrap_58_run_i128_bounded_mul_case(
 public machine test_i128_bounded_mul_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_i128_bounded_mul_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_i128_bounded_mul_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3253,7 +3364,8 @@ machine run_window_cast_u32_case(
     buf_max: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -3293,7 +3405,8 @@ machine run_window_cast_u32_case(
 public machine test_window_guard_cast_u32_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_window_cast_u32_case(4294967295i128) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_window_cast_u32_case(4294967296i128) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3303,7 +3416,8 @@ machine run_result_sum_bound_chain_case(
     expected_offset: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -3356,7 +3470,8 @@ machine run_result_sum_bound_chain_case(
 public machine test_result_sum_bound_and_call_chain_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_result_sum_bound_chain_case(28u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_result_sum_bound_chain_case(27u64) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -3369,7 +3484,8 @@ machine run_transitive_sub_upper_sum_case(
     upper_max: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_59_run_transitive_sub_upper_sum_case(@mutable s06_w_prog, @mutable s06_w_verd, with_sub_guard, use_u32_cast, upper_max);
@@ -3386,7 +3502,8 @@ machine s06_wrap_59_run_transitive_sub_upper_sum_case(
     upper_max: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let upper_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -3445,28 +3562,32 @@ machine s06_wrap_59_run_transitive_sub_upper_sum_case(
 public machine test_transitive_sub_upper_sum_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_transitive_sub_upper_sum_case(true, false, 18446744073709551615i128) == |cverdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine test_transitive_sub_upper_sum_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_transitive_sub_upper_sum_case(false, false, 18446744073709551615i128) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
 
 public machine test_transitive_sub_upper_cast_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_transitive_sub_upper_sum_case(true, true, 4294967295i128) == |cverdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine test_transitive_sub_upper_cast_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_transitive_sub_upper_sum_case(true, true, 4294967297i128) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
 
@@ -3477,7 +3598,8 @@ machine run_ne_zero_cast_roundtrip_case(
     do_rem: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_60_run_ne_zero_cast_roundtrip_case(@mutable s06_w_prog, @mutable s06_w_verd, guard_ne_zero, do_rem);
@@ -3493,7 +3615,8 @@ machine s06_wrap_60_run_ne_zero_cast_roundtrip_case(
     do_rem: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let word_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -3537,7 +3660,8 @@ machine s06_wrap_60_run_ne_zero_cast_roundtrip_case(
 public machine test_ne_zero_cast_roundtrip_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_ne_zero_cast_roundtrip_case(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_ne_zero_cast_roundtrip_case(false, false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     require_ok(run_ne_zero_cast_roundtrip_case(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -3550,7 +3674,8 @@ machine run_signed_transitivity_cast_case(
     hi_limit: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -3596,7 +3721,8 @@ machine run_signed_transitivity_cast_case(
 public machine test_signed_transitivity_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_signed_transitivity_cast_case(18446744073709551615i128) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_signed_transitivity_cast_case(18446744073709551616i128) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3607,7 +3733,8 @@ machine run_window_sub_offset_postcond_case(
     guard_width: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -3674,7 +3801,8 @@ machine run_window_sub_offset_postcond_case(
 public machine test_window_sub_offset_postcond_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_window_sub_offset_postcond_case(64u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_window_sub_offset_postcond_case(63u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3686,7 +3814,8 @@ machine run_rfl_lower_field_call_case(
     callee_has_lower: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_61_run_rfl_lower_field_call_case(@mutable s06_w_prog, @mutable s06_w_verd, use_plus_one, callee_has_lower);
@@ -3702,7 +3831,8 @@ machine s06_wrap_61_run_rfl_lower_field_call_case(
     callee_has_lower: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let pair_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 0u32, 0u32, 0u32);
@@ -3780,7 +3910,8 @@ machine s06_wrap_61_run_rfl_lower_field_call_case(
 public machine test_rfl_lower_field_call_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_rfl_lower_field_call_case(false, true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_rfl_lower_field_call_case(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
 }
@@ -3788,7 +3919,8 @@ public machine test_rfl_lower_field_call_pos()
 public machine test_rfl_lower_field_call_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_rfl_lower_field_call_case(false, false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
     require_ok(run_rfl_lower_field_call_case(true, false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -3805,7 +3937,8 @@ machine run_bool_guard_ext_case(
     is_lower_const: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_62_run_bool_guard_ext_case(
@@ -3836,7 +3969,8 @@ machine s06_wrap_62_run_bool_guard_ext_case(
     is_lower_const: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let a_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -3897,7 +4031,8 @@ machine s06_wrap_62_run_bool_guard_ext_case(
 public machine test_bool_guard_strict_ordered_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bool_guard_ext_case(|lpir|::OP_LT, false, 0u64, true, false, 0u64, false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bool_guard_ext_case(|lpir|::OP_LE, false, 0u64, true, false, 0u64, false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -3905,7 +4040,8 @@ public machine test_bool_guard_strict_ordered_twins()
 public machine test_bool_guard_const_upper_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bool_guard_ext_case(|lpir|::OP_LT, false, 1024u64, true, true, 1024u64, false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bool_guard_ext_case(|lpir|::OP_LE, false, 1024u64, true, true, 1024u64, false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -3913,7 +4049,8 @@ public machine test_bool_guard_const_upper_twins()
 public machine test_bool_guard_const_lower_ne_zero_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bool_guard_ext_case(|lpir|::OP_EQ, true, 0u64, true, true, 0u64, true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bool_guard_ext_case(|lpir|::OP_GE, false, 0u64, true, true, 0u64, true) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -3925,7 +4062,8 @@ machine run_add_offset_chained_sub_upper_case(
     inner_add: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -3987,7 +4125,8 @@ machine run_add_offset_chained_sub_upper_case(
 public machine test_add_offset_chained_sub_upper_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_add_offset_chained_sub_upper_case(3u64, 2u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_add_offset_chained_sub_upper_case(1u64, 2u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3997,7 +4136,8 @@ machine run_result_const_set_case(
     arm_b: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -4037,7 +4177,8 @@ machine run_result_const_set_case(
 public machine test_result_const_set_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_result_const_set_case(0x4000u64, 0x1000u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_result_const_set_case(0x4000u64, 0x2000u64) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4046,7 +4187,8 @@ machine run_entry_cond_order_mod_case(
     branch_on_true: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_63_run_entry_cond_order_mod_case(@mutable s06_w_prog, @mutable s06_w_verd, branch_on_true);
@@ -4061,7 +4203,8 @@ machine s06_wrap_63_run_entry_cond_order_mod_case(
     branch_on_true: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let raw_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
@@ -4125,7 +4268,8 @@ machine s06_wrap_63_run_entry_cond_order_mod_case(
 public machine test_entry_cond_order_mod_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_entry_cond_order_mod_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_entry_cond_order_mod_case(false) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
@@ -4134,7 +4278,8 @@ machine run_sub_upper_mul_case(
     slot_max: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -4171,7 +4316,8 @@ machine run_sub_upper_mul_case(
 public machine test_sub_upper_mul_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_sub_upper_mul_case(536870911u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_upper_mul_case(536870920u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -4180,7 +4326,8 @@ machine run_all_preds_signed_div_case(
     guard_second_pred: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_64_run_all_preds_signed_div_case(@mutable s06_w_prog, @mutable s06_w_verd, guard_second_pred);
@@ -4195,7 +4342,8 @@ machine s06_wrap_64_run_all_preds_signed_div_case(
     guard_second_pred: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let num_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_I64, true, false);
@@ -4240,7 +4388,8 @@ machine s06_wrap_64_run_all_preds_signed_div_case(
 public machine test_all_preds_signed_div_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_all_preds_signed_div_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_all_preds_signed_div_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -4249,7 +4398,8 @@ machine run_exact_sub_gap_case(
     guard_same_addend: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_65_run_exact_sub_gap_case(@mutable s06_w_prog, @mutable s06_w_verd, guard_same_addend);
@@ -4264,7 +4414,8 @@ machine s06_wrap_65_run_exact_sub_gap_case(
     guard_same_addend: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let base_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -4302,7 +4453,8 @@ machine s06_wrap_65_run_exact_sub_gap_case(
 public machine test_exact_sub_gap_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_exact_sub_gap_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_exact_sub_gap_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -4311,7 +4463,8 @@ machine run_upper_sum_bound_case(
     use_valid_sub: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_66_run_upper_sum_bound_case(@mutable s06_w_prog, @mutable s06_w_verd, use_valid_sub);
@@ -4326,7 +4479,8 @@ machine s06_wrap_66_run_upper_sum_bound_case(
     use_valid_sub: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let val_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -4367,7 +4521,8 @@ machine s06_wrap_66_run_upper_sum_bound_case(
 public machine test_upper_sum_bound_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_upper_sum_bound_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_upper_sum_bound_case(false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4378,7 +4533,8 @@ machine run_result_field_eq_case(
     return_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_67_run_result_field_eq_case(@mutable s06_w_prog, @mutable s06_w_verd, return_field);
@@ -4393,7 +4549,8 @@ machine s06_wrap_67_run_result_field_eq_case(
     return_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 801u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
@@ -4422,7 +4579,8 @@ machine s06_wrap_67_run_result_field_eq_case(
 public machine test_result_field_eq_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_result_field_eq_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_result_field_eq_case(false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4433,7 +4591,8 @@ machine run_same_immutable_field_mod_case(
     use_other_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_68_run_same_immutable_field_mod_case(@mutable s06_w_prog, @mutable s06_w_verd, use_other_field);
@@ -4448,7 +4607,8 @@ machine s06_wrap_68_run_same_immutable_field_mod_case(
     use_other_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 802u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
@@ -4497,14 +4657,16 @@ machine s06_wrap_68_run_same_immutable_field_mod_case(
 public machine test_same_immutable_field_div_mod_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_same_immutable_field_mod_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine test_same_immutable_field_div_mod_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_same_immutable_field_mod_case(true) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
 
@@ -4514,7 +4676,8 @@ machine run_signed_guard_cast_sub_shl_case(
     limit: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -4560,14 +4723,16 @@ machine run_signed_guard_cast_sub_shl_case(
 public machine test_signed_guard_cast_sub_shl_pos()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_signed_guard_cast_sub_shl_case(64u64) == |cverdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine test_signed_guard_cast_sub_shl_neg()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_signed_guard_cast_sub_shl_case(65u64) == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
 }
 
@@ -4576,7 +4741,8 @@ machine run_guard_le_param_field_diff_sum_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_69_run_guard_le_param_field_diff_sum_case(@mutable s06_w_prog, @mutable s06_w_verd, with_guard);
@@ -4591,7 +4757,8 @@ machine s06_wrap_69_run_guard_le_param_field_diff_sum_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 803u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
@@ -4651,7 +4818,8 @@ machine s06_wrap_69_run_guard_le_param_field_diff_sum_case(
 public machine test_guard_le_param_field_diff_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_guard_le_param_field_diff_sum_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_guard_le_param_field_diff_sum_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -4662,7 +4830,8 @@ machine run_generic_result_field_limit_case(
     return_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_70_run_generic_result_field_limit_case(@mutable s06_w_prog, @mutable s06_w_verd, return_field);
@@ -4677,7 +4846,8 @@ machine s06_wrap_70_run_generic_result_field_limit_case(
     return_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 804u32, 0u32, 0u32);
     _ = |lowered_types|::set_data_parameters(@mutable program.types, 803u64, |lowered_types|::DataParameters { lifetimes: 1u32, arguments: 0u32 });
@@ -4707,7 +4877,8 @@ machine s06_wrap_70_run_generic_result_field_limit_case(
 public machine test_generic_result_field_eq_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_generic_result_field_limit_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_generic_result_field_limit_case(false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4718,7 +4889,8 @@ machine run_or_negated_shift_case(
     limit: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -4758,7 +4930,8 @@ machine run_or_negated_shift_case(
 public machine test_or_negated_shift_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_or_negated_shift_case(64u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_or_negated_shift_case(65u32) == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
 }
@@ -4768,7 +4941,8 @@ machine run_exact_sub_le_diff_sum_case(
     use_sub: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_71_run_exact_sub_le_diff_sum_case(@mutable s06_w_prog, @mutable s06_w_verd, use_sub);
@@ -4783,7 +4957,8 @@ machine s06_wrap_71_run_exact_sub_le_diff_sum_case(
     use_sub: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 805u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
@@ -4830,7 +5005,8 @@ machine s06_wrap_71_run_exact_sub_le_diff_sum_case(
 public machine test_exact_sub_le_diff_sum_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_exact_sub_le_diff_sum_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_exact_sub_le_diff_sum_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -4841,7 +5017,8 @@ machine run_result_field2_eq_case(
     return_right_inner: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_72_run_result_field2_eq_case(@mutable s06_w_prog, @mutable s06_w_verd, return_right_inner);
@@ -4856,7 +5033,8 @@ machine s06_wrap_72_run_result_field2_eq_case(
     return_right_inner: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 810u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 811u32, 0u32, 0u32);
@@ -4899,7 +5077,8 @@ machine s06_wrap_72_run_result_field2_eq_case(
 public machine test_result_field2_eq_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_result_field2_eq_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_result_field2_eq_case(false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4910,7 +5089,8 @@ machine run_bool_guard_param_write_case(
     write_right_param: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_73_run_bool_guard_param_write_case(@mutable s06_w_prog, @mutable s06_w_verd, write_right_param);
@@ -4925,7 +5105,8 @@ machine s06_wrap_73_run_bool_guard_param_write_case(
     write_right_param: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 812u32, 0u32, 0u32);
     let ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
@@ -4967,7 +5148,8 @@ machine s06_wrap_73_run_bool_guard_param_write_case(
 public machine test_bool_guard_param_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bool_guard_param_write_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bool_guard_param_write_case(false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4979,7 +5161,8 @@ machine run_bool_guard_call_case(
     caller_is_eq: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 813u32, 0u32, 0u32);
@@ -5049,7 +5232,8 @@ machine run_bool_guard_call_case(
 public machine test_bool_guard_call_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bool_guard_call_case(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bool_guard_call_case(false, true) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -5060,7 +5244,8 @@ machine run_clear_param_field_const_case(
     write_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 814u32, 0u32, 0u32);
@@ -5102,7 +5287,8 @@ machine run_clear_param_field_const_case(
 public machine test_clear_param_field_const_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_clear_param_field_const_case(0u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_clear_param_field_const_case(1u64) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -5114,7 +5300,8 @@ machine run_policy_int_block_param_case(
     incoming_ty_kind: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_74_run_policy_int_block_param_case(@mutable s06_w_prog, @mutable s06_w_verd, incoming_ty_kind);
@@ -5129,7 +5316,8 @@ machine s06_wrap_74_run_policy_int_block_param_case(
     incoming_ty_kind: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let wrap_i32: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
@@ -5176,7 +5364,8 @@ machine s06_wrap_74_run_policy_int_block_param_case(
 public machine test_policy_int_block_param_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_policy_int_block_param_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_policy_int_block_param_case(1u8) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     require_ok(run_policy_int_block_param_case(2u8) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -5190,7 +5379,8 @@ machine run_borrow_cast_loan_retire_case(
     escape_cast: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_75_run_borrow_cast_loan_retire_case(@mutable s06_w_prog, @mutable s06_w_verd, escape_cast);
@@ -5205,7 +5395,8 @@ machine s06_wrap_75_run_borrow_cast_loan_retire_case(
     escape_cast: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let arr_ty: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -5259,7 +5450,8 @@ machine s06_wrap_75_run_borrow_cast_loan_retire_case(
 public machine test_borrow_cast_loan_retire_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_borrow_cast_loan_retire_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_borrow_cast_loan_retire_case(true) == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
@@ -5272,7 +5464,8 @@ machine run_region_ref_case_payload_case(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_76_run_region_ref_case_payload_case(@mutable s06_w_prog, @mutable s06_w_verd, mode);
@@ -5287,7 +5480,8 @@ machine s06_wrap_76_run_region_ref_case_payload_case(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
     let slice_u32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U32, 0u32, 0u32);
@@ -5340,7 +5534,8 @@ machine s06_wrap_76_run_region_ref_case_payload_case(
 public machine test_region_ref_case_payload_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_region_ref_case_payload_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_region_ref_case_payload_case(1u8) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     require_ok(run_region_ref_case_payload_case(2u8) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -5354,7 +5549,8 @@ machine run_guard_ordered_pfb_cast_case(
     with_ne_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_77_run_guard_ordered_pfb_cast_case(@mutable s06_w_prog, @mutable s06_w_verd, with_ne_guard);
@@ -5369,7 +5565,8 @@ machine s06_wrap_77_run_guard_ordered_pfb_cast_case(
     with_ne_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 816u32, 0u32, 0u32);
     let sh_rec: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
@@ -5439,7 +5636,8 @@ machine s06_wrap_77_run_guard_ordered_pfb_cast_case(
 public machine test_guard_ordered_pfb_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_guard_ordered_pfb_cast_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_guard_ordered_pfb_cast_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -5450,7 +5648,8 @@ machine run_float_untyped_cmp_case(
     rhs_ty: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -5476,7 +5675,8 @@ machine run_float_untyped_cmp_case(
 public machine test_float_untyped_cmp_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_float_untyped_cmp_case(|lowered_types|::TYPE_UNTYPED_FLOAT) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_untyped_cmp_case(|lowered_types|::TYPE_F64) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -5489,7 +5689,8 @@ machine run_disjoint_field_mut_borrow_case(
     borrow_same_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_78_run_disjoint_field_mut_borrow_case(@mutable s06_w_prog, @mutable s06_w_verd, borrow_same_field);
@@ -5504,7 +5705,8 @@ machine s06_wrap_78_run_disjoint_field_mut_borrow_case(
     borrow_same_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let arr_ty: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -5568,7 +5770,8 @@ machine s06_wrap_78_run_disjoint_field_mut_borrow_case(
 public machine test_disjoint_field_mut_borrow_preserves_bound_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_disjoint_field_mut_borrow_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_disjoint_field_mut_borrow_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -5582,7 +5785,8 @@ machine run_byval_mut_byte_field_domain_case(
     target_mask: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let arr_ty: u32 = |fixture_types|::intern_array(
@@ -5623,7 +5827,8 @@ machine run_byval_mut_byte_field_domain_case(
 public machine test_byval_mut_byte_field_domain_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // BP_ASCII_ONLY (4u8) implies BP_VALID_UTF8 (1u8); converse fails closed.
     require_ok(run_byval_mut_byte_field_domain_case(4u8, 1u8) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_byval_mut_byte_field_domain_case(1u8, 4u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -5636,7 +5841,8 @@ machine run_float_untyped_arith_case(
     mode: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_79_run_float_untyped_arith_case(@mutable s06_w_prog, @mutable s06_w_verd, mode);
@@ -5651,7 +5857,8 @@ machine s06_wrap_79_run_float_untyped_arith_case(
     mode: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let b0: u32 = |lpir|::append_block(program);
@@ -5681,7 +5888,8 @@ machine s06_wrap_79_run_float_untyped_arith_case(
 public machine test_float_untyped_arith_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_float_untyped_arith_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_untyped_arith_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_untyped_arith_case(2u32) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -5695,7 +5903,8 @@ machine run_nested_disjoint_field_write_case(
     write_protected_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_80_run_nested_disjoint_field_write_case(@mutable s06_w_prog, @mutable s06_w_verd, write_protected_field);
@@ -5710,7 +5919,8 @@ machine s06_wrap_80_run_nested_disjoint_field_write_case(
     write_protected_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let item_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 819u32, 0u32, 0u32);
     let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, item_ty, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
@@ -5775,7 +5985,8 @@ machine s06_wrap_80_run_nested_disjoint_field_write_case(
 public machine test_nested_disjoint_field_write_preserves_bound_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_nested_disjoint_field_write_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_nested_disjoint_field_write_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -5786,7 +5997,8 @@ machine run_result_lifetime_index_read_case(
     from_local: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_81_run_result_lifetime_index_read_case(@mutable s06_w_prog, @mutable s06_w_verd, from_local);
@@ -5801,7 +6013,8 @@ machine s06_wrap_81_run_result_lifetime_index_read_case(
     from_local: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let arr_ty: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -5836,7 +6049,8 @@ machine s06_wrap_81_run_result_lifetime_index_read_case(
 public machine test_result_lifetime_index_read_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_result_lifetime_index_read_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_result_lifetime_index_read_case(true) == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
@@ -5848,7 +6062,8 @@ machine run_field_nonzero_guard_div_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_82_run_field_nonzero_guard_div_case(@mutable s06_w_prog, @mutable s06_w_verd, with_guard);
@@ -5863,7 +6078,8 @@ machine s06_wrap_82_run_field_nonzero_guard_div_case(
     with_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 821u32, 0u32, 0u32);
     let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
@@ -5909,7 +6125,8 @@ machine s06_wrap_82_run_field_nonzero_guard_div_case(
 public machine test_field_nonzero_guard_div_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_field_nonzero_guard_div_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_nonzero_guard_div_case(false) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
@@ -5921,7 +6138,8 @@ machine run_window_sum_sub_cancel_case(
     want_bounded: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_83_run_window_sum_sub_cancel_case(@mutable s06_w_prog, @mutable s06_w_verd, want_bounded);
@@ -5936,7 +6154,8 @@ machine s06_wrap_83_run_window_sum_sub_cancel_case(
     want_bounded: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let arr_ty: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -5991,7 +6210,8 @@ machine s06_wrap_83_run_window_sum_sub_cancel_case(
 public machine test_window_sum_sub_cancel_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_window_sum_sub_cancel_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_window_sum_sub_cancel_case(false) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -6003,7 +6223,8 @@ machine run_param_field_col_len_guard_case(
     strict_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_F64, 0u32, 0u32);
@@ -6051,7 +6272,8 @@ machine run_param_field_col_len_guard_case(
 public machine test_param_field_col_len_guard_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_param_field_col_len_guard_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_param_field_col_len_guard_case(false) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -6063,7 +6285,8 @@ machine run_param_ordered_record_field_bound_case(
     with_field_bound: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_84_run_param_ordered_record_field_bound_case(@mutable s06_w_prog, @mutable s06_w_verd, with_field_bound);
@@ -6078,7 +6301,8 @@ machine s06_wrap_84_run_param_ordered_record_field_bound_case(
     with_field_bound: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 823u32, 0u32, 0u32);
     let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
@@ -6130,7 +6354,8 @@ machine s06_wrap_84_run_param_ordered_record_field_bound_case(
 public machine test_param_ordered_record_field_bound_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_param_ordered_record_field_bound_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_param_ordered_record_field_bound_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -6142,7 +6367,8 @@ machine run_untyped_int_const_range_case(
     mask_imm: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
@@ -6168,7 +6394,8 @@ machine run_untyped_int_const_range_case(
 public machine test_untyped_int_const_range_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_untyped_int_const_range_case(255u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_untyped_int_const_range_case(18446744073709551615u64) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -6181,7 +6408,8 @@ machine run_mutable_copy_local_param_field_bound_case(
     write_accepted: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |lpir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_85_run_mutable_copy_local_param_field_bound_case(@mutable s06_w_prog, @mutable s06_w_verd, write_accepted);
@@ -6196,7 +6424,8 @@ machine s06_wrap_85_run_mutable_copy_local_param_field_bound_case(
     write_accepted: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 824u32, 0u32, 0u32);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, |lowered_types|::TYPE_U64);
@@ -6253,7 +6482,8 @@ machine s06_wrap_85_run_mutable_copy_local_param_field_bound_case(
 public machine test_mutable_copy_local_param_field_bound_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_mutable_copy_local_param_field_bound_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_mutable_copy_local_param_field_bound_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -6266,7 +6496,8 @@ machine run_boundary_call_policy_return_case(
     actual_ret_ty: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let wrap_u64: u32 = |fixture_types|::intern_type(
@@ -6302,7 +6533,8 @@ machine run_boundary_call_policy_return_case(
 public machine test_boundary_call_policy_return_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_boundary_call_policy_return_case(|lowered_types|::TYPE_U64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_boundary_call_policy_return_case(|lowered_types|::TYPE_U32) == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
@@ -6371,7 +6603,8 @@ machine s06_re_s3_run_cast_preserves_exact_range_case(
 machine run_cast_preserves_exact_range_case(
     mode: u32
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6395,7 +6628,8 @@ machine run_cast_preserves_exact_range_case(
 
 public machine test_cast_preserves_exact_range_and_kb_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_cast_preserves_exact_range_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_cast_preserves_exact_range_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_cast_preserves_exact_range_case(2u32) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -6435,7 +6669,8 @@ machine s06_re_s3_run_float_untyped_int_and_const_f64_case(
 machine run_float_untyped_int_and_const_f64_case(
     mode: u32
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6459,7 +6694,8 @@ machine run_float_untyped_int_and_const_f64_case(
 
 public machine test_float_untyped_int_and_const_f64_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_float_untyped_int_and_const_f64_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_untyped_int_and_const_f64_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_untyped_int_and_const_f64_case(2u32) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -6489,7 +6725,8 @@ machine s06_re_s3_run_float_op_untyped_operand_case(
 machine run_float_op_untyped_operand_case(
     arg_ty: u32
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6513,7 +6750,8 @@ machine run_float_op_untyped_operand_case(
 
 public machine test_float_op_untyped_operand_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_float_op_untyped_operand_case(|lowered_types|::TYPE_UNTYPED_FLOAT) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_float_op_untyped_operand_case(|lowered_types|::TYPE_F32) == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
@@ -6563,7 +6801,8 @@ machine s06_re_s3_run_branch_disjunction_domain_case(
 machine run_branch_disjunction_domain_case(
     second_val: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6587,7 +6826,8 @@ machine run_branch_disjunction_domain_case(
 
 public machine test_branch_disjunction_domain_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_branch_disjunction_domain_case(66u64) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_branch_disjunction_domain_case(70u64) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -6663,7 +6903,8 @@ machine s06_re_s3_run_increasing_to_scc_inherit_case(
 machine run_increasing_to_scc_inherit_case(
     step_by_one: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6687,7 +6928,8 @@ machine run_increasing_to_scc_inherit_case(
 
 public machine test_increasing_to_scc_inherit_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_increasing_to_scc_inherit_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_increasing_to_scc_inherit_case(false) == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 }
@@ -6738,7 +6980,8 @@ machine s06_re_s3_run_strict_lt_plus_one_sub_case(
 machine run_strict_lt_plus_one_sub_case(
     use_strict: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6762,7 +7005,8 @@ machine run_strict_lt_plus_one_sub_case(
 
 public machine test_strict_lt_plus_one_sub_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_strict_lt_plus_one_sub_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_strict_lt_plus_one_sub_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -6819,7 +7063,8 @@ machine s06_re_s3_run_field_strict_upper_successor_case(
 machine run_field_strict_upper_successor_case(
     add_guard: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6843,7 +7088,8 @@ machine run_field_strict_upper_successor_case(
 
 public machine test_field_strict_upper_successor_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_field_strict_upper_successor_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_strict_upper_successor_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -6893,7 +7139,8 @@ machine s06_re_s3_run_policy_untyped_return_case(
 machine run_policy_untyped_return_case(
     mode: u32
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6917,7 +7164,8 @@ machine run_policy_untyped_return_case(
 
 public machine test_policy_untyped_return_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_policy_untyped_return_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_policy_untyped_return_case(1u32) == |cverdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH);
 }
@@ -6971,7 +7219,8 @@ machine s06_re_s3_run_u128_mul_add_case(
 machine run_u128_mul_add_case(
     bounded_to_u64: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -6995,7 +7244,8 @@ machine run_u128_mul_add_case(
 
 public machine test_u128_mul_add_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_u128_mul_add_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_u128_mul_add_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7046,7 +7296,8 @@ machine s06_re_s3_run_strict_lt_minus_one_sub_case(
 machine run_strict_lt_minus_one_sub_case(
     use_strict: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7070,7 +7321,8 @@ machine run_strict_lt_minus_one_sub_case(
 
 public machine test_strict_lt_minus_one_sub_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_strict_lt_minus_one_sub_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_strict_lt_minus_one_sub_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7168,7 +7420,8 @@ machine s06_re_s3_run_param_field_diff_guard_tighten_case(
 machine run_param_field_diff_guard_tighten_case(
     add_pfb: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7192,7 +7445,8 @@ machine run_param_field_diff_guard_tighten_case(
 
 public machine test_param_field_diff_guard_tighten_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_param_field_diff_guard_tighten_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_param_field_diff_guard_tighten_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7268,7 +7522,8 @@ machine s06_re_s3_run_interproc_field_preserving_sub_case(
 machine run_interproc_field_preserving_sub_case(
     helper_writes_field1: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7292,7 +7547,8 @@ machine run_interproc_field_preserving_sub_case(
 
 public machine test_interproc_field_preserving_sub_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_interproc_field_preserving_sub_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_interproc_field_preserving_sub_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7349,7 +7605,8 @@ machine s06_re_s3_run_restored_mut_ref_affine_field_case(
 machine run_restored_mut_ref_affine_field_case(
     restore_field: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7373,7 +7630,8 @@ machine run_restored_mut_ref_affine_field_case(
 
 public machine test_restored_mut_ref_affine_field_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_restored_mut_ref_affine_field_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_restored_mut_ref_affine_field_case(false) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -7462,7 +7720,8 @@ machine s06_re_s3_run_two_phase_call_borrow_case(
 machine run_two_phase_call_borrow_case(
     same_call_alias: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7486,7 +7745,8 @@ machine run_two_phase_call_borrow_case(
 
 public machine test_two_phase_call_borrow_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_two_phase_call_borrow_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_two_phase_call_borrow_case(true) == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
@@ -7543,7 +7803,8 @@ machine s06_re_s3_run_non_return_single_affine_field_move_case(
 machine run_non_return_single_affine_field_move_case(
     second_field_affine: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7567,7 +7828,8 @@ machine run_non_return_single_affine_field_move_case(
 
 public machine test_non_return_single_affine_field_move_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_non_return_single_affine_field_move_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_non_return_single_affine_field_move_case(true) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -7576,7 +7838,8 @@ public machine test_non_return_single_affine_field_move_twins()
 machine run_untyped_int_cast_operand_case(
     overflow: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7612,7 +7875,8 @@ machine run_untyped_int_cast_operand_case(
 
 public machine test_untyped_int_cast_operand_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_untyped_int_cast_operand_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_untyped_int_cast_operand_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7622,7 +7886,8 @@ public machine test_untyped_int_cast_operand_twins()
 machine run_same_carrier_policy_cast_branch_case(
     guard_nonneg: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7679,7 +7944,8 @@ machine run_same_carrier_policy_cast_branch_case(
 
 public machine test_same_carrier_policy_cast_branch_refine_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_same_carrier_policy_cast_branch_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_same_carrier_policy_cast_branch_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7688,7 +7954,8 @@ public machine test_same_carrier_policy_cast_branch_refine_twins()
 machine run_policy_int_param_entry_range_case(
     in_u8_range: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7733,7 +8000,8 @@ machine run_policy_int_param_entry_range_case(
 
 public machine test_policy_int_param_entry_range_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_policy_int_param_entry_range_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_policy_int_param_entry_range_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7742,7 +8010,8 @@ public machine test_policy_int_param_entry_range_twins()
 machine run_bit_and_untyped_mask_width_case(
     fits_u8: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7788,7 +8057,8 @@ machine run_bit_and_untyped_mask_width_case(
 
 public machine test_bit_and_untyped_mask_width_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_bit_and_untyped_mask_width_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_bit_and_untyped_mask_width_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -7798,7 +8068,8 @@ public machine test_bit_and_untyped_mask_width_twins()
 machine run_policy_cast_index_bounds_case(
     guarded: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7859,7 +8130,8 @@ machine run_policy_cast_index_bounds_case(
 
 public machine test_policy_cast_index_bounds_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_policy_cast_index_bounds_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_policy_cast_index_bounds_case(false) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -7870,7 +8142,8 @@ machine run_untyped_policy_block_param_join_case(
     signed_target: bool8,
     wide_target: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -7944,7 +8217,8 @@ machine run_untyped_policy_block_param_join_case(
 
 public machine test_untyped_policy_block_param_join_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_untyped_policy_block_param_join_case(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_untyped_policy_block_param_join_case(false, false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     require_ok(run_untyped_policy_block_param_join_case(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -7956,7 +8230,8 @@ public machine test_untyped_policy_block_param_join_twins()
 machine run_mutual_rec_field_preserve_case(
     clobber_field0: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -8068,7 +8343,8 @@ machine run_mutual_rec_field_preserve_case(
 
 public machine test_mutual_rec_callee_preserves_field_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_mutual_rec_field_preserve_case(false) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_mutual_rec_field_preserve_case(true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -8078,7 +8354,8 @@ public machine test_mutual_rec_callee_preserves_field_twins()
 machine run_immutable_field_payload_case(
     is_mut_local: bool8
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -8149,7 +8426,8 @@ machine run_immutable_field_payload_case(
 
 public machine test_immutable_field_payload_case_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_immutable_field_payload_case(false) == 10u32);
     require_ok(run_immutable_field_payload_case(true) == 0u32);
 }
@@ -8175,7 +8453,8 @@ machine run_transitive_field_guard_window_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
@@ -8282,7 +8561,8 @@ machine run_transitive_field_guard_window_case(
 public machine test_transitive_field_guard_window_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_transitive_field_guard_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_transitive_field_guard_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_transitive_field_guard_window_case(2u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -8299,7 +8579,8 @@ machine run_opaque_borrow_preserve_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -8360,7 +8641,8 @@ machine run_opaque_borrow_preserve_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_opaque_borrow_preserve_case_build(@mutable program, mode);
 
@@ -8381,7 +8663,8 @@ machine run_opaque_borrow_preserve_case(
 public machine test_opaque_borrow_preserve_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_opaque_borrow_preserve_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_opaque_borrow_preserve_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -8395,7 +8678,8 @@ machine run_field_write_ordered_branch_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -8483,7 +8767,8 @@ machine run_field_write_ordered_branch_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_field_write_ordered_branch_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -8503,7 +8788,8 @@ machine run_field_write_ordered_branch_case(
 public machine test_field_write_ordered_branch_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_field_write_ordered_branch_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_write_ordered_branch_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_write_ordered_branch_case(2u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -8517,7 +8803,8 @@ machine run_zero_dirty_preserving_call_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -8591,7 +8878,8 @@ machine run_zero_dirty_preserving_call_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_zero_dirty_preserving_call_case_build(@mutable program, mode);
 
@@ -8612,7 +8900,8 @@ machine run_zero_dirty_preserving_call_case(
 public machine test_zero_dirty_preserving_call_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_zero_dirty_preserving_call_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_zero_dirty_preserving_call_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -8625,7 +8914,8 @@ machine run_fixed_array_pfb_window_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -8720,7 +9010,8 @@ machine run_fixed_array_pfb_window_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_fixed_array_pfb_window_case_build(@mutable program, mode);
 
@@ -8741,7 +9032,8 @@ machine run_fixed_array_pfb_window_case(
 public machine test_fixed_array_pfb_window_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_fixed_array_pfb_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_fixed_array_pfb_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -8754,7 +9046,8 @@ machine run_mut_slice_ordered_window_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -8864,7 +9157,8 @@ machine run_mut_slice_ordered_window_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_mut_slice_ordered_window_case_build(@mutable program, mode);
 
@@ -8885,7 +9179,8 @@ machine run_mut_slice_ordered_window_case(
 public machine test_mut_slice_ordered_window_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_mut_slice_ordered_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_mut_slice_ordered_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -8901,7 +9196,8 @@ machine run_embed_u64_mul_fits_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let p_count: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -8960,7 +9256,8 @@ machine run_embed_u64_mul_fits_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_embed_u64_mul_fits_case_build(@mutable program, mode);
 
@@ -8981,7 +9278,8 @@ machine run_embed_u64_mul_fits_case(
 public machine test_embed_u64_mul_fits_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_embed_u64_mul_fits_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_u64_mul_fits_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -8994,7 +9292,8 @@ machine run_embed_no_wrap_struct_init_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let reg_sym: u32 = 28u32;
@@ -9096,7 +9395,8 @@ machine run_embed_no_wrap_struct_init_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_embed_no_wrap_struct_init_case_build(@mutable program, mode);
 
@@ -9117,7 +9417,8 @@ machine run_embed_no_wrap_struct_init_case(
 public machine test_embed_no_wrap_struct_init_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_embed_no_wrap_struct_init_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_no_wrap_struct_init_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -9130,7 +9431,8 @@ machine run_embed_result_field_identity_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let reg_sym: u32 = 29u32;
@@ -9205,7 +9507,8 @@ machine run_embed_result_field_identity_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_embed_result_field_identity_case_build(@mutable program, mode);
 
@@ -9226,7 +9529,8 @@ machine run_embed_result_field_identity_case(
 public machine test_embed_result_field_identity_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_embed_result_field_identity_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_result_field_identity_case(1u32) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -9242,7 +9546,8 @@ machine run_sub_branch_minuend_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let p_hay: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -9296,7 +9601,8 @@ machine run_sub_branch_minuend_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_sub_branch_minuend_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -9316,7 +9622,8 @@ machine run_sub_branch_minuend_case(
 public machine test_sub_branch_minuend_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_sub_branch_minuend_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_branch_minuend_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -9328,7 +9635,8 @@ machine run_disjunctive_u64_add_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let p_acc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -9375,7 +9683,8 @@ machine run_disjunctive_u64_add_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_disjunctive_u64_add_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -9395,7 +9704,8 @@ machine run_disjunctive_u64_add_case(
 public machine test_disjunctive_u64_add_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_disjunctive_u64_add_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_disjunctive_u64_add_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -9407,7 +9717,8 @@ machine run_guard_field_bound_index_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     _ = |lowered_types|::set_pool_length_at(@mutable program.types.pool, 0u64, |lowered_types|::FixedArrayLength::Literal { value: 8u64 });
@@ -9472,7 +9783,8 @@ machine run_guard_field_bound_index_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_guard_field_bound_index_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -9492,7 +9804,8 @@ machine run_guard_field_bound_index_case(
 public machine test_guard_field_bound_index_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_guard_field_bound_index_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_guard_field_bound_index_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -9504,7 +9817,8 @@ machine run_branch_peer_result_index_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
@@ -9560,7 +9874,8 @@ machine run_branch_peer_result_index_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_branch_peer_result_index_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -9580,7 +9895,8 @@ machine run_branch_peer_result_index_case(
 public machine test_branch_peer_result_index_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_branch_peer_result_index_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_branch_peer_result_index_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -9597,7 +9913,8 @@ machine run_pass7b_byte_word_write_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -9716,7 +10033,8 @@ machine run_pass7b_byte_word_write_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_byte_word_write_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9735,7 +10053,8 @@ machine run_pass7b_u128_cast_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -9771,7 +10090,8 @@ machine run_pass7b_u128_cast_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_u128_cast_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9790,7 +10110,8 @@ machine run_pass7b_signed_cast_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -9826,7 +10147,8 @@ machine run_pass7b_signed_cast_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_signed_cast_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9850,7 +10172,8 @@ machine run_pass7b_div_nonzero_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -9953,7 +10276,8 @@ machine run_pass7b_div_nonzero_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_div_nonzero_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -9973,7 +10297,8 @@ machine run_pass7b_disjoint_window_write_case_build(
     program: @mutable |lpir|::LoweredProgram,
     mode: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -10021,7 +10346,8 @@ machine run_pass7b_disjoint_window_write_case(
     mode: u32
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_disjoint_window_write_case_build(@mutable program, mode);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -10041,7 +10367,8 @@ machine run_pass7b_mut_field_restore_case_build(
     program: @mutable |lpir|::LoweredProgram,
     restore_field: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
@@ -10084,7 +10411,8 @@ machine run_pass7b_mut_field_restore_case(
     restore_field: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_mut_field_restore_case_build(@mutable program, restore_field);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -10104,7 +10432,8 @@ machine run_pass7b_tail_unit_const_case_build(
     program: @mutable |lpir|::LoweredProgram,
     decreasing: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let p_n: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
@@ -10141,7 +10470,8 @@ machine run_pass7b_tail_unit_const_case(
     decreasing: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     run_pass7b_tail_unit_const_case_build(@mutable program, decreasing);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -10155,7 +10485,8 @@ machine run_pass7b_tail_unit_const_case(
 public machine test_pass7b_byte_word_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_byte_word_write_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_byte_word_write_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_pass7b_byte_word_write_case(2u32) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -10165,7 +10496,8 @@ public machine test_pass7b_byte_word_write_twins()
 public machine test_pass7b_u128_narrowing_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_u128_cast_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_u128_cast_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -10173,7 +10505,8 @@ public machine test_pass7b_u128_narrowing_cast_twins()
 public machine test_pass7b_signed_cast_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_signed_cast_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_signed_cast_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -10181,7 +10514,8 @@ public machine test_pass7b_signed_cast_twins()
 public machine test_pass7b_div_nonzero_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_div_nonzero_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_div_nonzero_case(1u32) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
     require_ok(run_pass7b_div_nonzero_case(2u32) == |cverdict|::CHECK_REFUSAL_NONE);
@@ -10193,7 +10527,8 @@ public machine test_pass7b_div_nonzero_twins()
 public machine test_pass7b_disjoint_window_write_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_disjoint_window_write_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_disjoint_window_write_case(1u32) == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
@@ -10201,7 +10536,8 @@ public machine test_pass7b_disjoint_window_write_twins()
 public machine test_pass7b_mut_field_restore_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_mut_field_restore_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_mut_field_restore_case(false) == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -10209,7 +10545,123 @@ public machine test_pass7b_mut_field_restore_twins()
 public machine test_pass7b_tail_unit_const_twins()
     satisfies Shard3ArithAndResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(run_pass7b_tail_unit_const_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_pass7b_tail_unit_const_case(false) == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}
+
+// Active equality shift for `poly_le_zero_directly`:
+// `storage_len == count * stride` (with `storage_len: u64`) discharges
+// `count * stride <= 18446744073709551615` (`Run<T>` Clause 3 in `adopt_zeroed`),
+// while failing closed when the bound is tighter (`18446744073709551614`) or the equality is absent.
+// mode 0 (pos): active `len - count * stride == 0`, goal `count * stride - 18446744073709551615 <= 0` -> NONE
+// mode 1 (neg): active `len - count * stride == 0`, goal `count * stride - 18446744073709551614 <= 0` -> DOMAIN_RESTORATION
+// mode 2 (neg): no active equality, goal `count * stride - 18446744073709551615 <= 0` -> DOMAIN_RESTORATION
+machine run_embed_active_eq_shift_u64_max_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    let rec_sym: u32 = 42u32;
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (rec_sym -| 1u32) as u64, rec_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 50u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 51u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(@mutable program, 0u64, |lpir|::SourceField { symbol: 51u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(@mutable program, 1u64, |lpir|::SourceField { symbol: 52u32, type_id: |lowered_types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+    |lpir|::set_record_at(@mutable program, (rec_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+    let p_len: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_str: u32 = |lpir|::append_local(@mutable program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b0);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_len, 0u32, 0u64);
+    let v_cnt: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let v_str: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_str, 0u32, 0u64);
+    _ = |lpir|::set_args_at(@mutable program, 0u64, v_cnt);
+    _ = |lpir|::set_args_at(@mutable program, 1u64, v_str);
+    program.arg_count = 2u32;
+    let rec_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STRUCT_INIT, rec_ty, 0u32, 2u32, 0u64);
+    let out_cnt: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rec_val, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, out_cnt, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(1290u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b0, 1u32))
+    );
+
+    // Record invariant: self.count * self.stride - C <= 0
+    let bound_val: i128 = match mode == 1u32 {
+        true -> 18446744073709551614i128,
+        false -> 18446744073709551615i128
+    };
+    mutable rec_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 0u32,
+        record_sym: rec_sym,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_LE,
+        term_count: 2u8,
+        ..
+    };
+    rec_eq.terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_SELF, field: 1u32, .. },
+        second: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_SELF, field: 2u32, .. }
+    };
+    rec_eq.terms[1] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: |lpir|::EmbedAtom { .. },
+        second: |lpir|::embed_atom_big_const(bound_val)
+    };
+    _ = |lpir|::set_embed_equations_at(@mutable program, 0u64, rec_eq);
+    program.embed_equation_count = 1u64;
+
+    match mode != 2u32 {
+        true -> {
+            // Machine requires: p_len - p_cnt * p_str == 0
+            mutable req_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                machine_id: 1u32,
+                record_sym: 0u32,
+                is_ensures: false,
+                relation: |lpir|::EMBED_REL_EQ,
+                term_count: 2u8,
+                ..
+            };
+            req_eq.terms[0] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: |lpir|::EmbedAtom { .. },
+                second: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_len, .. }
+            };
+            req_eq.terms[1] = |lpir|::EmbedMonomial {
+                coeff: -1i64,
+                first: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_cnt, .. },
+                second: |lpir|::EmbedAtom { kind: |lpir|::EMBED_ATOM_PARAM, local: p_str, .. }
+            };
+            _ = |lpir|::set_embed_equations_at(@mutable program, 1u64, req_eq);
+            program.embed_equation_count = 2u64;
+        },
+        false -> {}
+    };
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_embed_active_eq_shift_u64_max_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(run_embed_active_eq_shift_u64_max_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_embed_active_eq_shift_u64_max_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_embed_active_eq_shift_u64_max_case(2u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }

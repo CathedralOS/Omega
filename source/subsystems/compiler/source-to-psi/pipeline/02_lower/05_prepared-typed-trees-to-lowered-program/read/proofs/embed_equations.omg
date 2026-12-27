@@ -1273,13 +1273,15 @@ public machine retain_embed_comparison(
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
     let embed_symbol: u32 = |rside|::find_direct_child_in_namespace(
         resolved,
         |rside|::ROOT_SYMBOL,
         |rside|::lookup_name_id(@resolved.names, "embed"),
         |rside|::NS_BUILTIN_FUNCTION
     );
-    transition !is_eq && !is_le && !is_ge {
+    transition !is_eq && !is_le && !is_ge && !is_lt && !is_gt {
         true -> false,
         false ->
             match is_eq && guard_kind == |ir|::EMBED_GUARD_NONE && (try_mod_zero(
@@ -1347,9 +1349,13 @@ public machine retain_embed_comparison(
                         48u64,
                         program
                     );
-                    let diff: ParsedPoly = match is_ge {
+                    let base_diff: ParsedPoly = match is_ge || is_gt {
                         true -> poly_combine(rhs, lhs, -1i64),
                         false -> poly_combine(lhs, rhs, -1i64)
+                    };
+                    let diff: ParsedPoly = match is_lt || is_gt {
+                        true -> poly_add_term(base_diff, |ir|::EmbedMonomial { coeff: 1i64,.. }),
+                        false -> base_diff
                     };
                     let relation: u8 = match is_eq {
                         true -> |ir|::EMBED_REL_EQ,
