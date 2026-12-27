@@ -162,16 +162,6 @@ impl<K: Copy + Ord> BindingTable<K> {
     }
 }
 
-const SITE_TABLE_INLINE_LIMIT: usize = 16;
-const EMPTY_SITE_SLOT: u32 = u32::MAX;
-
-fn encode_site_slot(row_position: usize) -> u32 {
-    u32::try_from(row_position)
-        .ok()
-        .filter(|&slot| slot != EMPTY_SITE_SLOT)
-        .expect("site table row index fits in u32 slot")
-}
-
 #[inline]
 fn invocation_site_hash(site: InvocationSite) -> u64 {
     use std::hash::BuildHasher;
@@ -181,15 +171,13 @@ fn invocation_site_hash(site: InvocationSite) -> u64 {
 /// Flat inline-16-to-open-addressed table keyed by `InvocationSite`.
 #[derive(Clone, Debug)]
 pub struct SiteTable<V> {
-    rows: Vec<(InvocationSite, V)>,
-    slots: Option<Arc<[u32]>>,
+    rows: arena::InlineProbeTable<(InvocationSite, V)>,
 }
 
 impl<V> Default for SiteTable<V> {
     fn default() -> Self {
         Self {
-            rows: Vec::new(),
-            slots: None,
+            rows: arena::InlineProbeTable::new(),
         }
     }
 }
@@ -203,83 +191,26 @@ impl<V> SiteTable<V> {
         self.rows.is_empty()
     }
 
-    fn find_row_position(&self, site: InvocationSite) -> Option<usize> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
-            loop {
-                let slot_value = slots[slot_position];
-                if slot_value == EMPTY_SITE_SLOT {
-                    return None;
-                }
-                let row_position = slot_value as usize;
-                if self.rows[row_position].0 == site {
-                    return Some(row_position);
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.rows
-                .iter()
-                .position(|(candidate, _)| *candidate == site)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SITE_SLOT; slot_count];
-        let mask = slot_count - 1;
-        for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
-            let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
-            while slots[slot_position] != EMPTY_SITE_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_site_slot(row_position);
-        }
-        self.slots = Some(Arc::from(slots));
-    }
-
-    fn index_new_row(&mut self, row_position: usize) {
-        if let Some(slots_arc) = &mut self.slots {
-            let slot_count = slots_arc.len();
-            if self.rows.len() * 2 >= slot_count {
-                let next_slot_count = slot_count * 2;
-                self.rebuild_slots(next_slot_count);
-                return;
-            }
-            if let Some(slots) = Arc::get_mut(slots_arc) {
-                let mask = slot_count - 1;
-                let mut slot_position =
-                    (invocation_site_hash(self.rows[row_position].0) as usize) & mask;
-                while slots[slot_position] != EMPTY_SITE_SLOT {
-                    slot_position = (slot_position + 1) & mask;
-                }
-                slots[slot_position] = encode_site_slot(row_position);
-            } else {
-                self.rebuild_slots(slot_count);
-            }
-        } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
-            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-    }
-
     pub fn contains(&self, site: InvocationSite) -> bool {
-        self.find_row_position(site).is_some()
+        let hash = invocation_site_hash(site);
+        self.rows
+            .contains(hash, |(candidate, _)| *candidate == site)
     }
 
     pub fn get(&self, site: InvocationSite) -> Option<&V> {
-        let row_position = self.find_row_position(site)?;
-        Some(&self.rows[row_position].1)
+        let hash = invocation_site_hash(site);
+        self.rows
+            .get(hash, |(candidate, _)| *candidate == site)
+            .map(|(_, value)| value)
     }
 
     pub fn insert(&mut self, site: InvocationSite, value: V) {
-        if let Some(row_position) = self.find_row_position(site) {
-            self.rows[row_position].1 = value;
-            return;
+        let hash = invocation_site_hash(site);
+        if let Some((_, existing)) = self.rows.get_mut(hash, |(candidate, _)| *candidate == site) {
+            *existing = value;
+        } else {
+            let _ = self.rows.push_unchecked(hash, (site, value));
         }
-        let row_position = self.rows.len();
-        self.rows.push((site, value));
-        self.index_new_row(row_position);
     }
 }
 
@@ -540,10 +471,10 @@ mod claims_plan_table_tests {
             plan.record_released_claim(site, claim);
             plan.mark_unreachable(site);
         }
-        assert!(plan.call_transfers.slots.is_some());
-        assert!(plan.frontiers.slots.is_some());
-        assert!(plan.released_claims.slots.is_some());
-        assert!(plan.unreachable.slots.is_some());
+        assert!(plan.call_transfers.rows.is_promoted());
+        assert!(plan.frontiers.rows.is_promoted());
+        assert!(plan.released_claims.rows.is_promoted());
+        assert!(plan.unreachable.rows.is_promoted());
         for raw_id in 1u64..=32u64 {
             let site = InvocationSite::Operation(OperationId::new(raw_id).expect("nonzero op"));
             let rows = plan.call_transfers_at(site).expect("site present");

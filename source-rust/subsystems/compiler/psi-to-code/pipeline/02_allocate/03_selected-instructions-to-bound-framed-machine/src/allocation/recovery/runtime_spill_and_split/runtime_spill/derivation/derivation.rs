@@ -899,7 +899,7 @@ fn retain_immediate_post_def_uses(
     }
 
     if !added_retained.entries.is_empty() {
-        retained_uses.extend_from_slice(&added_retained.entries);
+        retained_uses.extend_from_slice(added_retained.entries.as_slice());
         if !retained_uses.windows(2).all(|pair| pair[0] < pair[1]) {
             retained_uses.sort_unstable();
             retained_uses.dedup();
@@ -907,89 +907,21 @@ fn retain_immediate_post_def_uses(
     }
 }
 
-const RETAINED_USE_INLINE_LIMIT: usize = 16;
-const RETAINED_USE_EMPTY_SLOT: u32 = u32::MAX;
-
 #[derive(Default)]
 struct RetainedUseSet {
-    entries: Vec<(SelectedInstructionId, u16)>,
-    slots: Option<std::sync::Arc<[u32]>>, // `None` below `RETAINED_USE_INLINE_LIMIT`; power-of-two linear-probing index once promoted.
+    entries: arena::InlineProbeTable<(SelectedInstructionId, u16)>,
 }
 
 impl RetainedUseSet {
     #[inline]
     fn contains(&self, key: (SelectedInstructionId, u16)) -> bool {
-        let Some(slots) = &self.slots else {
-            return self.entries.contains(&key);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == RETAINED_USE_EMPTY_SLOT {
-                return false;
-            }
-            if self.entries[slot_value as usize] == key {
-                return true;
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        self.entries
+            .contains(mix_retained_use_key(key), |&existing| existing == key)
     }
 
     fn insert(&mut self, key: (SelectedInstructionId, u16)) -> bool {
-        if self.slots.is_none() {
-            if self.entries.contains(&key) {
-                return false;
-            }
-            if self.entries.len() < RETAINED_USE_INLINE_LIMIT {
-                self.entries.push(key);
-                return true;
-            }
-            self.rebuild_slots(64);
-        } else if (self.entries.len() + 1) * 4
-            >= self.slots.as_ref().map_or(0, |slots| slots.len()) * 3
-        {
-            let next_capacity = self.slots.as_ref().map_or(64, |slots| slots.len() * 2);
-            self.rebuild_slots(next_capacity);
-        }
-        let slots = self
-            .slots
-            .as_mut()
-            .and_then(std::sync::Arc::get_mut)
-            .expect("open-addressed retained use table initialized");
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == RETAINED_USE_EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let compact_index =
-                    u32::try_from(entry_index).expect("retained use count fits in u32");
-                debug_assert_ne!(compact_index, RETAINED_USE_EMPTY_SLOT);
-                self.entries.push(key);
-                slots[slot_position] = compact_index;
-                return true;
-            }
-            if self.entries[slot_value as usize] == key {
-                return false;
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![RETAINED_USE_EMPTY_SLOT; slot_capacity];
-        let slot_mask = slot_capacity - 1;
-        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
-            let compact_index = u32::try_from(entry_index).expect("retained use count fits in u32");
-            debug_assert_ne!(compact_index, RETAINED_USE_EMPTY_SLOT);
-            let mut slot_position = (mix_retained_use_key(entry_key) as usize) & slot_mask;
-            while slots[slot_position] != RETAINED_USE_EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = compact_index;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        self.entries
+            .insert_unique(mix_retained_use_key(key), |&existing| existing == key, key)
     }
 }
 
@@ -1139,7 +1071,7 @@ mod derivation_helper_tests {
             assert!(set.insert(key));
             assert!(set.contains(key));
         }
-        assert!(set.slots.is_some());
+        assert!(set.entries.is_promoted());
         for inst_index in [0u32, 15, 16, 31, 47] {
             let key = (
                 super::SelectedInstructionId(inst_index),

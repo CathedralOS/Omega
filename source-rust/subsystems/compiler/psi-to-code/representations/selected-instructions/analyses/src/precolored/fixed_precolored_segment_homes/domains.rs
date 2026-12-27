@@ -13,11 +13,6 @@ use selected_instructions::LiveRangePoint;
 
 use crate::work_accounting::Work;
 
-// Small-table threshold before `BlockDomainTable` allocates an open-addressed
-// hash index; up to 16 entries are scanned linearly in `entries`.
-const BLOCK_TABLE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for unoccupied open-addressing slots.
-
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, block.0)
@@ -25,100 +20,29 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 
 #[derive(Default)]
 struct BlockDomainTable {
-    entries: Vec<(SelectedBlockId, usize)>, // Dense `(block, closing_domain_index)` pairs.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressing table into `entries`, allocated past `BLOCK_TABLE_INLINE_LIMIT`.
+    entries: arena::InlineProbeTable<(SelectedBlockId, usize)>, // Dense `(block, closing_domain_index)` pairs.
 }
 
 impl BlockDomainTable {
     fn clear(&mut self) {
-        self.entries.clear();
-        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
-            slots.fill(EMPTY_SLOT);
-        }
-    }
-
-    fn find_index(&self, block: SelectedBlockId) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|&(existing, _)| existing == block);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = entry_slot as usize;
-            if self.entries[entry_index].0 == block {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        self.entries.clear_preserving_slots();
     }
 
     fn get(&self, block: SelectedBlockId) -> Option<usize> {
-        let entry_index = self.find_index(block)?;
-        Some(self.entries[entry_index].1)
+        let hash = hash_block_id(block);
+        self.entries
+            .get(hash, |&(existing, _)| existing == block)
+            .map(|&(_, domain)| domain)
     }
 
     fn insert(&mut self, block: SelectedBlockId, domain: usize) {
-        if let Some(entry_index) = self.find_index(block) {
-            self.entries[entry_index].1 = domain;
-            return;
-        }
-        let entry_index = self.entries.len();
-        self.entries.push((block, domain));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > BLOCK_TABLE_INLINE_LIMIT {
-            self.rehash();
-        }
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("block domain table exceeded u32 index limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "block domain table exceeded u32 index limit"
-            );
-            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let entry_slot =
-            u32::try_from(entry_index).expect("block domain table exceeded u32 index limit");
-        assert!(
-            entry_slot != EMPTY_SLOT,
-            "block domain table exceeded u32 index limit"
+        let hash = hash_block_id(block);
+        let _ = self.entries.upsert(
+            hash,
+            |&(existing, _)| existing == block,
+            |entry| entry.1 = domain,
+            || (block, domain),
         );
-        let block_hash = hash_block_id(self.entries[entry_index].0);
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (block_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = entry_slot;
     }
 }
 
@@ -297,7 +221,7 @@ mod tests {
             table.insert(block, step as usize);
             table.insert(block, step as usize + 100);
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for step in 1u32..=36 {
             assert_eq!(
                 table.get(SelectedBlockId(step * 7)),

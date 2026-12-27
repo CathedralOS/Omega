@@ -789,14 +789,10 @@ fn data_domains<'a>(
     Ok(())
 }
 
-const VISITED_PREFIX_INLINE_THRESHOLD: usize = 16;
-const EMPTY_VISITED_PREFIX_SLOT: u32 = u32::MAX;
-
 #[derive(Default)]
 struct VisitedCarrierPrefixes {
     segments: Vec<Segment>, // Flat storage for interned carrier path prefixes.
-    entries: Vec<(u64, u32, u32)>, // `(hash, start, len)` records into `segments`.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index table built past `VISITED_PREFIX_INLINE_THRESHOLD` (75% load factor).
+    entries: arena::InlineProbeTable<(u32, u32)>, // `(start, len)` records into `segments`.
 }
 
 impl VisitedCarrierPrefixes {
@@ -824,22 +820,6 @@ impl VisitedCarrierPrefixes {
             && existing[head.len()..] == *tail
     }
 
-    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
-        let slot_value = u32::try_from(entry_index)
-            .ok()
-            .filter(|&slot| slot != EMPTY_VISITED_PREFIX_SLOT)
-            .expect("VisitedCarrierPrefixes entry index fits in u32 slot");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            if slots[slot_position] == EMPTY_VISITED_PREFIX_SLOT {
-                slots[slot_position] = slot_value;
-                return;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
     fn contains_parts(
         &self,
         head_start: usize,
@@ -848,43 +828,13 @@ impl VisitedCarrierPrefixes {
         hash: u64,
     ) -> bool {
         let head = &self.segments[head_start..head_end];
-        let Some(slots) = self.slots.as_deref() else {
-            return self.entries.iter().any(|&(entry_hash, start, len)| {
-                entry_hash == hash
-                    && Self::matches_parts(
-                        &self.segments[start as usize..start as usize + len as usize],
-                        head,
-                        tail,
-                    )
-            });
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_VISITED_PREFIX_SLOT {
-                return false;
-            }
-            let (entry_hash, start, len) = self.entries[slot_value as usize];
-            if entry_hash == hash
-                && Self::matches_parts(
-                    &self.segments[start as usize..start as usize + len as usize],
-                    head,
-                    tail,
-                )
-            {
-                return true;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_VISITED_PREFIX_SLOT; capacity];
-        for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
-            Self::place_slot(&mut slots, entry_hash, entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        self.entries.contains(hash, |&(start, len)| {
+            Self::matches_parts(
+                &self.segments[start as usize..start as usize + len as usize],
+                head,
+                tail,
+            )
+        })
     }
 
     fn insert_concat(&mut self, head_span: (u32, u32), tail: &[Segment]) -> Option<(u32, u32)> {
@@ -904,29 +854,7 @@ impl VisitedCarrierPrefixes {
             self.segments.extend_from_within(head_start..head_end);
         }
         self.segments.extend_from_slice(tail);
-        let entry_index = self.entries.len();
-        self.entries.push((hash, new_start, new_len));
-        let entry_count = self.entries.len();
-        if entry_count > VISITED_PREFIX_INLINE_THRESHOLD {
-            match self.slots.as_mut() {
-                None => {
-                    let capacity = entry_count
-                        .saturating_mul(2)
-                        .max(VISITED_PREFIX_INLINE_THRESHOLD * 2)
-                        .next_power_of_two();
-                    self.rebuild_slots(capacity);
-                }
-                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
-                    let capacity = slots.len().saturating_mul(2);
-                    self.rebuild_slots(capacity);
-                }
-                Some(slots) => {
-                    let slots = std::sync::Arc::get_mut(slots)
-                        .expect("VisitedCarrierPrefixes slots uniquely owned");
-                    Self::place_slot(slots, hash, entry_index);
-                }
-            }
-        }
+        let _ = self.entries.push_unchecked(hash, (new_start, new_len));
         Some((new_start, new_len))
     }
 }

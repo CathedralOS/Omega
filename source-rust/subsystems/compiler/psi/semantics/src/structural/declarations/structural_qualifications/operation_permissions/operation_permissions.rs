@@ -34,23 +34,18 @@ use access_vocabulary::AccessOperation;
 
 use std::hash::{BuildHasher, Hash};
 
-const FLAT_MAP_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 // Inline-16-to-open-addressed flat map for permission answers, callers, and
 // visited subjects. Storing the 64-bit hash beside each key lets misses skip
 // deep `Subject` path comparisons, and the linear scan stays allocation-free
 // for the small tables that dominate per-rule judgments.
 struct FlatMap<K, V> {
-    rows: Vec<(u64, K, V)>, // Dense insertion-order `(hash, key, value)` entries.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `rows`; `None` while `rows.len() <= FLAT_MAP_INLINE_LIMIT`.
+    rows: arena::InlineProbeTable<(K, V)>,
 }
 
 impl<K, V> Default for FlatMap<K, V> {
     fn default() -> Self {
         Self {
-            rows: Vec::new(),
-            slots: None,
+            rows: arena::InlineProbeTable::new(),
         }
     }
 }
@@ -67,83 +62,20 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     }
 
     fn get_by(&self, key_hash: u64, matches: impl Fn(&K) -> bool) -> Option<&V> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_index = (key_hash as usize) & mask;
-            loop {
-                let slot_value = slots[slot_index];
-                if slot_value == EMPTY_SLOT {
-                    return None;
-                }
-                let (existing_hash, existing_key, existing_value) = &self.rows[slot_value as usize];
-                if *existing_hash == key_hash && matches(existing_key) {
-                    return Some(existing_value);
-                }
-                slot_index = (slot_index + 1) & mask;
-            }
-        }
         self.rows
-            .iter()
-            .find_map(|(existing_hash, existing_key, existing_value)| {
-                (*existing_hash == key_hash && matches(existing_key)).then_some(existing_value)
-            })
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let mask = slot_count - 1;
-        for (row_index, (entry_hash, _, _)) in self.rows.iter().enumerate() {
-            let mut slot_index = (*entry_hash as usize) & mask;
-            while slots[slot_index] != EMPTY_SLOT {
-                slot_index = (slot_index + 1) & mask;
-            }
-            slots[slot_index] = row_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+            .get(key_hash, |(existing_key, _)| matches(existing_key))
+            .map(|(_, existing_value)| existing_value)
     }
 
     fn insert(&mut self, key: K, value: V) {
         let key_hash = Self::key_hash(&key);
-        if let Some(slots) = &mut self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_index = (key_hash as usize) & mask;
-            loop {
-                let slot_value = slots[slot_index];
-                if slot_value == EMPTY_SLOT {
-                    let row_index = self.rows.len();
-                    self.rows.push((key_hash, key, value));
-                    // 70% load factor without float math or integer division.
-                    if self.rows.len() * 10 >= slots.len() * 7 {
-                        let next_slot_count = slots.len() * 2;
-                        self.rebuild_slots(next_slot_count);
-                    } else {
-                        std::sync::Arc::get_mut(slots).expect("FlatMap slots uniquely owned")
-                            [slot_index] = row_index as u32;
-                    }
-                    return;
-                }
-                let (existing_hash, existing_key, existing_value) =
-                    &mut self.rows[slot_value as usize];
-                if *existing_hash == key_hash && *existing_key == key {
-                    *existing_value = value;
-                    return;
-                }
-                slot_index = (slot_index + 1) & mask;
-            }
-        }
-
-        for (existing_hash, existing_key, existing_value) in &mut self.rows {
-            if *existing_hash == key_hash && *existing_key == key {
-                *existing_value = value;
-                return;
-            }
-        }
-        self.rows.push((key_hash, key, value));
-        if self.rows.len() > FLAT_MAP_INLINE_LIMIT {
-            let initial_slot_count = (self.rows.len() * 2)
-                .next_power_of_two()
-                .max(FLAT_MAP_INLINE_LIMIT * 4);
-            self.rebuild_slots(initial_slot_count);
+        if let Some((_, existing_value)) = self
+            .rows
+            .get_mut(key_hash, |(existing_key, _)| *existing_key == key)
+        {
+            *existing_value = value;
+        } else {
+            let _ = self.rows.push_unchecked(key_hash, (key, value));
         }
     }
 
@@ -153,12 +85,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
     }
 
     fn clear(&mut self) {
-        self.rows.clear();
-        if let Some(slots) = &mut self.slots {
-            std::sync::Arc::get_mut(slots)
-                .expect("FlatMap slots uniquely owned")
-                .fill(EMPTY_SLOT);
-        }
+        self.rows.clear_preserving_slots();
     }
 }
 

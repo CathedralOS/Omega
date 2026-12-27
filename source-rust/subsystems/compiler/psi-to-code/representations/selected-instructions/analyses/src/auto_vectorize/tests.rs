@@ -2299,7 +2299,7 @@ fn small_map_rehashes_and_overwrites_past_inline_limit() {
         map.insert(step * 13, step);
         map.insert(step * 13, step + 100);
     }
-    assert!(map.slots.is_some());
+    assert!(map.entries.is_promoted());
     assert_eq!(map.entries.len(), 36);
     for step in 1u64..=36 {
         assert_eq!(map.get(&(step * 13)), Some(&(step + 100)));

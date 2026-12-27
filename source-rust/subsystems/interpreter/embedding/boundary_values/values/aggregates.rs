@@ -8,80 +8,27 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
-const IDENTITY_NODE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, type_id)
 }
 
-// Maps `StructuralTypeId` to its `AggregatePlan::nodes` index. Scans linearly
-// while small (<= 16 types) and switches to a power-of-two open-addressed slot
-// table once a schema grows past `IDENTITY_NODE_INLINE_LIMIT`.
+// Maps `StructuralTypeId` to its `AggregatePlan::nodes` index.
 #[derive(Default)]
 struct IdentityNodeTable {
-    entries: Vec<(StructuralTypeId, usize)>,
-    slots: Option<std::sync::Arc<[u32]>>, // `EMPTY_SLOT` marks vacant buckets; length is always a power of two.
+    entries: arena::InlineProbeTable<(StructuralTypeId, usize)>,
 }
 
 impl IdentityNodeTable {
     fn get(&self, type_id: StructuralTypeId) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .find(|(existing_id, _)| *existing_id == type_id)
-                .map(|(_, node_index)| *node_index);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            if self.entries[entry_index].0 == type_id {
-                return Some(self.entries[entry_index].1);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (type_id, _)) in self.entries.iter().copied().enumerate() {
-            let slot_value = u32::try_from(entry_index).expect("identity node table exceeds u32");
-            let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let hash = structural_type_id_hash(type_id);
+        self.entries
+            .get(hash, |(existing_id, _)| *existing_id == type_id)
+            .map(|&(_, node_index)| node_index)
     }
 
     fn insert(&mut self, type_id: StructuralTypeId, node_index: usize) {
-        let entry_index = self.entries.len();
-        self.entries.push((type_id, node_index));
-        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
-                self.rebuild_slots(next_slot_count);
-            } else {
-                let slot_value =
-                    u32::try_from(entry_index).expect("identity node table exceeds u32");
-                let slot_mask = slots.len() - 1;
-                let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
-                while slots[slot_position] != EMPTY_SLOT {
-                    slot_position = (slot_position + 1) & slot_mask;
-                }
-                slots[slot_position] = slot_value;
-            }
-        } else if self.entries.len() > IDENTITY_NODE_INLINE_LIMIT {
-            self.rebuild_slots(64);
-        }
+        let hash = structural_type_id_hash(type_id);
+        let _ = self.entries.push_unchecked(hash, (type_id, node_index));
     }
 }
 
@@ -1220,7 +1167,7 @@ pub(crate) mod tests {
         for step in (1u32..=36).rev() {
             table.insert(identity(step), (step * 3) as usize);
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for step in 1u32..=36 {
             assert_eq!(table.get(identity(step)), Some((step * 3) as usize));
         }

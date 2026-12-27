@@ -187,35 +187,15 @@ impl ValueFamily {
         ValueRows {
             family: self.clone(),
             rows: vec![default.clone(); self.members.len()],
-            overflow: Vec::new(),
-            overflow_slots: None,
+            overflow: arena::InlineProbeTable::new(),
             default,
         }
     }
 }
 
-const OVERFLOW_INLINE_THRESHOLD: usize = 16;
-const EMPTY_OVERFLOW_SLOT: u32 = u32::MAX;
-
-fn overflow_value_hash(value: ValueId) -> usize {
+fn overflow_value_hash(value: ValueId) -> u64 {
     use std::hash::BuildHasher;
-    arena::BuildIndexHasher.hash_one(value) as usize
-}
-
-fn place_overflow_slot(slots: &mut [u32], value: ValueId, entry_index: usize) {
-    let slot_value = u32::try_from(entry_index)
-        .ok()
-        .filter(|&slot| slot != EMPTY_OVERFLOW_SLOT)
-        .expect("ValueRows overflow entry index fits in u32 slot");
-    let mask = slots.len() - 1;
-    let mut slot_position = overflow_value_hash(value) & mask;
-    loop {
-        if slots[slot_position] == EMPTY_OVERFLOW_SLOT {
-            slots[slot_position] = slot_value;
-            return;
-        }
-        slot_position = (slot_position + 1) & mask;
-    }
+    arena::BuildIndexHasher.hash_one(value)
 }
 
 /// A row for each value of the namespace; see the module comment.
@@ -224,11 +204,8 @@ pub(crate) struct ValueRows<T> {
     family: ValueFamily,
     /// One row per family member, in member order.
     rows: Vec<T>,
-    /// Rows written for values outside the family, append-only.
-    overflow: Vec<(ValueId, T)>,
-    /// Open-addressed slot index over `overflow`, allocated only past
-    /// `OVERFLOW_INLINE_THRESHOLD` so small contexts stay compact.
-    overflow_slots: Option<std::sync::Arc<[u32]>>,
+    /// Rows written for values outside the family, append-only with lazy open-addressed lookup.
+    overflow: arena::InlineProbeTable<(ValueId, T)>,
     default: T,
 }
 
@@ -240,39 +217,6 @@ impl<T: Clone + Default> Default for ValueRows<T> {
 }
 
 impl<T: Clone> ValueRows<T> {
-    fn find_overflow_position(&self, value: ValueId) -> Option<usize> {
-        if self.overflow.is_empty() {
-            return None;
-        }
-        let Some(slots) = self.overflow_slots.as_deref() else {
-            return self
-                .overflow
-                .iter()
-                .position(|(existing, _)| *existing == value);
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = overflow_value_hash(value) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_OVERFLOW_SLOT {
-                return None;
-            }
-            let entry_index = slot_value as usize;
-            if self.overflow[entry_index].0 == value {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_overflow_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_OVERFLOW_SLOT; capacity];
-        for (entry_index, &(existing, _)) in self.overflow.iter().enumerate() {
-            place_overflow_slot(&mut slots, existing, entry_index);
-        }
-        self.overflow_slots = Some(std::sync::Arc::from(slots));
-    }
-
     pub(crate) fn get(&self, value: ValueId) -> Option<&T> {
         if let Some(position) = self.family.index(value) {
             return self.rows.get(position);
@@ -280,10 +224,13 @@ impl<T: Clone> ValueRows<T> {
         if !self.family.namespace.contains(&value.get()) {
             return None;
         }
-        Some(match self.find_overflow_position(value) {
-            Some(position) => &self.overflow[position].1,
-            None => &self.default,
-        })
+        Some(
+            self.overflow
+                .get(overflow_value_hash(value), |&(existing, _)| {
+                    existing == value
+                })
+                .map_or(&self.default, |(_, row)| row),
+        )
     }
 
     pub(crate) fn get_mut(&mut self, value: ValueId) -> Option<&mut T> {
@@ -293,36 +240,15 @@ impl<T: Clone> ValueRows<T> {
         if !self.family.namespace.contains(&value.get()) {
             return None;
         }
-        if let Some(position) = self.find_overflow_position(value) {
-            return Some(&mut self.overflow[position].1);
-        }
-        let entry_index = self.overflow.len();
-        self.overflow.push((value, self.default.clone()));
-        let entry_count = self.overflow.len();
-        if entry_count > OVERFLOW_INLINE_THRESHOLD {
-            match self.overflow_slots.as_mut() {
-                None => {
-                    let capacity = entry_count
-                        .saturating_mul(2)
-                        .max(OVERFLOW_INLINE_THRESHOLD * 2)
-                        .next_power_of_two();
-                    self.rebuild_overflow_slots(capacity);
-                }
-                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
-                    let capacity = slots.len().saturating_mul(2);
-                    self.rebuild_overflow_slots(capacity);
-                }
-                Some(slots_arc) => {
-                    let capacity = slots_arc.len();
-                    if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
-                        place_overflow_slot(slots, value, entry_index);
-                    } else {
-                        self.rebuild_overflow_slots(capacity);
-                    }
-                }
-            }
-        }
-        Some(&mut self.overflow[entry_index].1)
+        let default = &self.default;
+        let (entry_index, _) = self.overflow.insert_or_get_index(
+            overflow_value_hash(value),
+            |&(existing, _)| existing == value,
+            || (value, default.clone()),
+        );
+        self.overflow
+            .get_by_index_mut(entry_index)
+            .map(|(_, row)| row)
     }
 
     /// Fresh rows over the same family, each reading `default`.
@@ -500,7 +426,7 @@ mod tests {
         for offset in (100u64..116u64).rev() {
             *rows.get_mut(value(offset)).unwrap() = offset as usize * 3;
         }
-        assert!(rows.overflow_slots.is_none());
+        assert!(!rows.overflow.is_promoted());
         assert_eq!(rows.overflow.len(), 16);
         *rows.get_mut(value(105)).unwrap() = 777;
         assert_eq!(rows.overflow.len(), 16);
@@ -509,7 +435,7 @@ mod tests {
         for offset in (200u64..224u64).rev() {
             *rows.get_mut(value(offset)).unwrap() = offset as usize * 5;
         }
-        assert!(rows.overflow_slots.is_some());
+        assert!(rows.overflow.is_promoted());
         assert_eq!(rows.overflow.len(), 40);
         *rows.get_mut(value(210)).unwrap() = 888;
         assert_eq!(rows.overflow.len(), 40);

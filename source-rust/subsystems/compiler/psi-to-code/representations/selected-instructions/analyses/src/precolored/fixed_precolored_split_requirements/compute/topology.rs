@@ -8,8 +8,6 @@ use selected_instructions::{
 };
 
 const ADMITTED_INLINE_BITS: usize = 256; // Block IDs `0..256` live in the inline bitset without heap allocation.
-const ADMITTED_OVERFLOW_INLINE_LIMIT: usize = 16; // Linear scan threshold for overflow block IDs before hashing.
-const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for unoccupied open-addressing slots.
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -19,8 +17,7 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 #[derive(Default)]
 struct AdmittedBlockSet {
     inline_words: [u64; 4], // Inline bitset for block IDs `< ADMITTED_INLINE_BITS`.
-    overflow_entries: Vec<SelectedBlockId>, // High block IDs `>= ADMITTED_INLINE_BITS`.
-    overflow_slots: Option<std::sync::Arc<[u32]>>, // Open-addressed hash table over `overflow_entries`, allocated past `ADMITTED_OVERFLOW_INLINE_LIMIT`.
+    overflow: arena::InlineProbeTable<SelectedBlockId>, // High block IDs `>= ADMITTED_INLINE_BITS`.
 }
 
 impl AdmittedBlockSet {
@@ -29,21 +26,8 @@ impl AdmittedBlockSet {
         if bit_index < ADMITTED_INLINE_BITS {
             return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
         }
-        let Some(slots) = self.overflow_slots.as_deref() else {
-            return self.overflow_entries.contains(&block);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                return false;
-            }
-            if self.overflow_entries[entry_slot as usize] == block {
-                return true;
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        let hash = hash_block_id(block);
+        self.overflow.contains(hash, |&existing| existing == block)
     }
 
     fn insert(&mut self, block: SelectedBlockId) {
@@ -52,67 +36,10 @@ impl AdmittedBlockSet {
             self.inline_words[bit_index >> 6] |= 1u64 << (bit_index & 63);
             return;
         }
-        if self.contains(block) {
-            return;
-        }
-        let entry_index = self.overflow_entries.len();
-        self.overflow_entries.push(block);
-        if self.overflow_slots.is_some() {
-            if self.overflow_entries.len() * 2
-                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
-            {
-                self.rehash_overflow();
-            } else {
-                self.place_overflow_slot(entry_index);
-            }
-        } else if self.overflow_entries.len() > ADMITTED_OVERFLOW_INLINE_LIMIT {
-            self.rehash_overflow();
-        }
-    }
-
-    fn rehash_overflow(&mut self) {
-        let slot_count = (self.overflow_entries.len() * 2)
-            .next_power_of_two()
-            .max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, &entry_block) in self.overflow_entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("admitted block set exceeded u32 index limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "admitted block set exceeded u32 index limit"
-            );
-            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.overflow_slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_overflow_slot(&mut self, entry_index: usize) {
-        let entry_slot =
-            u32::try_from(entry_index).expect("admitted block set exceeded u32 index limit");
-        assert!(
-            entry_slot != EMPTY_SLOT,
-            "admitted block set exceeded u32 index limit"
-        );
-        let block_hash = hash_block_id(self.overflow_entries[entry_index]);
-        let Some(slots) = self
-            .overflow_slots
-            .as_mut()
-            .and_then(std::sync::Arc::get_mut)
-        else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (block_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = entry_slot;
+        let hash = hash_block_id(block);
+        let _ = self
+            .overflow
+            .insert_unique(hash, |&existing| existing == block, block);
     }
 }
 
@@ -245,8 +172,8 @@ mod tests {
             set.insert(block);
             set.insert(block);
         }
-        assert!(set.overflow_slots.is_some());
-        assert_eq!(set.overflow_entries.len(), 36);
+        assert!(set.overflow.is_promoted());
+        assert_eq!(set.overflow.len(), 36);
         for step in 0u32..36 {
             assert!(set.contains(SelectedBlockId(300 + step * 5)));
         }

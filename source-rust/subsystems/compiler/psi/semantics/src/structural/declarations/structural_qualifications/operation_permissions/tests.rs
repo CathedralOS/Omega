@@ -8,11 +8,11 @@ fn permission_answers_keep_their_keys_when_the_index_takes_over() {
     for key in 0..16 {
         answers.insert(key * 2, Some(key));
     }
-    assert!(answers.slots.is_none());
+    assert!(!answers.rows.is_promoted());
     for key in 16..128 {
         answers.insert(key * 2, Some(key));
     }
-    assert!(answers.slots.is_some());
+    assert!(answers.rows.is_promoted());
     // Insert into every gap in reverse order. None is a pending
     // judgment, distinct from an absent key or a completed answer.
     for key in (0..128).rev() {

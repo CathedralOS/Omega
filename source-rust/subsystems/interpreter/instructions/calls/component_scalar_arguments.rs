@@ -14,11 +14,9 @@ use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarType, Structural
 use std::hash::BuildHasher;
 use terminal_psi::{StructuralAccess, StructuralFieldType};
 
-// :SmallOpenTable Below 16 entries we scan `entries` linearly to skip the heap
-// allocation for `slots`; once we cross `INLINE_LOOKUP_LIMIT` we allocate a
-// power-of-two open-addressed index table at <= 50% load factor.
-const INLINE_LOOKUP_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+// :SmallOpenTable Below 16 entries `InlineProbeTable` scans entries linearly to
+// skip heap slot allocation; past 16 entries it allocates a power-of-two
+// open-addressed index table at <= 50% load factor.
 
 fn hash_runtime_coordinates(place: &StructuralRuntimePlace) -> u64 {
     let segment_hash = arena::BuildIndexHasher.hash_one(place.path.as_slice());
@@ -51,34 +49,17 @@ fn hash_canonical_segments(segments: &[CanonicalStructuralPathSegment]) -> u64 {
 // :SmallOpenTable
 #[derive(Default)]
 pub(crate) struct LentScalarViewTable {
-    entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>, // Cached hash + key + prior loan access + lent cell.
-    slots: Option<std::sync::Arc<[u32]>>, // Allocated once `entries.len() > INLINE_LOOKUP_LIMIT`.
+    entries: arena::InlineProbeTable<(ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>, // Key + prior loan access + lent cell.
 }
 
 impl LentScalarViewTable {
-    fn find_index_with_hash(&self, key_hash: u64, key: &ScalarStorageAddressKey) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|(entry_hash, existing, _, _)| {
-                    *entry_hash == key_hash && existing == key
-                });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            let (entry_hash, existing, _, _) = &self.entries[entry_index];
-            if *entry_hash == key_hash && existing == key {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+    fn find_with_hash(
+        &self,
+        key_hash: u64,
+        key: &ScalarStorageAddressKey,
+    ) -> Option<&(ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)> {
+        self.entries
+            .get(key_hash, |(existing, _, _)| existing == key)
     }
 
     fn insert_new(
@@ -88,93 +69,24 @@ impl LentScalarViewTable {
         access: ScalarLoanAccess,
         cell: ScalarCell,
     ) {
-        let entry_index = self.entries.len();
-        self.entries.push((key_hash, key, access, cell));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_hash, _, _, _)) in self.entries.iter().enumerate() {
-            let slot_value =
-                u32::try_from(entry_index).expect("lent scalar view table exceeds u32");
-            let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = self.entries[entry_index].0;
-        let slot_value = u32::try_from(entry_index).expect("lent scalar view table exceeds u32");
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
+        let _ = self.entries.push_unchecked(key_hash, (key, access, cell));
     }
 }
 
 // :SmallOpenTable
 struct DestinationLeafTable {
-    entries: Vec<(
-        u64,
+    entries: arena::InlineProbeTable<(
         Vec<CanonicalStructuralPathSegment>,
         Option<StorageLeafKind>, // Taken as each prepared cell matches; `None` catches duplicate claims.
     )>,
-    slots: Option<std::sync::Arc<[u32]>>,
     remaining: usize, // Must reach zero after matching every prepared cell so no guest leaf is left unbound.
 }
 
 impl DestinationLeafTable {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
-            slots: None,
+            entries: arena::InlineProbeTable::with_capacity(capacity),
             remaining: 0,
-        }
-    }
-
-    fn find_index_with_hash(
-        &self,
-        key_hash: u64,
-        segments: &[CanonicalStructuralPathSegment],
-    ) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self.entries.iter().position(|(entry_hash, existing, _)| {
-                *entry_hash == key_hash && existing.as_slice() == segments
-            });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            let (entry_hash, existing, _) = &self.entries[entry_index];
-            if *entry_hash == key_hash && existing.as_slice() == segments {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
@@ -184,21 +96,16 @@ impl DestinationLeafTable {
         kind: StorageLeafKind,
     ) -> Result<(), TerminalInterpretError> {
         let key_hash = hash_canonical_segments(&segments);
-        if self.find_index_with_hash(key_hash, &segments).is_some() {
+        if self
+            .entries
+            .contains(key_hash, |(existing, _)| existing == &segments)
+        {
             return Err(malformed());
         }
-        let entry_index = self.entries.len();
-        self.entries.push((key_hash, segments, Some(kind)));
+        let _ = self
+            .entries
+            .push_unchecked(key_hash, (segments, Some(kind)));
         self.remaining += 1;
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
         Ok(())
     }
 
@@ -211,84 +118,31 @@ impl DestinationLeafTable {
     ) -> Option<StorageLeafKind> {
         let destination_slot = if self
             .entries
-            .get(hint_index)
-            .is_some_and(|(_, candidate, _)| candidate.as_slice() == segments)
+            .get_by_index(hint_index)
+            .is_some_and(|(candidate, _)| candidate.as_slice() == segments)
         {
             Some(hint_index)
         } else {
             let key_hash = hash_canonical_segments(segments);
-            self.find_index_with_hash(key_hash, segments)
+            self.entries
+                .get_index(key_hash, |(existing, _)| existing.as_slice() == segments)
         };
-        let kind = destination_slot.and_then(|slot| self.entries[slot].2.take())?;
+        let kind =
+            destination_slot.and_then(|slot| self.entries.get_by_index_mut(slot)?.1.take())?;
         self.remaining -= 1;
         Some(kind)
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let slot_value =
-                u32::try_from(entry_index).expect("destination leaf table exceeds u32");
-            let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = self.entries[entry_index].0;
-        let slot_value = u32::try_from(entry_index).expect("destination leaf table exceeds u32");
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
     }
 }
 
 // :SmallOpenTable
 struct ScalarAddressTable {
-    entries: Vec<(u64, ScalarStorageAddressKey, ScalarStorageAddress)>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<(ScalarStorageAddressKey, ScalarStorageAddress)>,
 }
 
 impl ScalarAddressTable {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
-            slots: None,
-        }
-    }
-
-    fn find_index_with_hash(&self, key_hash: u64, key: &ScalarStorageAddressKey) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|(entry_hash, existing, _)| *entry_hash == key_hash && existing == key);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            let (entry_hash, existing, _) = &self.entries[entry_index];
-            if *entry_hash == key_hash && existing == key {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
+            entries: arena::InlineProbeTable::with_capacity(capacity),
         }
     }
 
@@ -298,53 +152,19 @@ impl ScalarAddressTable {
         original: &ScalarStorageAddress,
     ) -> Result<(), TerminalInterpretError> {
         let key_hash = hash_address_key(&key);
-        if let Some(entry_index) = self.find_index_with_hash(key_hash, &key) {
-            if &self.entries[entry_index].2 != original {
+        if let Some((_, existing)) = self
+            .entries
+            .get(key_hash, |(existing_key, _)| existing_key == &key)
+        {
+            if existing != original {
                 return Err(malformed());
             }
             return Ok(());
         }
-        let entry_index = self.entries.len();
-        self.entries.push((key_hash, key, original.clone()));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
-            self.rehash();
-        }
+        let _ = self
+            .entries
+            .push_unchecked(key_hash, (key, original.clone()));
         Ok(())
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
-            let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let key_hash = self.entries[entry_index].0;
-        let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = slot_value;
     }
 }
 
@@ -528,9 +348,8 @@ impl PreparedScalarArgument {
         for prepared in self.cells {
             let access = prepared.loan_access(self.access);
             let key_hash = hash_address_key(&prepared.source);
-            let borrowed = match views.find_index_with_hash(key_hash, &prepared.source) {
-                Some(entry_index) => {
-                    let (_, _, prior, previous) = &views.entries[entry_index];
+            let borrowed = match views.find_with_hash(key_hash, &prepared.source) {
+                Some((_, prior, previous)) => {
                     if !access.may_alias(*prior) {
                         return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                             "component inputs overlap an exclusive scalar home",
@@ -639,7 +458,7 @@ impl LentScalarArgument {
         }
         // Validate every staged address against existing guest borrowings before
         // inserting any cell or address so a conflict leaves the child untouched.
-        for (_, key, address) in &addresses.entries {
+        for (key, address) in addresses.entries.as_slice() {
             if let Some(existing) = child.component_borrowed_addresses.get(key)
                 && (self.access != StructuralAccess::SharedBorrow || existing != address)
             {
@@ -660,7 +479,7 @@ impl LentScalarArgument {
                 }
             }
         }
-        for (_, key, address) in addresses.entries {
+        for (key, address) in addresses.entries.into_vec() {
             if !child.component_borrowed_addresses.contains_key(&key) {
                 child.component_borrowed_addresses.insert(key, address)?;
             }
@@ -714,7 +533,7 @@ mod tests {
             );
             paths.push(path);
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         assert_eq!(table.remaining, 36);
         for (step_index, path) in paths.iter().rev().enumerate() {
             assert!(table.take_with_hint(step_index, path).is_some());

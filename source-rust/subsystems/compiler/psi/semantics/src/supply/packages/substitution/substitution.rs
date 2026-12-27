@@ -25,9 +25,6 @@ enum Comparison {
     Callable(CallableContractId, CallableContractId),
 }
 
-const SEEN_COMPARISON_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 fn hash_comparison(comparison: Comparison) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(comparison)
@@ -35,57 +32,14 @@ fn hash_comparison(comparison: Comparison) -> u64 {
 
 #[derive(Default)]
 struct SeenComparisonSet {
-    entries: Vec<Comparison>, // Linearly scanned up to `SEEN_COMPARISON_INLINE_LIMIT` before promoting.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index (`EMPTY_SLOT = u32::MAX`) once promoted.
+    entries: arena::InlineProbeTable<Comparison>,
 }
 
 impl SeenComparisonSet {
     fn insert(&mut self, comparison: Comparison) -> bool {
-        if self.slots.is_none() {
-            if self.entries.contains(&comparison) {
-                return false;
-            }
-            self.entries.push(comparison);
-            if self.entries.len() > SEEN_COMPARISON_INLINE_LIMIT {
-                self.rebuild_slots((SEEN_COMPARISON_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("SeenComparisonSet slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_comparison(comparison) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push(comparison);
-                slots[slot_position] = entry_index as u32;
-                return true;
-            }
-            if self.entries[slot_value as usize] == comparison {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &entry_comparison) in self.entries.iter().enumerate() {
-            let mut slot_position = (hash_comparison(entry_comparison) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let hash = hash_comparison(comparison);
+        self.entries
+            .insert_unique(hash, |existing| *existing == comparison, comparison)
     }
 }
 
@@ -645,7 +599,7 @@ mod seen_comparison_set_tests {
             assert!(seen.insert(pair));
             assert!(!seen.insert(pair));
         }
-        assert!(seen.slots.is_some());
+        assert!(seen.entries.is_promoted());
         for step in 1..=48u64 {
             let pair = if step % 2 == 0 {
                 Comparison::Storage(

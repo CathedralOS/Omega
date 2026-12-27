@@ -34,20 +34,15 @@ pub(crate) mod retirement;
 
 type OriginKey = (MachineId, ClaimId, ContentProjectionIdentity);
 
-const TRAVERSAL_TABLE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 /// Flat inline-16-to-open-addressed table for ancestry & retirement traversals.
 pub(super) struct TraversalTable<K, V> {
-    entries: Vec<(K, V)>, // Insertion-ordered (key, value) pairs; scanned linearly while <= 16 entries.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` once > 16 entries; EMPTY_SLOT = u32::MAX.
+    entries: arena::InlineProbeTable<(K, V)>,
 }
 
 impl<K, V> Default for TraversalTable<K, V> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
-            slots: None,
+            entries: arena::InlineProbeTable::new(),
         }
     }
 }
@@ -57,75 +52,27 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
         std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, target_key)
     }
 
-    fn find_entry(&self, target_key: &K) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|(existing_key, _)| existing_key == target_key);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (Self::key_hash(target_key) as usize) & slot_mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = slot_value as usize;
-            if self.entries[entry_index].0 == *target_key {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (existing_key, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (Self::key_hash(existing_key) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = entry_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
     pub(super) fn get(&self, target_key: &K) -> Option<&V> {
-        let entry_index = self.find_entry(target_key)?;
-        Some(&self.entries[entry_index].1)
+        let hash = Self::key_hash(target_key);
+        self.entries
+            .get(hash, |(existing_key, _)| existing_key == target_key)
+            .map(|(_, value)| value)
     }
 
     pub(super) fn get_mut(&mut self, target_key: &K) -> Option<&mut V> {
-        let entry_index = self.find_entry(target_key)?;
-        Some(&mut self.entries[entry_index].1)
+        let hash = Self::key_hash(target_key);
+        self.entries
+            .get_mut(hash, |(existing_key, _)| existing_key == target_key)
+            .map(|(_, value)| value)
     }
 
     pub(super) fn insert_if_absent(&mut self, target_key: K, value: V) -> bool {
-        if self.find_entry(&target_key).is_some() {
-            return false;
-        }
-        let entry_index = self.entries.len();
-        self.entries.push((target_key, value));
-        if let Some(slots) = self.slots.as_mut() {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
-                self.rebuild_slots(next_slot_count);
-            } else {
-                let slots =
-                    std::sync::Arc::get_mut(slots).expect("TraversalTable slots uniquely owned");
-                let slot_mask = slots.len() - 1;
-                let mut slot_position = (Self::key_hash(&target_key) as usize) & slot_mask;
-                while slots[slot_position] != EMPTY_SLOT {
-                    slot_position = (slot_position + 1) & slot_mask;
-                }
-                slots[slot_position] = entry_index as u32;
-            }
-        } else if self.entries.len() > TRAVERSAL_TABLE_INLINE_LIMIT {
-            self.rebuild_slots(64);
-        }
-        true
+        let hash = Self::key_hash(&target_key);
+        self.entries.insert_unique(
+            hash,
+            |(existing_key, _)| existing_key == &target_key,
+            (target_key, value),
+        )
     }
 }
 
@@ -747,7 +694,7 @@ mod traversal_table_tests {
             table.insert_if_absent(entry_key, step * 10);
             table.insert_if_absent(entry_key, step * 100);
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for step in 1u64..=36 {
             let entry_key = (
                 MachineId::new(step).expect("nonzero machine"),
@@ -769,7 +716,7 @@ mod traversal_table_tests {
             .collect();
         let mut frontier = LiveClaimFrontier::from_roots(&roots);
         assert_eq!(frontier.live_count, 24);
-        assert!(frontier.states.slots.is_some());
+        assert!(frontier.states.entries.is_promoted());
 
         let claim_3 = ClaimId::new(3).expect("nonzero claim");
         let claim_25 = ClaimId::new(25).expect("nonzero claim");

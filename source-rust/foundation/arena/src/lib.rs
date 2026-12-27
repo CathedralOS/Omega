@@ -103,6 +103,9 @@ pub use handle_set::{HandleSet, HandleSetIntoIter};
 mod id_table;
 pub use id_table::{IdSet, IdTable, IdTableBuildError, NonDenseIdentities, NumericId};
 
+mod inline_probe_table;
+pub use inline_probe_table::InlineProbeTable;
+
 mod normalized_set;
 pub use normalized_set::NormalizedIdentitySet;
 
