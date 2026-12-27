@@ -1079,14 +1079,35 @@ fn carrier_paths_may_overlap(left: &[PathSegment], right: &[PathSegment]) -> boo
     for (index, (left_segment, right_segment)) in left.iter().zip(right).enumerate() {
         let distinct_siblings = match (left_segment, right_segment) {
             (PathSegment::Field(left_field), PathSegment::Field(right_field)) => {
-                left_field != right_field
+                Some(left_field != right_field)
             }
             (PathSegment::FixedIndex(left_index), PathSegment::FixedIndex(right_index)) => {
-                left_index != right_index
+                Some(left_index != right_index)
             }
             (PathSegment::FixedIndex(_), PathSegment::RuntimeIndex { .. })
-            | (PathSegment::RuntimeIndex { .. }, PathSegment::FixedIndex(_)) => false,
-            _ => return true,
+            | (PathSegment::RuntimeIndex { .. }, PathSegment::FixedIndex(_)) => Some(false),
+            (PathSegment::AllElements, _)
+            | (_, PathSegment::AllElements)
+            | (PathSegment::Case(_), _)
+            | (_, PathSegment::Case(_))
+            | (PathSegment::FixedRange { .. }, _)
+            | (_, PathSegment::FixedRange { .. })
+            | (PathSegment::RepresentationView { .. }, _)
+            | (_, PathSegment::RepresentationView { .. })
+            | (PathSegment::Referent, _)
+            | (_, PathSegment::Referent)
+            | (PathSegment::RuntimeIndex { .. }, PathSegment::RuntimeIndex { .. })
+            | (
+                PathSegment::Field(_),
+                PathSegment::FixedIndex(_) | PathSegment::RuntimeIndex { .. },
+            )
+            | (
+                PathSegment::FixedIndex(_) | PathSegment::RuntimeIndex { .. },
+                PathSegment::Field(_),
+            ) => None,
+        };
+        let Some(distinct_siblings) = distinct_siblings else {
+            return true;
         };
         if distinct_siblings {
             // Only the unexamined suffixes can still reach a common referent.

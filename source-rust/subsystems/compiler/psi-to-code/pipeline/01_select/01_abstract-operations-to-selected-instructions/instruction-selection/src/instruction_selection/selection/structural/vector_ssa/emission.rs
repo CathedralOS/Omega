@@ -302,10 +302,12 @@ pub(crate) fn emit_splat_into_stack_slot(
     let Some((0, lane_bytes)) = storage.element_offset(0) else {
         return Ok(false);
     };
-    let half_width = match (shape.byte_size, lane_bytes) {
-        (8, 1 | 2) => true,
-        (16 | 32 | 64, 1 | 2 | 4 | 8) => false,
-        _ => return Ok(false),
+    let Some(half_width) = (match (shape.byte_size, lane_bytes) {
+        (8, 1 | 2) => Some(true),
+        (16 | 32 | 64, 1 | 2 | 4 | 8) => Some(false),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     if u32::try_from(elements.len())
         .ok()
