@@ -419,7 +419,8 @@ public machine test_uses_only_live_calling_policy_rows(
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     // Both inactive rows look like matches. Neither can affect the default.
     match bufs.input_program.entry {
-        |abstract_ir|::EntryInput::Declared { custody, policy } -> {
+        |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
+            let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
             mutable next: |abstract_ir|::AdmittedCallingPolicyInput = policy;
             next.settled_count = 0;
             next.policy_declaring_app_0 = 100;
@@ -926,7 +927,8 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     // The second slot holds a competing match but is outside the live slice.
     match bufs.input_program.entry {
-        |abstract_ir|::EntryInput::Declared { custody, policy } -> {
+        |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
+            let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
             mutable next: |abstract_ir|::AdmittedCallingPolicyInput = policy;
             next.settled_abi_1 = 7;
             next.settled_target_1 = (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1;
