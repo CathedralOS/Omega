@@ -886,6 +886,28 @@ public machine collect(
                                         lhs,
                                         rhs,
                                         program
+                                    )) || (postcondition && |embed_equations|::retain_plain_ensures_sub_bound(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        machine_index,
+                                        generation,
+                                        expression.operator,
+                                        lhs,
+                                        rhs,
+                                        program
+                                    )) || (postcondition && |pb_lin|::retain_ensures_param_field_add_const(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        generation,
+                                        expression.operator,
+                                        lhs,
+                                        rhs,
+                                        program
                                     )),
                                 _ -> false
                             }

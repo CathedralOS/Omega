@@ -85,9 +85,62 @@ machine region(
     }
 }
 
-// Inline record fields and fixed array elements preserve the storage root.
-// Align the chains before comparing. A prefix overlaps its descendants.
-// Different index instructions never imply different elements.
+data ConstIndex [copy] {
+    known: bool8;
+    value: u64;
+}
+
+machine const_index_value(
+    program: @|lpir|::LoweredProgram,
+    id: u32
+) -> ConstIndex {
+    let peeled: u32 = |bounds|::unique_immutable_init(program, id);
+    let idx: u64 = peeled as u64;
+    let outcome: ConstIndex = match idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> ConstIndex { known: false, value: 0u64 },
+        false -> {
+            let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, idx - 1u64);
+            match {
+                inst.op == |lpir|::OP_CONST_UINT -> ConstIndex { known: true, value: inst.imm_u64 },
+                inst.op == |lpir|::OP_CAST && (inst.type_id as u32) == |lowered_types|::TYPE_U64 -> {
+                    let src: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
+                    let src_idx: u64 = src as u64;
+                    match src_idx == 0u64 || src_idx >(program.inst_count as u64) || src_idx > program.insts.length {
+                        true -> ConstIndex { known: false, value: 0u64 },
+                        false -> {
+                            let src_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, src_idx - 1u64);
+                            let src_ty: u32 = src_inst.type_id as u32;
+                            let unsigned_src: bool8 = src_ty == |lowered_types|::TYPE_U8 || src_ty == |lowered_types|::TYPE_U16 || src_ty == |lowered_types|::TYPE_U32
+                                || src_ty == |lowered_types|::TYPE_U64;
+                            match src_inst.op == |lpir|::OP_CONST_UINT && unsigned_src {
+                                true -> ConstIndex { known: true, value: src_inst.imm_u64 },
+                                false -> ConstIndex { known: false, value: 0u64 }
+                            }
+                        }
+                    }
+                },
+                _ -> ConstIndex { known: false, value: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+machine distinct_const_indices(
+    program: @|lpir|::LoweredProgram,
+    first_index: u32,
+    second_index: u32
+) -> bool8 {
+    let left: ConstIndex = const_index_value(program, first_index);
+    let right: ConstIndex = const_index_value(program, second_index);
+    left.known && right.known && left.value != right.value
+}
+
+// Inline record fields, fixed array elements, and directly indexed elements of
+// the same root slice/array preserve the storage root. Align the chains before
+// comparing: a prefix overlaps its descendants, while two distinct field
+// offsets or provably distinct constant unsigned indices at an aligned step
+// denote disjoint elements. Non-constant or equal indices fail closed.
 machine projection_depth(
     program: @|lpir|::LoweredProgram,
     root: u32,
@@ -111,11 +164,16 @@ machine projection_depth(
                 count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE && kind != |lowered_types|::TY_KIND_ARRAY ->
                     0,
                 row.op == |lpir|::OP_INDEX_READ -> {
-                    let array: u32 = |lpir|::insts_at(program, parent - 1).type_id as u32;
-                    match |lowered_types|::type_kind(@program.types.pool, array) == |lowered_types|::TY_KIND_ARRAY && |lowered_types|::type_data_a(
-                            @program.types.pool,
-                            array
-                        ) == row.type_id {
+                    let raw_parent: u32 = |lpir|::insts_at(program, parent - 1).type_id as u32;
+                    let unwrapped: u32 = match |lowered_types|::type_kind(@program.types.pool, raw_parent) == |lowered_types|::TY_KIND_REFERENCE {
+                        true -> |lowered_types|::type_data_a(@program.types.pool, raw_parent),
+                        false -> raw_parent
+                    };
+                    let container_kind: u8 = |lowered_types|::type_kind(@program.types.pool, unwrapped);
+                    let direct_root_slice: bool8 = container_kind == |lowered_types|::TY_KIND_SLICE && |bounds|::loaded_local(program, row.arg_a) == root
+                        && root != 0;
+                    let valid_container: bool8 = container_kind == |lowered_types|::TY_KIND_ARRAY || direct_root_slice;
+                    match valid_container && |lowered_types|::type_data_a(@program.types.pool, unwrapped) == row.type_id {
                         true -> projection_depth(program, root, row.arg_a, count +| 1, remaining - 1),
                         false -> 0
                     }
@@ -144,6 +202,8 @@ machine different_fields(
             let second_value: |lpir|::LoweredInst = |lpir|::insts_at(program, (right - 1) as u64);
             let x_field: bool8 = first_value.op == |lpir|::OP_FIELD_READ || first_value.op == |lpir|::OP_FIELD_WRITE;
             let y_field: bool8 = second_value.op == |lpir|::OP_FIELD_READ || second_value.op == |lpir|::OP_FIELD_WRITE;
+            let x_index: bool8 = first_value.op == |lpir|::OP_INDEX_READ;
+            let y_index: bool8 = second_value.op == |lpir|::OP_INDEX_READ;
             let x_off: u64 = match first_value.op == |lpir|::OP_FIELD_WRITE {
                 true -> first_value.imm_u64,
                 false -> first_value.arg_b as u64
@@ -156,6 +216,7 @@ machine different_fields(
                 first > second -> different_fields(program, first_value.arg_a, first - 1, right, second),
                 second > first -> different_fields(program, left, first, second_value.arg_a, second - 1),
                 x_field && y_field && x_off != y_off -> true,
+                x_index && y_index && distinct_const_indices(program, first_value.arg_b, second_value.arg_b) -> true,
                 !(x_field && y_field) && first_value.op != second_value.op -> false,
                 _ -> different_fields(program, first_value.arg_a, first - 1, second_value.arg_a, second - 1)
             }
@@ -180,7 +241,8 @@ machine matches_loan(
             index_or_field: requested.offset
         }
     ];
-    let nested: bool8 = existing.field && requested.field && existing.offset == requested.offset && existing.value != 0 && requested.value != 0;
+    let nested: bool8 = existing.value != 0 && requested.value != 0 && existing.root != 0 && existing.root == requested.root && existing.field == requested.field
+        && (!existing.field || existing.offset == requested.offset);
     let left: u64 = match nested {
         true -> projection_depth(program, existing.root, existing.value, 0, program.insts.length),
         false -> 0
@@ -189,7 +251,7 @@ machine matches_loan(
         true -> projection_depth(program, requested.root, requested.value, 0, program.insts.length),
         false -> 0
     };
-    let separate: bool8 = left > 1 && right > 1 && different_fields(program, existing.value, left, requested.value, right);
+    let separate: bool8 = left > 0 && right > 0 && different_fields(program, existing.value, left, requested.value, right);
     let outcome: bool8 = match query {
         LoanQuery::Inherited { incoming } ->
             !separate && left == right && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
@@ -2239,7 +2301,7 @@ machine peel_single_call_arg(
             };
             let has_loan: bool8 = active > 0 && active <= workspace.loans.length && |check_workspace|::loans_at(workspace, active - 1).instruction == arg_id;
             match {
-                access > |lowered_types|::REF_ACCESS_MUTABLE -> PeelCallStep { ok: false, next_active: active, safe: false },
+                access > |lowered_types|::REF_ACCESS_WRITE_ONLY -> PeelCallStep { ok: false, next_active: active, safe: false },
                 !has_loan && window && access == |lowered_types|::REF_ACCESS_SHARED && |check_workspace|::val_origin_local_at(workspace, arg_slot) == |lpir|::LOCAL_NONE ->
                     PeelCallStep { ok: true, next_active: active, safe: true },
                 !has_loan || active == 0 || active > workspace.loans.length || |check_workspace|::first_use_at(workspace, arg_slot) != inner_call_id || |check_workspace|::loans_at(workspace, active - 1).access != access ->
@@ -2783,7 +2845,7 @@ machine finish_call_temporaries(
                             let has_loan: bool8 = active > 0 && active <= workspace.loans.length && |check_workspace|::loans_at(workspace, active - 1).instruction == id;
                             match {
                                 |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE -> none,
-                                access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE -> none,
+                                access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_WRITE_ONLY -> none,
                                 !window && formal != argument.type_id -> none,
                                 window && !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id as u32) -> none,
                                 !has_loan && window && access == |lowered_types|::REF_ACCESS_SHARED && |check_workspace|::val_origin_local_at(workspace, slot) == |lpir|::LOCAL_NONE ->
@@ -2906,8 +2968,12 @@ machine finish_call_temporaries(
                                 true -> |lowered_types|::type_data_b(@facts.pool, formal),
                                 false -> |lowered_types|::REF_ACCESS_SHARED
                             };
-                            let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
-                                && (callee_preserves || referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal))));
+                            let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || ((formal_access == |lowered_types|::REF_ACCESS_MUTABLE
+                                || formal_access == |lowered_types|::REF_ACCESS_WRITE_ONLY) && (callee_preserves || referent_is_value_storage(
+                                program,
+                                facts,
+                                |lowered_types|::type_data_a(@facts.pool, formal)
+                            )));
                             let direct_call: bool8 = argument.op == |lpir|::OP_CALL && argument.imm_u64 > 0 && |check_workspace|::inst_slot_in_window(
                                 workspace,
                                 slot
@@ -3172,7 +3238,7 @@ machine retire_temporary_loans_masked(
                         root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) || |check_workspace|::loan_head_at(workspace, root - 1) as u64 != count -> {},
                         _ -> {
                             let preserved: bool8 = (preserve_mask & 1u64) != 0u64;
-                            match may_write && !preserved && loan.access == |lowered_types|::REF_ACCESS_MUTABLE {
+                            match may_write && !preserved && (loan.access == |lowered_types|::REF_ACCESS_MUTABLE || loan.access == |lowered_types|::REF_ACCESS_WRITE_ONLY) {
                                 true -> forget_scalar(states, root - 1),
                                 false -> {}
                             };

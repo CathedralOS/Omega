@@ -11360,7 +11360,8 @@ public machine test_result_lower_bound_twins()
             param_local: 1u32,
             allow_zero_param: true,
             has_zero_or_const: true,
-            zero_or_const_min: 4096u64
+            zero_or_const_min: 4096u64,
+            strict: false
         }
     );
     program.result_lower_bound_count = 1u64;
@@ -11468,7 +11469,8 @@ public machine test_nonzero_result_lower_bound_caller_twins()
             param_local: 0u32,
             allow_zero_param: false,
             has_zero_or_const: true,
-            zero_or_const_min: 4096u64
+            zero_or_const_min: 4096u64,
+            strict: false
         }
     );
     program.result_lower_bound_count = 1u64;

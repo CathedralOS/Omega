@@ -250,7 +250,164 @@ machine comparison_extra_holds(
             true -> program.guard_count,
             false -> program.guards.length
         };
-        l_loc != 0u32 && r_loc != 0u32 && scan_cg(program, caller_machine_idx, l_loc, left_len, r_loc, right_len, strict, 0u64, limit)
+        let direct_ok: bool8 = l_loc != 0u32 && r_loc != 0u32 && scan_cg(program, caller_machine_idx, l_loc, left_len, r_loc, right_len, strict, 0u64, limit);
+        direct_ok || (!left_len && r_loc != 0u32 && add_const_guard_proves_pair(
+            program,
+            facts,
+            verdict,
+            caller_machine_idx,
+            left,
+            r_loc,
+            right_len,
+            strict,
+            limit
+        ))
+    }
+
+    machine exact_const_u64(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> u64 {
+        let uid: u64 = |branch_bounds|::unique_immutable_init(program, value_id) as u64;
+        let outcome: u64 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::MAX_CHECKED_VALUES {
+            true -> 0u64,
+            false -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, uid - 1u64);
+                match inst.op == |lpir|::OP_CONST_UINT {
+                    true -> inst.imm_u64,
+                    false -> {
+                        let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, uid - 1u64);
+                        match iv.known && iv.minimum >= 0i128 && iv.minimum == iv.maximum && iv.maximum <= 18446744073709551615i128 {
+                            true -> iv.minimum as u64,
+                            false -> 0u64
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_exact_const_u64(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> bool8 {
+        let uid: u64 = |branch_bounds|::unique_immutable_init(program, value_id) as u64;
+        let outcome: bool8 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::MAX_CHECKED_VALUES {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, uid - 1u64);
+                let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, uid - 1u64);
+                inst.op == |lpir|::OP_CONST_UINT || (iv.known && iv.minimum >= 0i128 && iv.minimum == iv.maximum && iv.maximum <= 18446744073709551615i128)
+            }
+        };
+        outcome
+    }
+
+    machine add_const_guard_proves_pair(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        left: u32,
+        r_loc: u32,
+        r_len: bool8,
+        strict: bool8,
+        limit: u64
+    ) -> bool8
+        requires limit <= program.guards.length
+    {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, left));
+        let uid: u64 = unwrapped as u64;
+        let outcome: bool8 = match uid == 0u64 || uid > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, uid - 1u64);
+                let exact_add: bool8 = inst.op == |lpir|::OP_ADD && inst.imm_u64 == 0u64 && inst.type_id == |lowered_types|::TYPE_U64 && (uid - 1u64) < |cverdict|::exact_arithmetic_proved_len(verdict)
+                    && |cverdict|::exact_arithmetic_proved_at(verdict, uid - 1u64);
+                match !exact_add {
+                    true -> false,
+                    false -> {
+                        let loc_a: u32 = |branch_bounds|::stable_local(program, inst.arg_a);
+                        let loc_b: u32 = |branch_bounds|::stable_local(program, inst.arg_b);
+                        let ok_ab: bool8 = loc_a != 0u32 && is_exact_const_u64(program, verdict, inst.arg_b) && scan_cg_add(
+                            program,
+                            caller_machine_idx,
+                            loc_a,
+                            r_loc,
+                            r_len,
+                            exact_const_u64(program, verdict, inst.arg_b),
+                            strict,
+                            0u64,
+                            limit
+                        );
+                        ok_ab || (loc_b != 0u32 && is_exact_const_u64(program, verdict, inst.arg_a) && scan_cg_add(
+                            program,
+                            caller_machine_idx,
+                            loc_b,
+                            r_loc,
+                            r_len,
+                            exact_const_u64(program, verdict, inst.arg_a),
+                            strict,
+                            0u64,
+                            limit
+                        ))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_cg_add(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        base_loc: u32,
+        r_loc: u32,
+        r_len: bool8,
+        add_k: u64,
+        strict: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.guards.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> false,
+            false -> {
+                let group: |lpir|::EntryGuard = |lpir|::guards_at(program, index);
+                let hit: bool8 = group.machine_id == caller_machine_idx && match group.predicate {
+                    |lpir|::ScalarGuard::Window { start, buffer, count } ->
+                        r_len && start == base_loc && buffer == r_loc && match strict {
+                            true -> add_k < count,
+                            false -> add_k <= count
+                        },
+                    |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                        value.field == 0u32 && upper.field == 0u32 && value.local == base_loc && !value.is_length && upper.local == r_loc && upper.is_length == r_len
+                            && match strict {
+                            true -> add_k < delta,
+                            false -> add_k <= delta
+                        },
+                    |lpir|::ScalarGuard::Ordered { .. } -> false,
+                    |lpir|::ScalarGuard::Alternative { .. } -> false,
+                    |lpir|::ScalarGuard::Affine { .. } -> false,
+                    |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lpir|::ScalarGuard::LengthBound { .. } -> false,
+                    |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lpir|::ScalarGuard::NotEqual { .. } -> false,
+                    |lpir|::ScalarGuard::NoWrap { .. } -> false,
+                    |lpir|::ScalarGuard::LinearRelation { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_cg_add(program, caller_machine_idx, base_loc, r_loc, r_len, add_k, strict, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
     }
 
     machine scan_cg(
@@ -1744,7 +1901,19 @@ machine comparison_pass3_holds(
     );
     let sum_lt_ok: bool8 = !bp_efb_ok && !bp_scalar_ok && !rfi_len_ok && is_le && !eff_left_length && block < workspace.dominators.length && carrier == |lowered_types|::TYPE_U64
         && dom_sum_or_plus1_holds(program, facts, workspace, verdict, block, eff_left, eff_right, eff_right_length);
-    bp_efb_ok || bp_scalar_ok || rfi_len_ok || sum_lt_ok || comparison_pass4_holds(
+    let offset_len_ok: bool8 = !bp_efb_ok && !bp_scalar_ok && !rfi_len_ok && !sum_lt_ok && !is_eq && !eff_left_length && eff_right_length && block < |check_workspace|::MAX_MACHINE_BLOCKS
+        && carrier == |lowered_types|::TYPE_U64 && caller_offset_guard_proves_add_len(
+        program,
+        facts,
+        workspace,
+        verdict,
+        caller_machine_idx,
+        block,
+        eff_left,
+        eff_right,
+        is_lt
+    );
+    bp_efb_ok || bp_scalar_ok || rfi_len_ok || sum_lt_ok || offset_len_ok || comparison_pass4_holds(
         program,
         facts,
         workspace,
@@ -5941,6 +6110,149 @@ machine cp_caller_eq_bridge_holds(
                 match bridge_l1 || bridge_l2 || bridge_r1 || bridge_r2 {
                     true -> true,
                     false -> scan_eq_rows(program, caller_machine_idx, caller_owner, l_loc, l_len, r_loc, r_len, strict, idx + 1u64, clim)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine caller_offset_guard_proves_add_len(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    eff_left: u32,
+    eff_right: u32,
+    require_strict: bool8
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    let peeled: |cp_shared|::CpConstOffset = |cp_shared|::cp_peel_add_const(program, verdict, eff_left, 0u64, 4u8);
+    let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, eff_right);
+    let limit: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    caller_machine_idx != 0u32 && peeled.base != 0u32 && receiver != 0u32 && scan(
+        program,
+        facts,
+        workspace,
+        caller_machine_idx,
+        block,
+        peeled.base,
+        peeled.delta,
+        receiver,
+        require_strict,
+        0u64,
+        limit
+    )
+
+    machine bound_matches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block: u64,
+        base_val: u32,
+        delta: u64,
+        receiver: u32,
+        bound_local: u32,
+        capacity: u64,
+        require_strict: bool8
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
+        let need_strict_base: bool8 = require_strict && delta == capacity;
+        let mode: u8 = match need_strict_base {
+            true -> 3u8,
+            false -> 4u8
+        };
+        let direct: bool8 = !need_strict_base && |branch_bounds|::stable_local(program, base_val) == bound_local;
+        bound_local != 0u32 && capacity >= 1u64 && delta <= capacity && (direct || |index_bounds|::shard2_param_cmp_holds(
+            program,
+            facts,
+            workspace,
+            caller_machine_idx,
+            block,
+            mode,
+            base_val,
+            receiver,
+            bound_local
+        ))
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block: u64,
+        base_val: u32,
+        delta: u64,
+        receiver: u32,
+        require_strict: bool8,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot == limit {
+            true -> false,
+            false -> {
+                let guard_row: |lpir|::EntryGuard = |lpir|::guards_at(program, slot);
+                let hit: bool8 = guard_row.machine_id == caller_machine_idx && guard_row.carrier == |lowered_types|::TYPE_U64 && match guard_row.predicate {
+                    |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+                        equal && left_b.local == 0u32 && left_a.local == receiver && left_a.is_length && left_a.field == 0u32 && right.field == 0u32
+                            && !right.is_length && bound_matches(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block,
+                            base_val,
+                            delta,
+                            receiver,
+                            right.local,
+                            right_const,
+                            require_strict
+                        ),
+                    |lpir|::ScalarGuard::SubConstUpper { value, upper, delta as capacity } ->
+                        upper.local == receiver && upper.is_length && upper.field == 0u32 && value.field == 0u32 && !value.is_length && bound_matches(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block,
+                            base_val,
+                            delta,
+                            receiver,
+                            value.local,
+                            capacity,
+                            require_strict
+                        ),
+                    |lpir|::ScalarGuard::Window { start, buffer, count } ->
+                        buffer == receiver && bound_matches(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block,
+                            base_val,
+                            delta,
+                            receiver,
+                            start,
+                            count,
+                            require_strict
+                        ),
+                    _ -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan(program, facts, workspace, caller_machine_idx, block, base_val, delta, receiver, require_strict, slot + 1u64, limit)
                 }
             }
         };

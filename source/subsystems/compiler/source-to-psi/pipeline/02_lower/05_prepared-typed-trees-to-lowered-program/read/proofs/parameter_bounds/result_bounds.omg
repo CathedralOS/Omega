@@ -203,8 +203,9 @@ public machine retain_result_lower_param(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
-    let direct: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    let reversed: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let direct: bool8 = (operator in |exprs|::BinaryOperator::GreaterOrEqual) || (!allow_zero && (operator in |exprs|::BinaryOperator::Greater));
+    let reversed: bool8 = (operator in |exprs|::BinaryOperator::LessOrEqual) || (!allow_zero && (operator in |exprs|::BinaryOperator::Less));
+    let is_strict: bool8 = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::Less);
     let res_handle: |rel|::PageHandle = match direct {
         true -> lhs,
         false -> rhs
@@ -230,6 +231,8 @@ public machine retain_result_lower_param(
                             mut_slice_1[slot].param_local = param_local;
                             let mut_slice_2: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
                             mut_slice_2[slot].allow_zero_param = existing.allow_zero_param || allow_zero;
+                            let mut_slice_3: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                            mut_slice_3[slot].strict = existing.strict || is_strict;
                             true
                         }
                     }

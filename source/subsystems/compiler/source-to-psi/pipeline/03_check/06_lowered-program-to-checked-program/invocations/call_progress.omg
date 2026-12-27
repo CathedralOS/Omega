@@ -2083,6 +2083,11 @@ machine compare_ranks(
 // Discharge strict scalar rank decrease (`arg < source.local`) from call-site
 // dominating branches, unwinding `OP_BLOCK_PARAM` joins so every reachable
 // incoming arm must decrease the rank strictly.
+data CallPhiPushOutcome [copy] {
+    ok: bool8;
+    next_count: u64;
+}
+
 machine compare_with_dominators(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     program: @|ir|::LoweredProgram,
@@ -2272,7 +2277,15 @@ machine compare_with_dominators(
                     source,
                     arg_val
                 );
-                match by_grows || by_sub_branch || by_join_grows {
+                let by_call_result: bool8 = !by_grows && !by_sub_branch && !by_join_grows && same_upper && call_result_distance_decreases(
+                    workspace,
+                    program,
+                    facts,
+                    owner,
+                    source,
+                    arg_val
+                );
+                match by_grows || by_sub_branch || by_join_grows || by_call_result {
                     true -> Comparison::Decreasing,
                     false -> Comparison::Unknown
                 }
@@ -2562,6 +2575,221 @@ machine compare_with_dominators(
             }
         };
         outcome
+    }
+
+    machine call_result_distance_decreases(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner: |ir|::LoweredMachine,
+        source: Rank,
+        arg_val: u32
+    ) -> bool8 {
+        mutable work: [u32; 16];
+        work[0] = arg_val;
+        drain_call_phi(workspace, program, facts, owner, source, @mutable work, 1u64, 32u64)
+
+        machine call_leaf_advances_distance(
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            source: Rank,
+            val: u32
+        ) -> bool8 {
+            let uid: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+            let outcome: bool8 = match uid == 0u64 || uid > program.insts.length {
+                true -> false,
+                false -> {
+                    let call_inst: |ir|::LoweredInst = |ir|::insts_at(program, uid - 1u64);
+                    match call_inst.op != |ir|::OP_CALL || call_inst.type_id != source.carrier {
+                        true -> false,
+                        false -> {
+                            let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                            match cid == 0u64 || cid > program.machines.length || cid > program.machine_meta.length || |ir|::residual_ensures_at(
+                                    program,
+                                    cid - 1u64
+                                ) {
+                                true -> false,
+                                false -> {
+                                    let callee_slot: u64 = cid - 1u64;
+                                    let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
+                                    let limit: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
+                                        true -> program.result_lower_bound_count,
+                                        false -> program.result_lower_bounds.length
+                                    };
+                                    let strict_lower: bool8 = callee.return_type == source.carrier && scan_strict_lower(
+                                        program,
+                                        callee,
+                                        callee_slot,
+                                        call_inst,
+                                        source.local,
+                                        0u64,
+                                        limit
+                                    );
+                                    let up_param: u32 = |ir|::result_upper_param_at(program, callee_slot);
+                                    let up_is_len: bool8 = |ir|::result_upper_param_is_length_at(program, callee_slot);
+                                    let up_off: u64 = ((up_param as u64) -| (callee.param_start as u64)) -| 1u64;
+                                    let up_arg_pos: u64 = (call_inst.arg_b as u64) +| up_off;
+                                    let upper_matches: bool8 = up_param > callee.param_start && up_off < (callee.param_count as u64) && up_off < call_inst.imm_u64
+                                        && up_arg_pos < (program.arg_count as u64) && up_arg_pos < program.args.length && up_is_len == source.upper_is_length
+                                        && match source.upper_is_length {
+                                        true ->
+                                            |branch_bounds|::stable_collection_local(program, facts, |ir|::args_at(program, up_arg_pos)) == source.upper_local,
+                                        false -> |branch_bounds|::stable_local(program, |ir|::args_at(program, up_arg_pos)) == source.upper_local
+                                    };
+                                    let upper_ok: bool8 = upper_matches || (source.bounded_distance && source.positive_distance);
+                                    strict_lower && upper_ok
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_strict_lower(
+            program: @|ir|::LoweredProgram,
+            callee: |ir|::LoweredMachine,
+            callee_slot: u64,
+            call_inst: |ir|::LoweredInst,
+            source_local: u32,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= program.result_lower_bounds.length
+            terminates by limit - index
+        {
+            let outcome: bool8 = match index == limit {
+                true -> false,
+                false -> {
+                    let row: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, index);
+                    let lp: u64 = row.param_local as u64;
+                    let pstart: u64 = callee.param_start as u64;
+                    let param_off: u64 = (lp -| pstart) -| 1u64;
+                    let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                    let hit: bool8 = row.owner == callee_slot && row.strict && !row.allow_zero_param && !row.has_zero_or_const && lp > pstart
+                        && param_off < (callee.param_count as u64) && param_off < call_inst.imm_u64 && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length
+                        && |branch_bounds|::stable_local(program, |ir|::args_at(program, arg_pos)) == source_local;
+                    match hit {
+                        true -> true,
+                        false -> scan_strict_lower(program, callee, callee_slot, call_inst, source_local, index + 1u64, limit)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_call_phi_arms(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|ir|::LoweredProgram,
+            owner: |ir|::LoweredMachine,
+            pid: u64,
+            work: @mutable [u32; 16],
+            count: u64,
+            edge: u64,
+            end: u64,
+            saw_live: bool8
+        ) -> CallPhiPushOutcome
+            requires count <= 16u64 && edge <= end && end <= workspace.pred_sources.length
+            ensures result.next_count <= 16u64
+            terminates by end - edge
+        {
+            let outcome: CallPhiPushOutcome = match edge == end {
+                true -> CallPhiPushOutcome { ok: saw_live, next_count: count },
+                false -> {
+                    let src_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                    let src_abs: u64 = (owner.block_start as u64) +| src_local;
+                    match {
+                        src_local >= (owner.block_count as u64) || src_local >= workspace.normal_exit.length || src_abs >= program.blocks.length ->
+                            CallPhiPushOutcome { ok: false, next_count: count },
+                        !|check_workspace|::normal_exit_at(workspace, src_local) ->
+                            push_call_phi_arms(workspace, program, owner, pid, work, count, edge + 1u64, end, saw_live),
+                        _ -> {
+                            let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, src_abs);
+                            match jump.terminator_kind != |ir|::TERM_JUMP || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= pid || count >= 16u64 {
+                                true -> CallPhiPushOutcome { ok: false, next_count: count },
+                                false -> {
+                                    work[count] = jump.term_val_a;
+                                    push_call_phi_arms(workspace, program, owner, pid, work, count + 1u64, edge + 1u64, end, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine drain_call_phi(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            owner: |ir|::LoweredMachine,
+            source: Rank,
+            work: @mutable [u32; 16],
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel
+        {
+            let outcome: bool8 = match {
+                count == 0u64 -> true,
+                fuel == 0u64 -> false,
+                _ -> {
+                    let top: u64 = count - 1u64;
+                    let cur: u32 = work[top];
+                    match call_leaf_advances_distance(program, facts, source, cur) {
+                        true -> drain_call_phi(workspace, program, facts, owner, source, work, top, fuel - 1u64),
+                        false -> expand_call_phi(workspace, program, facts, owner, source, cur, work, top, fuel - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine expand_call_phi(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            owner: |ir|::LoweredMachine,
+            source: Rank,
+            cur: u32,
+            work: @mutable [u32; 16],
+            top: u64,
+            next_fuel: u64
+        ) -> bool8
+            requires top <= 16u64
+        {
+            let pid: u64 = |branch_bounds|::unique_immutable_init(program, cur) as u64;
+            let is_phi: bool8 = pid > 0u64 && pid <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, pid - 1u64) && |ir|::insts_at(
+                program,
+                pid - 1u64
+            ).op == |ir|::OP_BLOCK_PARAM;
+            let def_block: u64 = match is_phi {
+                true -> |check_workspace|::val_def_block_at(workspace, pid - 1u64) as u64,
+                false -> 0u64
+            };
+            let ok_blk: bool8 = def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block < workspace.pred_offsets.length;
+            let outcome: bool8 = match ok_blk {
+                false -> false,
+                true -> {
+                    let start: u64 = |check_workspace|::pred_offsets_at(workspace, def_block - 1u64);
+                    let end: u64 = |check_workspace|::pred_offsets_at(workspace, def_block);
+                    match start < end && end <= workspace.pred_sources.length {
+                        false -> false,
+                        true -> {
+                            let pushed: CallPhiPushOutcome = push_call_phi_arms(workspace, program, owner, pid, work, top, start, end, false);
+                            match pushed.ok {
+                                false -> false,
+                                true -> drain_call_phi(workspace, program, facts, owner, source, work, pushed.next_count, next_fuel)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine branch_sub_distance_decreases(
