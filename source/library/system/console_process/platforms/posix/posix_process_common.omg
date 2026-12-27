@@ -1,0 +1,208 @@
+use console_process/platforms/posix/console_process_host.omg as raw_cp;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+// Shared POSIX child-process path, argv/envp slab packing, and exec-status
+// pipe errno encoding helpers used by both Darwin and Linux native providers.
+
+const PATH_BUF_CAP: u64 = 4096;
+const SLAB_CAP: u64 = 32768;
+const MAX_SLAB_BASE: u64 = 18446744073709518847; // u64::MAX - SLAB_CAP
+
+data PackState [copy] {
+    ok: bool8;
+    position: u64;
+}
+
+machine fail_spawn(
+    error_code: i32
+) -> |raw_cp|::PosixSpawnRaw
+    reaches none
+{
+    |raw_cp|::PosixSpawnRaw { pid: error_code, stdin_fd: -1, stdout_fd: -1, stderr_fd: -1 }
+}
+
+machine copy_nul_path(
+    source: @[u8],
+    destination: @mutable [u8; 4096]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match source.length < PATH_BUF_CAP {
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(source, @mutable destination[..], 0u64, 0u64, source.length);
+            destination[source.length] = 0;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine measure_cstr_list(
+    items: @[@[u8]],
+    item_index: u64,
+    total_bytes: u64,
+    remaining: u64
+) -> u64
+    requires item_index <= items.length
+    reaches none
+    terminates by remaining
+{
+    let item_length: u64 = match item_index < items.length && remaining > 0 {
+        true -> items[item_index].length,
+        false -> 0
+    };
+    transition {
+        item_index == items.length || remaining == 0 -> total_bytes,
+        item_index < items.length && remaining > 0 && item_length < 65536 && total_bytes <= 65536 ->
+            measure_cstr_list(items, item_index + 1, total_bytes + item_length + 1, remaining - 1),
+        _ -> 65537
+    }
+}
+
+machine append_cstr_to_slab(
+    source: @[u8],
+    slab: @mutable [u8],
+    state: @mutable PackState,
+    slab_base: u64
+) -> u64
+    requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+    reaches none
+{
+    let start_offset: u64 = state.position;
+    let outcome: u64 = match state.ok && start_offset < slab.length && source.length < slab.length - start_offset {
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(source, slab, 0u64, start_offset, source.length);
+            slab[start_offset + source.length] = 0;
+            state.position = start_offset + source.length + 1;
+            slab_base + start_offset
+        },
+        false -> {
+            state.ok = false;
+            0
+        }
+    };
+    outcome
+}
+
+machine pack_argv_pointers(
+    slab: @mutable [u8],
+    slab_base: u64,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    pointers: @mutable [u64; 129],
+    state: @mutable PackState
+)
+    requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+    reaches none
+{
+    match arguments.length <= 127 {
+        true -> {
+            pointers[0] = append_cstr_to_slab(executable, slab, state, slab_base);
+            walk_arguments(slab, slab_base, arguments, pointers, state, 0, arguments.length);
+        },
+        false -> {
+            state.ok = false;
+        }
+    };
+
+    machine walk_arguments(
+        slab: @mutable [u8],
+        slab_base: u64,
+        arguments: @[@[u8]],
+        pointers: @mutable [u64; 129],
+        state: @mutable PackState,
+        entry_index: u64,
+        remaining: u64
+    )
+        requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE && arguments.length <= 127 && entry_index <= 127
+        terminates by remaining
+    {
+        match remaining > 0 && entry_index < arguments.length {
+            true -> {
+                pointers[entry_index + 1] = append_cstr_to_slab(arguments[entry_index], slab, state, slab_base);
+            },
+            false -> {
+                pointers[entry_index + 1] = 0;
+            }
+        };
+        transition remaining > 0 && entry_index < arguments.length {
+            true -> walk_arguments(slab, slab_base, arguments, pointers, state, entry_index + 1, remaining - 1),
+            false -> {}
+        }
+    }
+}
+
+machine pack_envp_pointers(
+    slab: @mutable [u8],
+    slab_base: u64,
+    environment: @[@[u8]],
+    pointers: @mutable [u64],
+    state: @mutable PackState
+)
+    requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE && pointers.length >= 65
+    reaches none
+{
+    match environment.length <= 64 {
+        true -> {
+            walk_environment(slab, slab_base, environment, pointers, state, 0, environment.length);
+        },
+        false -> {
+            state.ok = false;
+        }
+    };
+
+    machine walk_environment(
+        slab: @mutable [u8],
+        slab_base: u64,
+        environment: @[@[u8]],
+        pointers: @mutable [u64],
+        state: @mutable PackState,
+        entry_index: u64,
+        remaining: u64
+    )
+        requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE && pointers.length >= 65 && environment.length <= 64 && entry_index <= 64
+        terminates by remaining
+    {
+        match remaining > 0 && entry_index < environment.length {
+            true -> {
+                pointers[entry_index] = append_cstr_to_slab(environment[entry_index], slab, state, slab_base);
+            },
+            false -> {
+                pointers[entry_index] = 0;
+            }
+        };
+        transition remaining > 0 && entry_index < environment.length {
+            true -> walk_environment(slab, slab_base, environment, pointers, state, entry_index + 1, remaining - 1),
+            false -> {}
+        }
+    }
+}
+
+machine encode_neg_errno_le(
+    negative_errno: i32,
+    destination: @mutable [u8; 4]
+)
+    reaches none
+{
+    let magnitude: u32 = match negative_errno < 0 && negative_errno >= -4095 {
+        true -> (0 - negative_errno) as u32,
+        false -> 5u32
+    };
+    destination[0] = (magnitude & 255) as u8;
+    destination[1] = ((magnitude >> 8) & 255) as u8;
+    destination[2] = ((magnitude >> 16) & 255) as u8;
+    destination[3] = ((magnitude >> 24) & 255) as u8;
+}
+
+machine decode_neg_errno_le(
+    buffer: @[u8; 4]
+) -> i32
+    reaches none
+{
+    let magnitude: u64 = (buffer[0] as u64) | ((buffer[1] as u64) << 8) | ((buffer[2] as u64) << 16) | ((buffer[3] as u64) << 24);
+    transition magnitude > 0 && magnitude <= 4095 {
+        true -> 0 - (magnitude as i32),
+        false -> -5
+    }
+}

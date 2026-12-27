@@ -1,9 +1,20 @@
-use network/platforms/linux/poll_io.omg as linux_poll_io;
-use network/platforms/posix/network_host.omg as raw_net;
 use network/network.omg as net;
+use network/platforms/linux/poll_io.omg as linux_poll_io;
 use network/platforms/posix/readiness.omg as unix;
+use network/platforms/shared_poll_native.omg as shared_poll;
 use network/readiness.omg as poll;
 use {omega}/language/core/authority/network_authority.omg as authority;
+
+machine linux_poll_timeout(
+    timeout_ms: u32
+) -> |linux_poll_io|::Timeout
+    reaches none
+{
+    |linux_poll_io|::Timeout {
+        seconds: (timeout_ms / 1000) as i64,
+        nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
+    }
+}
 
 public X64Poll satisfies |poll|::PollHost {
     machine in_progress(
@@ -19,24 +30,16 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> |net|::NetworkUnitOutcome
         reaches |authority|::Network
     {
-        mutable error: i32 = -1;
-        mutable length: u32 = 4;
-        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && socket <= 2147483648 && |linux_poll_io|::X64Io::socket_error(
-                (socket - 1) as i32,
-                1,
-                4,
-                @mutable error,
-                @mutable length
-            ) == 0 && length == 4 {
-            true ->
-                match {
-                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
-                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(0 - error) },
-                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-                },
-            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        };
-        outcome
+        mutable error_code: i32 = -1;
+        mutable option_length: u32 = 4;
+        let succeeded: bool8 = socket > 0 && socket <= 2147483648 && |linux_poll_io|::X64Io::socket_error(
+            (socket - 1) as i32,
+            1,
+            4,
+            @mutable error_code,
+            @mutable option_length
+        ) == 0;
+        |shared_poll|::decode_posix_connection_status(succeeded, error_code, option_length)
     }
 
     machine no_delay(
@@ -45,10 +48,7 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let flag: i32 = match enabled {
-            true -> 1,
-            false -> 0
-        };
+        let flag: i32 = |shared_poll|::option_flag_i32(enabled);
         socket > 0 && socket <= 2147483648 && |linux_poll_io|::X64Io::no_delay((socket - 1) as i32, 6, 1, @flag, 4) == 0
     }
 
@@ -66,11 +66,7 @@ public X64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let outcome: bool8 = match socket > 0 && socket <= 2147483648 {
-            true -> |linux_poll_io|::X64Io::ioctl((socket - 1) as i32, 21537, mode) == 0,
-            false -> false
-        };
-        outcome
+        socket > 0 && socket <= 2147483648 && |linux_poll_io|::X64Io::ioctl((socket - 1) as i32, 21537, mode) == 0
     }
 
     machine poll(
@@ -81,10 +77,7 @@ public X64Poll satisfies |poll|::PollHost {
         blocks?
         reaches |authority|::Network
     {
-        mutable duration: |linux_poll_io|::Timeout = |linux_poll_io|::Timeout {
-            seconds: (timeout_ms / 1000) as i64,
-            nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
-        };
+        mutable duration: |linux_poll_io|::Timeout = linux_poll_timeout(timeout_ms);
         let status: i64 = blocks? |linux_poll_io|::X64Io::poll(slots, @mutable duration, 0, 0);
         |unix|::poll_result(status, slots.length)
     }
@@ -104,24 +97,16 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> |net|::NetworkUnitOutcome
         reaches |authority|::Network
     {
-        mutable error: i32 = -1;
-        mutable length: u32 = 4;
-        let outcome: |net|::NetworkUnitOutcome = match socket > 0 && socket <= 2147483648 && |linux_poll_io|::Arm64Io::socket_error(
-                (socket - 1) as i32,
-                1,
-                4,
-                @mutable error,
-                @mutable length
-            ) == 0 && length == 4 {
-            true ->
-                match {
-                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
-                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(0 - error) },
-                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-                },
-            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-        };
-        outcome
+        mutable error_code: i32 = -1;
+        mutable option_length: u32 = 4;
+        let succeeded: bool8 = socket > 0 && socket <= 2147483648 && |linux_poll_io|::Arm64Io::socket_error(
+            (socket - 1) as i32,
+            1,
+            4,
+            @mutable error_code,
+            @mutable option_length
+        ) == 0;
+        |shared_poll|::decode_posix_connection_status(succeeded, error_code, option_length)
     }
 
     machine no_delay(
@@ -130,10 +115,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let flag: i32 = match enabled {
-            true -> 1,
-            false -> 0
-        };
+        let flag: i32 = |shared_poll|::option_flag_i32(enabled);
         socket > 0 && socket <= 2147483648 && |linux_poll_io|::Arm64Io::no_delay((socket - 1) as i32, 6, 1, @flag, 4) == 0
     }
 
@@ -151,11 +133,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     ) -> bool8
         reaches |authority|::Network
     {
-        let outcome: bool8 = match socket > 0 && socket <= 2147483648 {
-            true -> |linux_poll_io|::Arm64Io::ioctl((socket - 1) as i32, 21537, mode) == 0,
-            false -> false
-        };
-        outcome
+        socket > 0 && socket <= 2147483648 && |linux_poll_io|::Arm64Io::ioctl((socket - 1) as i32, 21537, mode) == 0
     }
 
     machine poll(
@@ -166,10 +144,7 @@ public Arm64Poll satisfies |poll|::PollHost {
         blocks?
         reaches |authority|::Network
     {
-        mutable duration: |linux_poll_io|::Timeout = |linux_poll_io|::Timeout {
-            seconds: (timeout_ms / 1000) as i64,
-            nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
-        };
+        mutable duration: |linux_poll_io|::Timeout = linux_poll_timeout(timeout_ms);
         let status: i64 = blocks? |linux_poll_io|::Arm64Io::poll(slots, @mutable duration, 0, 0);
         |unix|::poll_result(status, slots.length)
     }

@@ -54,29 +54,22 @@ machine read_argument<const File: ArgumentFile>(
     reaches |process|::ProcessArguments
 {
     let descriptor: i32 = open_command_line::<File>();
-    transition descriptor >= 0 {
-        true -> read_open_argument::<File>(descriptor, index, output),
+    let outcome: |arguments|::ArgumentRead = match descriptor >= 0 {
+        true -> {
+            mutable scan: Scan = Scan { skip: index, length: 0, found: false, overflow: false };
+            // A procfs file offset is a signed 64-bit integer. Each successful
+            // nonempty read advances it by at least one byte.
+            let answer: |arguments|::ArgumentRead = read_chunks::<File>(descriptor, output, @mutable scan, 9223372036854775807);
+            _ = File::close(descriptor);
+            answer
+        },
         false -> |arguments|::ArgumentRead::Error
-    }
-}
-
-machine read_open_argument<const File: ArgumentFile>(
-    descriptor: i32,
-    index: u64,
-    output: @mutable [u8]
-) -> |arguments|::ArgumentRead
-    reaches |process|::ProcessArguments
-{
-    mutable scan: Scan = Scan { skip: index, length: 0, found: false, overflow: false };
-    // A procfs file offset is a signed 64-bit integer. Each successful
-    // nonempty read advances it by at least one byte.
-    let answer: |arguments|::ArgumentRead = read_chunks::<File>(descriptor, output, @mutable scan, 9223372036854775807);
-    _ = File::close(descriptor);
-    answer
+    };
+    outcome
 }
 
 machine read_chunks<const File: ArgumentFile>(
-    fd: i32,
+    descriptor: i32,
     output: @mutable [u8],
     scan: @mutable Scan,
     remaining: u64
@@ -85,7 +78,7 @@ machine read_chunks<const File: ArgumentFile>(
     terminates by remaining
 {
     mutable chunk: [u8; 1024];
-    let received: i64 = File::read(fd, @mutable chunk[..]);
+    let received: i64 = File::read(descriptor, @mutable chunk[..]);
     match received > 0 && received <= 1024 && remaining > 0 {
         true -> {
             let count: u64 = received as u64;
@@ -98,7 +91,7 @@ machine read_chunks<const File: ArgumentFile>(
         received <= 0 || received > 1024 || remaining == 0 || scan.overflow -> |arguments|::ArgumentRead::Error,
         scan.found && scan.length <= output.length -> |arguments|::ArgumentRead::Ok { length: scan.length },
         scan.found -> |arguments|::ArgumentRead::InsufficientStorage { required: scan.length },
-        _ -> read_chunks::<File>(fd, output, scan, remaining - 1)
+        _ -> read_chunks::<File>(descriptor, output, scan, remaining - 1)
     }
 }
 
@@ -158,117 +151,56 @@ machine read_command_line<const File: ArgumentFile>(
     ensures result <= out_line.length
     reaches |process|::ProcessArguments
 {
-    let fd: i32 = open_command_line::<File>();
+    let descriptor: i32 = open_command_line::<File>();
     let capacity: u64 = out_line.length;
-    transition fd >= 0 && capacity > 0 {
-        true -> read_and_format::<File>(fd, out_line, capacity),
-        false -> close_if_open::<File>(fd)
-    }
-}
-
-machine close_if_open<const File: ArgumentFile>(
-    fd: i32
-) -> u64
-    ensures result == 0
-    reaches none
-{
-    match fd >= 0 {
+    let outcome: u64 = match descriptor >= 0 && capacity > 0 {
         true -> {
-            _ = File::close(fd);
+            let total: u64 = read_loop::<File>(descriptor, out_line, 0, capacity, capacity);
+            _ = File::close(descriptor);
+            let trimmed: u64 = trim_trailing_nuls(out_line, total, capacity);
+            replace_nuls(out_line, 0, trimmed, capacity);
+            trimmed
         },
-        false -> {}
+        false -> {
+            match descriptor >= 0 {
+                true -> {
+                    _ = File::close(descriptor);
+                },
+                false -> {}
+            };
+            0
+        }
     };
-    0
-}
-
-machine read_and_format<const File: ArgumentFile>(
-    fd: i32,
-    out_line: @mutable [u8],
-    capacity: u64
-) -> u64
-    requires capacity > 0, capacity == out_line.length
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments
-{
-    let total: u64 = read_loop::<File>(fd, out_line, 0, capacity, capacity);
-    _ = File::close(fd);
-    format_read(out_line, total)
-}
-
-machine format_read(
-    out_line: @mutable [u8],
-    total: u64
-) -> u64
-    requires total <= out_line.length
-    ensures result <= out_line.length
-{
-    let trimmed: u64 = trim_trailing_nuls(out_line, total, out_line.length);
-    replace_nuls(out_line, 0, trimmed, out_line.length);
-    trimmed
+    outcome
 }
 
 machine read_loop<const File: ArgumentFile>(
-    fd: i32,
+    descriptor: i32,
     out_line: @mutable [u8],
     position: u64,
     remaining: u64,
     capacity: u64
 ) -> u64
-    requires position <= capacity, remaining <= capacity
+    requires capacity == out_line.length, position <= capacity, remaining <= capacity
     ensures result <= capacity
     reaches |process|::ProcessArguments
     terminates by remaining
 {
-    let count: u64 = read_once::<File>(fd, out_line, position, remaining);
+    let read_result: i64 = match position < capacity && remaining > 0 {
+        true -> File::read(descriptor, @mutable out_line[position..capacity]),
+        false -> 0
+    };
+    let count: u64 = match read_result > 0 {
+        true ->
+            match (read_result as u64) <= remaining {
+                true -> read_result as u64,
+                false -> remaining
+            },
+        false -> 0
+    };
     transition count > 0 && count <= remaining && count <= capacity - position {
-        true -> read_loop::<File>(fd, out_line, position + count, remaining - count, capacity),
+        true -> read_loop::<File>(descriptor, out_line, position + count, remaining - count, capacity),
         false -> position
-    }
-}
-
-machine read_once<const File: ArgumentFile>(
-    fd: i32,
-    out_line: @mutable [u8],
-    position: u64,
-    remaining: u64
-) -> u64
-    ensures result <= remaining
-    reaches |process|::ProcessArguments
-{
-    transition position < out_line.length {
-        true -> read_chunk::<File>(fd, out_line, position, remaining),
-        false -> 0
-    }
-}
-
-machine read_chunk<const File: ArgumentFile>(
-    fd: i32,
-    out_line: @mutable [u8],
-    position: u64,
-    remaining: u64
-) -> u64
-    requires position < out_line.length
-    ensures result <= remaining
-    reaches |process|::ProcessArguments
-{
-    let capacity: u64 = out_line.length;
-    let got: i64 = File::read(fd, @mutable out_line[position..capacity]);
-    transition got > 0 {
-        true -> clamp_got(got as u64, remaining),
-        false -> 0
-    }
-}
-
-machine clamp_got(
-    ug: u64,
-    remaining: u64
-) -> u64
-    requires ug > 0
-    ensures result <= remaining
-{
-    transition ug <= remaining {
-        true -> ug,
-        false -> remaining
     }
 }
 
@@ -281,24 +213,9 @@ machine trim_trailing_nuls(
     ensures result <= capacity
     terminates by byte_length
 {
-    transition byte_length > 0 {
-        true -> check_tail(buffer, byte_length, capacity),
-        false -> 0
-    }
-}
-
-machine check_tail(
-    buffer: @[u8],
-    byte_length: u64,
-    capacity: u64
-) -> u64
-    requires capacity == buffer.length, byte_length > 0, byte_length <= capacity
-    ensures result <= capacity
-    terminates by byte_length
-{
-    transition buffer[byte_length - 1] == 0 {
-        true -> trim_trailing_nuls(buffer, byte_length - 1, capacity),
-        false -> byte_length
+    transition {
+        byte_length > 0 && buffer[byte_length - 1] == 0 -> trim_trailing_nuls(buffer, byte_length - 1, capacity),
+        _ -> byte_length
     }
 }
 

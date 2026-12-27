@@ -1,0 +1,233 @@
+use arguments/arguments.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+// Shared WASI Preview 1 `args_sizes_get` / `args_get` command-line and argv
+// reader backing both `wasm32_wasi` and `wasm64_wasi`.
+
+trait WasiPreview1ArgumentsOperations {
+    machine args_sizes_get(
+        argc_pointer: u32,
+        argv_buf_size_pointer: u32
+    ) -> i32
+        reaches |process|::ProcessArguments;
+
+    machine args_get(
+        argv_pointer: u32,
+        argv_buf_pointer: u32
+    ) -> i32
+        reaches |process|::ProcessArguments;
+}
+
+machine wasi_preview1_read_command_line_slice<const Io: WasiPreview1ArgumentsOperations>(
+    output_line: @mutable [u8]
+) -> u64
+    ensures result <= output_line.length
+    reaches |process|::ProcessArguments
+{
+    mutable argc_buffer: [u32; 1] = [0u32];
+    mutable size_buffer: [u32; 1] = [0u32];
+    let argc_address: u64 = address_of(@mutable argc_buffer) as u64;
+    let size_address: u64 = address_of(@mutable size_buffer) as u64;
+    let sizes_status: i32 = match argc_address != 0u64 && argc_address <= 4294967295u64 && size_address != 0u64 && size_address <= 4294967295u64 {
+        true -> Io::args_sizes_get(argc_address as u32, size_address as u32),
+        false -> -1i32
+    };
+    let argument_count: u32 = argc_buffer[0u64];
+    let buffer_size: u32 = size_buffer[0u64];
+    transition sizes_status != 0i32 || argument_count == 0u32 || buffer_size == 0u32 || argument_count > 256u32 || buffer_size > 4096u32 {
+        true -> 0u64,
+        false -> load_and_join(output_line, argument_count as u64, buffer_size as u64)
+    }
+
+    machine load_and_join(
+        output_line: @mutable [u8],
+        argument_count: u64,
+        buffer_size: u64
+    ) -> u64
+        requires argument_count <= 256u64, buffer_size <= 4096u64
+        ensures result <= output_line.length
+        reaches |process|::ProcessArguments
+    {
+        mutable argument_pointers: [u32; 256];
+        mutable raw_buffer: [u8; 4096];
+        let pointers_address: u64 = address_of(@argument_pointers) as u64;
+        let raw_address: u64 = address_of(@raw_buffer) as u64;
+        let read_status: i32 = match pointers_address != 0u64 && pointers_address <= 4294967295u64 && raw_address != 0u64 && raw_address <= 4294967295u64 {
+            true -> Io::args_get(pointers_address as u32, raw_address as u32),
+            false -> -1i32
+        };
+        transition read_status != 0i32 {
+            true -> 0u64,
+            false -> format_joined(@raw_buffer, buffer_size, output_line, 0u64, 0u64, false)
+        }
+    }
+
+    machine format_joined(
+        raw_buffer: @[u8; 4096],
+        buffer_size: u64,
+        output_line: @mutable [u8],
+        source_index: u64,
+        destination_index: u64,
+        last_was_space: bool8
+    ) -> u64
+        requires source_index <= buffer_size, buffer_size <= 4096u64, destination_index <= output_line.length
+        ensures result <= output_line.length
+        terminates by buffer_size - source_index
+    {
+        let byte: u8 = match source_index < buffer_size && destination_index < output_line.length {
+            true -> raw_buffer[source_index],
+            false -> 0u8
+        };
+        let emit_space: bool8 = byte == 0u8 && source_index + 1u64 < buffer_size && !last_was_space;
+        match destination_index < output_line.length && (byte != 0u8 || emit_space) {
+            true -> {
+                output_line[destination_index] = match emit_space {
+                    true -> 32u8,
+                    false -> byte
+                };
+            },
+            false -> {}
+        };
+        transition {
+            (source_index >= buffer_size || destination_index >= output_line.length) && last_was_space && destination_index > 0u64 -> destination_index - 1u64,
+            source_index >= buffer_size || destination_index >= output_line.length -> destination_index,
+            byte == 0u8 && !emit_space -> format_joined(raw_buffer, buffer_size, output_line, source_index + 1u64, destination_index, last_was_space),
+            _ -> format_joined(raw_buffer, buffer_size, output_line, source_index + 1u64, destination_index + 1u64, emit_space)
+        }
+    }
+}
+
+machine wasi_preview1_read_argument<const Io: WasiPreview1ArgumentsOperations>(
+    argument_index: u64,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments
+{
+    mutable argc_buffer: [u32; 1] = [0u32];
+    mutable size_buffer: [u32; 1] = [0u32];
+    let argc_address: u64 = address_of(@mutable argc_buffer) as u64;
+    let size_address: u64 = address_of(@mutable size_buffer) as u64;
+    let sizes_status: i32 = match argc_address != 0u64 && argc_address <= 4294967295u64 && size_address != 0u64 && size_address <= 4294967295u64 {
+        true -> Io::args_sizes_get(argc_address as u32, size_address as u32),
+        false -> -1i32
+    };
+    let argument_count: u32 = argc_buffer[0u64];
+    let buffer_size: u32 = size_buffer[0u64];
+    transition sizes_status != 0i32 {
+        true -> (|arguments|::ArgumentRead::Error),
+        false -> check_bounds(argument_index, output, argument_count as u64, buffer_size as u64)
+    }
+
+    machine check_bounds(
+        argument_index: u64,
+        output: @mutable [u8],
+        argument_count: u64,
+        buffer_size: u64
+    ) -> |arguments|::ArgumentRead
+        reaches |process|::ProcessArguments
+    {
+        transition argument_index >= argument_count {
+            true -> (|arguments|::ArgumentRead::End),
+            false -> check_capacity(argument_index, output, argument_count, buffer_size)
+        }
+    }
+
+    machine check_capacity(
+        argument_index: u64,
+        output: @mutable [u8],
+        argument_count: u64,
+        buffer_size: u64
+    ) -> |arguments|::ArgumentRead
+        requires argument_index < argument_count
+        reaches |process|::ProcessArguments
+    {
+        transition argument_count > 256u64 || buffer_size > 4096u64 {
+            true -> (|arguments|::ArgumentRead::Error),
+            false -> read_all(argument_index, output, argument_count, buffer_size)
+        }
+    }
+
+    machine read_all(
+        argument_index: u64,
+        output: @mutable [u8],
+        argument_count: u64,
+        buffer_size: u64
+    ) -> |arguments|::ArgumentRead
+        requires argument_index < argument_count, argument_count <= 256u64, buffer_size <= 4096u64
+        reaches |process|::ProcessArguments
+    {
+        mutable argument_pointers: [u32; 256];
+        mutable raw_buffer: [u8; 4096];
+        let pointers_address: u64 = address_of(@argument_pointers) as u64;
+        let raw_address: u64 = address_of(@raw_buffer) as u64;
+        let read_status: i32 = match pointers_address != 0u64 && pointers_address <= 4294967295u64 && raw_address != 0u64 && raw_address <= 4294967295u64 {
+            true -> Io::args_get(pointers_address as u32, raw_address as u32),
+            false -> -1i32
+        };
+        transition read_status != 0i32 {
+            true -> (|arguments|::ArgumentRead::Error),
+            false -> find_argument(@raw_buffer, buffer_size, argument_index, output, 0u64, 0u64)
+        }
+    }
+
+    machine find_argument(
+        raw_buffer: @[u8; 4096],
+        buffer_size: u64,
+        target_index: u64,
+        output: @mutable [u8],
+        current_index: u64,
+        position: u64
+    ) -> |arguments|::ArgumentRead
+        requires current_index <= position, position <= buffer_size, buffer_size <= 4096u64
+        terminates by buffer_size - position
+    {
+        transition {
+            current_index == target_index -> measure_and_copy(raw_buffer, buffer_size, position, output),
+            position >= buffer_size -> |arguments|::ArgumentRead::End,
+            raw_buffer[position] == 0u8 -> find_argument(raw_buffer, buffer_size, target_index, output, current_index + 1u64, position + 1u64),
+            _ -> find_argument(raw_buffer, buffer_size, target_index, output, current_index, position + 1u64)
+        }
+    }
+
+    machine measure_and_copy(
+        raw_buffer: @[u8; 4096],
+        buffer_size: u64,
+        start_offset: u64,
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        requires start_offset <= buffer_size, buffer_size <= 4096u64
+    {
+        let end_offset: u64 = argument_end(raw_buffer, buffer_size, start_offset);
+        let token: @[u8] = @raw_buffer[start_offset..end_offset];
+        transition token.length > output.length {
+            true -> (|arguments|::ArgumentRead::InsufficientStorage { required: token.length }),
+            false -> copy_out(token, output)
+        }
+    }
+
+    machine argument_end(
+        raw_buffer: @[u8; 4096],
+        buffer_size: u64,
+        position: u64
+    ) -> u64
+        requires position <= buffer_size, buffer_size <= 4096u64
+        ensures position <= result, result <= buffer_size
+        terminates by buffer_size - position
+    {
+        transition position < buffer_size && raw_buffer[position] != 0u8 {
+            true -> argument_end(raw_buffer, buffer_size, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine copy_out(
+        token: @[u8],
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        requires token.length <= output.length
+    {
+        _ = |slice_ops|::copy_bytes_range(token, output, 0u64, 0u64, token.length);
+        |arguments|::ArgumentRead::Ok { length: token.length }
+    }
+}

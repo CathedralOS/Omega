@@ -1,0 +1,310 @@
+use console/console.omg;
+use filesystem/filesystem.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+// Shared WASI Preview 1 `fd_write` / `fd_read` console implementation backing
+// both `wasm32_wasi` and `wasm64_wasi` (`memory64`, where Wasmtime expects
+// checked-narrowed 32-bit guest pointers/lengths in `wasi_snapshot_preview1`).
+
+data WasiPreview1IoVec [copy] {
+    buffer_pointer: u32;
+    buffer_length: u32;
+}
+
+trait WasiPreview1ConsoleOperations {
+    machine fd_write_stdout(
+        descriptor: i32,
+        iovs_pointer: u32,
+        iovs_count: u32,
+        written_pointer: u32
+    ) -> i32
+        requires descriptor == 1i32 && iovs_count == 1u32
+        reaches |process|::StandardOutput;
+
+    machine fd_write_stderr(
+        descriptor: i32,
+        iovs_pointer: u32,
+        iovs_count: u32,
+        written_pointer: u32
+    ) -> i32
+        requires descriptor == 2i32 && iovs_count == 1u32
+        reaches |process|::StandardError;
+
+    machine fd_read(
+        descriptor: i32,
+        iovs_pointer: u32,
+        iovs_count: u32,
+        read_pointer: u32
+    ) -> i32
+        requires descriptor == 0i32 && iovs_count == 1u32
+        reaches |process|::StandardInput
+        blocks?;
+}
+
+machine copy_slice_to_4k_buffer(
+    destination: @mutable [u8; 4096],
+    source: @[u8],
+    destination_offset: u64
+) {
+    match destination_offset < 4096u64 {
+        true -> {
+            let available_bytes: u64 = 4096u64 - destination_offset;
+            let byte_count: u64 = match source.length <= available_bytes {
+                true -> source.length,
+                false -> available_bytes
+            };
+            _ = |slice_ops|::copy_bytes_range(source, @mutable destination[..], 0u64, destination_offset, byte_count);
+        },
+        false -> {}
+    };
+}
+
+machine wasi_preview1_write_byte_stdout<const Io: WasiPreview1ConsoleOperations>(
+    byte: i32
+)
+    reaches |process|::StandardOutput
+{
+    let single: [u8; 1] = [(byte & 255i32) as u8];
+    _ = wasi_preview1_write_stdout_loop::<Io>(@single[..], 0u64);
+}
+
+machine wasi_preview1_write_stdout_all<const Io: WasiPreview1ConsoleOperations>(
+    remaining: @[u8],
+    append_newline: bool8
+)
+    reaches |process|::StandardOutput
+{
+    _ = wasi_preview1_write_stdout_loop::<Io>(remaining, 0u64);
+    match append_newline {
+        true -> wasi_preview1_write_byte_stdout::<Io>(10i32),
+        false -> {}
+    };
+}
+
+machine wasi_preview1_write_byte_stderr<const Io: WasiPreview1ConsoleOperations>(
+    byte: i32
+)
+    reaches |process|::StandardError
+{
+    let single: [u8; 1] = [(byte & 255i32) as u8];
+    _ = wasi_preview1_write_stderr_loop::<Io>(@single[..], 0u64);
+}
+
+machine wasi_preview1_write_stderr_all<const Io: WasiPreview1ConsoleOperations>(
+    remaining: @[u8],
+    append_newline: bool8
+)
+    reaches |process|::StandardError
+{
+    _ = wasi_preview1_write_stderr_loop::<Io>(remaining, 0u64);
+    match append_newline {
+        true -> wasi_preview1_write_byte_stderr::<Io>(10i32),
+        false -> {}
+    };
+}
+
+machine wasi_preview1_write_stdout_loop<const Io: WasiPreview1ConsoleOperations>(
+    remaining: @[u8],
+    written_total: u64
+) -> |filesystem|::IoResult
+    terminates by remaining -> Slice::Length
+    reaches |process|::StandardOutput
+{
+    let outcome: |filesystem|::IoResult = match remaining.length == 0u64 {
+        true -> |filesystem|::IoResult::Ok { count: written_total },
+        false -> {
+            let chunk_length: u64 = match remaining.length > 4096u64 {
+                true -> 4096u64,
+                false -> remaining.length
+            };
+            mutable chunk_buffer: [u8; 4096];
+            copy_slice_to_4k_buffer(@mutable chunk_buffer, remaining[0..chunk_length], 0u64);
+            mutable bytes_written: [u32; 1] = [0u32];
+            let buffer_address: u64 = address_of(@chunk_buffer) as u64;
+            let written_address: u64 = address_of(@mutable bytes_written) as u64;
+            let status: i32 = match buffer_address != 0u64 && buffer_address <= 4294967295u64 && written_address != 0u64 && written_address <= 4294967295u64 {
+                false -> -1i32,
+                true -> {
+                    mutable io_vector: WasiPreview1IoVec = WasiPreview1IoVec {
+                        buffer_pointer: buffer_address as u32,
+                        buffer_length: chunk_length as u32
+                    };
+                    let vector_address: u64 = address_of(@io_vector) as u64;
+                    match vector_address != 0u64 && vector_address <= 4294967295u64 {
+                        false -> -1i32,
+                        true -> Io::fd_write_stdout(1i32, vector_address as u32, 1u32, written_address as u32)
+                    }
+                }
+            };
+            match status != 0i32 {
+                true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                false -> advance_stdout(remaining, written_total, bytes_written[0u64] as u64)
+            }
+        }
+    };
+    outcome
+
+    machine advance_stdout(
+        remaining: @[u8],
+        written_total: u64,
+        chunk_written: u64
+    ) -> |filesystem|::IoResult
+        terminates by remaining -> Slice::Length
+        requires remaining.length > 0u64
+        reaches |process|::StandardOutput
+    {
+        transition {
+            chunk_written == 0u64 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
+            chunk_written < remaining.length && written_total <= 18446744073709551615u64 - chunk_written ->
+                wasi_preview1_write_stdout_loop::<Io>(remaining[chunk_written..], written_total + chunk_written),
+            chunk_written >= remaining.length && written_total <= 18446744073709551615u64 - remaining.length ->
+                |filesystem|::IoResult::Ok { count: written_total + remaining.length },
+            _ -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
+        }
+    }
+}
+
+machine wasi_preview1_write_stderr_loop<const Io: WasiPreview1ConsoleOperations>(
+    remaining: @[u8],
+    written_total: u64
+) -> |filesystem|::IoResult
+    terminates by remaining -> Slice::Length
+    reaches |process|::StandardError
+{
+    let outcome: |filesystem|::IoResult = match remaining.length == 0u64 {
+        true -> |filesystem|::IoResult::Ok { count: written_total },
+        false -> {
+            let chunk_length: u64 = match remaining.length > 4096u64 {
+                true -> 4096u64,
+                false -> remaining.length
+            };
+            mutable chunk_buffer: [u8; 4096];
+            copy_slice_to_4k_buffer(@mutable chunk_buffer, remaining[0..chunk_length], 0u64);
+            mutable bytes_written: [u32; 1] = [0u32];
+            let buffer_address: u64 = address_of(@chunk_buffer) as u64;
+            let written_address: u64 = address_of(@mutable bytes_written) as u64;
+            let status: i32 = match buffer_address != 0u64 && buffer_address <= 4294967295u64 && written_address != 0u64 && written_address <= 4294967295u64 {
+                false -> -1i32,
+                true -> {
+                    mutable io_vector: WasiPreview1IoVec = WasiPreview1IoVec {
+                        buffer_pointer: buffer_address as u32,
+                        buffer_length: chunk_length as u32
+                    };
+                    let vector_address: u64 = address_of(@io_vector) as u64;
+                    match vector_address != 0u64 && vector_address <= 4294967295u64 {
+                        false -> -1i32,
+                        true -> Io::fd_write_stderr(2i32, vector_address as u32, 1u32, written_address as u32)
+                    }
+                }
+            };
+            match status != 0i32 {
+                true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                false -> advance_stderr(remaining, written_total, bytes_written[0u64] as u64)
+            }
+        }
+    };
+    outcome
+
+    machine advance_stderr(
+        remaining: @[u8],
+        written_total: u64,
+        chunk_written: u64
+    ) -> |filesystem|::IoResult
+        terminates by remaining -> Slice::Length
+        requires remaining.length > 0u64
+        reaches |process|::StandardError
+    {
+        transition {
+            chunk_written == 0u64 -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero },
+            chunk_written < remaining.length && written_total <= 18446744073709551615u64 - chunk_written ->
+                wasi_preview1_write_stderr_loop::<Io>(remaining[chunk_written..], written_total + chunk_written),
+            chunk_written >= remaining.length && written_total <= 18446744073709551615u64 - remaining.length ->
+                |filesystem|::IoResult::Ok { count: written_total + remaining.length },
+            _ -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
+        }
+    }
+}
+
+machine wasi_preview1_read_byte<const Io: WasiPreview1ConsoleOperations>(
+) -> |console|::ByteRead
+    reaches |process|::StandardInput
+    blocks?
+{
+    mutable byte_buffer: [u8; 1];
+    let outcome: |filesystem|::IoResult = blocks? wasi_preview1_read_stdin_bytes::<Io>(@mutable byte_buffer[..]);
+    let byte_read: |console|::ByteRead = match outcome {
+        |filesystem|::IoResult::Ok { count } ->
+            match count == 0u64 {
+                true -> |console|::ByteRead::Eof,
+                false -> |console|::ByteRead::Byte { value: byte_buffer[0] as i32 }
+            },
+        |filesystem|::IoResult::Error { .. } -> |console|::ByteRead::Error
+    };
+    byte_read
+}
+
+machine wasi_preview1_read_stdin_bytes<const Io: WasiPreview1ConsoleOperations>(
+    destination: @mutable [u8]
+) -> |filesystem|::IoResult
+    reaches |process|::StandardInput
+    blocks?
+{
+    let outcome: |filesystem|::IoResult = match destination.length == 0u64 {
+        true -> |filesystem|::IoResult::Ok { count: 0u64 },
+        false -> {
+            let requested_bytes: u64 = match destination.length > 4096u64 {
+                true -> 4096u64,
+                false -> destination.length
+            };
+            mutable bounce_buffer: [u8; 4096];
+            mutable bytes_read: [u32; 1] = [0u32];
+            let bounce_address: u64 = address_of(@bounce_buffer) as u64;
+            let read_address: u64 = address_of(@mutable bytes_read) as u64;
+            let status: i32 = match bounce_address != 0u64 && bounce_address <= 4294967295u64 && read_address != 0u64 && read_address <= 4294967295u64 {
+                false -> -1i32,
+                true -> {
+                    mutable io_vector: WasiPreview1IoVec = WasiPreview1IoVec {
+                        buffer_pointer: bounce_address as u32,
+                        buffer_length: requested_bytes as u32
+                    };
+                    let vector_address: u64 = address_of(@io_vector) as u64;
+                    match vector_address != 0u64 && vector_address <= 4294967295u64 {
+                        false -> -1i32,
+                        true -> blocks? Io::fd_read(0i32, vector_address as u32, 1u32, read_address as u32)
+                    }
+                }
+            };
+            match status != 0i32 {
+                true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                false -> finish_read(destination, @bounce_buffer, requested_bytes, bytes_read[0u64] as u64)
+            }
+        }
+    };
+    outcome
+
+    machine finish_read(
+        destination: @mutable [u8],
+        bounce_buffer: @[u8; 4096],
+        requested_bytes: u64,
+        observed_bytes: u64
+    ) -> |filesystem|::IoResult
+        reaches none
+    {
+        let count: u64 = match observed_bytes > requested_bytes {
+            true -> requested_bytes,
+            false -> observed_bytes
+        };
+        let copy_count: u64 = match count <= destination.length && count <= 4096u64 {
+            true -> count,
+            false -> 0u64
+        };
+        match copy_count > 0u64 {
+            true -> {
+                _ = |slice_ops|::copy_bytes_range(@bounce_buffer[..], destination, 0u64, 0u64, copy_count);
+            },
+            false -> {}
+        };
+        |filesystem|::IoResult::Ok { count: count }
+    }
+}
