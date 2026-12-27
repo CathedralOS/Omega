@@ -549,6 +549,106 @@ machine finish_hosted_image_batch(
     }
 }
 
+// The image owns these initially unmapped buffers. Each large block writes
+// instruction ends and rows from index zero. Only the active prefixes are read.
+data BlockStorage [linear] {
+    ends: |dyn|::DynamicBuffer<u64>;
+    rows: |dyn|::DynamicBuffer<|x86_codec|::PeepholeSpanRow>;
+    events: |dyn|::DynamicBuffer<u8>;
+    carry: |dyn|::DynamicBuffer<|x86_carry|::CarryRowLiveness>;
+    live: |dyn|::DynamicBuffer<u16>;
+}
+data BlockStorageOutcome {
+    case Failed;
+    case Ok(storage: BlockStorage);
+}
+
+machine create_block_storage(
+) -> BlockStorageOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            BlockStorageOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as ends } ->
+            match |dyn|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move ends);
+                    BlockStorageOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as rows } ->
+                    match |dyn|::allocate_zeroed::<u8>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                            |dyn|::release::<u64>(move ends);
+                            BlockStorageOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as events } ->
+                            match |dyn|::allocate_zeroed::<|x86_carry|::CarryRowLiveness>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move events);
+                                    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                    |dyn|::release::<u64>(move ends);
+                                    BlockStorageOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as carry } ->
+                                    match |dyn|::allocate_zeroed::<u16>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                            |dyn|::release::<u8>(move events);
+                                            |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                            |dyn|::release::<u64>(move ends);
+                                            BlockStorageOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as live } ->
+                                            BlockStorageOutcome::Ok {
+                                                storage: BlockStorage {
+                                                    ends: move ends,
+                                                    rows: move rows,
+                                                    events: move events,
+                                                    carry: move carry,
+                                                    live: move live
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine release_block_storage(
+    storage: BlockStorage
+)
+    reaches |vm|::OsPageMemory {
+    let BlockStorage { ends, rows, events, carry, live } = move storage;
+    |dyn|::release::<u16>(move live);
+    |dyn|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+    |dyn|::release::<u8>(move events);
+    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+    |dyn|::release::<u64>(move ends);
+}
+
+machine prepare_block_storage(
+    storage: @mutable BlockStorage,
+    count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition count > 18446744073709551615u64 / 2u64 {
+        true -> false,
+        false -> {
+            let row_count: u64 = count * 2u64;
+            |dyn|::resize_zeroed_in_place::<u64>(@mutable storage.ends, count) && |dyn|::resize_zeroed_in_place::<|x86_codec|::PeepholeSpanRow>(
+                @mutable storage.rows,
+                row_count
+            ) && |dyn|::resize_zeroed_in_place::<u8>(@mutable storage.events, row_count) && |dyn|::resize_zeroed_in_place::<|x86_carry|::CarryRowLiveness>(
+                @mutable storage.carry,
+                row_count
+            ) && |dyn|::resize_zeroed_in_place::<u16>(@mutable storage.live, row_count)
+        }
+    }
+}
+
 machine emit_hosted_image_impl(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -1145,10 +1245,111 @@ machine emit_hosted_image_impl(
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory {
+        match create_block_storage() {
+            BlockStorageOutcome::Failed ->
+                |text|::EncodeCursor {
+                    status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                    site: prog.instruction_count,
+                    text_len: cursor.text_len,
+                    encoded_count: cursor.encoded_count
+                },
+            BlockStorageOutcome::Ok { storage as initial } -> {
+                mutable storage: BlockStorage = move initial;
+                let result: |text|::EncodeCursor = encode_with_block_storage(
+                    @mutable storage,
+                    text_store,
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    profile,
+                    probe_interval,
+                    fn_count,
+                    base,
+                    cursor,
+                    ws,
+                    functions,
+                    function_offsets,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls,
+                    block_ids,
+                    block_offsets,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_cond_codes,
+                    flags_dead_after_cache,
+                    capture_unwind,
+                    unwind_spans,
+                    unwind_steps,
+                    epi_steps,
+                    epi_offs
+                );
+                release_block_storage(move storage);
+                result
+            }
+        }
+    }
+
+    machine encode_with_block_storage(
+        storage: @mutable BlockStorage,
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
+        profile: u8,
+        probe_interval: u64,
+        fn_count: u64,
+        base: u64,
+        cursor: |text|::EncodeCursor,
+        ws: @mutable |pipeline|::EmitScratch,
+        functions: @mutable [|physical|::PhysicalStackFunction],
+        function_offsets: @mutable [u32],
+        slot_calls: @mutable [|thk|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8],
+        capture_unwind: bool8,
+        unwind_spans: @mutable [|pe_unwind|::PeFunctionUnwindSpan],
+        unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        epi_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        epi_offs: @mutable [u32]
+    ) -> |text|::EncodeCursor
+        requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && base <= functions.length
+            && fn_count <= functions.length - base
+            && base <= function_offsets.length
+            && fn_count <= function_offsets.length - base
+            && prog.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
         transition prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 {
             true -> {
                 mutable unused_events: [u8; 1];
                 encode_all_functions(
+                    storage,
                     text_store,
                     prog,
                     bf_functions,
@@ -1193,6 +1394,7 @@ machine emit_hosted_image_impl(
                     true -> {
                         mutable fast_events: [u8; 2048];
                         encode_all_functions(
+                            storage,
                             text_store,
                             prog,
                             bf_functions,
@@ -1244,6 +1446,7 @@ machine emit_hosted_image_impl(
                             |dyn|::CreateOutcome::Ok { buffer as raw_events } -> {
                                 mutable full_events: |dyn|::DynamicBuffer<u8> = move raw_events;
                                 let result: |text|::EncodeCursor = encode_all_functions(
+                                    storage,
                                     text_store,
                                     prog,
                                     bf_functions,
@@ -1293,6 +1496,7 @@ machine emit_hosted_image_impl(
     }
 
     machine encode_all_functions(
+        storage: @mutable BlockStorage,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bf_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -1466,6 +1670,7 @@ machine emit_hosted_image_impl(
                                             overflow: false
                                         };
                                         let after_blocks: |text|::EncodeCursor = encode_function_blocks(
+                                            storage,
                                             text_store,
                                             prog,
                                             bf_functions,
@@ -1565,6 +1770,7 @@ machine emit_hosted_image_impl(
                                                         },
                                                     false ->
                                                         encode_all_functions(
+                                                            storage,
                                                             text_store,
                                                             prog,
                                                             bf_functions,
@@ -1632,6 +1838,7 @@ machine emit_hosted_image_impl(
     }
 
     machine encode_function_blocks(
+        storage: @mutable BlockStorage,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bf_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -1727,6 +1934,7 @@ machine emit_hosted_image_impl(
                         let run_x86_peephole: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64 && ilen >= 2u64
                             && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
                         let after_insts: |text|::EncodeCursor = encode_block_with_post_alloc_opt(
+                            storage,
                             text_store,
                             @flag_events[..events_len],
                             scratch_regs,
@@ -1842,6 +2050,7 @@ machine emit_hosted_image_impl(
                                             epi_cursor
                                         );
                                         encode_function_blocks(
+                                            storage,
                                             text_store,
                                             prog,
                                             bf_functions,
@@ -1900,6 +2109,7 @@ machine emit_hosted_image_impl(
         dead: bool8,
         inst_ends: @[u64]
     ) -> |text|::EncodeCursor
+        requires !run_x86_peephole || ilen <= 64u64
         requires istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
         requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory {
@@ -1919,6 +2129,7 @@ machine emit_hosted_image_impl(
     }
 
     machine encode_block_with_post_alloc_opt(
+        storage: @mutable BlockStorage,
         text_store: @mutable [u8],
         events: @[u8],
         scratch: |bound_ir|::SpillRegisters,
@@ -1999,46 +2210,23 @@ machine emit_hosted_image_impl(
                 )
             },
             run_x86_peephole -> {
-                match |dyn|::allocate_zeroed::<u64>(ilen) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        mutable empty_ends: [u64; 0u64];
-                        encode_block_insts(
-                            text_store,
-                            events,
-                            scratch,
-                            flags_dead_at_end,
-                            |flags|::FlagsLivenessCursor { .. },
-                            @mutable empty_ends[..],
-                            prog,
-                            bf_functions,
-                            bf_parameter_moves,
-                            bf_blocks,
-                            bf_instructions,
-                            bf_terminators,
-                            bf_trapping,
-                            bf_arg_rows,
-                            spill_slot_count,
-                            istart,
-                            0u64,
-                            ilen,
-                            text_len,
-                            encoded_count,
-                            ws,
-                            slot_calls,
-                            call_patch_offsets,
-                            calls
-                        )
-                    },
-                    |dyn|::CreateOutcome::Ok { buffer as raw_ends } -> {
-                        mutable ends_buf: |dyn|::DynamicBuffer<u64> = move raw_ends;
-                        let ends_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable ends_buf);
+                transition prepare_block_storage(storage, ilen) && storage.ends.length == ilen && storage.rows.length == storage.events.length
+                        && storage.rows.length == storage.carry.length && storage.rows.length == storage.live.length {
+                    false ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                            site: istart,
+                            text_len: text_len,
+                            encoded_count: encoded_count
+                        },
+                    true -> {
                         let raw_after: |text|::EncodeCursor = encode_block_insts(
                             text_store,
                             events,
                             scratch,
                             flags_dead_at_end,
                             |flags|::FlagsLivenessCursor { .. },
-                            @mutable ends_slice[..ilen],
+                            |dyn|::as_mut_slice::<u64>(@mutable storage.ends),
                             prog,
                             bf_functions,
                             bf_parameter_moves,
@@ -2058,22 +2246,31 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        let done: |text|::EncodeCursor = finish_block_post_alloc_opt(
-                            text_store,
-                            prog,
-                            bf_instructions,
-                            istart,
-                            ilen,
-                            text_len,
-                            raw_after,
-                            call_patches_before,
-                            ws,
-                            true,
-                            flags_dead_at_end,
-                            |dyn|::as_slice::<u64>(@ends_buf)
-                        );
-                        |dyn|::release::<u64>(move ends_buf);
-                        done
+
+                        transition raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_len < raw_after.text_len
+                                && raw_after.text_len <= text_store.length {
+                            false -> raw_after,
+                            true -> {
+                                let compacted: u64 = optimize_x86_64_block_with_buffers(
+                                    text_store,
+                                    text_len,
+                                    raw_after.text_len,
+                                    @bf_instructions[istart..istart + ilen],
+                                    |dyn|::as_slice::<u64>(@storage.ends),
+                                    flags_dead_at_end,
+                                    |dyn|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable storage.rows),
+                                    |dyn|::as_mut_slice::<u8>(@mutable storage.events),
+                                    |dyn|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry),
+                                    |dyn|::as_mut_slice::<u16>(@mutable storage.live)
+                                );
+                                |text|::EncodeCursor {
+                                    status: raw_after.status,
+                                    site: raw_after.site,
+                                    text_len: compacted,
+                                    encoded_count: raw_after.encoded_count
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -3526,112 +3723,6 @@ machine optimize_x86_64_block_with_buffers(
     }
 }
 
-machine allocate_carry_and_run_dynamic(
-    text_store: @mutable [u8],
-    start_len: u64,
-    end_len: u64,
-    insts: @[|bound_ir|::BoundInstructionEntry],
-    inst_ends: @[u64],
-    flags_dead_at_end: bool8,
-    row_cap: u64,
-    rows_slice: @mutable [|x86_codec|::PeepholeSpanRow],
-    events_slice: @mutable [u8],
-    live_slice: @mutable [u16]
-) -> u64
-    requires start_len < end_len
-        && end_len <= text_store.length
-        && inst_ends.length == insts.length
-        && rows_slice.length == row_cap
-        && events_slice.length == row_cap
-        && live_slice.length == row_cap
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|x86_carry|::CarryRowLiveness>(row_cap) {
-        |dyn|::CreateOutcome::Failed -> end_len,
-        |dyn|::CreateOutcome::Ok { buffer as raw_carry } -> {
-            mutable carry_buf: |dyn|::DynamicBuffer<|x86_carry|::CarryRowLiveness> = move raw_carry;
-            let carry_slice: @mutable [|x86_carry|::CarryRowLiveness] = |dyn|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable carry_buf);
-            let result: u64 = optimize_x86_64_block_with_buffers(
-                text_store,
-                start_len,
-                end_len,
-                insts,
-                inst_ends,
-                flags_dead_at_end,
-                rows_slice,
-                events_slice,
-                carry_slice,
-                live_slice
-            );
-            |dyn|::release::<|x86_carry|::CarryRowLiveness>(move carry_buf);
-            result
-        }
-    }
-}
-
-machine optimize_x86_64_block_dynamic(
-    text_store: @mutable [u8],
-    start_len: u64,
-    end_len: u64,
-    insts: @[|bound_ir|::BoundInstructionEntry],
-    inst_ends: @[u64],
-    flags_dead_at_end: bool8
-) -> u64
-    requires start_len < end_len && end_len <= text_store.length && inst_ends.length == insts.length
-    reaches |vm|::OsPageMemory {
-    transition insts.length >(18446744073709551615u64 / 2u64) {
-        true -> end_len,
-        false -> {
-            let row_cap: u64 = insts.length * 2u64;
-            match |dyn|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(row_cap) {
-                |dyn|::CreateOutcome::Failed -> end_len,
-                |dyn|::CreateOutcome::Ok { buffer as raw_rows } ->
-                    match |dyn|::allocate_zeroed::<u8>(row_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move raw_rows);
-                            end_len
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as raw_events } ->
-                            match |dyn|::allocate_zeroed::<u16>(row_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u8>(move raw_events);
-                                    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move raw_rows);
-                                    end_len
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as raw_live } -> {
-                                    mutable rows_buf: |dyn|::DynamicBuffer<|x86_codec|::PeepholeSpanRow> = move raw_rows;
-                                    mutable events_buf: |dyn|::DynamicBuffer<u8> = move raw_events;
-                                    mutable live_buf: |dyn|::DynamicBuffer<u16> = move raw_live;
-                                    let rows_slice: @mutable [|x86_codec|::PeepholeSpanRow] = |dyn|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable rows_buf);
-                                    let events_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable events_buf);
-                                    let live_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable live_buf);
-                                    let result: u64 = match rows_slice.length == row_cap && events_slice.length == row_cap && live_slice.length == row_cap {
-                                        true ->
-                                            allocate_carry_and_run_dynamic(
-                                                text_store,
-                                                start_len,
-                                                end_len,
-                                                insts,
-                                                inst_ends,
-                                                flags_dead_at_end,
-                                                row_cap,
-                                                rows_slice,
-                                                events_slice,
-                                                live_slice
-                                            ),
-                                        false -> end_len
-                                    };
-                                    |dyn|::release::<u16>(move live_buf);
-                                    |dyn|::release::<u8>(move events_buf);
-                                    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows_buf);
-                                    result
-                                }
-                            }
-                    }
-            }
-        }
-    }
-}
-
 // Run `post_alloc_opt/x86_peephole/carry.omg::fuse_carry_window` and
 // `post_alloc_opt/x86_peephole::optimize_x86_64_region_core` over one
 // emitted x86-64 basic block when `OPT_POST_ALLOC_PEEPHOLE` is enabled, keeping
@@ -3645,31 +3736,26 @@ machine optimize_x86_64_block_text(
     inst_ends: @[u64],
     flags_dead_at_end: bool8
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    requires insts.length <= 64u64 {
     transition start_len >= end_len || end_len > text_store.length || insts.length < 2u64 || inst_ends.length != insts.length {
         true -> end_len,
         false -> {
-            transition insts.length <= 64u64 {
-                true -> {
-                    mutable rows: [|x86_codec|::PeepholeSpanRow; 128u64];
-                    mutable row_events: [u8; 128u64];
-                    mutable carry_live: [|x86_carry|::CarryRowLiveness; 128u64];
-                    mutable live_gpr: [u16; 128u64];
-                    optimize_x86_64_block_with_buffers(
-                        text_store,
-                        start_len,
-                        end_len,
-                        insts,
-                        inst_ends,
-                        flags_dead_at_end,
-                        @mutable rows[..],
-                        @mutable row_events[..],
-                        @mutable carry_live[..],
-                        @mutable live_gpr[..]
-                    )
-                },
-                false -> optimize_x86_64_block_dynamic(text_store, start_len, end_len, insts, inst_ends, flags_dead_at_end)
-            }
+            mutable rows: [|x86_codec|::PeepholeSpanRow; 128u64];
+            mutable row_events: [u8; 128u64];
+            mutable carry_live: [|x86_carry|::CarryRowLiveness; 128u64];
+            mutable live_gpr: [u16; 128u64];
+            optimize_x86_64_block_with_buffers(
+                text_store,
+                start_len,
+                end_len,
+                insts,
+                inst_ends,
+                flags_dead_at_end,
+                @mutable rows[..],
+                @mutable row_events[..],
+                @mutable carry_live[..],
+                @mutable live_gpr[..]
+            )
         }
     }
 }

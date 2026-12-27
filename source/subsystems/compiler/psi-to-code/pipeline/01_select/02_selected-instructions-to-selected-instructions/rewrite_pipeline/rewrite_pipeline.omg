@@ -5683,7 +5683,7 @@ public machine rewrite_with_buffers(
                 |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET,
                 arch as u64
             ),
-        blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !|branch_cfg|::valid_function_ranges(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, blocks) ->
+        blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !|branch_cfg|::valid_function_ranges(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, blocks, |page_slab|::as_mut_slice::<bool8>(@mutable bufs.slab.root.part_a.hi.lo.bools.tree.hi.ab.left)) ->
             |ctrack|::record_rewrite_refusal(
                 program,
                 si_functions,

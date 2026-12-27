@@ -106,7 +106,7 @@ machine scan_one_raw(
                 let byte_class: u8 = |ftab|::BYTE_CLASS[byte as u64];
                 transition {
                     byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(source, index + 1u64, end),
-                    byte_class == |ftab|::CLASS_IDENTIFIER -> scan_ident(source, index, index + 1u64, end),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end)),
                     byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, index, index + 1u64),
                     byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(source, index, end),
                     byte_class == |ftab|::CLASS_DIGIT -> scan_number(source, index, end),
@@ -161,20 +161,6 @@ machine scan_one_raw(
         }
     }
 
-    machine scan_ident(
-        source: @[u8],
-        start: u64,
-        index: u64,
-        end: u64
-    ) -> RawStep
-        requires start < end, index > start, index <= end, end <= source.length
-        terminates by end - index {
-        transition index < end && |identifiers|::is_ident_cont(source[index]) {
-            true -> scan_ident(source, start, index + 1u64, end),
-            _ -> finish_ident(source, start, index)
-        }
-    }
-
     machine finish_ident(
         source: @[u8],
         start: u64,
@@ -206,22 +192,8 @@ machine scan_one_raw(
     ) -> RawStep
         requires start < end, index > start, index <= end, end <= source.length {
         transition index < end && |identifiers|::is_ident_start(source[index]) {
-            true -> scan_tick_rest(source, start, index + 1u64, end),
+            true -> ok_step(|lex|::TOK_TICK_IDENT, start, |scan_cc|::identifier_end(source, index + 1u64, end)),
             _ -> fail_step(start)
-        }
-    }
-
-    machine scan_tick_rest(
-        source: @[u8],
-        start: u64,
-        index: u64,
-        end: u64
-    ) -> RawStep
-        requires start < end, index > start, index <= end, end <= source.length
-        terminates by end - index {
-        transition index < end && |identifiers|::is_ident_cont(source[index]) {
-            true -> scan_tick_rest(source, start, index + 1u64, end),
-            _ -> ok_step(|lex|::TOK_TICK_IDENT, start, index)
         }
     }
 }
@@ -258,7 +230,7 @@ machine scan_one_raw_avx2(
                 let byte_class: u8 = |ftab|::BYTE_CLASS[byte as u64];
                 transition {
                     byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(source, index + 1u64, end),
-                    byte_class == |ftab|::CLASS_IDENTIFIER -> scan_ident(source, index, index + 1u64, end),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> finish_ident(source, index, |scan_cc|::identifier_end(source, index + 1u64, end)),
                     byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, index, index + 1u64),
                     byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(source, index, end),
                     byte_class == |ftab|::CLASS_DIGIT -> scan_number(source, index, end),
@@ -313,20 +285,6 @@ machine scan_one_raw_avx2(
         }
     }
 
-    machine scan_ident(
-        source: @[u8],
-        start: u64,
-        index: u64,
-        end: u64
-    ) -> RawStep
-        requires start < end, index > start, index <= end, end <= source.length
-        terminates by end - index {
-        transition index < end && |identifiers|::is_ident_cont(source[index]) {
-            true -> scan_ident(source, start, index + 1u64, end),
-            _ -> finish_ident(source, start, index)
-        }
-    }
-
     machine finish_ident(
         source: @[u8],
         start: u64,
@@ -358,22 +316,8 @@ machine scan_one_raw_avx2(
     ) -> RawStep
         requires start < end, index > start, index <= end, end <= source.length {
         transition index < end && |identifiers|::is_ident_start(source[index]) {
-            true -> scan_tick_rest(source, start, index + 1u64, end),
+            true -> ok_step(|lex|::TOK_TICK_IDENT, start, |scan_cc|::identifier_end(source, index + 1u64, end)),
             _ -> fail_step(start)
-        }
-    }
-
-    machine scan_tick_rest(
-        source: @[u8],
-        start: u64,
-        index: u64,
-        end: u64
-    ) -> RawStep
-        requires start < end, index > start, index <= end, end <= source.length
-        terminates by end - index {
-        transition index < end && |identifiers|::is_ident_cont(source[index]) {
-            true -> scan_tick_rest(source, start, index + 1u64, end),
-            _ -> ok_step(|lex|::TOK_TICK_IDENT, start, index)
         }
     }
 }

@@ -914,3 +914,78 @@ public machine test_requirement_binding_parsing_twins()
         }
     }
 }
+
+public trait AnnotationReuseTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_annotation_stack_survives_incomplete_groups_and_new_files()
+    satisfies AnnotationReuseTests::run
+    crashes? Trap {
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as created_stream } -> {
+            mutable stream: |tokens|::CompactTokenStream = move created_stream;
+            |tokens|::stream_init(@mutable stream, 6u32);
+            assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("("), 0u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("->"), 2u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(")"), 5u32));
+            |tokens|::stream_finish(@mutable stream);
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created_tables } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move created_tables;
+                    match |refs|::stack_create() {
+                        |refs|::StackCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |refs|::StackCreateOutcome::Ok { stack as created_stack } -> {
+                            mutable stack: |refs|::Stack = move created_stack;
+                            mutable prefix: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                            prefix.end = 4;
+                            assert_true(|math_types|::annotation_with_stack("(A->B)", @stream, prefix, 1u32, @mutable tables, @mutable stack) in |math_types|::Read::Refused);
+                            check_files(@stream, @mutable tables, @mutable stack, 64u32);
+                            |refs|::stack_release(move stack);
+                        }
+                    };
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
+
+    machine check_files(
+        stream: @|tokens|::CompactTokenStream,
+        tables: @mutable |trees|::SyntaxTreeTables,
+        stack: @mutable |refs|::Stack,
+        remaining: u32
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition remaining > 0u32 {
+            false -> {},
+            true -> {
+                |trees|::clear(tables);
+                let cursor: |input|::ParserCursor = |input|::cursor_new(stream, remaining);
+                let parsed: |math_types|::Read = |math_types|::annotation_with_stack("(A->B)", stream, cursor, remaining, tables, stack);
+                match parsed {
+                    |math_types|::Read::Parsed { handle, rest } -> {
+                        assert_true(rest.pos == cursor.end && handle.generation == remaining && handle.arena_index == 3u32);
+                    },
+                    _ -> {
+                        crash Trap;
+                    }
+                };
+                check_files(stream, tables, stack, remaining - 1u32)
+            }
+        }
+    }
+}

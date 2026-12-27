@@ -2985,6 +2985,107 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
                                             |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
                                             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.open_count == 0);
 
+                                            // A native callback slot takes its destination from a static
+                                            // machine argument and adds no runtime argument.
+                                            mutable registrar: |machines|::Machine = requirement;
+                                            registrar.native_callback_parameters = make_span(0, 1);
+                                            let callback_trait: u32 = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_TRAIT,
+                                                |rside|::ROOT_SYMBOL,
+                                                name,
+                                                true,
+                                                2,
+                                                14,
+                                                15
+                                            );
+                                            let entry: u32 = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_STATE,
+                                                callback_trait,
+                                                name,
+                                                true,
+                                                3,
+                                                16,
+                                                17
+                                            );
+                                            let provider: u32 = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_CONFORMANCE,
+                                                |rside|::ROOT_SYMBOL,
+                                                name,
+                                                true,
+                                                4,
+                                                18,
+                                                19
+                                            );
+                                            let callback: u32 = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_MACHINE,
+                                                provider,
+                                                name,
+                                                true,
+                                                5,
+                                                20,
+                                                21
+                                            );
+                                            require_ok(callback_trait != 0 && entry != 0 && provider != 0 && callback > 0 && (callback as u64) <= typed.sym_types.length);
+                                            |rside|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(callback_trait), true);
+                                            |rside|::implementation_heads_set(
+                                                @mutable resolved,
+                                                symbol_slot(provider),
+                                                |rside|::ImplementationHead { selected_trait: callback_trait, .. }
+                                            );
+                                            |rside|::type_syms_set(@mutable resolved, 0, entry);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(parameter), declared);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(entry), declared);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(callback), declared);
+                                            let waiting: |tside|::WaitingContract = |tside|::WaitingContract { block_modality: |semantics|::MODALITY_MAY, .. };
+                                            |tside|::waiting_set(@mutable typed, symbol_slot(entry), waiting);
+                                            |tside|::waiting_set(@mutable typed, symbol_slot(callback), waiting);
+                                            |rside|::static_syms_set(@mutable resolved, 0, callback);
+                                            init_test_prepared(@mutable prepared);
+                                            |prep|::register_boundary_contract(@tables, @resolved, registrar, member, @mutable prepared);
+                                            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+                                            require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 0 && prepared.open_argument_count == 1);
+                                            match |pside|::calls_get(@prepared, 0).target {
+                                                |pside|::CallTarget::BoundaryContract { symbol, first, count,.. } -> {
+                                                    require_ok(symbol == member && first == 0 && count == 1);
+                                                    match |pside|::open_arguments_get(@prepared, 0) {
+                                                        |pside|::OpenArgument::Symbol { symbol as destination } -> require_ok(destination == callback),
+                                                        _ -> require_ok(false)
+                                                    };
+                                                },
+                                                _ -> require_ok(false)
+                                            };
+
+                                            // An identical signature from another trait cannot supply the callback.
+                                            |rside|::implementation_heads_set(
+                                                @mutable resolved,
+                                                symbol_slot(provider),
+                                                |rside|::ImplementationHead { selected_trait: owner, .. }
+                                            );
+                                            init_test_prepared(@mutable prepared);
+                                            |prep|::register_boundary_contract(@tables, @resolved, registrar, member, @mutable prepared);
+                                            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+                                            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.open_count == 0);
+
+                                            // The native destination cannot supply an omitted static argument.
+                                            |exprs|::expr_nodes_set(
+                                                @mutable tables.expressions,
+                                                0,
+                                                |exprs|::ExpressionNode::Call {
+                                                    slot: |exprs|::store_call(
+                                                        @mutable tables.expressions,
+                                                        |exprs|::TableCallExpression { target_is_static: true, .. }
+                                                    )
+                                                }
+                                            );
+                                            init_test_prepared(@mutable prepared);
+                                            |prep|::register_boundary_contract(@tables, @resolved, registrar, member, @mutable prepared);
+                                            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+                                            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
                                             |pside|::prepared_syntax_side_table_release(move prepared);
                                         }
                                     };

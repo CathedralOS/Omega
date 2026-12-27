@@ -162,7 +162,13 @@ machine segment(
                         false -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
-                            complete.name = exposed_name(source, declaration, @|values|::expr_path_members_slice(@tables.expressions)[..0], member, @mutable tables.type_references);
+                            complete.name = exposed_name(
+                                source,
+                                declaration,
+                                @|values|::expr_path_members_slice(@tables.expressions)[..0],
+                                member,
+                                @mutable tables.type_references
+                            );
                             transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> Result::Incomplete,
                                 false -> classification(source, stream, tail, generation, complete, clauses, tables, stack)
@@ -196,22 +202,10 @@ machine refinement(
     transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
         false -> Result::Incomplete,
         true -> {
-            transition |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> Result::Incomplete,
-                |dyn|::CreateOutcome::Ok { buffer as parents_init } -> {
-                    mutable parents: |dyn|::DynamicBuffer<u32> = move parents_init;
-                    transition |dyn|::push_in_place::<u32>(@mutable parents, first_parent as u32) {
-                        false -> {
-                            |dyn|::release::<u32>(move parents);
-                            Result::Incomplete
-                        },
-                        true -> {
-                            let res: Result = next_segment(source, stream, cursor, generation, declaration, target, @mutable parents, 1u64, parent_arguments, clauses, tables, stack);
-                            |dyn|::release::<u32>(move parents);
-                            res
-                        }
-                    }
-                }
+            |dyn|::clear::<u32>(@mutable stack.domain_parents);
+            transition |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, first_parent as u32) {
+                false -> Result::Incomplete,
+                true -> next_segment(source, stream, cursor, generation, declaration, target, 1u64, parent_arguments, clauses, tables, stack)
             }
         }
     }
@@ -224,7 +218,6 @@ machine next_segment(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     target: |ids|::Identifier,
-    parents: @mutable |dyn|::DynamicBuffer<u32>,
     count: u64,
     parent_arguments: |spans|::PageHandleSpan,
     clauses: @mutable |machine_decls|::ClausePage,
@@ -245,18 +238,25 @@ machine next_segment(
                         |input|::cursor_code(stream, tail) != |input|::PUNCT_COLON_COLON -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
-                            let parents_view: @[u32] = |dyn|::as_slice::<u32>(parents);
+                            let parents_view: @[u32] = |dyn|::as_slice::<u32>(@stack.domain_parents);
                             transition count <= parents_view.length {
                                 false -> Result::Incomplete,
                                 true -> {
-                                    let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents_view[..count], @mutable tables.expressions);
+                                    let path: |spans|::PageHandleSpan = parent_path(
+                                        stream,
+                                        cursor,
+                                        generation,
+                                        target,
+                                        @parents_view[..count],
+                                        @mutable tables.expressions
+                                    );
                                     finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables, stack)
                                 }
                             }
                         },
                         cursor.pos >= |tokens|::COMPACT_MAX_TOKENS || count >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         _ -> {
-                            transition |dyn|::push_in_place::<u32>(parents, cursor.pos as u32) {
+                            transition |dyn|::push_in_place::<u32>(@mutable stack.domain_parents, cursor.pos as u32) {
                                 false -> Result::Incomplete,
                                 true ->
                                     next_segment(
@@ -266,7 +266,6 @@ machine next_segment(
                                         generation,
                                         declaration,
                                         target,
-                                        parents,
                                         count + 1u64,
                                         arguments,
                                         clauses,

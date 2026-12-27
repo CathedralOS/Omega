@@ -938,7 +938,7 @@ machine finish_expression_type(
                                     };
                                     let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
                                     match {
-                                        (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && |members|::is_collection_length(source, @tables.expressions.path_text, value.member) ->
+                                        (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY || recv_kind == |tside|::TY_KIND_STR) && value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && |members|::is_collection_measure(source, @tables.expressions.path_text, value.member) ->
                                             |tside|::TYPE_U64,
                                         recv_kind == |tside|::TY_KIND_DATA || recv_kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
                                             let data_sym: u32 = |tside|::type_data_a(@typed.pool, recv_ty);

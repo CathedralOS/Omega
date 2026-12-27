@@ -338,6 +338,15 @@ machine simd_lexer_chunk_boundaries(
     satisfies SimdLexerTests::run
     crashes? Trap {
     require_true(test_chunk_boundary_alignments(ts, kinds, starts, lens));
+    let long_name: @[u8] = "Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123+z";
+    require_true(assert_all_four_agree(long_name, ts, kinds, starts, lens));
+    mutable bounded_cursor: |ing|::TokenCursor = |cur00|::cursor_init_range(1, 66);
+    let bounded_name: |lex|::Token = |cur00|::cursor_next(long_name, @mutable bounded_cursor);
+    require_true(bounded_name.kind == |lex|::TOK_IDENT && bounded_name.start == 1 && bounded_name.len == 65);
+    let tick: @[u8] = "'Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123;";
+    mutable tick_cursor: |ing|::TokenCursor = |cur00|::cursor_init_range(0, tick.length);
+    let lifetime: |lex|::Token = |cur00|::cursor_next(tick, @mutable tick_cursor);
+    require_true(lifetime.kind == |lex|::TOK_TICK_IDENT && lifetime.len == 81);
 }
 
 machine simd_lexer_negative_twins(

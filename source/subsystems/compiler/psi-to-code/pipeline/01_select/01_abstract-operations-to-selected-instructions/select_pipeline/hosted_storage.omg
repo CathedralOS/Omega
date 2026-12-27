@@ -7,6 +7,8 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {selected_instruction_program}/selected_functions.omg as sel_funcs;
 use page_slab.omg;
+use lowering/record_results.omg as record;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data SelectLoA [linear]
@@ -47,6 +49,7 @@ public data SelectBuffers [linear]
     ticket: |vm|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: SelectRoot;
+    record_rows: |dyn|::DynamicBuffer<|record|::Field>;
 }
 
 public data SelectBuffersOutcome {
@@ -102,7 +105,8 @@ public machine release_select_buffers(
     bufs: SelectBuffers
 )
     reaches |vm|::OsPageMemory {
-    let SelectBuffers { ticket, tail_slack, root } = move bufs;
+    let SelectBuffers { ticket, tail_slack, root, record_rows } = move bufs;
+    |dyn|::release::<|record|::Field>(move record_rows);
     let prefix: |page_slab|::Extent = retire_select_root(move root);
     let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
     |page_slab|::deallocate_extent(move ticket, move whole);
@@ -131,53 +135,62 @@ public machine alloc_select_buffers(
                     SelectBuffersOutcome::Failed
                 },
                 true -> {
-                    let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
-                    let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
-                    let |page_slab|::Chunk4 {
-                        base as lo_base,
-                        byte_length as lo_len,
-                        lo as c_loa,
-                        hi as c_lob
-                    } = move lo;
-                    let |page_slab|::Chunk2 {
-                        base as loa_base,
-                        byte_length as loa_len,
-                        a as c_u64,
-                        b as c_u32
-                    } = move c_loa;
-                    let |page_slab|::Chunk2 {
-                        base as lob_base,
-                        byte_length as lob_len,
-                        a as c_bool,
-                        b as c_pad
-                    } = move c_lob;
-                    let s_u64: |page_slab|::ChunkSplit8<u64> = |page_slab|::chunk_to_split8::<u64>(move c_u64, v + v + v + v, v + v, v, v, v + v, v, v);
-                    let s_u32: |page_slab|::ChunkSplit2<u32> = |page_slab|::chunk_to_split2::<u32>(move c_u32, v);
-                    let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, v);
-                    SelectBuffersOutcome::Ok {
-                        buffers: SelectBuffers {
-                            ticket: move ticket,
-                            tail_slack: move tail_slack,
-                            root: SelectRoot {
-                                base: root_base,
-                                byte_length: root_len,
-                                lo: SelectLo {
-                                    base: lo_base,
-                                    byte_length: lo_len,
-                                    a: SelectLoA {
-                                        base: loa_base,
-                                        byte_length: loa_len,
-                                        u64s: move s_u64,
-                                        u32s: move s_u32
-                                    },
-                                    b: SelectLoB {
-                                        base: lob_base,
-                                        byte_length: lob_len,
-                                        bools: move s_bool,
-                                        pad: move c_pad
+                    match |dyn|::allocate_zeroed::<|record|::Field>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |page_slab|::release_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move slab);
+                            SelectBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as record_rows } -> {
+                            let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
+                            let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
+                            let |page_slab|::Chunk4 {
+                                base as lo_base,
+                                byte_length as lo_len,
+                                lo as c_loa,
+                                hi as c_lob
+                            } = move lo;
+                            let |page_slab|::Chunk2 {
+                                base as loa_base,
+                                byte_length as loa_len,
+                                a as c_u64,
+                                b as c_u32
+                            } = move c_loa;
+                            let |page_slab|::Chunk2 {
+                                base as lob_base,
+                                byte_length as lob_len,
+                                a as c_bool,
+                                b as c_pad
+                            } = move c_lob;
+                            let s_u64: |page_slab|::ChunkSplit8<u64> = |page_slab|::chunk_to_split8::<u64>(move c_u64, v + v + v + v, v + v, v, v, v + v, v, v);
+                            let s_u32: |page_slab|::ChunkSplit2<u32> = |page_slab|::chunk_to_split2::<u32>(move c_u32, v);
+                            let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, v);
+                            SelectBuffersOutcome::Ok {
+                                buffers: SelectBuffers {
+                                    record_rows: move record_rows,
+                                    ticket: move ticket,
+                                    tail_slack: move tail_slack,
+                                    root: SelectRoot {
+                                        base: root_base,
+                                        byte_length: root_len,
+                                        lo: SelectLo {
+                                            base: lo_base,
+                                            byte_length: lo_len,
+                                            a: SelectLoA {
+                                                base: loa_base,
+                                                byte_length: loa_len,
+                                                u64s: move s_u64,
+                                                u32s: move s_u32
+                                            },
+                                            b: SelectLoB {
+                                                base: lob_base,
+                                                byte_length: lob_len,
+                                                bools: move s_bool,
+                                                pad: move c_pad
+                                            }
+                                        },
+                                        hi: move hi
                                     }
-                                },
-                                hi: move hi
+                                }
                             }
                         }
                     }
@@ -259,6 +272,7 @@ public machine select_batch_with_buffers(
         0u64,
         batch.function_count,
         workspace,
+        @mutable bufs.record_rows,
         |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.left),
         |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.lo.b.bools.tree.left),
         |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.right),
