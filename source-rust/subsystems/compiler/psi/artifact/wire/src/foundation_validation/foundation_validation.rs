@@ -575,8 +575,62 @@ pub(crate) fn validate_structural_foundation(
                 "no-normal validation has incomplete declared type contracts",
             )
         })?;
-    for machine in &module.machines {
-        machine_foundations::validate_machine(analyses, machine, &inhabitation)?;
+    // Independent machine bodies share the frozen analyses. Stripe adjacent
+    // machines across workers to distribute large bodies, but always return
+    // the earliest refusal in wire order, regardless of completion order.
+    let validate = |machine: &TerminalMachine| {
+        machine_foundations::validate_machine(analyses, machine, &inhabitation)
+    };
+    if module.machines.len() < 128 {
+        for machine in &module.machines {
+            validate(machine)?;
+        }
+    } else {
+        let workers = std::thread::available_parallelism()
+            .map_err(|_| {
+                CodecError::MalformedStructuralFoundation(
+                    "machine validation worker count unavailable",
+                )
+            })?
+            .get()
+            .min(8);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for lane in 0..workers {
+                let mut assigned = module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .skip(lane)
+                    .step_by(workers);
+                let validate = &validate;
+                handles.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || {
+                            assigned.find_map(|(index, machine)| {
+                                validate(machine).err().map(|error| (index, error))
+                            })
+                        })
+                        .map_err(|_| {
+                            CodecError::MalformedStructuralFoundation(
+                                "cannot start machine validation worker",
+                            )
+                        })?,
+                );
+            }
+            let mut failures = Vec::new();
+            for handle in handles {
+                if let Some(failure) = handle.join().map_err(|_| {
+                    CodecError::MalformedStructuralFoundation("machine validation worker failed")
+                })? {
+                    failures.push(failure);
+                }
+            }
+            if let Some((_, error)) = failures.into_iter().min_by_key(|(index, _)| *index) {
+                return Err(error);
+            }
+            Ok(())
+        })?;
     }
     terminal_semantics::content_transformations::verify_module(analyses)
         .map_err(CodecError::MalformedStructuralFoundation)?;

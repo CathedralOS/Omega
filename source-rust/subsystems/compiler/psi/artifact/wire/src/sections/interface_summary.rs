@@ -2119,6 +2119,22 @@ mod tests {
     }
 
     #[test]
+    fn parallel_machine_checks_report_the_first_invalid_operation_in_wire_order() {
+        let mut module = build_module_with_machines(256, 2);
+        let bytes = encode_module(&module).unwrap();
+        assert_eq!(decode_module(&bytes).unwrap(), module);
+        let first = module.machines[1].blocks[0].operations[0].id;
+        for index in [1, 8, 24] {
+            module.machines[index].blocks[0].operations[0].required_contract = ContractId::new(1);
+        }
+        let bytes = crate::module_wire::encode_raw(&module).unwrap();
+        assert!(matches!(
+            decode_module(&bytes),
+            Err(crate::CodecError::MalformedOperationFoundation { operation, .. }) if operation == first
+        ));
+    }
+
+    #[test]
     fn benchmark_section6_summary_vs_full_module_decode() {
         let module = build_module_with_machines(32, 300);
         let summary = derive_interface_summary(&module).expect("derive summary");
