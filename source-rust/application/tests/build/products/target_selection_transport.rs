@@ -58,7 +58,7 @@ fn run_psi_and_native(dir: &Path) {
             .find_map(|line| line.strip_prefix("published native output to "))
             .expect("published executable"),
     );
-    let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+    let native = Command::new(exe).stdin(Stdio::null()).output().unwrap();
     assert!(
         native.status.success(),
         "native execution failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
