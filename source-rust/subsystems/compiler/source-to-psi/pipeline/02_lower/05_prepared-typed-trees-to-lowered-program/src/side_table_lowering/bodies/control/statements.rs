@@ -5,6 +5,83 @@
 use super::*;
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    // A guarded catch-all must compete with case tests in source order, just
+    // like rows of a tuple dispatch. The subjects have already been stabilized.
+    fn lower_ordered_arms(
+        &mut self,
+        arms: &[syntax_trees::statement::DispatchArm],
+        lowered_subjects: &[Expression],
+        out: &mut Vec<Statement>,
+    ) -> Checked<()> {
+        let arm_count = arms.len();
+        for (arm_index, arm) in arms.iter().enumerate() {
+            let is_last = arm_index + 1 == arm_count;
+            let arm_origin = SourceOrigin::of(arm.source_span);
+            let saved_name_len = self.scope.name_slots.len();
+            let saved_sym_len = self.scope.symbol_slots.len();
+            let saved_subjects_len = self.saved_subjects.len();
+            for (subject_index, pat) in arm.patterns.iter().enumerate() {
+                if pat.capture.is_valid()
+                    && let Some(subject_expr) = lowered_subjects.get(subject_index)
+                {
+                    self.saved_subjects
+                        .push((pat.capture, subject_expr.clone()));
+                }
+            }
+            let mut arm_bindings = Vec::new();
+            let mut arm_cond: Option<Expression> = None;
+
+            let arm_target_expr = if arm.target.is_valid() {
+                self.context
+                    .syntax
+                    .statements
+                    .transition_target(arm.target)
+                    .expression()
+                    .unwrap_or_else(ExpressionHandle::invalid)
+            } else {
+                ExpressionHandle::invalid()
+            };
+            let arm_guard_expr = match arm.guard {
+                TransitionGuardNode::When(expr) => expr,
+                TransitionGuardNode::Always => ExpressionHandle::invalid(),
+            };
+            for (subject_index, pat) in arm.patterns.iter().enumerate() {
+                let Some(subject_expr) = lowered_subjects.get(subject_index) else {
+                    break;
+                };
+                let (bindings, pat_cond) = self.lower_subject_pattern_check(
+                    subject_expr,
+                    pat.pattern,
+                    arm_target_expr,
+                    arm_guard_expr,
+                    arm_origin,
+                )?;
+                arm_bindings.extend(bindings);
+                arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+            }
+            if let TransitionGuardNode::When(guard_handle) = arm.guard {
+                arm_cond = self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
+            }
+            let raw_target = self.lower_transition_target(arm.target)?;
+            self.saved_subjects.truncate(saved_subjects_len);
+            self.scope.name_slots.truncate(saved_name_len);
+            self.scope.symbol_slots.truncate(saved_sym_len);
+            let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
+            let guard = match arm_cond {
+                Some(cond_expr) if is_last => ArmGuard::Final(cond_expr),
+                Some(cond_expr) => ArmGuard::When(cond_expr),
+                None => ArmGuard::Always,
+            };
+            self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
+            out.push(Statement::Arm {
+                guard,
+                target,
+                source: arm_origin,
+            });
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_statement(
         &mut self,
         statement_handle: StatementHandle,
@@ -1454,6 +1531,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                             return Ok(());
                         }
+                        // A tag dispatch has only one unconditional default. It cannot
+                        // represent an intervening guarded wildcard or whole-value binding.
+                        if dispatch.arms.iter().any(|arm| {
+                            let conditional = matches!(arm.guard, TransitionGuardNode::When(_));
+                            match arm.patterns.first().map(|pat| pat.pattern) {
+                                None | Some(MatchPattern::Wildcard) => conditional,
+                                Some(MatchPattern::Destructure(pat)) => {
+                                    !pat.head.is_valid() && (conditional || pat.guard.is_valid())
+                                }
+                                Some(MatchPattern::Value(_)) => false,
+                            }
+                        }) {
+                            return self.lower_ordered_arms(&dispatch.arms, &[subject_expr], out);
+                        }
                         let mut arms = Vec::new();
                         let mut default_arm = None;
                         for arm in dispatch.arms.iter() {
@@ -1468,6 +1559,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 self.saved_subjects
                                     .push((pat.capture, subject_expr.clone()));
                             }
+                            let extra_guard = match arm.guard {
+                                TransitionGuardNode::Always => ExpressionHandle::invalid(),
+                                TransitionGuardNode::When(expr) => expr,
+                            };
                             match first_pat.map(|pat| pat.pattern) {
                                 None | Some(MatchPattern::Wildcard) => {
                                     let target = self.lower_transition_target(arm.target)?;
@@ -1514,6 +1609,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         destructure.guard,
                                         arm_origin,
                                     )?;
+                                    let guard_expr = self.combine_optional_guards(
+                                        guard_expr,
+                                        extra_guard,
+                                        arm_origin,
+                                    )?;
                                     let raw_target = self.lower_transition_target(arm.target)?;
                                     self.active_dispatch_case = prev_dispatch_case;
                                     self.scope.name_slots.truncate(saved_name_len);
@@ -1535,8 +1635,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Some(MatchPattern::Value(pattern_expr)) => {
                                     let case_index =
                                         self.resolve_case_index(record_id, pattern_expr)?;
+                                    let condition = self.combine_optional_guards(
+                                        None,
+                                        extra_guard,
+                                        arm_origin,
+                                    )?;
+                                    let selector = CaseSelector {
+                                        case: case_index,
+                                        condition: condition.map(std::sync::Arc::new),
+                                    };
                                     let target = self.lower_transition_target(arm.target)?;
-                                    arms.push((CaseSelector::tag(case_index), target, arm_origin));
+                                    arms.push((selector, target, arm_origin));
                                 }
                             }
                             self.saved_subjects.truncate(saved_subjects_len);
@@ -1628,18 +1737,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let guard = if selected_arm.is_some() || (is_last && exhaustive_bool_pair) {
                             ArmGuard::Always
                         } else {
-                            match arm.patterns.first().map(|pat| pat.pattern) {
-                                None | Some(MatchPattern::Wildcard) => match arm.guard {
-                                    TransitionGuardNode::Always => ArmGuard::Always,
-                                    TransitionGuardNode::When(condition) => {
-                                        let cond_expr = self.lower_expression(condition)?;
-                                        if is_last {
-                                            ArmGuard::Final(cond_expr)
-                                        } else {
-                                            ArmGuard::When(cond_expr)
-                                        }
-                                    }
-                                },
+                            let pattern = match arm.patterns.first().map(|pat| pat.pattern) {
+                                None | Some(MatchPattern::Wildcard) => None,
                                 Some(MatchPattern::Value(pattern_expr)) => {
                                     let cond_expr = match self
                                         .context
@@ -1678,11 +1777,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             )
                                         }
                                     };
-                                    if is_last {
-                                        ArmGuard::Final(cond_expr)
-                                    } else {
-                                        ArmGuard::When(cond_expr)
-                                    }
+                                    Some(cond_expr)
                                 }
                                 Some(MatchPattern::Destructure(_)) => {
                                     self.saved_subjects.truncate(saved_subjects_len);
@@ -1693,6 +1788,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     error.source_span = arm_origin.span();
                                     return Err(error);
                                 }
+                            };
+                            let condition = match arm.guard {
+                                TransitionGuardNode::Always => pattern,
+                                TransitionGuardNode::When(handle) => {
+                                    self.combine_optional_guards(pattern, handle, arm_origin)?
+                                }
+                            };
+                            match condition {
+                                Some(expr) if is_last => ArmGuard::Final(expr),
+                                Some(expr) => ArmGuard::When(expr),
+                                None => ArmGuard::Always,
                             }
                         };
                         self.saved_subjects.truncate(saved_subjects_len);
@@ -1878,74 +1984,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ));
                     }
                 }
-                let arm_count = dispatch.arms.len();
-                for (arm_index, arm) in dispatch.arms.iter().enumerate() {
-                    let is_last = arm_index + 1 == arm_count;
-                    let arm_origin = SourceOrigin::of(arm.source_span);
-                    let saved_name_len = self.scope.name_slots.len();
-                    let saved_sym_len = self.scope.symbol_slots.len();
-                    let saved_subjects_len = self.saved_subjects.len();
-                    for (subject_index, pat) in arm.patterns.iter().enumerate() {
-                        if pat.capture.is_valid()
-                            && let Some(subject_expr) = lowered_subjects.get(subject_index)
-                        {
-                            self.saved_subjects
-                                .push((pat.capture, subject_expr.clone()));
-                        }
-                    }
-                    let mut arm_bindings = Vec::new();
-                    let mut arm_cond: Option<Expression> = None;
-
-                    let arm_target_expr = if arm.target.is_valid() {
-                        self.context
-                            .syntax
-                            .statements
-                            .transition_target(arm.target)
-                            .expression()
-                            .unwrap_or_else(ExpressionHandle::invalid)
-                    } else {
-                        ExpressionHandle::invalid()
-                    };
-                    let arm_guard_expr = match arm.guard {
-                        TransitionGuardNode::When(expr) => expr,
-                        _ => ExpressionHandle::invalid(),
-                    };
-                    for (subject_index, pat) in arm.patterns.iter().enumerate() {
-                        let Some(subject_expr) = lowered_subjects.get(subject_index) else {
-                            break;
-                        };
-                        let (bindings, pat_cond) = self.lower_subject_pattern_check(
-                            subject_expr,
-                            pat.pattern,
-                            arm_target_expr,
-                            arm_guard_expr,
-                            arm_origin,
-                        )?;
-                        arm_bindings.extend(bindings);
-                        arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
-                    }
-                    if let TransitionGuardNode::When(guard_handle) = arm.guard {
-                        arm_cond =
-                            self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
-                    }
-                    let raw_target = self.lower_transition_target(arm.target)?;
-                    self.saved_subjects.truncate(saved_subjects_len);
-                    self.scope.name_slots.truncate(saved_name_len);
-                    self.scope.symbol_slots.truncate(saved_sym_len);
-                    let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
-                    let guard = match arm_cond {
-                        Some(cond_expr) if is_last => ArmGuard::Final(cond_expr),
-                        Some(cond_expr) => ArmGuard::When(cond_expr),
-                        None => ArmGuard::Always,
-                    };
-                    self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
-                    out.push(Statement::Arm {
-                        guard,
-                        target,
-                        source: arm_origin,
-                    });
-                }
-                Ok(())
+                self.lower_ordered_arms(&dispatch.arms, &lowered_subjects, out)
             }
             StatementNode::RootBinding(root_binding_handle) => {
                 let root_binding = syntax.statements.root_binding(*root_binding_handle);
