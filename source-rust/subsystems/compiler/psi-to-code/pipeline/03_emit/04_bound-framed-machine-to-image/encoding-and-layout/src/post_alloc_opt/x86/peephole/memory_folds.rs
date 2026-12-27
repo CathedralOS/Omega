@@ -2,7 +2,7 @@
 
 use super::{
     EncodedInsn16, FunctionFragmentInstructionSpan, MemAccess, MemLoc, decode_x86_64,
-    is_gpr_dead_from, next_non_empty,
+    gpr_dead_after_or_scan, next_non_empty,
 };
 
 /// EVEX.66.0F packed operations with full memory tuples for either W bit.
@@ -25,7 +25,8 @@ pub(super) fn fold_stack_update(
     region: &mut [FunctionFragmentInstructionSpan],
     index: usize,
     load: super::GprMemLoad,
-    live: u16,
+    live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> bool {
     let Some((4, offset)) = load.addr.base_and_offset() else {
         return false;
@@ -66,7 +67,7 @@ pub(super) fn fold_stack_update(
     let write = decode_x86_64(&region[store].bytes);
     if write.mem != MemAccess::Store(slot)
         || write.reads != (1 << 4) | (1 << load.dst)
-        || !is_gpr_dead_from(region, store + 1, load.dst, live)
+        || !gpr_dead_after_or_scan(region, store, load.dst, live_gpr_at_end, live_after)
     {
         return false;
     }

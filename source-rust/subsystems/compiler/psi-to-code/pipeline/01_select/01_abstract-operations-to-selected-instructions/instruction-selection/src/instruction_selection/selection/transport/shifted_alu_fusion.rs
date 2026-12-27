@@ -349,12 +349,65 @@ pub(crate) fn fuse_shifted_alu(
     let mut touched_writes: Vec<usize> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut block_settlement_indices: Vec<usize> = Vec::new();
+    let mut shl_masks = vec![0u64; vreg_count];
+    let mut shr_masks = vec![0u64; vreg_count];
+    let mut touched_shift_sources: Vec<usize> = Vec::new();
 
     let contracts_ref = std::sync::Arc::clone(&function.contracts);
     for block in function.blocks.iter_mut() {
         if !block_has_shift_before_alu(&block.instructions) {
             continue;
         }
+        let mut block_has_complementary_shifts = false;
+        for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
+            match inst.kind {
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                    if (1..64).contains(&shift) && inst.operands.len() == 2 =>
+                {
+                    let src_idx = inst.operands[0].virtual_register.0 as usize;
+                    if src_idx < vreg_count {
+                        if shl_masks[src_idx] == 0 && shr_masks[src_idx] == 0 {
+                            touched_shift_sources.push(src_idx);
+                        }
+                        shl_masks[src_idx] |= 1u64 << shift;
+                    }
+                }
+                SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                    if (1..64).contains(&shift) && inst.operands.len() == 2 =>
+                {
+                    let src_idx = inst.operands[0].virtual_register.0 as usize;
+                    if src_idx < vreg_count {
+                        if shl_masks[src_idx] == 0 && shr_masks[src_idx] == 0 {
+                            touched_shift_sources.push(src_idx);
+                        }
+                        shr_masks[src_idx] |= 1u64 << shift;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for &src_idx in &touched_shift_sources {
+            let shl = shl_masks[src_idx];
+            let shr = shr_masks[src_idx];
+            if !block_has_complementary_shifts && shl != 0 && shr != 0 {
+                for right_shift in 1u32..64 {
+                    if ((shr >> right_shift) & 1) != 0
+                        && ((right_shift < 32 && ((shl >> (32 - right_shift)) & 1) != 0)
+                            || ((shl >> (64 - right_shift)) & 1) != 0)
+                    {
+                        block_has_complementary_shifts = true;
+                        break;
+                    }
+                }
+            }
+            shl_masks[src_idx] = 0;
+            shr_masks[src_idx] = 0;
+        }
+        touched_shift_sources.clear();
         let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
@@ -418,7 +471,13 @@ pub(crate) fn fuse_shifted_alu(
                     })
                 };
 
-                if let Some((alu_operation, commutative, o0, o1, dst_op)) = alu_candidate {
+                if let Some((alu_operation, commutative, o0, o1, dst_op)) = alu_candidate
+                    && !(block_has_complementary_shifts
+                        && matches!(
+                            alu_operation,
+                            ShiftedAluOp::BitwiseXor | ShiftedAluOp::BitwiseOr
+                        ))
+                {
                     // Try RHS first (required for non-commutative Subtract); try LHS for commutative ops.
                     let candidates: [(SelectedOperand, SelectedOperand); 2] = [(o1, o0), (o0, o1)];
                     let limit = if commutative { 2 } else { 1 };
@@ -1191,5 +1250,137 @@ mod tests {
             2,
             "shift with early_clobber operand must not fuse"
         );
+    }
+
+    #[test]
+    fn preserves_complementary_shift_pairs_in_xor_trees_and_fuses_unpaired_xor_shifts() {
+        // Positive: SHA-256 sigma0-like 5-way XOR tree on v0 with (v0 >> 7)/(v0 << 25)
+        // and (v0 >> 18)/(v0 << 14) plus unpaired (v0 >> 3). All XORs stay unfused so
+        // N05 widths_and_rotates can collapse both complementary pairs into RotateRight.
+        let (mut xor_tree_fn, constraints, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 7 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        let copy_key = constraints.copy_i64;
+        let xor_key = constraints.subtract_i64;
+        let gpr_class = super::row(&cat, copy_key).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let make_scratch = |id: u32, inst_id: u32| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst_id),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let make_shift = |inst_id: u32, kind, src: u32, dst: u32| {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(inst_id),
+                kind,
+                copy_key,
+                &[VirtualRegisterId(src), VirtualRegisterId(dst)],
+                SelectedInstructionProvenance::default(),
+                &cat,
+            )
+            .unwrap()
+        };
+        let make_xor = |inst_id: u32, lhs: u32, rhs: u32, dst: u32| {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(inst_id),
+                SelectedInstructionKind::BitwiseXorI64,
+                xor_key,
+                &[
+                    VirtualRegisterId(lhs),
+                    VirtualRegisterId(rhs),
+                    VirtualRegisterId(dst),
+                ],
+                SelectedInstructionProvenance::default(),
+                &cat,
+            )
+            .unwrap()
+        };
+        // Rewrite block 0 to hold:
+        //   v2 = v0 >> 7, v3 = v0 >> 18, v4 = v0 >> 3, v5 = v0 << 25, v6 = v0 << 14
+        //   v7 = v2 ^ v3, v8 = v7 ^ v4, v9 = v8 ^ v5, v10 = v9 ^ v6
+        let tree_instructions = vec![
+            make_shift(
+                0,
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 7 },
+                0,
+                2,
+            ),
+            make_shift(
+                1,
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 18 },
+                0,
+                3,
+            ),
+            make_shift(
+                2,
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 3 },
+                0,
+                4,
+            ),
+            make_shift(
+                3,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 25 },
+                0,
+                5,
+            ),
+            make_shift(
+                4,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 14 },
+                0,
+                6,
+            ),
+            make_xor(5, 2, 3, 7),
+            make_xor(6, 7, 4, 8),
+            make_xor(7, 8, 5, 9),
+            make_xor(8, 9, 6, 10),
+        ];
+        let mut tree_vregs = xor_tree_fn.virtual_registers[..2].to_vec();
+        for id in 2..=10u32 {
+            tree_vregs.push(make_scratch(id, id - 2));
+        }
+        let contracts = std::sync::Arc::make_mut(&mut xor_tree_fn.contracts);
+        contracts.virtual_registers = tree_vregs;
+        xor_tree_fn.blocks[0].instructions = tree_instructions;
+        let expected_len = xor_tree_fn.blocks[0].instructions.len();
+        fuse_shifted_alu(&mut xor_tree_fn, &constraints, &cat, None).unwrap();
+        assert_eq!(
+            xor_tree_fn.blocks[0].instructions.len(),
+            expected_len,
+            "complementary shift pairs in XOR tree must remain unfused for N05 rotate folding"
+        );
+        assert!(
+            xor_tree_fn.blocks[0].instructions.iter().all(|inst| {
+                !matches!(inst.kind, SelectedInstructionKind::ShiftedAluI64 { .. })
+            })
+        );
+
+        // Negative control: unpaired `(v1 >> 3) ^ v0` still fuses into ShiftedAluI64.
+        let (mut unpaired_fn, constraints, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 3 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        fuse_shifted_alu(&mut unpaired_fn, &constraints, &cat, None).unwrap();
+        assert_eq!(unpaired_fn.blocks[0].instructions.len(), 1);
+        assert!(matches!(
+            unpaired_fn.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::ShiftedAluI64 {
+                op: ShiftedAluOp::BitwiseXor,
+                shift_kind: ShiftDirection::RightUnsigned,
+                shift: 3,
+            }
+        ));
     }
 }

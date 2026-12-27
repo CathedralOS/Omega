@@ -1435,6 +1435,7 @@ fn can_fold_target(
     let mut has_live_binding = false;
     let mut first_binding_param_value = None;
     bound_params.clear();
+    let check_inline = edge_to_b.bindings.len() <= 8;
     for binding in &edge_to_b.bindings {
         match binding.transport {
             SelectedValueTransport::Registers {
@@ -1453,7 +1454,9 @@ fn can_fold_target(
                 {
                     return false;
                 }
-                if bound_params.contains(&parameter) || bound_params.contains(&argument) {
+                if check_inline
+                    && (bound_params.contains(&parameter) || bound_params.contains(&argument))
+                {
                     return false;
                 }
                 if first_binding_param_value.is_none() {
@@ -1463,6 +1466,19 @@ fn can_fold_target(
                 bound_params.push(parameter);
             }
             SelectedValueTransport::Unused => {}
+        }
+    }
+    if !check_inline {
+        bound_params.sort_unstable();
+        if bound_params.windows(2).any(|pair| pair[0] == pair[1]) {
+            return false;
+        }
+        for binding in &edge_to_b.bindings {
+            if let SelectedValueTransport::Registers { argument, .. } = binding.transport
+                && bound_params.binary_search(&argument).is_ok()
+            {
+                return false;
+            }
         }
     }
 

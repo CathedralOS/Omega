@@ -42,7 +42,7 @@ use fragments::{
 };
 pub use from_flow::FromFlowScratch;
 pub(crate) use from_flow::compute_function_from_flow;
-pub(crate) use function::compute_function;
+pub(crate) use function::{LiveRangesScratch, compute_function};
 use interference::{CopyEquivalenceInputs, InterferenceScratch};
 
 pub(crate) fn compute_terminal_live_ranges(
@@ -52,13 +52,20 @@ pub(crate) fn compute_terminal_live_ranges(
     let selected_plan = selected.selected_plan();
     let live_functions = &liveness.plan().functions;
     let count = selected_plan.functions.len().min(live_functions.len());
-    let compute_one = |index: usize| {
+    let mut scratch = LiveRangesScratch::default();
+    let mut functions = Vec::with_capacity(count);
+    for index in 0..count {
         let function = &selected_plan.functions[index];
         let live = &live_functions[index];
         let abi = selected_plan.contracts.function_abi(function.machine);
-        compute_function(index, function, live, abi).map(Arc::new)
-    };
-    let functions = (0..count).map(compute_one).collect::<Result<Vec<_>, _>>()?;
+        functions.push(Arc::new(compute_function(
+            index,
+            function,
+            live,
+            abi,
+            &mut scratch,
+        )?));
+    }
     Ok(LiveRangePlan {
         selected: selected.shared_selected_plan(),
         optimization_unit: selected.optimization_unit_identity(),

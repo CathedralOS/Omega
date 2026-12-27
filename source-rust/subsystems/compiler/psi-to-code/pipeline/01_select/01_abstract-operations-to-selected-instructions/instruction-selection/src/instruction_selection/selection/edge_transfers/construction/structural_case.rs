@@ -55,6 +55,7 @@ pub(crate) fn snapshot(
             ..Default::default()
         },
     );
+    let mut wide_slots: Option<Vec<selected_instructions::LocalStorageSlotId>> = None;
     for payload in &mut case.payloads {
         let parameter = match payload.transport {
             SelectedCasePayloadTransport::Unused => {
@@ -64,7 +65,28 @@ pub(crate) fn snapshot(
                 let slot = selected_instructions::LocalStorageSlotId::WideScalar {
                     value: payload.semantic.parameter.value,
                 };
-                if slots.iter().any(|storage| storage.id == slot) {
+                let wide_slot_list = wide_slots.get_or_insert_with(|| {
+                    let mut list: Vec<_> = slots
+                        .iter()
+                        .filter_map(|storage| {
+                            matches!(
+                                storage.id,
+                                selected_instructions::LocalStorageSlotId::WideScalar { .. }
+                            )
+                            .then_some(storage.id)
+                        })
+                        .collect();
+                    if list.len() > 8 {
+                        list.sort_unstable();
+                    }
+                    list
+                });
+                let has_wide_slot = if wide_slot_list.len() > 8 {
+                    wide_slot_list.binary_search(&slot).is_ok()
+                } else {
+                    wide_slot_list.contains(&slot)
+                };
+                if has_wide_slot {
                     let semantic_vocabulary::ClosedScalarType::Integer(integer) =
                         payload.semantic.parameter.scalar_type
                     else {

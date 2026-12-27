@@ -17,6 +17,9 @@ pub struct X86ByteLoopResult {
     pub changed: bool,
     /// Bitmask of GPRs (`0..=15`) written by the resulting sequence.
     pub clobbered_gpr_mask: u16,
+    /// `Some(count)` only when `changed` is `true` and the specialized sequence
+    /// no longer reads the incoming `count` register; `None` otherwise.
+    pub count_gpr_eliminated: Option<u8>,
 }
 
 fn emit_x86_addr(out: &mut Vec<u8>, reg_field: u8, base: u8, offset: u8) {
@@ -88,6 +91,7 @@ fn specialize_scalar_zero_bytes(
         return Some(X86ByteLoopResult {
             changed: false,
             clobbered_gpr_mask: canonical_clobber,
+            count_gpr_eliminated: None,
         });
     };
     if length == 0 {
@@ -95,6 +99,7 @@ fn specialize_scalar_zero_bytes(
         return Some(X86ByteLoopResult {
             changed: true,
             clobbered_gpr_mask: 0,
+            count_gpr_eliminated: Some(count),
         });
     }
     let mut out = Vec::with_capacity(48);
@@ -180,18 +185,21 @@ fn specialize_scalar_zero_bytes(
         return Some(X86ByteLoopResult {
             changed: false,
             clobbered_gpr_mask: canonical_clobber,
+            count_gpr_eliminated: None,
         });
     }
     if out.len() >= bytes.len() {
         return Some(X86ByteLoopResult {
             changed: false,
             clobbered_gpr_mask: canonical_clobber,
+            count_gpr_eliminated: None,
         });
     }
     *bytes = out;
     Some(X86ByteLoopResult {
         changed: true,
         clobbered_gpr_mask: canonical_clobber,
+        count_gpr_eliminated: Some(count),
     })
 }
 
@@ -239,6 +247,8 @@ pub fn specialize_x86_64_vector_byte_loop(
             byte_loop: &canonical[75..],
         }
         .specialize(bytes, constants);
+        let count_eliminated = specialized.is_some()
+            && constants[usize::from(count)].is_some_and(|length| length < 32);
         return Some(X86ByteLoopResult {
             changed: specialized.is_some(),
             clobbered_gpr_mask: if specialized.is_some() && bytes.is_empty() {
@@ -246,6 +256,7 @@ pub fn specialize_x86_64_vector_byte_loop(
             } else {
                 clobber
             },
+            count_gpr_eliminated: count_eliminated.then_some(count),
         });
     }
     if alternative.family == Family::VectorZeroBytes && bytes.len() == 85 {
@@ -273,6 +284,7 @@ pub fn specialize_x86_64_vector_byte_loop(
         return Some(X86ByteLoopResult {
             changed: specialized.is_some(),
             clobbered_gpr_mask: clobber,
+            count_gpr_eliminated: None,
         });
     }
     None

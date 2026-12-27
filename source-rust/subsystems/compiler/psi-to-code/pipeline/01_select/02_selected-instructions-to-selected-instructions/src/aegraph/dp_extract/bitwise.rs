@@ -73,10 +73,21 @@ fn output(row: &Row) -> Register {
     row.operands.last().unwrap().virtual_register
 }
 
+pub(in crate::aegraph) fn has_any_eligible_feature(features: X86FeatureSet) -> bool {
+    features.contains(Feature::Bmi1)
+        || features.contains(Feature::Bmi2)
+        || features.contains(Feature::Avx512f)
+}
+
 pub(in crate::aegraph) fn eligible_root(kind: Kind, features: X86FeatureSet) -> bool {
     (kind == Kind::BitwiseAndI64
         && (features.contains(Feature::Bmi1) || features.contains(Feature::Bmi2)))
         || (features.contains(Feature::Avx512f) && logic(kind).is_some())
+}
+
+#[inline]
+pub(crate) fn might_be_eligible_root(kind: Kind) -> bool {
+    kind == Kind::BitwiseAndI64 || logic(kind).is_some()
 }
 
 fn vector(rows: &[Row], features: X86FeatureSet) -> Option<Tile> {

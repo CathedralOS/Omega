@@ -20,6 +20,7 @@ impl ScalarExpressions<'_> {
         &self,
         types: &[StructuralTypeDeclaration],
         graph: &mut DescriptorMachine,
+        allow_compacted_inert: bool,
     ) {
         let mut conditions = Vec::new();
         let mut active = Vec::new();
@@ -40,9 +41,14 @@ impl ScalarExpressions<'_> {
                     continue;
                 };
                 active.clear();
-                let Some(test) =
-                    self.case_test(types, graph, *condition, (block.id, index), &mut active)
-                else {
+                let Some(test) = self.case_test(
+                    types,
+                    graph,
+                    *condition,
+                    (block.id, index),
+                    &mut active,
+                    allow_compacted_inert,
+                ) else {
                     continue;
                 };
                 let predicates = node
@@ -80,6 +86,7 @@ impl ScalarExpressions<'_> {
         value: ValueId,
         position: Position,
         active: &mut Vec<(ValueId, Position)>,
+        allow_compacted_inert: bool,
     ) -> Option<CapturedTest> {
         // Break block-parameter cycles so a loop-carried boolean cannot recurse
         // forever; all predecessors must agree on the same observation to succeed.
@@ -94,7 +101,13 @@ impl ScalarExpressions<'_> {
                 let (block, index) = definition.position;
                 if block != position.0
                     || index >= position.1
-                    || !self.unchanged(graph, position.0, index + 1, position.1)
+                    || !self.unchanged(
+                        graph,
+                        position.0,
+                        index + 1,
+                        position.1,
+                        allow_compacted_inert,
+                    )
                 {
                     return None;
                 }
@@ -118,8 +131,14 @@ impl ScalarExpressions<'_> {
                         truth: true,
                     })
                 } else if let O::BooleanNot { operand, .. } = &node.operation {
-                    let mut test =
-                        self.case_test(types, graph, *operand, (block, index), active)?;
+                    let mut test = self.case_test(
+                        types,
+                        graph,
+                        *operand,
+                        (block, index),
+                        active,
+                        allow_compacted_inert,
+                    )?;
                     test.truth = !test.truth;
                     Some(test)
                 } else {
@@ -127,7 +146,7 @@ impl ScalarExpressions<'_> {
                 };
             }
             if self.owner(value) != Some(position.0)
-                || !self.unchanged(graph, position.0, 0, position.1)
+                || !self.unchanged(graph, position.0, 0, position.1, allow_compacted_inert)
             {
                 return None;
             }
@@ -141,7 +160,14 @@ impl ScalarExpressions<'_> {
                     return None;
                 }
                 let actual = incoming.edge.binding(value)?.argument;
-                let test = self.case_test(types, graph, actual, incoming.source, active)?;
+                let test = self.case_test(
+                    types,
+                    graph,
+                    actual,
+                    incoming.source,
+                    active,
+                    allow_compacted_inert,
+                )?;
                 if selected.as_ref().is_some_and(|selected| selected != &test) {
                     return None;
                 }
@@ -161,6 +187,7 @@ impl ScalarExpressions<'_> {
         block: BlockId,
         start: usize,
         end: usize,
+        allow_compacted_inert: bool,
     ) -> bool {
         let Some(nodes) = self
             .block(block)
@@ -173,15 +200,18 @@ impl ScalarExpressions<'_> {
                 return false;
             };
             let position = (block, index);
-            graph.flow.get(&position).is_some_and(|step| {
-                step.definitions.is_empty()
-                    && step.derivations.is_empty()
-                    && !step.may_escape
-                    && !graph.calls.contains_key(&position)
-                    && !graph.contents_transfers.contains_key(&position)
-                    && !graph.payload_invalidations.contains_key(&position)
-                    && node.ownership.is_empty()
-            })
+            match graph.flow.get(&position) {
+                Some(step) => {
+                    step.definitions.is_empty()
+                        && step.derivations.is_empty()
+                        && !step.may_escape
+                        && !graph.calls.contains_key(&position)
+                        && !graph.contents_transfers.contains_key(&position)
+                        && !graph.payload_invalidations.contains_key(&position)
+                        && node.ownership.is_empty()
+                }
+                None => allow_compacted_inert && node.ownership.is_empty(),
+            }
         })
     }
 }

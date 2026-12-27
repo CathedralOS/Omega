@@ -285,13 +285,19 @@ impl UnitListUnions {
     /// contributor keeps that contributor's order.
     #[inline]
     fn join(&mut self, joined: RegisterUnitList, added: RegisterUnitList) -> RegisterUnitList {
-        if added.is_empty() {
+        if added.is_empty() || (joined == added && joined.len() <= 1) {
             return joined;
         }
         if joined.is_empty() {
             return added;
         }
-        let pair = (joined.index(), added.index());
+        let first = joined.index();
+        let second = added.index();
+        let pair = if first <= second {
+            (first, second)
+        } else {
+            (second, first)
+        };
         if let Some(union) = self.known.get(pair) {
             return union;
         }
@@ -474,7 +480,7 @@ impl LoweringContext<'_> {
                             candidates.push(FormCandidate {
                                 block: block_index,
                                 instruction: instruction_index,
-                                alternatives: Arc::from(alternatives),
+                                alternatives: Arc::clone(alternatives),
                             });
                         }
                         Ok::<(), PostAllocationMachineError>(())

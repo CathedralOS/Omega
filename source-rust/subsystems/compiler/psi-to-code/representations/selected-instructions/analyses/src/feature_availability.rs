@@ -214,12 +214,116 @@ pub fn analyze_feature_availability_with_entry(
     policies: TargetCpuFeaturePolicies,
     entry_established: Option<CpuFeatureSet>,
 ) -> FeatureAvailability {
-    let block_table_len = function
-        .blocks
-        .iter()
-        .map(|block| block.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
+    let mut availability = FeatureAvailability {
+        policies,
+        block_entry: Vec::new(),
+    };
+    let mut worklist = Vec::new();
+    refresh_feature_availability_into(
+        &mut availability,
+        &mut worklist,
+        function,
+        entry_established,
+        false,
+    );
+    availability
+}
+
+/// Recompute CPU ISA feature availability into `target`, reusing its
+/// `block_entry` buffer and `worklist` when no runtime feature probes exist.
+/// When `known_no_probe` is `true`, the caller guarantees `function` contains
+/// no `RegisterOperation::CpuFeatureProbe` instructions, skipping the scan.
+pub fn refresh_feature_availability_into(
+    target: &mut FeatureAvailability,
+    worklist: &mut Vec<usize>,
+    function: &SelectedFunction,
+    entry_established: Option<CpuFeatureSet>,
+    known_no_probe: bool,
+) {
+    let policies = target.policies;
+    let initial_features = seed_entry_features(policies, entry_established);
+    let has_probe = !known_no_probe
+        && function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: RegisterOperation::CpuFeatureProbe(_),
+                    }
+                )
+            })
+        });
+    let block_count = function.blocks.len();
+    let mut ids_are_positions = true;
+    let mut block_table_len = 0usize;
+    for (block_position, block) in function.blocks.iter().enumerate() {
+        let block_slot = block.id.0 as usize;
+        if block_slot != block_position {
+            ids_are_positions = false;
+        }
+        if block_slot + 1 > block_table_len {
+            block_table_len = block_slot + 1;
+        }
+    }
+    let entry_block_slot = function.entry_block.0 as usize;
+    if !has_probe && block_count == 1 && ids_are_positions && entry_block_slot == 0 {
+        target.block_entry.clear();
+        target.block_entry.push(Some(initial_features));
+        return;
+    }
+    let mut block_index_by_id = if ids_are_positions {
+        Vec::new()
+    } else {
+        let mut table = vec![usize::MAX; block_table_len];
+        for (block_position, block) in function.blocks.iter().enumerate() {
+            table[block.id.0 as usize] = block_position;
+        }
+        table
+    };
+    let resolve_block = |slot: usize, table: &[usize]| -> Option<usize> {
+        if slot >= block_table_len {
+            return None;
+        }
+        if ids_are_positions {
+            Some(slot)
+        } else {
+            let pos = table[slot];
+            (pos != usize::MAX).then_some(pos)
+        }
+    };
+    if resolve_block(entry_block_slot, &block_index_by_id).is_none() {
+        target.block_entry.clear();
+        target.block_entry.resize(block_table_len, None);
+        return;
+    }
+    if !has_probe {
+        // Without runtime feature probes, every reachable block observes the
+        // exact entry feature set; skip vreg scans and `probe_facts` cloning.
+        target.block_entry.clear();
+        target.block_entry.resize(block_table_len, None);
+        worklist.clear();
+        target.block_entry[entry_block_slot] = Some(initial_features);
+        worklist.push(entry_block_slot);
+        while let Some(block_slot) = worklist.pop() {
+            let Some(block_position) = resolve_block(block_slot, &block_index_by_id) else {
+                continue;
+            };
+            let block = &function.blocks[block_position];
+            for successor in terminator_successors(&block.terminator) {
+                let target_slot = successor.block.0 as usize;
+                if resolve_block(target_slot, &block_index_by_id).is_some()
+                    && target.block_entry[target_slot].is_none()
+                {
+                    target.block_entry[target_slot] = Some(initial_features);
+                    worklist.push(target_slot);
+                }
+            }
+        }
+        return;
+    }
+    if ids_are_positions {
+        block_index_by_id = (0..block_count).collect();
+    }
     let vreg_table_len = function
         .virtual_registers
         .iter()
@@ -227,72 +331,18 @@ pub fn analyze_feature_availability_with_entry(
         .max()
         .unwrap_or(0);
 
-    let mut block_index_by_id = vec![usize::MAX; block_table_len];
-    for (block_position, block) in function.blocks.iter().enumerate() {
-        block_index_by_id[block.id.0 as usize] = block_position;
-    }
-
-    let entry_block_slot = function.entry_block.0 as usize;
-    if entry_block_slot >= block_table_len || block_index_by_id[entry_block_slot] == usize::MAX {
-        return FeatureAvailability {
-            policies,
-            block_entry: vec![None; block_table_len],
-        };
-    }
-
-    let initial_features = seed_entry_features(policies, entry_established);
-    let has_probe = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|instruction| {
-            matches!(
-                instruction.kind,
-                SelectedInstructionKind::RegisterAccess {
-                    operation: RegisterOperation::CpuFeatureProbe(_),
-                }
-            )
-        })
-    });
-    if !has_probe {
-        // Without runtime feature probes, every reachable block observes the
-        // exact entry feature set; skip per-edge `probe_facts` vector cloning.
-        let mut block_entry = vec![None; block_table_len];
-        let mut worklist = Vec::with_capacity(function.blocks.len());
-        block_entry[entry_block_slot] = Some(initial_features);
-        worklist.push(entry_block_slot);
-        while let Some(block_slot) = worklist.pop() {
-            let block_position = block_index_by_id[block_slot];
-            if block_position == usize::MAX {
-                continue;
-            }
-            let block = &function.blocks[block_position];
-            for successor in terminator_successors(&block.terminator) {
-                let target_slot = successor.block.0 as usize;
-                if target_slot < block_table_len
-                    && block_index_by_id[target_slot] != usize::MAX
-                    && block_entry[target_slot].is_none()
-                {
-                    block_entry[target_slot] = Some(initial_features);
-                    worklist.push(target_slot);
-                }
-            }
-        }
-        return FeatureAvailability {
-            policies,
-            block_entry,
-        };
-    }
-
     let mut entry_states: Vec<Option<BlockEntryState>> = vec![None; block_table_len];
     entry_states[entry_block_slot] = Some(BlockEntryState {
         features: initial_features,
         probe_facts: vec![ProbeFact::Unknown; vreg_table_len],
     });
 
-    let mut worklist = Vec::with_capacity(function.blocks.len());
+    let mut probe_worklist = Vec::with_capacity(function.blocks.len());
     let mut queued = vec![false; block_table_len];
-    worklist.push(function.entry_block);
+    probe_worklist.push(function.entry_block);
     queued[entry_block_slot] = true;
 
-    while let Some(block_id) = worklist.pop() {
+    while let Some(block_id) = probe_worklist.pop() {
         let block_slot = block_id.0 as usize;
         queued[block_slot] = false;
         let block_position = block_index_by_id[block_slot];
@@ -348,21 +398,18 @@ pub fn analyze_feature_availability_with_entry(
             };
 
             if changed && !queued[target_slot] {
-                worklist.push(successor.block);
+                probe_worklist.push(successor.block);
                 queued[target_slot] = true;
             }
         }
     }
 
-    let block_entry = entry_states
-        .into_iter()
-        .map(|state| state.map(|entry| entry.features))
-        .collect();
-
-    FeatureAvailability {
-        policies,
-        block_entry,
-    }
+    target.block_entry.clear();
+    target.block_entry.extend(
+        entry_states
+            .into_iter()
+            .map(|state| state.map(|entry| entry.features)),
+    );
 }
 
 fn seed_entry_features(

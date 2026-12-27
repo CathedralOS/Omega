@@ -1,7 +1,6 @@
 // Domain-separated fast storage keys used by `SharedFootprints` to bucket equal decoded footprints for interning.
 
 use super::SelectedFormDecodedFootprint;
-use crate::encode_units;
 use crate::identity_encoding::encode_views;
 
 const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
@@ -52,12 +51,11 @@ impl selected_instructions::MachineIdentityBytes for FootprintHasher {
 
 // @Volatile: `footprint_bucket` and `footprint_bucket_parts` must feed the exact same
 // fields in the exact same order so `intern` and `intern_parts` land in the same bucket.
+// `encode_machine_encoded_effects_identity` already hashes `implicit_unit_defs` and `implicit_unit_clobbers`.
 pub(super) fn footprint_bucket(footprint: &SelectedFormDecodedFootprint) -> u64 {
     let mut hasher = FootprintHasher::new();
     encode_views(&mut hasher, &footprint.register_reads);
     encode_views(&mut hasher, &footprint.register_writes);
-    encode_units(&mut hasher, &footprint.implicit_defs);
-    encode_units(&mut hasher, &footprint.implicit_clobbers);
     selected_instructions::encode_machine_encoded_effects_identity(&mut hasher, &footprint.encoded);
     hasher.finish()
 }
@@ -70,8 +68,6 @@ pub(super) fn footprint_bucket_parts(
     let mut hasher = FootprintHasher::new();
     encode_views(&mut hasher, register_reads);
     encode_views(&mut hasher, register_writes);
-    encode_units(&mut hasher, &encoded.implicit_unit_defs);
-    encode_units(&mut hasher, &encoded.implicit_unit_clobbers);
     selected_instructions::encode_machine_encoded_effects_identity(&mut hasher, encoded);
     hasher.finish()
 }

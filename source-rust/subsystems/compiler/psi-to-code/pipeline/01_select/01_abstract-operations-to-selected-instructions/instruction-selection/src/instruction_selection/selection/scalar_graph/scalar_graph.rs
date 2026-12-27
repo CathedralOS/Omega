@@ -232,6 +232,13 @@ pub(crate) struct ContractDeferral {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct TargetSelectionFacts {
+    pub(crate) materialize_class: RegisterClassId,
+    pub(crate) immediate_capabilities: integer_arithmetic::ImmediateCapabilities,
+    pub(crate) float_reg_keys: Option<ieee_float_arithmetic::NativeFloatRegKeys>,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct SelectionContext<'a> {
     pub(crate) constraints: &'a SelectedConstraintKeys,
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
@@ -245,6 +252,7 @@ pub(crate) struct SelectionContext<'a> {
     pub(crate) wide_features: Option<WideFeatures<'a>>,
     pub(crate) normalize_entry_integers: bool,
     pub(crate) defer_contracts: ContractDeferral,
+    pub(crate) target_facts: TargetSelectionFacts,
 }
 
 pub(crate) fn build(
@@ -297,6 +305,7 @@ pub(crate) fn select_function(
         wide_features,
         normalize_entry_integers,
         defer_contracts,
+        target_facts,
     } = context;
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
@@ -306,11 +315,7 @@ pub(crate) fn select_function(
         &mut cleanup_scratch.blocks,
     )?;
     let catalog = environment.constraints();
-    let materialize = row(catalog, constraints.materialize_i64)?;
-    let [operand] = materialize.operands.as_slice() else {
-        return Err(invalid());
-    };
-    let class = operand.class;
+    let class = target_facts.materialize_class;
     let assembly_values: Vec<ValueId> = input
         .plan()
         .function_abi(source.machine)
@@ -381,15 +386,87 @@ pub(crate) fn select_function(
             allow_scalar_cleanup: input.target_scalar_cleanup,
         },
     );
-    let call_tables =
+    let mut total_inst_and_term = 0usize;
+    let mut has_any_scalar_float = target_facts.float_reg_keys.is_some()
+        && source.parameters.iter().any(|param| {
+            matches!(
+                param.scalar_type,
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+            )
+        });
+    let mut has_call_or_invoke = false;
+    let mut has_u64_pow2_const = false;
+    let mut has_conditional_terminator = false;
+    let check_float = target_facts.float_reg_keys.is_some();
+    for block in &source.blocks {
+        total_inst_and_term += block.instructions.len() + 1;
+        if check_float && !has_any_scalar_float {
+            has_any_scalar_float = block.parameters.iter().any(|param| {
+                matches!(
+                    param.scalar_type,
+                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                )
+            });
+        }
+        if !has_conditional_terminator
+            && matches!(
+                block.terminator,
+                legalized_operations::LegalizedScalarTerminator::Conditional { .. }
+            )
+        {
+            has_conditional_terminator = true;
+        }
+        if !has_call_or_invoke
+            && matches!(
+                block.terminator,
+                legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
+                    | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
+                    | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { .. }
+            )
+        {
+            has_call_or_invoke = true;
+        }
+        for row in &block.instructions {
+            if check_float
+                && !has_any_scalar_float
+                && row.result.is_some_and(|result| {
+                    matches!(
+                        result.scalar_type,
+                        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                    )
+                })
+            {
+                has_any_scalar_float = true;
+            }
+            if !has_call_or_invoke
+                && matches!(
+                    row.kind,
+                    LegalizedScalarInstructionKind::Call(_)
+                        | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                        | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                )
+            {
+                has_call_or_invoke = true;
+            }
+            if input.remainder_mask
+                && !has_u64_pow2_const
+                && let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
+                    row.kind
+                && let Ok(divisor) = u64::try_from(divisor)
+                && divisor.is_power_of_two()
+                && row.result.is_some()
+            {
+                has_u64_pow2_const = true;
+            }
+        }
+    }
+    let call_tables = if has_call_or_invoke {
         crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::new(
             source,
-        );
-    let total_inst_and_term: usize = source
-        .blocks
-        .iter()
-        .map(|block| block.instructions.len() + 1)
-        .sum();
+        )
+    } else {
+        crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty()
+    };
     let inlined_origins = input.plan().inlined_origins_for(source.machine);
     instructions.reserve(total_inst_and_term);
     let mut builder = Builder {
@@ -410,7 +487,7 @@ pub(crate) fn select_function(
         x86_aes_ni: input.x86_aes_ni,
         x86_sha_ni: input.x86_sha_ni,
         x86_wide_compare_exchange: input.x86_wide_compare_exchange,
-        remainder_masks: if input.remainder_mask {
+        remainder_masks: if input.remainder_mask && has_u64_pow2_const {
             let mut masks: Vec<_> = source
                 .instructions()
                 .filter_map(|row| {
@@ -477,15 +554,19 @@ pub(crate) fn select_function(
         .function_abi(source.machine)
         .and_then(|abi| abi.assembly_hardware_entry);
     structural::indirect_results::entry(source, environment, &mut builder)?;
-    builder.scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
-        source,
-        environment.target(),
-        constraints,
-        catalog,
-        &builder.required_values,
-        &assembly_values,
-        hardware_entry.is_none(),
-    );
+    builder.scalar_float_plan = if has_any_scalar_float {
+        ieee_float_arithmetic::ScalarFloatPlan::analyze(
+            source,
+            environment.target(),
+            constraints,
+            catalog,
+            &builder.required_values,
+            &assembly_values,
+            hardware_entry.is_none(),
+        )
+    } else {
+        ieee_float_arithmetic::ScalarFloatPlan::empty_with_keys(target_facts.float_reg_keys)
+    };
     builder.conversion_alias_plan = integer_conversion::ConversionAliasPlan::analyze(
         source,
         &assembly_values,
@@ -496,9 +577,11 @@ pub(crate) fn select_function(
         .keys
         .and_then(|keys| keys.compare_flags_key)
         .map(|_| environment.target());
-    let branch_uses = control::BranchUseSummary::analyze(source, |value| {
-        builder.required_values.contains(&value)
-    });
+    let branch_uses = if has_conditional_terminator {
+        control::BranchUseSummary::analyze(source, |value| builder.required_values.contains(&value))
+    } else {
+        control::BranchUseSummary::empty()
+    };
     let mut absorbed_branch_constants = Vec::new();
     let branch_plans: Vec<_> = source
         .blocks
@@ -519,16 +602,7 @@ pub(crate) fn select_function(
     }
     absorbed_branch_constants.dedup();
     let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
-    let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
-        architecture: environment.target().architecture,
-        add_i64_immediate: catalog.constraint(constraints.add_i64_immediate).is_some(),
-        subtract_i64_immediate: catalog
-            .constraint(constraints.subtract_i64_immediate)
-            .is_some(),
-        compare_i64_immediate: catalog
-            .constraint(constraints.compare_i64_immediate)
-            .is_some(),
-    };
+    let immediate_capabilities = target_facts.immediate_capabilities;
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
         source,
         immediate_capabilities,
@@ -871,13 +945,18 @@ pub(crate) fn select_function(
             {
                 builder.live_float_registers.on_barrier();
             }
-            if byte_output::emit(operation, open.id, open.start, &mut builder)? {
+            if matches!(
+                operation.kind,
+                LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+            ) && byte_output::emit(operation, open.id, open.start, &mut builder)?
+            {
                 continue;
             }
             if value_transport::is_dead_elidable_scalar(operation, &builder.required_values)
-                || absorbed_branch_constants
-                    .binary_search(&operation.operation)
-                    .is_ok()
+                || (!absorbed_branch_constants.is_empty()
+                    && absorbed_branch_constants
+                        .binary_search(&operation.operation)
+                        .is_ok())
             {
                 builder
                     .pending_provenance
@@ -990,22 +1069,43 @@ pub(crate) fn select_function(
                 )?;
                 continue;
             }
-            if structural::descriptor_tables(source, &mut builder, operation)? {
-                continue;
-            }
-            if structural::global_descriptor_table(source, &mut builder, operation)? {
-                continue;
-            }
-            if register_access::emit_prefetch(function, source, operation, &mut builder)?
-                || register_access::emit(function, operation, &mut builder)?
-            {
-                continue;
-            }
-            if accessor_scalar_access::emit(source, operation, &mut builder)? {
-                continue;
-            }
-            if atomic_access::emit(function, source, operation, &mut builder)? {
-                continue;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
+            match &operation.kind {
+                LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                | LegalizedScalarInstructionKind::ReadSegmentSelector { .. } => {
+                    if structural::descriptor_tables(source, &mut builder, operation)? {
+                        continue;
+                    }
+                }
+                LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                | LegalizedScalarInstructionKind::FxState { .. } => {
+                    if structural::global_descriptor_table(source, &mut builder, operation)? {
+                        continue;
+                    }
+                }
+                LegalizedScalarInstructionKind::RegisterAccess { .. } => {
+                    if register_access::emit_prefetch(function, source, operation, &mut builder)?
+                        || register_access::emit(function, operation, &mut builder)?
+                    {
+                        continue;
+                    }
+                }
+                LegalizedScalarInstructionKind::AccessorScalarAccess { .. } => {
+                    if accessor_scalar_access::emit(source, operation, &mut builder)? {
+                        continue;
+                    }
+                }
+                LegalizedScalarInstructionKind::AtomicAccess { .. }
+                    if atomic_access::emit(function, source, operation, &mut builder)? =>
+                {
+                    continue;
+                }
+                _ => {}
             }
             if wide_integer::try_emit(function, source, operation, environment, &mut builder)? {
                 continue;
@@ -1587,6 +1687,7 @@ pub(crate) fn select_function(
             constraints,
             catalog,
             Some(&mut fact_tracking.canonical_registers),
+            normalize_entry_integers,
         )?;
         crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu(
             &mut selected,
@@ -2524,104 +2625,117 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         let id = SelectedInstructionId(next_index(self.instructions.len())?);
         let provenance = self.settle_provenance(provenance);
-        let constraint = if let SelectedInstructionKind::NormalizedForeignCall {
-            boundary,
-            ordinal,
-        } = kind
-        {
-            let record = self
-                .transport
-                .normalized_foreign_calls
-                .get(ordinal as usize)
-                .filter(|record| record.instruction == id && record.call.boundary == boundary)
-                .ok_or(SelectedInstructionError::custody())?;
-            std::borrow::Cow::Owned(
+        let (constraint, pre_interned_units) =
+            if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = kind {
+                let record = self
+                    .transport
+                    .normalized_foreign_calls
+                    .get(ordinal as usize)
+                    .filter(|record| record.instruction == id && record.call.boundary == boundary)
+                    .ok_or(SelectedInstructionError::custody())?;
+                (
+                std::borrow::Cow::Owned(
                     crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::call_constraint(
                         &record.call,
                         self.environment,
                     )
                     .ok_or(SelectedInstructionError::custody())?,
-                )
-        } else if matches!(kind, SelectedInstructionKind::TailCall { .. }) {
-            std::borrow::Cow::Owned(
-                selected_instructions::calls::tail_call::instantiate_constraint(
-                    row(self.catalog, key)?,
-                    self.environment.physical(),
-                )
-                .ok_or(SelectedInstructionError::custody())?,
+                ),
+                None,
             )
-        } else if kind
-            .call_target()
-            .is_some_and(|target| target.indirect_code_offset().is_some())
-        {
-            std::borrow::Cow::Owned(
-                selected_instructions::calls::dynamic::instantiate_constraint(
-                    row(self.catalog, key)?,
-                    self.environment.physical(),
+            } else if matches!(kind, SelectedInstructionKind::TailCall { .. }) {
+                (
+                    std::borrow::Cow::Owned(
+                        selected_instructions::calls::tail_call::instantiate_constraint(
+                            row(self.catalog, key)?,
+                            self.environment.physical(),
+                        )
+                        .ok_or(SelectedInstructionError::custody())?,
+                    ),
+                    None,
                 )
-                .ok_or(SelectedInstructionError::custody())?,
-            )
-        } else {
-            std::borrow::Cow::Borrowed(row(self.catalog, key)?)
-        };
-        let owner_operands;
-        let (constraint, operands) = if kind.call_target().is_some()
-            && self.transport.calls.last().is_some_and(|record| {
-                record.instruction == id && record.call.suspension_crossing.is_some()
-            }) {
-            use selected_instructions::calls::private_inputs;
-            let physical = self.environment.physical();
-            let view = private_inputs::execution_owner(physical)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            let preserved = register_environment::selected_abi_preservation(self.environment)
-                .map_err(|_| SelectedInstructionError::custody())?;
-            if !view
-                .units
-                .iter()
-                .all(|unit| preserved.convention.callee_saved.contains(unit))
+            } else if kind
+                .call_target()
+                .is_some_and(|target| target.indirect_code_offset().is_some())
             {
-                return Err(SelectedInstructionError::custody());
-            }
-            let slot = constraint
-                .operands
-                .iter()
-                .take_while(|operand| operand.access == RegisterOperandAccess::Use)
-                .count();
-            let constraint = private_inputs::add(&constraint, view, physical)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            let owner = match self.activation_owner {
-                Some(owner) => owner,
-                None => {
-                    let owner = VirtualRegisterId(next_index(self.registers.len())?);
-                    self.registers.push(VirtualRegister {
-                        id: owner,
-                        scalar_type: private_inputs::owner_pointer_type(view)
-                            .ok_or_else(SelectedInstructionError::custody)?,
-                        class: view.class,
-                        origin: VirtualRegisterOrigin::ActivationOwner,
-                        definition_site: None,
-                        entry_fixed_view: Some(view.id),
-                    });
-                    self.activation_owner = Some(owner);
-                    owner
-                }
+                (
+                    std::borrow::Cow::Owned(
+                        selected_instructions::calls::dynamic::instantiate_constraint(
+                            row(self.catalog, key)?,
+                            self.environment.physical(),
+                        )
+                        .ok_or(SelectedInstructionError::custody())?,
+                    ),
+                    None,
+                )
+            } else {
+                let (constraint_row, units) =
+                    crate::instruction_selection::selection::constraints::row_with_units(
+                        self.catalog,
+                        key,
+                    )?;
+                (std::borrow::Cow::Borrowed(constraint_row), Some(units))
             };
-            let (before, after) = operands
-                .split_at_checked(slot)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            owner_operands = before
-                .iter()
-                .copied()
-                .chain([owner])
-                .chain(after.iter().copied())
-                .collect::<Vec<_>>();
-            (
-                std::borrow::Cow::Owned(constraint),
-                owner_operands.as_slice(),
-            )
-        } else {
-            (constraint, operands)
-        };
+        let owner_operands;
+        let (constraint, pre_interned_units, operands) =
+            if self.transport.calls.last().is_some_and(|record| {
+                record.instruction == id && record.call.suspension_crossing.is_some()
+            }) && kind.call_target().is_some()
+            {
+                use selected_instructions::calls::private_inputs;
+                let physical = self.environment.physical();
+                let view = private_inputs::execution_owner(physical)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let preserved = register_environment::selected_abi_preservation(self.environment)
+                    .map_err(|_| SelectedInstructionError::custody())?;
+                if !view
+                    .units
+                    .iter()
+                    .all(|unit| preserved.convention.callee_saved.contains(unit))
+                {
+                    return Err(SelectedInstructionError::custody());
+                }
+                let slot = constraint
+                    .operands
+                    .iter()
+                    .take_while(|operand| operand.access == RegisterOperandAccess::Use)
+                    .count();
+                let constraint = private_inputs::add(&constraint, view, physical)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let owner = match self.activation_owner {
+                    Some(owner) => owner,
+                    None => {
+                        let owner = VirtualRegisterId(next_index(self.registers.len())?);
+                        self.registers.push(VirtualRegister {
+                            id: owner,
+                            scalar_type: private_inputs::owner_pointer_type(view)
+                                .ok_or_else(SelectedInstructionError::custody)?,
+                            class: view.class,
+                            origin: VirtualRegisterOrigin::ActivationOwner,
+                            definition_site: None,
+                            entry_fixed_view: Some(view.id),
+                        });
+                        self.activation_owner = Some(owner);
+                        owner
+                    }
+                };
+                let (before, after) = operands
+                    .split_at_checked(slot)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                owner_operands = before
+                    .iter()
+                    .copied()
+                    .chain([owner])
+                    .chain(after.iter().copied())
+                    .collect::<Vec<_>>();
+                (
+                    std::borrow::Cow::Owned(constraint),
+                    None,
+                    owner_operands.as_slice(),
+                )
+            } else {
+                (constraint, pre_interned_units, operands)
+            };
         if constraint.key != key {
             return Err(SelectedInstructionError::custody());
         }
@@ -2637,14 +2751,25 @@ impl Builder<'_> {
         } else {
             operands
         };
-        let instruction =
-            crate::instruction_selection::selection::constraints::instruction_from_row(
+        let instruction = match pre_interned_units {
+            Some(units) => {
+                crate::instruction_selection::selection::constraints::instruction_from_row_with_units(
+                    id,
+                    kind,
+                    operands,
+                    provenance,
+                    &constraint,
+                    units,
+                )?
+            }
+            None => crate::instruction_selection::selection::constraints::instruction_from_row(
                 id,
                 kind,
                 operands,
                 provenance,
                 &constraint,
-            )?;
+            )?,
+        };
         for operand in &instruction.operands {
             if !matches!(
                 operand.access,

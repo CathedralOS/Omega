@@ -1229,6 +1229,47 @@ pub(super) fn replace_vreg_uses(
 /// `pred_counts >= 2`). Returns the landed block index, the incoming
 /// `SelectedSuccessor` edge into that landed block, and the ordered list of
 /// absorbed arm blocks (which are exclusively reachable along this arm and
+/// Conservative syntactic pre-filter for `has_candidate_diamond`: returns
+/// `false` only when an instruction can never be accepted by
+/// `arm_instructions_are_safe_with_limits`, local-frame store/load peeling, or
+/// (when `has_publication` is true) `literal_speculation::load_shape`.
+pub(super) fn arm_inst_may_be_convertible(
+    inst: &SelectedInstruction,
+    has_publication: bool,
+) -> bool {
+    if is_if_convert_pure_kind(&inst.kind)
+        || is_pure_flag_setter(inst)
+        || is_pure_flag_updater(&inst.kind)
+        || is_pure_flag_consumer(&inst.kind)
+        || local_frame_store_target(inst.kind).is_some()
+        || matches!(
+            inst.kind,
+            SelectedInstructionKind::Load8Frame { .. }
+                | SelectedInstructionKind::Load16Frame { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::Load64Frame { .. }
+        )
+    {
+        return true;
+    }
+    has_publication
+        && matches!(
+            inst.kind,
+            SelectedInstructionKind::Load8 { .. }
+                | SelectedInstructionKind::Load16 { .. }
+                | SelectedInstructionKind::Load32 { .. }
+                | SelectedInstructionKind::Load64 { .. }
+                | SelectedInstructionKind::Load8Indexed
+                | SelectedInstructionKind::Load16Indexed
+                | SelectedInstructionKind::Load32Indexed
+                | SelectedInstructionKind::Load64Indexed
+                | SelectedInstructionKind::LoadIndexed {
+                    byte_size: 1 | 2 | 4 | 8,
+                    ..
+                }
+        )
+}
+
 /// Zero-allocation endpoint lookup mirroring `follow_arm_chain` for the
 /// candidate diamond pre-check.
 pub(super) fn follow_arm_chain_endpoint(
@@ -1239,12 +1280,12 @@ pub(super) fn follow_arm_chain_endpoint(
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
     block_states: &[BlockIfConvertState],
     block_has_params: &DenseIdSet<SelectedBlockId>,
+    has_publication: bool,
 ) -> Option<(usize, bool)> {
     let mut cur_edge = start_edge;
     let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
     let mut visited = [usize::MAX; MAX_ARM_CHAIN_LEN];
     let mut total_insts = 0usize;
-    let mut convertible = true;
     for visited_len in 0..MAX_ARM_CHAIN_LEN {
         if cur_idx == entry_idx
             || cur_idx == header_idx
@@ -1272,14 +1313,19 @@ pub(super) fn follow_arm_chain_endpoint(
             break;
         }
         total_insts += blocks[cur_idx].instructions.len();
-        if total_insts > MAX_RETURN_PER_ARM_INSTS + 6 {
-            convertible = false;
+        if total_insts > MAX_RETURN_PER_ARM_INSTS + 6
+            || !blocks[cur_idx]
+                .instructions
+                .iter()
+                .all(|inst| arm_inst_may_be_convertible(inst, has_publication))
+        {
+            return Some((cur_idx, false));
         }
         visited[visited_len] = cur_idx;
         cur_edge = successor;
         cur_idx = next_idx;
     }
-    Some((cur_idx, convertible))
+    Some((cur_idx, true))
 }
 
 /// removed on conversion).

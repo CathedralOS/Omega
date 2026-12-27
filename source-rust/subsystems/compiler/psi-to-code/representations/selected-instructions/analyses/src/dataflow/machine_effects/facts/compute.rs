@@ -10,8 +10,8 @@ pub use selected_instructions::instructions::machine_semantic_kind;
 use selected_instructions::{
     MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
     MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
-    MachineSemanticKind, PreparedMachineEffectCatalog, SelectedFunction, SelectedInstruction,
-    SelectedInstructionKind, SelectedInstructionPlan,
+    PreparedMachineEffectCatalog, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
+    SelectedInstructionPlan,
 };
 
 use crate::MachineEffectError;
@@ -25,8 +25,8 @@ use selected_instructions::{
 pub struct MachineEffectDerivation<'a> {
     source: &'a SelectedInstructionPlan,
     physical: &'a ValidatedPhysicalRegisterModel,
-    constraints_by_key: ConstraintLookupTable<'a>,
-    declarations_by_key: DeclarationLookupTable<'a>,
+    constraints: &'a PreparedRegisterConstraintCatalog,
+    catalog: &'a PreparedMachineEffectCatalog,
     roots: PreAllocationMachineEffectPlan, // Identities every derived function shares; holds no functions.
 }
 
@@ -58,8 +58,8 @@ impl<'a> MachineEffectDerivation<'a> {
         Ok(Self {
             source,
             physical,
-            constraints_by_key: ConstraintLookupTable::build(&constraints.catalog().constraints),
-            declarations_by_key: DeclarationLookupTable::build(&catalog.catalog().declarations),
+            constraints,
+            catalog,
             roots: PreAllocationMachineEffectPlan {
                 selected: selected.shared_selected_plan(),
                 optimization_unit: selected.optimization_unit_identity(),
@@ -92,8 +92,9 @@ impl<'a> MachineEffectDerivation<'a> {
             calls,
             foreign_calls,
             physical: self.physical,
-            constraints_by_key: &self.constraints_by_key,
-            declarations_by_key: &self.declarations_by_key,
+            constraints: self.constraints,
+            catalog: self.catalog,
+            _lifetime: std::marker::PhantomData,
         })
     }
 
@@ -147,8 +148,9 @@ pub struct PreparedFunctionEffects<'derivation, 'plan> {
     calls: SortedCalls<'plan>,
     foreign_calls: ForeignCallIndex<'plan>,
     physical: &'plan ValidatedPhysicalRegisterModel,
-    constraints_by_key: &'derivation ConstraintLookupTable<'plan>,
-    declarations_by_key: &'derivation DeclarationLookupTable<'plan>,
+    constraints: &'plan PreparedRegisterConstraintCatalog,
+    catalog: &'plan PreparedMachineEffectCatalog,
+    _lifetime: std::marker::PhantomData<&'derivation ()>,
 }
 
 impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
@@ -158,7 +160,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
     pub fn for_instruction<T>(
         &self,
         instruction: &SelectedInstruction,
-        consume: impl FnOnce(&[std::sync::Arc<MachineAlternative>]) -> T,
+        consume: impl FnOnce(&std::sync::Arc<[std::sync::Arc<MachineAlternative>]>) -> T,
     ) -> Result<T, MachineEffectError> {
         if instruction.kind.call_target().is_none()
             && !matches!(
@@ -177,11 +179,12 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
                     instruction: instruction.id,
                 });
             }
-            let constraint = self.constraints_by_key.find(instruction.constraint).ok_or(
-                MachineEffectError::ConstraintEffectMismatch {
+            let (constraint, units) = self
+                .constraints
+                .constraint_with_units(instruction.constraint)
+                .ok_or(MachineEffectError::ConstraintEffectMismatch {
                     instruction: instruction.id,
-                },
-            )?;
+                })?;
             check_operands(self.function, &instruction.operands, &constraint.operands).map_err(
                 |detail| MachineEffectError::ConstraintOperandMismatch {
                     machine: self.function.machine,
@@ -191,16 +194,15 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
                     detail: std::sync::Arc::from(detail),
                 },
             )?;
-            if instruction.implicit_uses != constraint.implicit_uses
-                || instruction.implicit_defs != constraint.implicit_defs
-                || instruction.clobbers != constraint.clobbers
+            if instruction.implicit_uses != units.implicit_uses
+                || instruction.implicit_defs != units.implicit_defs
+                || instruction.clobbers != units.clobbers
             {
                 return Err(MachineEffectError::ConstraintEffectMismatch {
                     instruction: instruction.id,
                 });
             }
-            let declaration =
-                exact_declaration(self.function.machine, instruction, self.declarations_by_key)?;
+            let declaration = exact_declaration(self.function.machine, instruction, self.catalog)?;
             return Ok(consume(&declaration.alternatives));
         }
         let declaration = self.validate_instruction(instruction)?;
@@ -233,7 +235,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
     fn validate_instruction(
         &self,
         instruction: &SelectedInstruction,
-    ) -> Result<std::borrow::Cow<'derivation, MachineEffectDeclaration>, MachineEffectError> {
+    ) -> Result<std::borrow::Cow<'plan, MachineEffectDeclaration>, MachineEffectError> {
         if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
         {
             return Err(MachineEffectError::ConstraintEffectMismatch {
@@ -265,7 +267,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
             record,
             foreign_record,
             self.physical,
-            self.constraints_by_key,
+            self.constraints,
         )?;
         check_operands(self.function, &instruction.operands, &constraint.operands).map_err(
             |detail| MachineEffectError::ConstraintOperandMismatch {
@@ -290,7 +292,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
             foreign_record,
             self.physical,
             &constraint,
-            exact_declaration(self.function.machine, instruction, self.declarations_by_key)?,
+            exact_declaration(self.function.machine, instruction, self.catalog)?,
         )
     }
 }
@@ -518,10 +520,10 @@ impl<'a> ForeignCallIndex<'a> {
 fn exact_declaration<'a>(
     machine: semantic_vocabulary::MachineId,
     instruction: &SelectedInstruction,
-    declarations_by_key: &DeclarationLookupTable<'a>,
+    catalog: &'a PreparedMachineEffectCatalog,
 ) -> Result<&'a MachineEffectDeclaration, MachineEffectError> {
     let semantic = machine_semantic_kind(instruction.kind);
-    match declarations_by_key.find(semantic, instruction.constraint) {
+    match catalog.find_declaration(semantic, instruction.constraint) {
         Some(Some(declaration)) => Ok(declaration),
         Some(None) => Err(MachineEffectError::AmbiguousDeclaration {
             instruction: instruction.id,
@@ -532,156 +534,6 @@ fn exact_declaration<'a>(
             semantic,
             constraint: instruction.constraint,
         }),
-    }
-}
-
-#[inline]
-fn hash_constraint_key(key: register_model::RegisterConstraintKey) -> u64 {
-    ((u64::from(key.family.tag()) << 32) | u64::from(key.variant))
-        .wrapping_mul(0x517c_c1b7_2722_0a95)
-}
-
-#[inline]
-fn hash_declaration_key(
-    semantic: MachineSemanticKind,
-    constraint: register_model::RegisterConstraintKey,
-) -> u64 {
-    let mut hasher = SemanticKeyHasher(0);
-    std::hash::Hash::hash(&semantic, &mut hasher);
-    (hasher.0 ^ hash_constraint_key(constraint).rotate_left(17)).wrapping_mul(0x517c_c1b7_2722_0a95)
-}
-
-struct SemanticKeyHasher(u64);
-
-impl std::hash::Hasher for SemanticKeyHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-    #[inline]
-    fn write_u8(&mut self, value: u8) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    #[inline]
-    fn write_u16(&mut self, value: u16) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    #[inline]
-    fn write_u32(&mut self, value: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    #[inline]
-    fn write_usize(&mut self, value: usize) {
-        self.write_u64(value as u64);
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ConstraintKey(register_model::RegisterConstraintKey);
-
-impl arena::FnvKey for ConstraintKey {
-    #[inline]
-    fn fnv1a_hash(self) -> u64 {
-        hash_constraint_key(self.0)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DeclarationKey(MachineSemanticKind, register_model::RegisterConstraintKey);
-
-impl arena::FnvKey for DeclarationKey {
-    #[inline]
-    fn fnv1a_hash(self) -> u64 {
-        hash_declaration_key(self.0, self.1)
-    }
-}
-
-/// Flat open-addressed index over `RegisterInstructionConstraint` rows
-/// keyed by `RegisterConstraintKey` (replaces linear `find_register_constraint` scans).
-pub(super) struct ConstraintLookupTable<'a> {
-    slots: arena::FlatFnvMap<ConstraintKey, &'a register_model::RegisterInstructionConstraint>,
-}
-
-impl<'a> ConstraintLookupTable<'a> {
-    fn build(rows: &'a [register_model::RegisterInstructionConstraint]) -> Self {
-        let mut slots = arena::FlatFnvMap::with_capacity(rows.len());
-        for row in rows {
-            let key = ConstraintKey(row.key);
-            // Preserve first-match semantics of `rows.iter().find(|r| r.key == key)`.
-            if !slots.contains_key(key) {
-                slots.insert(key, row);
-            }
-        }
-        Self { slots }
-    }
-
-    #[inline]
-    pub(super) fn find(
-        &self,
-        key: register_model::RegisterConstraintKey,
-    ) -> Option<&'a register_model::RegisterInstructionConstraint> {
-        self.slots.get(ConstraintKey(key)).copied()
-    }
-}
-
-/// Flat open-addressed index over `MachineEffectDeclaration` rows keyed by
-/// `(MachineSemanticKind, RegisterConstraintKey)`. A secondary table keyed by
-/// `RegisterConstraintKey` alone skips byte-by-byte semantic hashing whenever a
-/// constraint maps to exactly one declaration. Duplicate keys store `None` so
-/// `exact_declaration` reports `AmbiguousDeclaration` in O(1).
-struct DeclarationLookupTable<'a> {
-    slots: arena::FlatFnvMap<DeclarationKey, Option<&'a MachineEffectDeclaration>>,
-    by_constraint: arena::FlatFnvMap<ConstraintKey, Option<&'a MachineEffectDeclaration>>,
-}
-
-impl<'a> DeclarationLookupTable<'a> {
-    fn build(rows: &'a [MachineEffectDeclaration]) -> Self {
-        let mut slots = arena::FlatFnvMap::with_capacity(rows.len());
-        let mut by_constraint = arena::FlatFnvMap::with_capacity(rows.len());
-        for row in rows {
-            let key = DeclarationKey(row.semantic, row.constraint);
-            if let Some(existing) = slots.get_mut(key) {
-                *existing = None;
-            } else {
-                slots.insert(key, Some(row));
-            }
-            let ckey = ConstraintKey(row.constraint);
-            if let Some(existing) = by_constraint.get_mut(ckey) {
-                *existing = None;
-            } else {
-                by_constraint.insert(ckey, Some(row));
-            }
-        }
-        Self {
-            slots,
-            by_constraint,
-        }
-    }
-
-    #[inline]
-    fn find(
-        &self,
-        semantic: MachineSemanticKind,
-        constraint: register_model::RegisterConstraintKey,
-    ) -> Option<Option<&'a MachineEffectDeclaration>> {
-        match self.by_constraint.get(ConstraintKey(constraint)) {
-            Some(Some(row)) => return (row.semantic == semantic).then_some(Some(*row)),
-            Some(None) => {}
-            None => return None,
-        }
-        self.slots
-            .get(DeclarationKey(semantic, constraint))
-            .copied()
     }
 }
 

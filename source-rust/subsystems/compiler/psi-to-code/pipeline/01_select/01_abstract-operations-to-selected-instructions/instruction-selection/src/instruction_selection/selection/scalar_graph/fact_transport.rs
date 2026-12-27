@@ -291,11 +291,38 @@ pub(crate) fn project_function_selection_transport(
             register.origin.is_entry_defined() || register.entry_fixed_view.is_some();
     }
 
+    let mut trapping_reads: Vec<(VirtualRegisterId, ValueId, usize)> = Vec::new();
     for block in &selected.blocks {
         let last_trapping_index = block
             .instructions
             .iter()
             .rposition(|inst| matches!(inst.kind, SelectedInstructionKind::TrappingInteger { .. }));
+        trapping_reads.clear();
+        if let Some(last_trapping) = last_trapping_index {
+            for (later_index, later) in block.instructions[..=last_trapping].iter().enumerate() {
+                if matches!(later.kind, SelectedInstructionKind::TrappingInteger { .. }) {
+                    let values = later.provenance.as_data().values.as_slice();
+                    if !values.is_empty() {
+                        for operand in &later.operands {
+                            if operand.access.reads() {
+                                for &value in values {
+                                    trapping_reads.push((
+                                        operand.virtual_register,
+                                        value,
+                                        later_index,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if trapping_reads.len() > 1 {
+                trapping_reads
+                    .sort_unstable_by_key(|&(reg, val, idx)| (reg, val, std::cmp::Reverse(idx)));
+                trapping_reads.dedup_by_key(|entry| (entry.0, entry.1));
+            }
+        }
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             for operand in &instruction.operands {
                 if !operand.access.writes() {
@@ -308,7 +335,8 @@ pub(crate) fn project_function_selection_transport(
                         .saturating_add(1);
                     definition_summaries[slot].defining_instruction = Some(instruction.id);
 
-                    if let Some(last_trapping) = last_trapping_index
+                    if !trapping_reads.is_empty()
+                        && let Some(last_trapping) = last_trapping_index
                         && instruction_index < last_trapping
                         && let Some(register) = selected.virtual_register(operand.virtual_register)
                         && let VirtualRegisterOrigin::InstructionResult {
@@ -316,11 +344,12 @@ pub(crate) fn project_function_selection_transport(
                             source_value,
                         } = register.origin
                         && origin_instruction == instruction.id
-                        && register_precedes_same_value_trapping_check(
-                            &block.instructions[(instruction_index + 1)..=last_trapping],
-                            register.id,
-                            source_value,
-                        )
+                        && trapping_reads
+                            .binary_search_by_key(&(register.id, source_value), |&(reg, val, _)| {
+                                (reg, val)
+                            })
+                            .ok()
+                            .is_some_and(|pos| trapping_reads[pos].2 > instruction_index)
                     {
                         pre_trap_check_registers[slot] = true;
                     }
@@ -443,18 +472,28 @@ fn register_semantic_source_value(register: &VirtualRegister) -> Option<ValueId>
     }
 }
 
-fn register_precedes_same_value_trapping_check(
-    following_instructions: &[SelectedInstruction],
-    candidate_register: VirtualRegisterId,
-    source_value: ValueId,
-) -> bool {
-    following_instructions.iter().any(|later| {
-        matches!(later.kind, SelectedInstructionKind::TrappingInteger { .. })
-            && later.operands.iter().any(|operand| {
-                operand.access.reads() && operand.virtual_register == candidate_register
-            })
-            && later.provenance.as_data().values.contains(&source_value)
-    })
+fn build_u32_csr(node_count: usize, edges: &[(u32, u32)]) -> (Vec<u32>, Vec<u32>) {
+    if edges.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut offsets = vec![0u32; node_count + 1];
+    for &(source, _) in edges {
+        offsets[source as usize + 1] += 1;
+    }
+    let mut running = 0u32;
+    for offset in &mut offsets[1..] {
+        running += *offset;
+        *offset = running;
+    }
+    let mut cursors = offsets[..node_count].to_vec();
+    let mut targets = vec![0u32; edges.len()];
+    for &(source, destination) in edges {
+        let slot = source as usize;
+        let write_index = cursors[slot] as usize;
+        targets[write_index] = destination;
+        cursors[slot] = (write_index + 1) as u32;
+    }
+    (offsets, targets)
 }
 
 fn compute_unnormalized_entry_taint(
@@ -485,81 +524,93 @@ fn compute_unnormalized_entry_taint(
         return unnormalized;
     }
 
-    loop {
-        let mut changed = false;
-        for block in &selected.blocks {
-            let terminator = terminator_instruction(&block.terminator);
-            for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
-                let reads_tainted = instruction.operands.iter().any(|operand| {
-                    operand.access.reads()
-                        && unnormalized
-                            .get(operand.virtual_register.0 as usize)
-                            .copied()
-                            .unwrap_or(false)
-                });
-                if !reads_tainted {
+    let mut edges: Vec<(u32, u32)> = Vec::new();
+    for block in &selected.blocks {
+        let terminator = terminator_instruction(&block.terminator);
+        for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
+            if instruction_strictly_normalizes_narrow_scalar(instruction, selected) {
+                continue;
+            }
+            for read_operand in &instruction.operands {
+                if !read_operand.access.reads() {
                     continue;
                 }
-                if instruction_strictly_normalizes_narrow_scalar(instruction, selected) {
+                let src_slot = read_operand.virtual_register.0 as usize;
+                if src_slot >= register_count {
                     continue;
                 }
-                for operand in &instruction.operands {
-                    if operand.access.writes() {
-                        let slot = operand.virtual_register.0 as usize;
-                        if slot < register_count && !unnormalized[slot] {
-                            unnormalized[slot] = true;
-                            changed = true;
-                        }
+                for write_operand in &instruction.operands {
+                    if !write_operand.access.writes() {
+                        continue;
+                    }
+                    let dst_slot = write_operand.virtual_register.0 as usize;
+                    if dst_slot < register_count && src_slot != dst_slot && !unnormalized[dst_slot]
+                    {
+                        edges.push((src_slot as u32, dst_slot as u32));
                     }
                 }
             }
-            for successor in terminator_successors(&block.terminator) {
-                for binding in &successor.bindings {
-                    if let SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } = binding.transport
+        }
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    let arg_slot = argument.0 as usize;
+                    let param_slot = parameter.0 as usize;
+                    if arg_slot < register_count
+                        && param_slot < register_count
+                        && arg_slot != param_slot
+                        && !unnormalized[param_slot]
                     {
-                        let argument_tainted = unnormalized
-                            .get(argument.0 as usize)
-                            .copied()
-                            .unwrap_or(false);
-                        let parameter_slot = parameter.0 as usize;
-                        if argument_tainted
-                            && parameter_slot < register_count
-                            && !unnormalized[parameter_slot]
-                        {
-                            unnormalized[parameter_slot] = true;
-                            changed = true;
-                        }
+                        edges.push((arg_slot as u32, param_slot as u32));
                     }
                 }
-                if let Some(structural_case) = &successor.structural_case {
-                    for payload in &structural_case.payloads {
-                        if let SelectedCasePayloadTransport::Registers {
-                            argument,
-                            parameter,
-                        } = payload.transport
+            }
+            if let Some(structural_case) = &successor.structural_case {
+                for payload in &structural_case.payloads {
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } = payload.transport
+                    {
+                        let arg_slot = argument.0 as usize;
+                        let param_slot = parameter.0 as usize;
+                        if arg_slot < register_count
+                            && param_slot < register_count
+                            && arg_slot != param_slot
+                            && !unnormalized[param_slot]
                         {
-                            let argument_tainted = unnormalized
-                                .get(argument.0 as usize)
-                                .copied()
-                                .unwrap_or(false);
-                            let parameter_slot = parameter.0 as usize;
-                            if argument_tainted
-                                && parameter_slot < register_count
-                                && !unnormalized[parameter_slot]
-                            {
-                                unnormalized[parameter_slot] = true;
-                                changed = true;
-                            }
+                            edges.push((arg_slot as u32, param_slot as u32));
                         }
                     }
                 }
             }
         }
-        if !changed {
-            break;
+    }
+
+    let (offsets, targets) = build_u32_csr(register_count, &edges);
+    if !targets.is_empty() {
+        let mut worklist: Vec<u32> = Vec::new();
+        for (slot, &is_tainted) in unnormalized.iter().enumerate() {
+            if is_tainted && offsets[slot] < offsets[slot + 1] {
+                worklist.push(slot as u32);
+            }
+        }
+        while let Some(source_slot) = worklist.pop() {
+            let start = offsets[source_slot as usize] as usize;
+            let end = offsets[source_slot as usize + 1] as usize;
+            for &destination_slot in &targets[start..end] {
+                let dst_index = destination_slot as usize;
+                if !unnormalized[dst_index] {
+                    unnormalized[dst_index] = true;
+                    if offsets[dst_index] < offsets[dst_index + 1] {
+                        worklist.push(destination_slot);
+                    }
+                }
+            }
         }
     }
 
@@ -598,98 +649,153 @@ fn propagate_canonical_registers(
         None
     };
 
-    loop {
-        let mut changed = false;
-        for block in &selected.blocks {
-            for instruction in &block.instructions {
-                if instruction.kind != SelectedInstructionKind::CopyI64 {
-                    continue;
+    let mut copy_edges: Vec<(u32, u32)> = Vec::new();
+    for block in &selected.blocks {
+        for instruction in &block.instructions {
+            if instruction.kind != SelectedInstructionKind::CopyI64 {
+                continue;
+            }
+            let [read, write] = &instruction.operands[..] else {
+                continue;
+            };
+            if !read.access.reads()
+                || read.access.writes()
+                || !write.access.writes()
+                || write.access.reads()
+                || read.class != write.class
+            {
+                continue;
+            }
+            let source_slot = read.virtual_register.0 as usize;
+            let destination_slot = write.virtual_register.0 as usize;
+            if source_slot >= register_count
+                || destination_slot >= register_count
+                || canonical[destination_slot]
+                || pre_trap_check_registers[destination_slot]
+            {
+                continue;
+            }
+            let Some(source_register) = selected.virtual_register(read.virtual_register) else {
+                continue;
+            };
+            let Some(destination_register) = selected.virtual_register(write.virtual_register)
+            else {
+                continue;
+            };
+            if source_register.class != destination_register.class
+                || source_register.scalar_type != destination_register.scalar_type
+            {
+                continue;
+            }
+            let Some(destination_value) = verified_single_def_source_value(
+                destination_register,
+                definition_summaries[destination_slot],
+            ) else {
+                continue;
+            };
+            if register_semantic_source_value(source_register) == Some(destination_value) {
+                copy_edges.push((source_slot as u32, destination_slot as u32));
+            }
+        }
+    }
+
+    let mut param_edges: Vec<(u32, u32)> = Vec::new();
+    let mut remaining_incoming: Vec<u32> = Vec::new();
+    let mut immediate_ready: Vec<u32> = Vec::new();
+    if let Some(incoming_csr) = &block_parameter_incoming {
+        for register in &selected.virtual_registers {
+            let slot = register.id.0 as usize;
+            if slot >= register_count || canonical[slot] {
+                continue;
+            }
+            let VirtualRegisterOrigin::BlockParameter { source_value, .. } = register.origin else {
+                continue;
+            };
+            if verified_single_def_source_value(register, definition_summaries[slot]).is_none() {
+                continue;
+            }
+            let incoming = incoming_csr.for_slot(slot);
+            if incoming.is_empty() {
+                continue;
+            }
+            let all_incoming_match = incoming.iter().all(|&argument| {
+                let argument_slot = argument.0 as usize;
+                argument_slot < register_count
+                    && selected
+                        .virtual_register(argument)
+                        .is_some_and(|argument_register| {
+                            argument_register.scalar_type == register.scalar_type
+                                && register_semantic_source_value(argument_register)
+                                    == Some(source_value)
+                        })
+            });
+            if !all_incoming_match {
+                continue;
+            }
+            let mut missing = 0u32;
+            for &argument in incoming {
+                let argument_slot = argument.0 as usize;
+                if !canonical[argument_slot] {
+                    param_edges.push((argument_slot as u32, slot as u32));
+                    missing += 1;
                 }
-                let [read, write] = &instruction.operands[..] else {
-                    continue;
-                };
-                if !read.access.reads()
-                    || read.access.writes()
-                    || !write.access.writes()
-                    || write.access.reads()
-                    || read.class != write.class
-                {
-                    continue;
+            }
+            if missing == 0 {
+                immediate_ready.push(slot as u32);
+            } else {
+                if remaining_incoming.is_empty() {
+                    remaining_incoming.resize(register_count, 0);
                 }
-                let source_slot = read.virtual_register.0 as usize;
-                let destination_slot = write.virtual_register.0 as usize;
-                if source_slot >= register_count
-                    || destination_slot >= register_count
-                    || !canonical[source_slot]
-                    || canonical[destination_slot]
-                    || pre_trap_check_registers[destination_slot]
-                {
-                    continue;
-                }
-                let Some(source_register) = selected.virtual_register(read.virtual_register) else {
-                    continue;
-                };
-                let Some(destination_register) = selected.virtual_register(write.virtual_register)
-                else {
-                    continue;
-                };
-                if source_register.class != destination_register.class
-                    || source_register.scalar_type != destination_register.scalar_type
-                {
-                    continue;
-                }
-                let Some(destination_value) = verified_single_def_source_value(
-                    destination_register,
-                    definition_summaries[destination_slot],
-                ) else {
-                    continue;
-                };
-                if register_semantic_source_value(source_register) == Some(destination_value) {
-                    canonical[destination_slot] = true;
-                    changed = true;
+                remaining_incoming[slot] = missing;
+            }
+        }
+    }
+
+    if copy_edges.is_empty() && param_edges.is_empty() && immediate_ready.is_empty() {
+        return canonical;
+    }
+
+    let (copy_offsets, copy_targets) = build_u32_csr(register_count, &copy_edges);
+    let (param_offsets, param_targets) = build_u32_csr(register_count, &param_edges);
+    let mut worklist: Vec<u32> = Vec::new();
+    for (slot, &is_canonical) in canonical.iter().enumerate() {
+        if is_canonical && !copy_targets.is_empty() && copy_offsets[slot] < copy_offsets[slot + 1] {
+            worklist.push(slot as u32);
+        }
+    }
+    for slot in immediate_ready {
+        let index = slot as usize;
+        if !canonical[index] {
+            canonical[index] = true;
+            worklist.push(slot);
+        }
+    }
+    while let Some(source_slot) = worklist.pop() {
+        let src_index = source_slot as usize;
+        if !copy_targets.is_empty() {
+            let start = copy_offsets[src_index] as usize;
+            let end = copy_offsets[src_index + 1] as usize;
+            for &destination_slot in &copy_targets[start..end] {
+                let dst_index = destination_slot as usize;
+                if !canonical[dst_index] {
+                    canonical[dst_index] = true;
+                    worklist.push(destination_slot);
                 }
             }
         }
-
-        if let Some(incoming_csr) = &block_parameter_incoming {
-            for register in &selected.virtual_registers {
-                let slot = register.id.0 as usize;
-                if slot >= register_count || canonical[slot] {
-                    continue;
-                }
-                let VirtualRegisterOrigin::BlockParameter { source_value, .. } = register.origin
-                else {
-                    continue;
-                };
-                if verified_single_def_source_value(register, definition_summaries[slot]).is_none()
-                {
-                    continue;
-                }
-                let incoming = incoming_csr.for_slot(slot);
-                if incoming.is_empty() {
-                    continue;
-                }
-                let all_incoming_canonical = incoming.iter().all(|&argument| {
-                    let argument_slot = argument.0 as usize;
-                    argument_slot < register_count
-                        && canonical[argument_slot]
-                        && selected
-                            .virtual_register(argument)
-                            .is_some_and(|argument_register| {
-                                argument_register.scalar_type == register.scalar_type
-                                    && register_semantic_source_value(argument_register)
-                                        == Some(source_value)
-                            })
-                });
-                if all_incoming_canonical {
-                    canonical[slot] = true;
-                    changed = true;
+        if !param_targets.is_empty() {
+            let start = param_offsets[src_index] as usize;
+            let end = param_offsets[src_index + 1] as usize;
+            for &param_slot in &param_targets[start..end] {
+                let param_index = param_slot as usize;
+                if remaining_incoming[param_index] > 0 {
+                    remaining_incoming[param_index] -= 1;
+                    if remaining_incoming[param_index] == 0 && !canonical[param_index] {
+                        canonical[param_index] = true;
+                        worklist.push(param_slot);
+                    }
                 }
             }
-        }
-
-        if !changed {
-            break;
         }
     }
 

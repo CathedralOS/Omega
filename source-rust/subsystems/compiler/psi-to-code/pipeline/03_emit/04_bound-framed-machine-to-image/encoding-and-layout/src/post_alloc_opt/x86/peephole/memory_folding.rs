@@ -1,11 +1,12 @@
 // Scalar/address/memory operand folding, bit-scan specialization, and masked-shift folds.
 
 use super::codec::{
-    EncodedInsn16, FlagsLivenessCursor, MemAddr, SCALAR_WINDOW, VexPrefix, dword_copy,
-    encode_gpr_copy, encode_lea_base_disp, encode_lea_base_index1, encode_lea_scaled_index,
-    encode_mov_r64_r64, is_gpr_dead_from, is_partial_gpr_write, match_and64_imm, match_lea64,
-    match_mov_imm_to_gpr, match_mov_r32_self, match_mov_r64_r64, match_movzbl_same_reg,
-    match_movzwl_same_reg, next_non_empty, writes_zero_extended_u32_to,
+    EncodedInsn16, FlagsLivenessCursor, LIVENESS_TABLE_MIN_LEN, MemAddr, SCALAR_WINDOW, VexPrefix,
+    dword_copy, encode_gpr_copy, encode_lea_base_disp, encode_lea_base_index1,
+    encode_lea_scaled_index, encode_mov_r64_r64, ensure_region_liveness, gpr_dead_after_or_scan,
+    is_partial_gpr_write, match_and64_imm, match_lea64, match_mov_imm_to_gpr, match_mov_r32_self,
+    match_mov_r64_r64, match_movzbl_same_reg, match_movzwl_same_reg, next_non_empty,
+    writes_zero_extended_u32_to,
 };
 use super::memory_folds;
 use super::vex_simd::{VexMemEffect, classify_vex_simd_mem, is_vec_dead_from};
@@ -615,9 +616,13 @@ pub(super) fn try_fold_mov_r64_into_scalar_mem_op(
 /// Expose frame operands before forwarding and folding extensions.
 pub(super) fn fold_scalar_operands(
     region: &mut [FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
     live_gpr_at_end: u16,
+    live_after: &mut Vec<u32>,
+    liveness_valid: &mut bool,
 ) -> bool {
     let mut changed = false;
+    let mut deferred_invalidate = false;
     for index in 0..region.len() {
         if region[index].bytes.is_empty() {
             continue;
@@ -625,26 +630,58 @@ pub(super) fn fold_scalar_operands(
         if let Some((temporary, address)) = match_lea64(&region[index].bytes)
             && temporary != 4
         {
-            if is_gpr_dead_from(region, index + 1, temporary, live_gpr_at_end) {
+            let live_slice = if region.len() >= LIVENESS_TABLE_MIN_LEN {
+                ensure_region_liveness(
+                    region,
+                    flags_dead_at_end,
+                    live_gpr_at_end,
+                    live_after,
+                    liveness_valid,
+                );
+                live_after.as_slice()
+            } else {
+                &[]
+            };
+            if gpr_dead_after_or_scan(region, index, temporary, live_gpr_at_end, live_slice) {
                 region[index].bytes.clear();
                 changed = true;
+                deferred_invalidate = true;
                 continue;
             }
-            if let Some((consumer, rewritten)) =
-                fold_address(region, index, temporary, address, live_gpr_at_end)
-            {
+            if let Some((consumer, rewritten)) = fold_address(
+                region,
+                index,
+                temporary,
+                address,
+                live_gpr_at_end,
+                live_slice,
+            ) {
                 region[index].bytes.clear();
                 rewritten.write_into(&mut region[consumer].bytes);
                 changed = true;
+                *liveness_valid = false;
                 continue;
             }
         }
         let load = match_mov_mem_to_gpr(&region[index].bytes);
-        if let Some(load) = load
-            && memory_folds::fold_stack_update(region, index, load, live_gpr_at_end)
-        {
-            changed = true;
-            continue;
+        if let Some(load) = load {
+            let live_slice = if region.len() >= LIVENESS_TABLE_MIN_LEN {
+                ensure_region_liveness(
+                    region,
+                    flags_dead_at_end,
+                    live_gpr_at_end,
+                    live_after,
+                    liveness_valid,
+                );
+                live_after.as_slice()
+            } else {
+                &[]
+            };
+            if memory_folds::fold_stack_update(region, index, load, live_gpr_at_end, live_slice) {
+                changed = true;
+                *liveness_valid = false;
+                continue;
+            }
         }
         let (before, current) = region.split_at_mut(index);
         let bytes = &mut current[0].bytes;
@@ -660,11 +697,16 @@ pub(super) fn fold_scalar_operands(
                 encode_gpr_copy(source, load.dst, load.is_64).write_into(bytes);
             }
             changed = true;
+            deferred_invalidate = true;
         }
         if fold_self_extension(before, bytes) {
             bytes.clear();
             changed = true;
+            deferred_invalidate = true;
         }
+    }
+    if deferred_invalidate {
+        *liveness_valid = false;
     }
     changed
 }
@@ -855,6 +897,7 @@ pub(super) fn fold_address(
     temporary: u8,
     address: MemAddr,
     live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> Option<(usize, EncodedInsn16)> {
     let first = next_non_empty(region, index + 1)?;
     let address_reads = u128::from(address.gpr_reads());
@@ -863,9 +906,14 @@ pub(super) fn fold_address(
         if row.bytes.is_empty() {
             continue;
         }
-        if let Some(rewritten) =
-            try_fold_lea_into_mem_op(region, consumer, temporary, address, live_gpr_at_end)
-        {
+        if let Some(rewritten) = try_fold_lea_into_mem_op(
+            region,
+            consumer,
+            temporary,
+            address,
+            live_gpr_at_end,
+            live_after,
+        ) {
             return Some((consumer, rewritten));
         }
         let decoded = decode_liveness(&row.bytes);
@@ -887,15 +935,30 @@ pub(super) fn try_fold_lea_into_mem_op(
     temp_reg: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> Option<EncodedInsn16> {
     let bytes = &region[target_index].bytes;
     if bytes.is_empty() {
         return None;
     }
     if matches!(bytes[0], 0xc4 | 0xc5 | 0x62) {
-        return try_fold_lea_into_vex_mem_op(region, target_index, temp_reg, addr, live_gpr_at_end);
+        return try_fold_lea_into_vex_mem_op(
+            region,
+            target_index,
+            temp_reg,
+            addr,
+            live_gpr_at_end,
+            live_after,
+        );
     }
-    try_fold_lea_into_scalar_mem_op(region, target_index, temp_reg, addr, live_gpr_at_end)
+    try_fold_lea_into_scalar_mem_op(
+        region,
+        target_index,
+        temp_reg,
+        addr,
+        live_gpr_at_end,
+        live_after,
+    )
 }
 
 pub(super) fn try_fold_lea_into_vex_mem_op(
@@ -904,6 +967,7 @@ pub(super) fn try_fold_lea_into_vex_mem_op(
     temp_reg: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> Option<EncodedInsn16> {
     let bytes = &region[target_index].bytes;
     let mut vex = VexPrefix::parse(bytes)?;
@@ -916,7 +980,7 @@ pub(super) fn try_fold_lea_into_vex_mem_op(
         return None;
     }
     // VEX/EVEX SIMD memory ops never overwrite GPR `tmp`; require `tmp` dead afterward.
-    if !is_gpr_dead_from(region, target_index + 1, temp_reg, live_gpr_at_end) {
+    if !gpr_dead_after_or_scan(region, target_index, temp_reg, live_gpr_at_end, live_after) {
         return None;
     }
     // LEA disp8 is in bytes. EVEX disp8 counts full vectors. Leave
@@ -947,6 +1011,7 @@ pub(super) fn try_fold_lea_into_scalar_mem_op(
     temp_reg: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> Option<EncodedInsn16> {
     let bytes = &region[target_index].bytes;
     let mut index = 0;
@@ -1041,7 +1106,8 @@ pub(super) fn try_fold_lea_into_scalar_mem_op(
         return None;
     }
     let tmp_killed_by_self = overwrites_full_reg && reg == temp_reg;
-    if !tmp_killed_by_self && !is_gpr_dead_from(region, target_index + 1, temp_reg, live_gpr_at_end)
+    if !tmp_killed_by_self
+        && !gpr_dead_after_or_scan(region, target_index, temp_reg, live_gpr_at_end, live_after)
     {
         return None;
     }
@@ -1225,6 +1291,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     target_index: usize,
     load: GprMemLoad,
     live_gpr_at_end: u16,
+    live_after: &[u32],
 ) -> Option<EncodedInsn16> {
     // A selected two-address operation can include its input copy in
     // the same span. Only consume an exact copy + register ALU pair.
@@ -1308,7 +1375,8 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
         _ => None,
     };
     if let Some((opcode, extension, immediate)) = comparison {
-        if rm != load.dst || !is_gpr_dead_from(region, target_index + 1, load.dst, live_gpr_at_end)
+        if rm != load.dst
+            || !gpr_dead_after_or_scan(region, target_index, load.dst, live_gpr_at_end, live_after)
         {
             return None;
         }
@@ -1385,7 +1453,9 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     };
 
     let replaces_load = (immediate_len != 0 || new_op == 0x8b) && new_reg == load.dst;
-    if !replaces_load && !is_gpr_dead_from(region, target_index + 1, load.dst, live_gpr_at_end) {
+    if !replaces_load
+        && !gpr_dead_after_or_scan(region, target_index, load.dst, live_gpr_at_end, live_after)
+    {
         return None;
     }
 

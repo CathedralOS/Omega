@@ -1125,6 +1125,12 @@ fn append_shuffle_u32x4<const N: usize>(
     } else if control == 0x4e {
         // ext vd.16b, vs.16b, vs.16b, #8
         words.push(0x6e00_4000 | (source_bits << 16) | (source_bits << 5) | destination_bits);
+    } else if control == 0x39 {
+        // lanes = [1, 2, 3, 0] -> ext vd.16b, vs.16b, vs.16b, #4
+        words.push(0x6e00_2000 | (source_bits << 16) | (source_bits << 5) | destination_bits);
+    } else if control == 0x93 {
+        // lanes = [3, 0, 1, 2] -> ext vd.16b, vs.16b, vs.16b, #12
+        words.push(0x6e00_6000 | (source_bits << 16) | (source_bits << 5) | destination_bits);
     } else if control == 0x1b {
         // rev64 vd.4s, vs.4s; ext vd.16b, vd.16b, vd.16b, #8
         words.push(0x4ea0_0800 | (source_bits << 5) | destination_bits);
@@ -1142,5 +1148,30 @@ fn append_shuffle_u32x4<const N: usize>(
                     | destination_bits,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod shuffle_tests {
+    use super::{append_shuffle_u32x4, enc};
+
+    #[test]
+    fn rotate_shuffles_encode_single_ext_and_non_rotate_keeps_ins_fallback() {
+        for (control, base_opcode) in [(0x39_u8, 0x6e00_2000_u32), (0x93_u8, 0x6e00_6000_u32)] {
+            for (destination, source) in [(1_u8, 2_u8), (5_u8, 5_u8)] {
+                let mut words = enc::WordBuf::<4>::new();
+                append_shuffle_u32x4(&mut words, destination, source, control);
+                let expected = base_opcode
+                    | (u32::from(source) << 16)
+                    | (u32::from(source) << 5)
+                    | u32::from(destination);
+                assert_eq!(words.into_bytes(), expected.to_le_bytes());
+            }
+        }
+
+        // Control 0x27 = [3, 1, 2, 0] is not a rotation; keep 4-word `ins` sequence.
+        let mut fallback = enc::WordBuf::<4>::new();
+        append_shuffle_u32x4(&mut fallback, 1, 2, 0x27);
+        assert_eq!(fallback.into_bytes().len(), 16);
     }
 }

@@ -30,6 +30,7 @@ pub(super) struct RoundShortage {
     lone_rematerializations: usize,          // Values rematerialized for it over all of its rounds.
     round_quota: usize, // Rematerializations this round before analyzing again.
     held_open: bool,    // The round continued past its last pending failure.
+    changes: Vec<i32>,  // Reused difference-array scratch for pressure counting.
 }
 
 fn point_span(fragment: &LiveRangeFragment) -> std::ops::Range<usize> {
@@ -183,7 +184,8 @@ impl RoundShortage {
             .map(|fragment| fragment.end.0 as usize)
             .max()
             .unwrap_or(0);
-        let mut changes = vec![0i32; point_count + 1];
+        self.changes.clear();
+        self.changes.resize(point_count + 1, 0);
         for range in &ranges.virtual_registers {
             let register = range.virtual_register;
             if !is_confined(index, register, confined_to)
@@ -192,16 +194,20 @@ impl RoundShortage {
                 continue;
             }
             for fragment in ranges.fragments(range) {
-                changes[fragment.start.0 as usize] += 1;
-                changes[fragment.end.0 as usize] -= 1;
+                self.changes[fragment.start.0 as usize] += 1;
+                self.changes[fragment.end.0 as usize] -= 1;
             }
         }
         let live_counts = self
             .live_counts
-            .insert_many(changes[..point_count].iter().scan(0i32, |live, change| {
-                *live += change;
-                Some(live.unsigned_abs())
-            }));
+            .insert_many(
+                self.changes[..point_count]
+                    .iter()
+                    .scan(0i32, |live, change| {
+                        *live += change;
+                        Some(live.unsigned_abs())
+                    }),
+            );
         self.pressures.insert(ConfinedPressure {
             confined_to,
             live_counts,

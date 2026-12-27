@@ -140,10 +140,13 @@ impl Emission<'_> {
         let function = self.function;
         let instruction_id = self.instruction_id()?;
         let key = self.constraints.store64.ok_or_else(|| invalid(function))?;
-        let row = crate::instruction_selection::selection::constraints::row(self.catalog, key)?;
+        let (row, units) = crate::instruction_selection::selection::constraints::row_with_units(
+            self.catalog,
+            key,
+        )?;
         let operands = store_registers(instruction_id, &[value], row, &mut *self.registers)?;
         self.instructions.push(
-            crate::instruction_selection::selection::constraints::instruction_from_row(
+            crate::instruction_selection::selection::constraints::instruction_from_row_with_units(
                 instruction_id,
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
@@ -152,6 +155,7 @@ impl Emission<'_> {
                 operands.as_slice(),
                 provenance(self.edge),
                 row,
+                units,
             )?,
         );
         self.memory.push(SelectedMemoryAccess {

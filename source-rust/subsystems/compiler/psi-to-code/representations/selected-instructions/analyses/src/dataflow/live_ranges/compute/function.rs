@@ -7,11 +7,24 @@ use super::{
     register_fragments,
 };
 
+#[derive(Default)]
+pub(crate) struct LiveRangesScratch {
+    interference: super::InterferenceScratch,
+    observed_values: Vec<semantic_vocabulary::ValueId>,
+    register_index: Vec<u32>,
+    operand_offsets: Vec<u32>,
+    operand_indices: Vec<u32>,
+    edge_offsets: Vec<u32>,
+    edge_connector_indices: Vec<u32>,
+    edge_connectors_catalog: Vec<selected_instructions::LiveRangeEdgeConnector>,
+}
+
 pub(crate) fn compute_function(
     function_index: usize,
     selected: &selected_instructions::SelectedFunction,
     liveness: &selected_instructions::FunctionLiveness,
     abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+    scratch: &mut LiveRangesScratch,
 ) -> Result<FunctionLiveRanges, LiveRangeError> {
     reject_unsupported(function_index, liveness)?;
     let block_domains = liveness
@@ -27,7 +40,8 @@ pub(crate) fn compute_function(
 
     // Each observed register definition is a fixed operand just like the
     // returned use. They refer to the same full ABI register view.
-    let mut observed_values = Vec::new();
+    let observed_values = &mut scratch.observed_values;
+    observed_values.clear();
     let assembly_view = if let Some(abi) = abi.filter(|abi| abi.assembly_return.is_some()) {
         observed_values.extend(abi.assembly_register_versions.iter().map(|row| row.value));
         if observed_values.len() > 1 && !observed_values.windows(2).all(|pair| pair[0] < pair[1]) {
@@ -65,7 +79,9 @@ pub(crate) fn compute_function(
         .map(|register| register.id.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut register_index = vec![u32::MAX; max_reg_id + 1];
+    let register_index = &mut scratch.register_index;
+    register_index.clear();
+    register_index.resize(max_reg_id + 1, u32::MAX);
     for (register_slot, register) in selected.virtual_registers.iter().enumerate() {
         let slot = &mut register_index[register.id.0 as usize];
         if *slot == u32::MAX {
@@ -73,11 +89,13 @@ pub(crate) fn compute_function(
         }
     }
     let fragment_rows =
-        register_fragments(function_index, liveness, register_count, &register_index)?;
+        register_fragments(function_index, liveness, register_count, register_index)?;
     // Bucket flat operand-arena rows by canonical register slot via a 2-pass counting CSR
     // so we avoid allocating a `Vec` per register up front.
     let operand_slice = liveness.operand_positions.storage_slice();
-    let mut operand_offsets = vec![0u32; register_count + 1];
+    let operand_offsets = &mut scratch.operand_offsets;
+    operand_offsets.clear();
+    operand_offsets.resize(register_count + 1, 0u32);
     for row in operand_slice {
         if let Some(&canonical_index) = register_index.get(row.virtual_register.0 as usize)
             && canonical_index != u32::MAX
@@ -88,7 +106,9 @@ pub(crate) fn compute_function(
     for slot_index in 0..register_count {
         operand_offsets[slot_index + 1] += operand_offsets[slot_index];
     }
-    let mut operand_indices = vec![0u32; operand_offsets[register_count] as usize];
+    let operand_indices = &mut scratch.operand_indices;
+    operand_indices.clear();
+    operand_indices.resize(operand_offsets[register_count] as usize, 0u32);
     for (row_idx, row) in operand_slice.iter().enumerate() {
         if let Some(&canonical_index) = register_index.get(row.virtual_register.0 as usize)
             && canonical_index != u32::MAX
@@ -105,11 +125,15 @@ pub(crate) fn compute_function(
         .iter()
         .map(|block| block.successors.len())
         .sum();
-    let mut edge_connectors_catalog = Vec::with_capacity(total_cfg_edges);
-    let mut edge_offsets = Vec::new();
-    let mut edge_connector_indices = Vec::new();
+    let edge_connectors_catalog = &mut scratch.edge_connectors_catalog;
+    edge_connectors_catalog.clear();
+    edge_connectors_catalog.reserve(total_cfg_edges);
+    let edge_offsets = &mut scratch.edge_offsets;
+    edge_offsets.clear();
+    let edge_connector_indices = &mut scratch.edge_connector_indices;
+    edge_connector_indices.clear();
     if total_cfg_edges > 0 {
-        edge_offsets = vec![0u32; register_count + 1];
+        edge_offsets.resize(register_count + 1, 0u32);
         for block in &liveness.blocks {
             for edge in &block.successors {
                 edge_connectors_catalog.push(connector(block.block, edge));
@@ -132,7 +156,7 @@ pub(crate) fn compute_function(
         }
         let total_edge_entries = edge_offsets[register_count] as usize;
         if total_edge_entries > 0 {
-            edge_connector_indices = vec![0u32; total_edge_entries];
+            edge_connector_indices.resize(total_edge_entries, 0u32);
             let mut edge_catalog_idx = 0u32;
             for block in &liveness.blocks {
                 for edge in &block.successors {
@@ -287,10 +311,11 @@ pub(crate) fn compute_function(
     let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
         architectural_units(function_index, selected, liveness)?;
 
-    let mut interference_scratch = super::InterferenceScratch::default();
     let raw_interference =
-        interference_scratch.compute(&virtual_rows, &virtual_fragments, &block_domains);
-    let interference = interference_scratch.filter_copy_equivalent(
+        scratch
+            .interference
+            .compute(&virtual_rows, &virtual_fragments, &block_domains);
+    let interference = scratch.interference.filter_copy_equivalent(
         raw_interference,
         super::CopyEquivalenceInputs {
             selected,

@@ -174,15 +174,12 @@ impl FromFlowScratch {
             });
         }
 
-        let (tied_pairs, early_clobbers) =
-            derive_constraints_from_selected(function_index, selected, &scratch.block_first_pos)?;
         let edge_transfers = derive_edge_transfers_from_flow(
             function_index,
             selected,
             flow,
             &mut scratch.edge_parameters,
         )?;
-        let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
 
         let (assembly_view, observed_values) = if let Some(abi) =
             abi.filter(|abi| abi.assembly_return.is_some())
@@ -347,107 +344,196 @@ impl FromFlowScratch {
             }
         }
 
-        // Single pass collecting consecutive tuples, virtual occurrences, and
-        // operand fixed-view constraints together (replaces two full block walks).
-        scratch.occ_events.clear();
-        let occ_events = &mut scratch.occ_events;
-        let mut consecutive_tuples = Vec::new();
-        let has_assembly_view = assembly_view.is_some();
-        for (block_index, block) in selected.blocks.iter().enumerate() {
-            let first_pos = scratch.block_first_pos[block_index];
-            let body_len = block.instructions.len();
-            for (inst_idx, instruction) in block_instructions(block).enumerate() {
-                if inst_idx < body_len {
-                    super::copy_affinities::push_consecutive_tuple(
-                        instruction,
-                        &mut consecutive_tuples,
-                    );
-                }
-                let pos_raw = first_pos + inst_idx as u32;
-                let position = LivenessPosition(pos_raw);
-                let before_raw = pos_raw * 2;
-                for operand in &instruction.operands {
-                    let Some(canonical_index) = lookup_reg(
-                        regs_identity,
-                        register_count,
-                        &scratch.register_index,
-                        operand.virtual_register,
-                    ) else {
-                        continue;
-                    };
-                    // `block_domains` already validated `after_point` for every block's last position.
-                    let point = LiveRangePoint(match operand.access {
-                        RegisterOperandAccess::Use => before_raw,
-                        RegisterOperandAccess::Def => before_raw + 1,
-                        RegisterOperandAccess::UseDef => {
-                            return Err(LiveRangeError::UnsupportedUseDef {
+        let (tied_pairs, early_clobbers, copy_affinities, consecutive_tuples, virtual_occurrences) = {
+            let mut tied_pairs = Vec::new();
+            let mut early_definitions = Vec::new();
+            let mut tied_edges = Vec::new();
+            let mut copy_affinities = Vec::new();
+            let mut consecutive_tuples = Vec::new();
+            scratch.occ_events.clear();
+            let occ_events = &mut scratch.occ_events;
+            let has_assembly_view = assembly_view.is_some();
+            for (block_index, block) in selected.blocks.iter().enumerate() {
+                let first_pos = scratch.block_first_pos[block_index];
+                let body_len = block.instructions.len();
+                let check_constraints = selected.blocks.block_has_constraint_operands(block_index);
+                let block_affinities_entry = selected.blocks.block_copy_affinities(block_index);
+                let has_precomputed_affinities =
+                    if let Some((block_affinities, has_malformed_copy)) = block_affinities_entry {
+                        if has_malformed_copy {
+                            return Err(LiveRangeError::FunctionMismatch {
                                 function: function_index,
-                                instruction: 0,
-                                operand: 0,
                             });
                         }
-                    });
-                    occ_events.push((
-                        canonical_index as u32,
-                        VirtualOccurrence {
-                            position,
-                            point,
-                            instruction: instruction.id,
-                            operand: operand.operand,
-                            access: operand.access,
-                        },
-                    ));
-                    let authored = if has_assembly_view
-                        && operand.access == RegisterOperandAccess::Def
-                        && observed_definitions[canonical_index] == Some(instruction.id)
-                    {
-                        assembly_view
+                        copy_affinities.extend_from_slice(block_affinities);
+                        true
                     } else {
-                        None
+                        false
                     };
-                    if has_assembly_view
-                        && operand
-                            .fixed_view
-                            .zip(authored)
-                            .is_some_and(|(catalog, authored)| catalog != authored)
-                    {
-                        return Err(LiveRangeError::VirtualRegisterMismatch {
-                            function: function_index,
-                            register: operand.virtual_register.0,
-                        });
+                for (inst_idx, instruction) in block_instructions(block).enumerate() {
+                    let pos_raw = first_pos + inst_idx as u32;
+                    let position = LivenessPosition(pos_raw);
+                    let before_raw = pos_raw * 2;
+                    if inst_idx < body_len {
+                        super::copy_affinities::push_consecutive_tuple(
+                            instruction,
+                            &mut consecutive_tuples,
+                        );
+                        if !has_precomputed_affinities {
+                            super::copy_affinities::push_instruction_affinity(
+                                function_index,
+                                block.id,
+                                instruction,
+                                &mut copy_affinities,
+                            )?;
+                        }
                     }
-                    if let Some(view) = if has_assembly_view {
-                        authored.or(operand.fixed_view)
-                    } else {
-                        operand.fixed_view
-                    } {
-                        fixed_events.push((
-                            canonical_index as u32,
-                            VirtualFixedConstraint {
-                                site: VirtualFixedConstraintSite::Operand {
-                                    position,
-                                    point,
-                                    instruction: instruction.id,
+                    let operands = instruction.operands.as_slice();
+                    for operand in operands {
+                        if check_constraints {
+                            if operand.access == RegisterOperandAccess::UseDef {
+                                return Err(LiveRangeError::UnsupportedUseDef {
+                                    function: function_index,
+                                    instruction: instruction.id.0,
                                     operand: operand.operand,
-                                    access: operand.access,
-                                },
-                                view,
+                                });
+                            }
+                            if operand.early_clobber {
+                                early_definitions.push((block.id, position, instruction, operand));
+                            }
+                            if let Some(tied_to) = operand.tied_to {
+                                let Some(use_operand) = operands
+                                    .iter()
+                                    .find(|candidate| candidate.operand == tied_to)
+                                else {
+                                    return Err(LiveRangeError::UnsupportedTiedOperand {
+                                        function: function_index,
+                                        instruction: instruction.id.0,
+                                        operand: operand.operand,
+                                    });
+                                };
+                                if operand.access != RegisterOperandAccess::Def
+                                    || use_operand.access != RegisterOperandAccess::Use
+                                    || operand.operand <= use_operand.operand
+                                    || operand.virtual_register == use_operand.virtual_register
+                                    || operand.class != use_operand.class
+                                    || use_operand.tied_to.is_some()
+                                {
+                                    return Err(LiveRangeError::UnsupportedTiedOperand {
+                                        function: function_index,
+                                        instruction: instruction.id.0,
+                                        operand: operand.operand,
+                                    });
+                                }
+                                tied_edges
+                                    .push((use_operand.virtual_register, operand.virtual_register));
+                                tied_pairs.push(DistinctUseDefTie {
+                                    block: block.id,
+                                    position,
+                                    instruction: instruction.id,
+                                    use_operand: use_operand.operand,
+                                    use_virtual_register: use_operand.virtual_register,
+                                    use_point: before_point(function_index, position)?,
+                                    def_operand: operand.operand,
+                                    def_virtual_register: operand.virtual_register,
+                                    def_point: after_point(function_index, position)?,
+                                    class: operand.class,
+                                });
+                            }
+                        }
+                        let Some(canonical_index) = lookup_reg(
+                            regs_identity,
+                            register_count,
+                            &scratch.register_index,
+                            operand.virtual_register,
+                        ) else {
+                            continue;
+                        };
+                        // `block_domains` already validated `after_point` for every block's last position.
+                        let point = LiveRangePoint(match operand.access {
+                            RegisterOperandAccess::Use => before_raw,
+                            RegisterOperandAccess::Def => before_raw + 1,
+                            RegisterOperandAccess::UseDef => {
+                                return Err(LiveRangeError::UnsupportedUseDef {
+                                    function: function_index,
+                                    instruction: 0,
+                                    operand: 0,
+                                });
+                            }
+                        });
+                        occ_events.push((
+                            canonical_index as u32,
+                            VirtualOccurrence {
+                                position,
+                                point,
+                                instruction: instruction.id,
+                                operand: operand.operand,
+                                access: operand.access,
                             },
                         ));
+                        let authored = if has_assembly_view
+                            && operand.access == RegisterOperandAccess::Def
+                            && observed_definitions[canonical_index] == Some(instruction.id)
+                        {
+                            assembly_view
+                        } else {
+                            None
+                        };
+                        if has_assembly_view
+                            && operand
+                                .fixed_view
+                                .zip(authored)
+                                .is_some_and(|(catalog, authored)| catalog != authored)
+                        {
+                            return Err(LiveRangeError::VirtualRegisterMismatch {
+                                function: function_index,
+                                register: operand.virtual_register.0,
+                            });
+                        }
+                        if let Some(view) = if has_assembly_view {
+                            authored.or(operand.fixed_view)
+                        } else {
+                            operand.fixed_view
+                        } {
+                            fixed_events.push((
+                                canonical_index as u32,
+                                VirtualFixedConstraint {
+                                    site: VirtualFixedConstraintSite::Operand {
+                                        position,
+                                        point,
+                                        instruction: instruction.id,
+                                        operand: operand.operand,
+                                        access: operand.access,
+                                    },
+                                    view,
+                                },
+                            ));
+                        }
                     }
                 }
             }
-        }
-        super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
-        observed_definitions.clear();
-        let virtual_occurrences = scatter_csr(
-            register_count,
-            occ_events,
-            &mut scratch.csr_cursors,
-            |register_slot, slice| {
-                virtual_rows[register_slot].occurrences = slice;
-            },
-        );
+            tied_pairs.sort_unstable();
+            let early_clobbers =
+                finalize_early_clobbers(function_index, tied_edges, &early_definitions)?;
+            super::copy_affinities::finalize_affinities(&mut copy_affinities);
+            super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
+            observed_definitions.clear();
+            let virtual_occurrences = scatter_csr(
+                register_count,
+                occ_events,
+                &mut scratch.csr_cursors,
+                |register_slot, slice| {
+                    virtual_rows[register_slot].occurrences = slice;
+                },
+            );
+            (
+                tied_pairs,
+                early_clobbers,
+                copy_affinities,
+                consecutive_tuples,
+                virtual_occurrences,
+            )
+        };
 
         scratch.edge_events.clear();
         if has_edges {
@@ -636,90 +722,18 @@ fn block_instructions(
         .chain(std::iter::once(terminator_instruction(&block.terminator)))
 }
 
-fn derive_constraints_from_selected(
+fn finalize_early_clobbers(
     function: usize,
-    selected: &SelectedFunction,
-    block_first_pos: &[u32],
-) -> Result<(Vec<DistinctUseDefTie>, Vec<EarlyClobberConstraint>), LiveRangeError> {
-    let mut any_constrained = false;
-    for block_index in 0..selected.blocks.len() {
-        if selected.blocks.block_has_constraint_operands(block_index) {
-            any_constrained = true;
-            break;
-        }
-    }
-    if !any_constrained {
-        return Ok((Vec::new(), Vec::new()));
-    }
-
-    let mut tied_pairs = Vec::new();
-    let mut early_definitions = Vec::new();
-    let mut tied_edges = Vec::new();
-
-    for (block_index, block) in selected.blocks.iter().enumerate() {
-        if !selected.blocks.block_has_constraint_operands(block_index) {
-            continue;
-        }
-        let first_pos = block_first_pos[block_index];
-        for (inst_idx, instruction) in block_instructions(block).enumerate() {
-            let position = LivenessPosition(first_pos + inst_idx as u32);
-            let operands = instruction.operands.as_slice();
-            for operand in operands {
-                if operand.access == RegisterOperandAccess::UseDef {
-                    return Err(LiveRangeError::UnsupportedUseDef {
-                        function,
-                        instruction: instruction.id.0,
-                        operand: operand.operand,
-                    });
-                }
-                if operand.early_clobber {
-                    early_definitions.push((block.id, position, instruction, operand));
-                }
-                if let Some(tied_to) = operand.tied_to {
-                    let Some(use_operand) = operands
-                        .iter()
-                        .find(|candidate| candidate.operand == tied_to)
-                    else {
-                        return Err(LiveRangeError::UnsupportedTiedOperand {
-                            function,
-                            instruction: instruction.id.0,
-                            operand: operand.operand,
-                        });
-                    };
-                    if operand.access != RegisterOperandAccess::Def
-                        || use_operand.access != RegisterOperandAccess::Use
-                        || operand.operand <= use_operand.operand
-                        || operand.virtual_register == use_operand.virtual_register
-                        || operand.class != use_operand.class
-                        || use_operand.tied_to.is_some()
-                    {
-                        return Err(LiveRangeError::UnsupportedTiedOperand {
-                            function,
-                            instruction: instruction.id.0,
-                            operand: operand.operand,
-                        });
-                    }
-                    tied_edges.push((use_operand.virtual_register, operand.virtual_register));
-                    tied_pairs.push(DistinctUseDefTie {
-                        block: block.id,
-                        position,
-                        instruction: instruction.id,
-                        use_operand: use_operand.operand,
-                        use_virtual_register: use_operand.virtual_register,
-                        use_point: before_point(function, position)?,
-                        def_operand: operand.operand,
-                        def_virtual_register: operand.virtual_register,
-                        def_point: after_point(function, position)?,
-                        class: operand.class,
-                    });
-                }
-            }
-        }
-    }
-    tied_pairs.sort_unstable();
-
+    tied_edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    early_definitions: &[(
+        selected_instructions::SelectedBlockId,
+        LivenessPosition,
+        &SelectedInstruction,
+        &selected_instructions::SelectedOperand,
+    )],
+) -> Result<Vec<EarlyClobberConstraint>, LiveRangeError> {
     if early_definitions.is_empty() {
-        return Ok((tied_pairs, Vec::new()));
+        return Ok(Vec::new());
     }
 
     let ties = crate::tied_registers::TiedRegisters::new(
@@ -731,7 +745,7 @@ fn derive_constraints_from_selected(
             }),
     );
     let mut early_clobbers = Vec::with_capacity(early_definitions.len());
-    for (block_id, position, instruction, definition) in &early_definitions {
+    for (block_id, position, instruction, definition) in early_definitions {
         let operands = instruction.operands.as_slice();
         let tied_source = match definition.tied_to {
             None => None,
@@ -835,7 +849,7 @@ fn derive_constraints_from_selected(
             uses,
         });
     }
-    Ok((tied_pairs, early_clobbers))
+    Ok(early_clobbers)
 }
 
 fn derive_edge_transfers_from_flow(

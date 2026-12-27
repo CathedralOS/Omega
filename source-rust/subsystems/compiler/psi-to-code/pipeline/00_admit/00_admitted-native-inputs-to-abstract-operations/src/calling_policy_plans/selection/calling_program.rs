@@ -218,30 +218,49 @@ impl CallingProgram {
             &admission,
             &mut setup_meter,
         )?;
-        let run_one = |declaration: semantic_vocabulary::CallingSignatureId| -> Result<BoundaryCallingApplication, String> {
-            let account = new_account()?;
-            let abi = self
-                .artifact
-                .semantic_module()
-                .calling_abi_signature(declaration)
-                .ok_or("calling policy lost its exact declaration ABI")?
-                .identity(&self.artifact.semantic_module().identities)?;
-            let canonical = self.materialize_storage(
-                &abi,
-                target,
-                CallingStorageScope::Policy {
-                    entry: selected_entry,
-                    account: &account,
-                    admission: &admission,
-                },
-                providers,
-            )?;
-            let mut meter = build_model::work::sponsored_meter(account.clone(), None)
-                .map_err(|error| format!("calling policy work: {error:?}"))?;
-            let (plan, dispatch_only) = prepared.execute(&canonical.policy, account, &mut meter)?;
-            canonical.validate_opaque_movements(&plan, dispatch_only)?;
-            canonical.native_application_with_owner(&plan, dispatch_only, owner)
-        };
+        let mut prior_execution: Option<(
+            super::CallingPolicySignature,
+            calling_conventions::ValidatedBoundaryEntryPlan,
+            Option<u32>,
+        )> = None;
+        let mut run_one =
+            |declaration: semantic_vocabulary::CallingSignatureId| -> Result<BoundaryCallingApplication, String> {
+                let account = new_account()?;
+                let abi = self
+                    .artifact
+                    .semantic_module()
+                    .calling_abi_signature(declaration)
+                    .ok_or("calling policy lost its exact declaration ABI")?
+                    .identity(&self.artifact.semantic_module().identities)?;
+                let canonical = self.materialize_storage(
+                    &abi,
+                    target,
+                    CallingStorageScope::Policy {
+                        entry: selected_entry,
+                        account: &account,
+                        admission: &admission,
+                    },
+                    providers,
+                )?;
+                let (plan, dispatch_only) = match prior_execution.as_ref() {
+                    Some((prior_signature, prior_plan, prior_dispatch))
+                        if *prior_signature == canonical.policy =>
+                    {
+                        (prior_plan.clone(), *prior_dispatch)
+                    }
+                    _ => {
+                        let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+                            .map_err(|error| format!("calling policy work: {error:?}"))?;
+                        let (plan, dispatch_only) =
+                            prepared.execute(&canonical.policy, account, &mut meter)?;
+                        prior_execution =
+                            Some((canonical.policy.clone(), plan.clone(), dispatch_only));
+                        (plan, dispatch_only)
+                    }
+                };
+                canonical.validate_opaque_movements(&plan, dispatch_only)?;
+                canonical.native_application_with_owner(&plan, dispatch_only, owner)
+            };
         Ok((run_one(first)?, run_one(second)?))
     }
 
@@ -314,6 +333,11 @@ impl CallingProgram {
         )
         .map_err(|err| (0, err))?;
         let mut all_results = Vec::with_capacity(requests.len());
+        let mut settled_by_signature: Vec<(
+            super::CallingPolicySignature,
+            calling_conventions::ValidatedBoundaryEntryPlan,
+            Option<u32>,
+        )> = Vec::new();
         for (req_pos, &(declaring_application, declarations, admission)) in
             requests.iter().enumerate()
         {
@@ -362,11 +386,25 @@ impl CallingProgram {
                         providers,
                     )
                     .map_err(|err| (req_pos, err))?;
-                let mut meter = build_model::work::sponsored_meter(account.clone(), None)
-                    .map_err(|error| (req_pos, format!("calling policy work: {error:?}")))?;
-                let (plan, dispatch_only) = prepared
-                    .execute(&canonical.policy, account, &mut meter)
-                    .map_err(|err| (req_pos, err))?;
+                let (plan, dispatch_only) = if let Some((_, existing_plan, existing_dispatch)) =
+                    settled_by_signature
+                        .iter()
+                        .find(|(existing_signature, _, _)| *existing_signature == canonical.policy)
+                {
+                    (existing_plan.clone(), *existing_dispatch)
+                } else {
+                    let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+                        .map_err(|error| (req_pos, format!("calling policy work: {error:?}")))?;
+                    let (plan, dispatch_only) = prepared
+                        .execute(&canonical.policy, account, &mut meter)
+                        .map_err(|err| (req_pos, err))?;
+                    settled_by_signature.push((
+                        canonical.policy.clone(),
+                        plan.clone(),
+                        dispatch_only,
+                    ));
+                    (plan, dispatch_only)
+                };
                 canonical
                     .validate_opaque_movements(&plan, dispatch_only)
                     .map_err(|err| (req_pos, err))?;

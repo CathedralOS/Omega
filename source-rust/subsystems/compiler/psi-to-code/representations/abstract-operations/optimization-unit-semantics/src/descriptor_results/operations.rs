@@ -649,6 +649,41 @@ where
         ) {
             self.record_normal_exit_handbacks(&mut step)?;
         }
+        let is_compactable_inert = self.compact_flow
+            && index > 0
+            && index + 1 < block.nodes.len()
+            && node.successors.is_empty()
+            && node.ownership.is_empty()
+            && step.definitions.is_empty()
+            && step.derivations.is_empty()
+            && step.authority_derivations.is_empty()
+            && !step.may_escape
+            && step.byte_write.is_none()
+            && step.scalar_value_stores.is_empty()
+            && !matches!(
+                operation,
+                O::StructuralCaseMembership { .. }
+                    | O::Conditional { .. }
+                    | O::Return { .. }
+                    | O::ReturnUnit { .. }
+                    | O::ReturnStructural { .. }
+            )
+            && !self.graph.calls.contains_key(&position)
+            && !self.graph.originations.contains_key(&position)
+            && !self.graph.contents_transfers.contains_key(&position)
+            && !self.graph.payload_invalidations.contains_key(&position)
+            && !self.graph.case_successors.contains_key(&position)
+            && !self.graph.payload_producers.contains_key(&position)
+            && !self.graph.payload_edge_predicates.contains_key(&position);
+        if is_compactable_inert
+            && let Some((previous_position, previous_step)) = self.flow_rows.last_mut()
+            && previous_position.0 == block.id
+            && previous_step.successors.len() == 1
+            && previous_step.successors[0].target == position
+        {
+            previous_step.successors[0].target = (block.id, position.1.checked_add(1)?);
+            return Some(());
+        }
         self.adapt_successors(block, index, position, node, operation, &mut step)?;
         if let O::StructuralCaseMembership { .. } = operation {
             self.has_case_membership = true;

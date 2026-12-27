@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PureExpr {
     // Dominator-tree pure integer/address expressions (cleared at calls/clobbers):
     AddI64(VirtualRegisterId, VirtualRegisterId),
@@ -58,38 +58,72 @@ impl PureExpr {
     }
 }
 
-#[derive(Default)]
-struct FnvExprHasher(u64);
-
-impl std::hash::Hasher for FnvExprHasher {
-    fn finish(&self) -> u64 {
-        let mut mixed = self.0;
-        mixed ^= mixed >> 30;
-        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed ^= mixed >> 27;
-        mixed = mixed.wrapping_mul(0x94d0_49bb_1331_11eb);
-        mixed ^ (mixed >> 31)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        let mut hash = if self.0 == 0 {
-            0xcbf2_9ce4_8422_2325
-        } else {
-            self.0
-        };
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        self.0 = hash;
-    }
-}
-
+#[inline]
 fn hash_pure_expr(expr: PureExpr) -> usize {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = FnvExprHasher::default();
-    expr.hash(&mut hasher);
-    hasher.finish() as usize
+    let (tag, word_a, word_b): (u64, u64, u64) = match expr {
+        PureExpr::AddI64(lhs, rhs) => (1, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::AddShiftedLeftI64(base, index, shift) => (
+            2,
+            u64::from(base.0) | (u64::from(index.0) << 32),
+            u64::from(shift),
+        ),
+        PureExpr::ShiftedAluI64(op, direction, lhs, rhs, shift) => {
+            let op_code: u64 = match op {
+                selected_instructions::ShiftedAluOp::Add => 0,
+                selected_instructions::ShiftedAluOp::Subtract => 1,
+                selected_instructions::ShiftedAluOp::BitwiseAnd => 2,
+                selected_instructions::ShiftedAluOp::BitwiseOr => 3,
+                selected_instructions::ShiftedAluOp::BitwiseXor => 4,
+            };
+            let dir_code: u64 = match direction {
+                selected_instructions::ShiftDirection::Left => 0,
+                selected_instructions::ShiftDirection::RightUnsigned => 1,
+                selected_instructions::ShiftDirection::RightSigned => 2,
+            };
+            (
+                3 | (op_code << 8) | (dir_code << 16) | (u64::from(shift) << 24),
+                u64::from(lhs.0),
+                u64::from(rhs.0),
+            )
+        }
+        PureExpr::MultiplyAddI64(lhs, rhs, addend) => (
+            4,
+            u64::from(lhs.0) | (u64::from(rhs.0) << 32),
+            u64::from(addend.0),
+        ),
+        PureExpr::AddI64Imm(source, immediate) => (5, u64::from(source.0), immediate),
+        PureExpr::SubI64(lhs, rhs) => (6, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::SubI64Imm(source, immediate) => (7, u64::from(source.0), immediate),
+        PureExpr::MulI64(lhs, rhs) => (8, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::ShlImm(source, shift) => (9, u64::from(source.0), u64::from(shift)),
+        PureExpr::ShrUImm(source, shift) => (10, u64::from(source.0), u64::from(shift)),
+        PureExpr::ShrIImm(source, shift) => (11, u64::from(source.0), u64::from(shift)),
+        PureExpr::RorImm(source, shift) => (12, u64::from(source.0), u64::from(shift)),
+        PureExpr::BitAnd(lhs, rhs) => (13, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::BitOr(lhs, rhs) => (14, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::BitXor(lhs, rhs) => (15, u64::from(lhs.0), u64::from(rhs.0)),
+        PureExpr::BitAndMask(source, width) => (16, u64::from(source.0), u64::from(width)),
+        PureExpr::BitAndImm(source, immediate) => (17, u64::from(source.0), immediate),
+        PureExpr::BitOrImm(source, immediate) => (18, u64::from(source.0), immediate),
+        PureExpr::BitXorImm(source, immediate) => (19, u64::from(source.0), immediate),
+        PureExpr::ZeroExtendU8(source) => (20, u64::from(source.0), 0),
+        PureExpr::ZeroExtendU16(source) => (21, u64::from(source.0), 0),
+        PureExpr::ZeroExtendU32(source) => (22, u64::from(source.0), 0),
+        PureExpr::SignExtendI8(source) => (23, u64::from(source.0), 0),
+        PureExpr::SignExtendI16(source) => (24, u64::from(source.0), 0),
+        PureExpr::SignExtendI32(source) => (25, u64::from(source.0), 0),
+        PureExpr::MaterializeI64(immediate) => (26, immediate, 0),
+        PureExpr::PackedFromGpr64ZeroExtend(source) => (27, u64::from(source.0), 0),
+        PureExpr::BitsToFloat64(source) => (28, u64::from(source.0), 0),
+        PureExpr::BitsToFloat32(source) => (29, u64::from(source.0), 0),
+        PureExpr::MaterializeScalarFloatImm(format_tag, bits) => (30, u64::from(format_tag), bits),
+    };
+    let mut hash = tag.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ word_a.wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ word_b.wrapping_mul(0x94d0_49bb_1331_11eb);
+    hash ^= hash >> 30;
+    hash = hash.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (hash ^ (hash >> 31)) as usize
 }
 
 impl ScopedPureExprMap {
@@ -820,6 +854,7 @@ impl PureCseScratch {
             let block = &ctx.function.blocks[block_idx];
             let block_may_call = ctx.work.blocks[block_idx].flags & CSE_BLOCK_HAS_CALL != 0;
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+            let mut provenance_prefix = ProvenanceBarrierPrefix::default();
 
             for (pos, inst) in block.instructions.iter().enumerate() {
                 if block_may_call && is_cse_call_barrier(inst) {
@@ -948,7 +983,7 @@ impl PureCseScratch {
                                 && inst.provenance.values.is_empty()
                                 && !inst_has_work
                                 && !inst_has_obl))
-                        && can_move_provenance_between(
+                        && provenance_prefix.can_move_between(
                             block,
                             &ctx.function.boundary_settlements,
                             pos,

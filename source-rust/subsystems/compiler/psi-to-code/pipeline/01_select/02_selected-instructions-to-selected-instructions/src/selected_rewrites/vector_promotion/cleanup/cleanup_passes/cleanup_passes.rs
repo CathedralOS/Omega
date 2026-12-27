@@ -9,8 +9,10 @@ mod packed_and_tbl;
 mod split_store_forward;
 mod widths_and_rotates;
 
+#[cfg(test)]
 pub(crate) use compare_and_branches::fold_constant_branches;
 pub(super) use compare_and_branches::fuse_compare_zero_branches;
+pub(crate) use compare_and_branches::{ConstBranchScratch, fold_constant_branches_with_scratch};
 pub(super) use packed_and_tbl::{
     elide_x86_mul_high_round_scale_clamp, fuse_packed_reg_ops,
     pair_aarch64_packed_128_frame_transfers, published_byte_literal, split_x86_tbl_u8x16,

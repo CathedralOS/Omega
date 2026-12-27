@@ -757,8 +757,15 @@ fn architectural_unit_permutations_preserve_loop_flow_and_ranges() {
             assert_eq!(filtered.blocks[0].instructions[0].unit_live_in, [used]);
 
             let live = compute::compute_function(0, &selected).unwrap();
-            let full =
-                crate::live_ranges::compute::compute_function(0, &selected, &live, None).unwrap();
+            let mut lr_scratch = crate::live_ranges::compute::LiveRangesScratch::default();
+            let full = crate::live_ranges::compute::compute_function(
+                0,
+                &selected,
+                &live,
+                None,
+                &mut lr_scratch,
+            )
+            .unwrap();
             let compact =
                 crate::live_ranges::compute::compute_function_from_flow(0, &selected, &flow, None)
                     .unwrap();

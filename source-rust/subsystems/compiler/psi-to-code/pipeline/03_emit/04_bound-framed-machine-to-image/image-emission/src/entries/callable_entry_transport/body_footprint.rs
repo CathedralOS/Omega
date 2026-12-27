@@ -13,7 +13,7 @@ use calling_conventions::{
 };
 use machine_code::{
     ResolvedBranchEvidence, SelectedFormInternalMachineFixupKind,
-    placed_body::PlacedInstructionEffects,
+    placed_body::{PlacedInstructionEffectRef, PlacedInstructionEffectsTable},
 };
 use register_model::RegisterUnitKind;
 use selected_instructions::{MachineAlternativeFamily, SelectedInstructionId};
@@ -181,7 +181,7 @@ pub(super) fn collect_from(
             }
             let encoded = encoded_rows
                 .get_with_cursor(&mut encoded_cursor, machine, row.instruction)
-                .and_then(PlacedInstructionEffects::footprint)
+                .and_then(|row| row.footprint())
                 .ok_or(Error::Mismatch(
                     "interrupt instruction lacks retained encoded effects",
                 ))?;
@@ -339,23 +339,35 @@ pub(super) fn collect_from(
     Ok(NativeBodyCpuState(effects))
 }
 
-// Indexes `PlacedInstructionEffects` by `(MachineId, SelectedInstructionId)` without
-// allocating when the input slice is already strictly sorted, and uses a rolling cursor so
+// Indexes `PlacedInstructionEffectsTable` by `(MachineId, SelectedInstructionId)` without
+// allocating when the input table is already strictly sorted, and uses a rolling cursor so
 // sequential instruction walks avoid binary search.
 enum EncodedRowsIndex<'a> {
-    Direct(&'a [PlacedInstructionEffects]),
-    Sorted(Vec<&'a PlacedInstructionEffects>),
+    Direct(&'a PlacedInstructionEffectsTable),
+    Sorted(Vec<PlacedInstructionEffectRef<'a>>),
 }
 
 impl<'a> EncodedRowsIndex<'a> {
     fn machine_start(&self, machine: MachineId) -> usize {
         match self {
-            Self::Direct(rows) => rows.partition_point(|row| row.machine < machine),
+            Self::Direct(rows) => {
+                let mut low = 0usize;
+                let mut high = rows.len();
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if rows.get(mid).is_some_and(|row| row.machine < machine) {
+                        low = mid + 1;
+                    } else {
+                        high = mid;
+                    }
+                }
+                low
+            }
             Self::Sorted(rows) => rows.partition_point(|row| row.machine < machine),
         }
     }
 
-    fn row_at(&self, index: usize) -> Option<&'a PlacedInstructionEffects> {
+    fn row_at(&self, index: usize) -> Option<PlacedInstructionEffectRef<'a>> {
         match self {
             Self::Direct(rows) => rows.get(index),
             Self::Sorted(rows) => rows.get(index).copied(),
@@ -369,9 +381,20 @@ impl<'a> EncodedRowsIndex<'a> {
     ) -> Option<usize> {
         let key = (machine, instruction);
         match self {
-            Self::Direct(rows) => rows
-                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
-                .ok(),
+            Self::Direct(rows) => {
+                let mut low = 0usize;
+                let mut high = rows.len();
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    let row = rows.get(mid)?;
+                    match (row.machine, row.instruction).cmp(&key) {
+                        std::cmp::Ordering::Less => low = mid + 1,
+                        std::cmp::Ordering::Greater => high = mid,
+                        std::cmp::Ordering::Equal => return Some(mid),
+                    }
+                }
+                None
+            }
             Self::Sorted(rows) => rows
                 .binary_search_by_key(&key, |row| (row.machine, row.instruction))
                 .ok(),
@@ -385,7 +408,7 @@ impl<'a> EncodedRowsIndex<'a> {
         cursor: &mut usize,
         machine: MachineId,
         instruction: SelectedInstructionId,
-    ) -> Option<&'a PlacedInstructionEffects> {
+    ) -> Option<PlacedInstructionEffectRef<'a>> {
         if let Some(row) = self.row_at(*cursor) {
             if row.machine == machine && row.instruction == instruction {
                 *cursor += 1;
@@ -409,7 +432,7 @@ impl<'a> EncodedRowsIndex<'a> {
         &self,
         machine: MachineId,
         instruction: SelectedInstructionId,
-    ) -> Option<&'a PlacedInstructionEffects> {
+    ) -> Option<PlacedInstructionEffectRef<'a>> {
         let position = self.find_position(machine, instruction)?;
         self.row_at(position)
     }
@@ -417,7 +440,7 @@ impl<'a> EncodedRowsIndex<'a> {
 
 fn index_encoded_rows<'a>(
     owners: impl IntoIterator<Item = (MachineId, SelectedInstructionId)>,
-    rows: &'a [PlacedInstructionEffects],
+    rows: &'a PlacedInstructionEffectsTable,
 ) -> Result<EncodedRowsIndex<'a>, Error> {
     let mut encoded = rows.iter();
     let mut prev_key: Option<(MachineId, SelectedInstructionId)> = None;
@@ -444,7 +467,7 @@ fn index_encoded_rows<'a>(
     if strictly_sorted {
         return Ok(EncodedRowsIndex::Direct(rows));
     }
-    let mut indexed: Vec<&'a PlacedInstructionEffects> = rows.iter().collect();
+    let mut indexed: Vec<PlacedInstructionEffectRef<'a>> = rows.iter().collect();
     indexed.sort_unstable_by_key(|row| (row.machine, row.instruction));
     if indexed.windows(2).any(|pair| {
         pair[0].machine == pair[1].machine && pair[0].instruction == pair[1].instruction
@@ -461,7 +484,7 @@ fn encoded_row<'a>(
     rows: &EncodedRowsIndex<'a>,
     machine: MachineId,
     instruction: SelectedInstructionId,
-) -> Option<&'a PlacedInstructionEffects> {
+) -> Option<PlacedInstructionEffectRef<'a>> {
     rows.get(machine, instruction)
 }
 

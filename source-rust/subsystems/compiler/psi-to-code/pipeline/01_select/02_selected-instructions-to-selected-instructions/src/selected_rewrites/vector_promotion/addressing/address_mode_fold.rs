@@ -793,10 +793,11 @@ fn fold_addressing_modes(
             // list only for unit IDs >= 128) so rewriting into a frame form that clobbers
             // flags never interferes with a compare-to-branch window.
             live_implicit_after_bits.clear();
+            let has_foldable_inst = block.instructions.iter().any(can_fold);
             let live_implicit_overflow = scratch.live_implicit_overflow.reset();
-            {
+            if has_foldable_inst {
                 let mut live_bits = 0u128;
-                let live_overflow_scratch = scratch.live_overflow_scratch.reset();
+                let scratch_overflow = scratch.live_overflow_scratch.reset();
                 let add_unit =
                     |unit: register_model::RegisterUnitId,
                      live_bits: &mut u128,
@@ -826,38 +827,38 @@ fn fold_addressing_modes(
                     )
                 {
                     for &unit in flag_units {
-                        add_unit(unit, &mut live_bits, live_overflow_scratch);
+                        add_unit(unit, &mut live_bits, scratch_overflow);
                     }
                 }
                 let term = selected_instructions::terminator_instruction(&block.terminator);
-                if live_bits != 0 || !live_overflow_scratch.is_empty() {
+                if live_bits != 0 || !scratch_overflow.is_empty() {
                     for &unit in term.implicit_defs.iter().chain(&term.clobbers) {
-                        kill_unit(unit, &mut live_bits, live_overflow_scratch);
+                        kill_unit(unit, &mut live_bits, scratch_overflow);
                     }
                 }
                 for &unit in &term.implicit_uses {
-                    add_unit(unit, &mut live_bits, live_overflow_scratch);
+                    add_unit(unit, &mut live_bits, scratch_overflow);
                 }
                 for (i, inst) in block.instructions.iter().enumerate().rev() {
                     if live_bits != 0 {
                         live_implicit_after_bits.insert(i as u32, live_bits);
                     }
-                    if !live_overflow_scratch.is_empty() {
-                        for &unit in live_overflow_scratch.iter() {
+                    if !scratch_overflow.is_empty() {
+                        for &unit in scratch_overflow.iter() {
                             live_implicit_overflow.push((i, unit));
                         }
                     }
-                    if live_bits != 0 || !live_overflow_scratch.is_empty() {
+                    if live_bits != 0 || !scratch_overflow.is_empty() {
                         for &unit in inst.implicit_defs.iter().chain(&inst.clobbers) {
-                            kill_unit(unit, &mut live_bits, live_overflow_scratch);
+                            kill_unit(unit, &mut live_bits, scratch_overflow);
                         }
                     }
                     for &unit in &inst.implicit_uses {
-                        add_unit(unit, &mut live_bits, live_overflow_scratch);
+                        add_unit(unit, &mut live_bits, scratch_overflow);
                     }
                 }
             }
-            let has_implicit_overflow = !live_implicit_overflow.is_empty();
+            let has_implicit_overflow = has_foldable_inst && !live_implicit_overflow.is_empty();
 
             // Local per-block maps also cover multi-def vregs safely within one block.
             local_frame_addr.clear();

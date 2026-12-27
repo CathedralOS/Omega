@@ -2238,7 +2238,7 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
             SelectedInstructionKind::WrappingAddI64,
         ] {
             let (mut func, c, cat) = build(native, 13, 51, false, combiner);
-            super::fuse_rotate_right(&mut func, &c, &cat, None).unwrap();
+            super::fuse_rotate_right(&mut func, &c, &cat, None, true).unwrap();
             assert_eq!(func.blocks[0].instructions.len(), 1);
             assert_eq!(
                 func.blocks[0].instructions[0].kind,
@@ -2253,13 +2253,13 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         // Negative 1: non-complementary shifts (13 + 50 != 64) stay unfused.
         let (mut bad_sum, c, cat) =
             build(native, 13, 50, false, SelectedInstructionKind::BitwiseOrI64);
-        super::fuse_rotate_right(&mut bad_sum, &c, &cat, None).unwrap();
+        super::fuse_rotate_right(&mut bad_sum, &c, &cat, None, true).unwrap();
         assert_eq!(bad_sum.blocks[0].instructions.len(), 3);
 
         // Negative 2: arithmetic right shift (sign-extending) must never fuse into rotate.
         let (mut arith_shr, c, cat) =
             build(native, 13, 51, true, SelectedInstructionKind::BitwiseOrI64);
-        super::fuse_rotate_right(&mut arith_shr, &c, &cat, None).unwrap();
+        super::fuse_rotate_right(&mut arith_shr, &c, &cat, None, true).unwrap();
         assert_eq!(arith_shr.blocks[0].instructions.len(), 3);
     }
 }
@@ -2362,7 +2362,7 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
 
     for native in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let (mut func, c, cat) = build(native, true, true);
-        super::fuse_rotate_right(&mut func, &c, &cat, None).unwrap();
+        super::fuse_rotate_right(&mut func, &c, &cat, None, true).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         assert_eq!(
             func.blocks[0].instructions[0].kind,
@@ -2374,11 +2374,11 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
         );
 
         let (mut no_lead, c, cat) = build(native, false, true);
-        super::fuse_rotate_right(&mut no_lead, &c, &cat, None).unwrap();
+        super::fuse_rotate_right(&mut no_lead, &c, &cat, None, true).unwrap();
         assert_eq!(no_lead.blocks[0].instructions.len(), 4);
 
         let (mut no_tail, c, cat) = build(native, true, false);
-        super::fuse_rotate_right(&mut no_tail, &c, &cat, None).unwrap();
+        super::fuse_rotate_right(&mut no_tail, &c, &cat, None, true).unwrap();
         assert_eq!(no_tail.blocks[0].instructions.len(), 4);
     }
 }
@@ -3093,7 +3093,7 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
         )]
         .into(),
     };
-    super::fuse_rotate_right(&mut ror_fn, &constraints, &catalog, None).unwrap();
+    super::fuse_rotate_right(&mut ror_fn, &constraints, &catalog, None, true).unwrap();
     assert_eq!(ror_fn.blocks[0].instructions.len(), 1);
     assert_eq!(
         ror_fn.blocks[0].instructions[0].kind,
@@ -3222,7 +3222,7 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
         )]
         .into(),
     };
-    super::fuse_rotate_right(&mut ror32_clobbered, &constraints, &catalog, None).unwrap();
+    super::fuse_rotate_right(&mut ror32_clobbered, &constraints, &catalog, None, true).unwrap();
     assert_eq!(
         ror32_clobbered.blocks[0].instructions.len(),
         7,
@@ -4563,5 +4563,223 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
     assert_eq!(
         plain_func.blocks[0].instructions[0].operands[0].virtual_register,
         VirtualRegisterId(0)
+    );
+}
+
+#[test]
+fn rotate_right_32_tracks_u32_cleanliness_through_bitwise_xor_immediate() {
+    use selected_instructions::{VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin};
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
+
+    let build = |mask: u64, normalize_entry_integers: bool| {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .expect("linux_arm64 env");
+        let constraints = env.selected_keys();
+        let keys = &constraints;
+        let catalog = env.constraints();
+        let gpr_class =
+            crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"));
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         key: register_model::RegisterConstraintKey,
+                         ops: &[VirtualRegisterId]| {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                ops,
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .unwrap()
+        };
+        let v0 = VirtualRegisterId(0);
+        let v1 = VirtualRegisterId(1);
+        let v2 = VirtualRegisterId(2);
+        let v3 = VirtualRegisterId(3);
+        let v4 = VirtualRegisterId(4);
+        let v5 = VirtualRegisterId(5);
+        let vregs = vec![
+            VirtualRegister {
+                id: v0,
+                scalar_type: u32_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v1,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v2,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v3,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v4,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v5,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(6).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    make_inst(
+                        0,
+                        SelectedInstructionKind::BitwiseXorI64Immediate { mask },
+                        keys.extend_integer_word,
+                        &[v0, v1],
+                    ),
+                    make_inst(
+                        1,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 24 },
+                        keys.extend_integer_word,
+                        &[v1, v2],
+                    ),
+                    make_inst(
+                        2,
+                        SelectedInstructionKind::ZeroExtendU32,
+                        keys.extend_integer_word,
+                        &[v2, v3],
+                    ),
+                    make_inst(
+                        3,
+                        SelectedInstructionKind::ShiftRightU64Immediate { shift: 8 },
+                        keys.extend_integer_word,
+                        &[v1, v4],
+                    ),
+                    make_inst(
+                        4,
+                        SelectedInstructionKind::BitwiseXorI64,
+                        keys.subtract_i64,
+                        &[v3, v4, v5],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: make_inst(
+                        5,
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        &[v5],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        let _ = IntegerValue::Unsigned(0);
+        let mut register_flags = vec![true; 6];
+        super::peephole_fusion::fuse_rotate_right(
+            &mut function,
+            &constraints,
+            catalog,
+            Some(&mut register_flags),
+            normalize_entry_integers,
+        )
+        .expect("fuse_rotate_right succeeds");
+        function
+    };
+
+    let positive = build(0x40, false);
+    assert!(
+        positive.blocks[0].instructions.iter().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::RotateRightI32Immediate { shift: 8 }
+        )),
+        "expected RotateRightI32Immediate when entry u32 is normalized and BitwiseXorI64Immediate mask fits u32"
+    );
+
+    let negative_mask = build(0x1_0000_0040, false);
+    assert!(
+        !negative_mask.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::RotateRightI32Immediate { .. }
+            )),
+        "must not fuse RotateRightI32Immediate when BitwiseXorI64Immediate mask sets upper 32 bits"
+    );
+
+    let negative_unmasked_entry = build(0x40, true);
+    assert!(
+        !negative_unmasked_entry.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::RotateRightI32Immediate { .. }
+            )),
+        "must not fuse RotateRightI32Immediate when normalize_entry_integers is true and EntryParameter(u32) is unmasked"
     );
 }

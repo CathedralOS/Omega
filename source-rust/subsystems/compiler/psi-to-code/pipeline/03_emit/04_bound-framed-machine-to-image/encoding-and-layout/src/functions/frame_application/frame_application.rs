@@ -104,7 +104,7 @@ pub(super) fn prepare_placed_body_evidence(
 + use<> {
     let bindings = program.bindings.clone();
     let environment = program.context.environment.clone();
-    let instruction_effects = machine_code::placed_body::placed_instruction_effects_from_source(
+    let instruction_effects = machine_code::placed_body::PlacedInstructionEffectsTable::from_source(
         &program.encoding,
         &program.source.functions,
     );

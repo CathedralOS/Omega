@@ -313,6 +313,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
         non_escaping_slots: &FlatSet::new(),
         structural_edge_read_slots: &FlatMap::new(),
         allow_store_forwarding: true,
+        run_dse: true,
     };
     for live in [false, true, false] {
         let mut reused = make_cross_block_flags_fn(live);

@@ -82,7 +82,14 @@ fn emitted_with_vector_policy(
         x86_deployment_features,
         allow_vector512_copy: false,
     };
-    let snapshots = snapshot(&mut emission, &mut slots, std::slice::from_ref(&binding)).unwrap();
+    let mut seen_edge_snapshots = EdgeSnapshotSet::default();
+    let snapshots = snapshot(
+        &mut emission,
+        &mut slots,
+        std::slice::from_ref(&binding),
+        &mut seen_edge_snapshots,
+    )
+    .unwrap();
     let capture_end = emission.instructions.len();
     store(&mut emission, std::slice::from_ref(&binding), &snapshots).unwrap();
     assert!(

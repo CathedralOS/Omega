@@ -142,6 +142,9 @@ struct BlockInterferenceSlot {
     full_lo: u32,
     full_hi: u32,
     full_offset: u32,
+    partial_bits_lo: u32,
+    partial_bits_hi: u32,
+    partial_bits_offset: u32,
     partial_start: u32,
     partial_end: u32,
 }
@@ -161,6 +164,7 @@ struct CopyRowState {
 pub(super) struct InterferenceScratch {
     blocks: Vec<BlockInterferenceSlot>,
     full_bits: Vec<u64>,
+    partial_bits: Vec<u64>,
     intervals: Vec<Interval>,
     interf_bits: Vec<u64>,
     row_highers: Vec<VirtualRegisterId>,
@@ -227,6 +231,9 @@ impl InterferenceScratch {
                 full_lo: word_count as u32,
                 full_hi: 0,
                 full_offset: 0,
+                partial_bits_lo: word_count as u32,
+                partial_bits_hi: 0,
+                partial_bits_offset: 0,
                 partial_start: 0,
                 partial_end: 0,
             };
@@ -261,6 +268,12 @@ impl InterferenceScratch {
                                 slot.full_hi = word_index + 1;
                             }
                         } else {
+                            if word_index < slot.partial_bits_lo {
+                                slot.partial_bits_lo = word_index;
+                            }
+                            if word_index + 1 > slot.partial_bits_hi {
+                                slot.partial_bits_hi = word_index + 1;
+                            }
                             slot.partial_end += 1;
                             total_partials += 1;
                         }
@@ -272,20 +285,28 @@ impl InterferenceScratch {
             }
 
             let mut total_full_words = 0usize;
+            let mut total_partial_words = 0usize;
             for slot in blocks.iter() {
                 if slot.full_lo < slot.full_hi {
                     total_full_words += (slot.full_hi - slot.full_lo) as usize;
                 }
+                if slot.partial_bits_lo < slot.partial_bits_hi {
+                    total_partial_words += (slot.partial_bits_hi - slot.partial_bits_lo) as usize;
+                }
             }
 
             const MAX_FULL_BITSET_WORDS: usize = 8_000_000;
-            if total_full_words <= MAX_FULL_BITSET_WORDS {
+            if total_full_words.saturating_add(total_partial_words) <= MAX_FULL_BITSET_WORDS {
                 let mut full_offset = 0u32;
+                let mut partial_bits_offset = 0u32;
                 let mut partial_offset = 0u32;
                 for slot in blocks.iter_mut() {
                     let fw = slot.full_hi.saturating_sub(slot.full_lo);
                     slot.full_offset = full_offset;
                     full_offset += fw;
+                    let pw = slot.partial_bits_hi.saturating_sub(slot.partial_bits_lo);
+                    slot.partial_bits_offset = partial_bits_offset;
+                    partial_bits_offset += pw;
                     let pc = slot.partial_end;
                     slot.partial_start = partial_offset;
                     slot.partial_end = partial_offset;
@@ -295,6 +316,9 @@ impl InterferenceScratch {
                 scratch.full_bits.clear();
                 scratch.full_bits.resize(total_full_words, 0u64);
                 let full_bits = &mut scratch.full_bits;
+                scratch.partial_bits.clear();
+                scratch.partial_bits.resize(total_partial_words, 0u64);
+                let partial_bits = &mut scratch.partial_bits;
                 scratch.intervals.clear();
                 scratch.intervals.resize(
                     total_partials,
@@ -323,6 +347,9 @@ impl InterferenceScratch {
                                     + (word_index - slot.full_lo) as usize;
                                 full_bits[bit_index] |= bit;
                             } else {
+                                let partial_bit_index = slot.partial_bits_offset as usize
+                                    + (word_index - slot.partial_bits_lo) as usize;
+                                partial_bits[partial_bit_index] |= bit;
                                 let write_position = slot.partial_end as usize;
                                 partial_intervals[write_position] = Interval {
                                     start: fragment.start.0,
@@ -393,14 +420,19 @@ impl InterferenceScratch {
                                 && fragment.end.0 >= slot.bound_end;
                             let p_slice = &partial_intervals[p_lo..p_hi];
                             if is_full {
-                                for partial in p_slice {
-                                    let higher_row = partial.row as usize;
-                                    if higher_row > row {
-                                        let word_index = higher_row >> 6;
-                                        interf_bits[word_index] |= 1u64 << (higher_row & 63);
-                                        if word_index + 1 > dirty_hi {
-                                            dirty_hi = word_index + 1;
-                                        }
+                                let pb_lo = slot.partial_bits_lo as usize;
+                                let pb_hi = slot.partial_bits_hi as usize;
+                                let w_lo = pb_lo.max(start_word);
+                                if w_lo < pb_hi {
+                                    let base = slot.partial_bits_offset as usize + (w_lo - pb_lo);
+                                    let source = &partial_bits[base..base + (pb_hi - w_lo)];
+                                    let destination = &mut interf_bits[w_lo..pb_hi];
+                                    for (dest_word, &src_word) in destination.iter_mut().zip(source)
+                                    {
+                                        *dest_word |= src_word;
+                                    }
+                                    if pb_hi > dirty_hi {
+                                        dirty_hi = pb_hi;
                                     }
                                 }
                             } else if p_slice.len() <= LINEAR_SCAN_LIMIT {
@@ -759,12 +791,12 @@ impl InterferenceScratch {
             {
                 continue;
             }
-            for instruction in &block.instructions {
+            let mut process_copy = |instruction: &selected_instructions::SelectedInstruction| {
                 if !is_pure_same_class_copy(instruction.kind) {
-                    continue;
+                    return;
                 }
                 let [source_op, dest_op] = instruction.operands.as_slice() else {
-                    continue;
+                    return;
                 };
                 if source_op.access != RegisterOperandAccess::Use
                     || dest_op.access != RegisterOperandAccess::Def
@@ -772,16 +804,16 @@ impl InterferenceScratch {
                     || dest_op.early_clobber
                     || source_op.virtual_register == dest_op.virtual_register
                 {
-                    continue;
+                    return;
                 }
                 let (Some(source_row), Some(dest_row)) = (
                     lookup_row(source_op.virtual_register),
                     lookup_row(dest_op.virtual_register),
                 ) else {
-                    continue;
+                    return;
                 };
                 if virtual_rows[source_row].class != virtual_rows[dest_row].class {
-                    continue;
+                    return;
                 }
                 let existing_parent = copy_rows[dest_row].parent;
                 if existing_parent == NO_ROW {
@@ -790,6 +822,15 @@ impl InterferenceScratch {
                 } else if existing_parent != MULTI_COPY {
                     copy_rows[dest_row].parent = MULTI_COPY;
                     candidate_copy_count -= 1;
+                }
+            };
+            if let Some(copy_indices) = selected.blocks.block_pure_copy_indices(block_index) {
+                for &instruction_index in copy_indices {
+                    process_copy(&block.instructions[instruction_index as usize]);
+                }
+            } else {
+                for instruction in &block.instructions {
+                    process_copy(instruction);
                 }
             }
         }

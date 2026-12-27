@@ -2,8 +2,8 @@
 // eliminate dead stores to non-escaping or pre-escape entry local slots.
 
 use super::{
-    CfgDominators, CleanupIndexPool, InstructionAccessIndex, RegisterUsage, apply_substitutions,
-    can_move_provenance_between, entry_block_without_predecessors,
+    CfgDominators, CleanupIndexPool, InstructionAccessIndex, ProvenanceBarrierPrefix,
+    RegisterUsage, apply_substitutions, entry_block_without_predecessors,
     flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
     is_obligation_memory_role, is_plain_store_with_explicit_writes,
     preserves_exact_arithmetic_provenance, remove_deleted_instructions, resolve_substitution,
@@ -33,6 +33,161 @@ enum OriginAttachment {
     None,
     Single(VirtualRegisterId),
     Multiple,
+}
+
+const NO_SLOT_INDEX: u32 = u32::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SlotOffset {
+    pub(super) slot_idx: u32,
+    pub(super) byte_offset: u32,
+}
+
+impl SlotOffset {
+    pub(super) const NONE: Self = Self {
+        slot_idx: NO_SLOT_INDEX,
+        byte_offset: 0,
+    };
+
+    #[inline]
+    pub(super) fn is_some(self) -> bool {
+        self.slot_idx != NO_SLOT_INDEX
+    }
+
+    #[inline]
+    pub(super) fn get(self) -> Option<(usize, u32)> {
+        (self.slot_idx != NO_SLOT_INDEX).then_some((self.slot_idx as usize, self.byte_offset))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SlotIntervalTracker {
+    slots: Vec<Vec<(u32, u32)>>,
+    dirty: Vec<u32>,
+    is_dirty: Vec<bool>,
+}
+
+impl SlotIntervalTracker {
+    #[inline]
+    pub(super) fn reset(&mut self, slot_count: usize) {
+        self.clear_all();
+        if self.slots.len() < slot_count {
+            self.slots.resize_with(slot_count, Vec::new);
+            self.is_dirty.resize(slot_count, false);
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear_all(&mut self) {
+        for slot_idx in self.dirty.drain(..) {
+            let index = slot_idx as usize;
+            self.slots[index].clear();
+            self.is_dirty[index] = false;
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear_slot(&mut self, slot_idx: usize) {
+        self.slots[slot_idx].clear();
+    }
+
+    pub(super) fn remove_overlapping(&mut self, slot_idx: usize, r_start: u32, r_end: u32) {
+        let ranges = &mut self.slots[slot_idx];
+        if !ranges.is_empty() {
+            ranges.retain(|&(w_start, w_end)| !(w_start < r_end && r_start < w_end));
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_covered(&self, slot_idx: usize, start: u32, end: u32) -> bool {
+        if start >= end {
+            return false;
+        }
+        let ranges = &self.slots[slot_idx];
+        if ranges.is_empty() {
+            return false;
+        }
+        let pos = ranges.partition_point(|&(w_start, _)| w_start <= start);
+        pos > 0 && ranges[pos - 1].1 >= end
+    }
+
+    pub(super) fn insert(&mut self, slot_idx: usize, start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        if !self.is_dirty[slot_idx] {
+            self.is_dirty[slot_idx] = true;
+            self.dirty.push(slot_idx as u32);
+        }
+        let ranges = &mut self.slots[slot_idx];
+        let first = ranges.partition_point(|&(_, w_end)| w_end < start);
+        let mut merged_start = start;
+        let mut merged_end = end;
+        let mut last = first;
+        while last < ranges.len() && ranges[last].0 <= merged_end {
+            merged_start = merged_start.min(ranges[last].0);
+            merged_end = merged_end.max(ranges[last].1);
+            last += 1;
+        }
+        if first == last {
+            ranges.push((merged_start, merged_end));
+            if first + 1 < ranges.len() {
+                ranges[first..].rotate_right(1);
+            }
+        } else {
+            ranges[first] = (merged_start, merged_end);
+            if last > first + 1 {
+                ranges.drain((first + 1)..last);
+            }
+        }
+    }
+}
+
+/// Worker-local reusable buffers shared sequentially between
+/// `forward_local_slot_loads_with_cfg_scratch` and
+/// `eliminate_dead_local_slot_stores_with_indexes`.
+#[derive(Default)]
+pub(super) struct LocalSlotScratch {
+    csr_offsets: Vec<u32>,
+    csr_cursor: Vec<u32>,
+    csr_edge_indices: Vec<u32>,
+    worklist: Vec<u32>,
+    known_zero_ext_bytes: Vec<u8>,
+    copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    in_worklist: Vec<bool>,
+    non_return_fixed: Vec<bool>,
+    return_fixed_uses: Vec<u32>,
+    fixed_use_assigned: Vec<bool>,
+    fwd_local_addr: Vec<Option<(LocalStorageSlotId, u32)>>,
+    param_ptr: Vec<bool>,
+    addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    param_edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    substitutions: Vec<Option<VirtualRegisterId>>,
+    deleted: Vec<bool>,
+    merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
+    provenance_prefix: ProvenanceBarrierPrefix,
+    visited: Vec<bool>,
+    candidate_slots: Vec<LocalStorageSlotId>,
+    const_u64: Vec<Option<u64>>,
+    slot_sizes: Vec<u32>,
+    escaped: Vec<bool>,
+    never_elide: Vec<bool>,
+    addr_clean: Vec<bool>,
+    dse_local_addr: Vec<SlotOffset>,
+    recognized_slot_inst: Vec<bool>,
+    raw_slot_reads: Vec<(u32, u32, u32)>,
+    has_protected_origin: Vec<bool>,
+    first_escape: Vec<u32>,
+    slot_read_offsets: Vec<u32>,
+    slot_read_ranges: Vec<(u32, u32)>,
+    write_cursor: Vec<u32>,
+    merged_host_prov: Vec<Option<(usize, selected_instructions::SelectedInstructionProvenance)>>,
+    written_after: SlotIntervalTracker,
+    origin_attachments: Vec<OriginAttachment>,
+    multi_origin_entries: Vec<(
+        selected_instructions::SelectedInstructionId,
+        VirtualRegisterId,
+    )>,
 }
 
 fn inst_belongs_to_foreign_call(
@@ -79,27 +234,37 @@ fn zero_extended_width_for_constant(value: IntegerValue) -> u8 {
     }
 }
 
-fn compute_known_zero_extended_bytes(
+fn compute_known_zero_extended_bytes_into(
     function: &SelectedFunction,
     usage: &RegisterUsage,
-) -> Vec<u8> {
+    width: &mut Vec<u8>,
+    copy_edges: &mut Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    in_worklist: &mut Vec<bool>,
+    worklist: &mut Vec<u32>,
+    csr_offsets: &mut Vec<u32>,
+    csr_cursor: &mut Vec<u32>,
+    csr_edge_indices: &mut Vec<u32>,
+) {
     let vreg_count = function.virtual_registers.len();
-    let mut width: Vec<u8> = function
-        .virtual_registers
-        .iter()
-        .map(|vreg| match vreg.scalar_type {
-            ScalarType::BooleanBits(width) => u8::try_from(width.bytes()).unwrap_or(8),
-            ScalarType::Integer(int) if int.sign() == IntegerSign::Unsigned => match int.bits() {
-                Some(8) => 1,
-                Some(16) => 2,
-                Some(32) => 4,
-                _ => 8,
-            },
-            ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
-            ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => 8,
-        })
-        .collect();
-    let mut copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    width.clear();
+    width.extend(
+        function
+            .virtual_registers
+            .iter()
+            .map(|vreg| match vreg.scalar_type {
+                ScalarType::BooleanBits(width) => u8::try_from(width.bytes()).unwrap_or(8),
+                ScalarType::Integer(int) if int.sign() == IntegerSign::Unsigned => match int.bits()
+                {
+                    Some(8) => 1,
+                    Some(16) => 2,
+                    Some(32) => 4,
+                    _ => 8,
+                },
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
+                ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => 8,
+            }),
+    );
+    copy_edges.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(
@@ -171,47 +336,61 @@ fn compute_known_zero_extended_bytes(
         }
     }
     if !copy_edges.is_empty()
-        && let Some((offsets, edge_indices)) =
-            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize)
+        && build_vreg_edge_csr_into(
+            vreg_count,
+            copy_edges,
+            |(src, _)| src.0 as usize,
+            csr_offsets,
+            csr_cursor,
+            csr_edge_indices,
+        )
     {
-        let mut in_worklist = vec![false; vreg_count];
-        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
+        in_worklist.clear();
+        in_worklist.resize(vreg_count, false);
+        worklist.clear();
         for (vreg_index, &w) in width.iter().enumerate() {
-            if w < 8 && offsets[vreg_index] < offsets[vreg_index + 1] {
+            if w < 8 && csr_offsets[vreg_index] < csr_offsets[vreg_index + 1] {
                 in_worklist[vreg_index] = true;
-                worklist.push_back(vreg_index as u32);
+                worklist.push(vreg_index as u32);
             }
         }
-        while let Some(src_u32) = worklist.pop_front() {
-            let src_index = src_u32 as usize;
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src_index = worklist[head] as usize;
+            head += 1;
             in_worklist[src_index] = false;
             let src_width = width[src_index];
-            let start = offsets[src_index] as usize;
-            let end = offsets[src_index + 1] as usize;
-            for &edge_index in &edge_indices[start..end] {
+            let start = csr_offsets[src_index] as usize;
+            let end = csr_offsets[src_index + 1] as usize;
+            for &edge_index in &csr_edge_indices[start..end] {
                 let dst_index = copy_edges[edge_index as usize].1.0 as usize;
                 if dst_index < vreg_count && src_width < width[dst_index] {
                     width[dst_index] = src_width;
-                    if offsets[dst_index] < offsets[dst_index + 1] && !in_worklist[dst_index] {
+                    if csr_offsets[dst_index] < csr_offsets[dst_index + 1]
+                        && !in_worklist[dst_index]
+                    {
                         in_worklist[dst_index] = true;
-                        worklist.push_back(dst_index as u32);
+                        worklist.push(dst_index as u32);
                     }
                 }
             }
         }
     }
-    width
 }
 
-fn build_vreg_edge_csr<T>(
+fn build_vreg_edge_csr_into<T>(
     vreg_count: usize,
     edges: &[T],
     edge_src: impl Fn(&T) -> usize,
-) -> Option<(Vec<u32>, Vec<u32>)> {
+    offsets: &mut Vec<u32>,
+    cursor: &mut Vec<u32>,
+    edge_indices: &mut Vec<u32>,
+) -> bool {
     if vreg_count > u32::MAX as usize || edges.len() > u32::MAX as usize {
-        return None;
+        return false;
     }
-    let mut offsets = vec![0u32; vreg_count + 1];
+    offsets.clear();
+    offsets.resize(vreg_count + 1, 0);
     for edge in edges {
         let src_index = edge_src(edge);
         if src_index < vreg_count {
@@ -222,8 +401,10 @@ fn build_vreg_edge_csr<T>(
         offsets[vreg_index + 1] += offsets[vreg_index];
     }
     let total_edges = offsets[vreg_count] as usize;
-    let mut cursor = offsets[..vreg_count].to_vec();
-    let mut edge_indices = vec![0u32; total_edges];
+    cursor.clear();
+    cursor.extend_from_slice(&offsets[..vreg_count]);
+    edge_indices.clear();
+    edge_indices.resize(total_edges, 0);
     for (edge_index, edge) in edges.iter().enumerate() {
         let src_index = edge_src(edge);
         if src_index < vreg_count {
@@ -232,7 +413,7 @@ fn build_vreg_edge_csr<T>(
             cursor[src_index] += 1;
         }
     }
-    Some((offsets, edge_indices))
+    true
 }
 
 fn can_take_return_fixed_use(function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
@@ -247,10 +428,16 @@ fn can_take_return_fixed_use(function: &SelectedFunction, reg: VirtualRegisterId
 
 /// Counts fixed-view uses of each register inside `SelectedTerminator::Return`
 /// and marks registers that have any fixed-view operand outside `Return`.
-fn analyze_fixed_uses(function: &SelectedFunction) -> (Vec<bool>, Vec<u32>) {
+fn analyze_fixed_uses_into(
+    function: &SelectedFunction,
+    non_return_fixed: &mut Vec<bool>,
+    return_fixed_uses: &mut Vec<u32>,
+) {
     let n = function.virtual_registers.len();
-    let mut non_return_fixed = vec![false; n];
-    let mut return_fixed_uses = vec![0u32; n];
+    non_return_fixed.clear();
+    non_return_fixed.resize(n, false);
+    return_fixed_uses.clear();
+    return_fixed_uses.resize(n, 0);
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -275,7 +462,6 @@ fn analyze_fixed_uses(function: &SelectedFunction) -> (Vec<bool>, Vec<u32>) {
             }
         }
     }
-    (non_return_fixed, return_fixed_uses)
 }
 
 fn invalidate_range(
@@ -318,6 +504,7 @@ pub(super) fn forward_local_slot_loads(
     let mut index_pool = CleanupIndexPool::default();
     let mut reusable_cfg = None;
     let mut cfg_scratch = super::dominators_and_mutability::CfgDomScratch::default();
+    let mut local_slot_scratch = LocalSlotScratch::default();
     forward_local_slot_loads_with_cfg_scratch(
         function,
         shared_cfg,
@@ -325,6 +512,7 @@ pub(super) fn forward_local_slot_loads(
         &mut cfg_scratch,
         &mut index_pool,
         &foreign_ops,
+        &mut local_slot_scratch,
     )
 }
 
@@ -335,6 +523,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     cfg_scratch: &mut super::dominators_and_mutability::CfgDomScratch,
     index_pool: &mut CleanupIndexPool,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
+    scratch: &mut LocalSlotScratch,
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 {
@@ -396,22 +585,44 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         .origin_index
         .as_ref()
         .expect("origin index initialized above");
-    let known_zero_ext_bytes = if has_narrow_load {
-        compute_known_zero_extended_bytes(function, usage)
+    if has_narrow_load {
+        compute_known_zero_extended_bytes_into(
+            function,
+            usage,
+            &mut scratch.known_zero_ext_bytes,
+            &mut scratch.copy_edges,
+            &mut scratch.in_worklist,
+            &mut scratch.worklist,
+            &mut scratch.csr_offsets,
+            &mut scratch.csr_cursor,
+            &mut scratch.csr_edge_indices,
+        );
     } else {
-        Vec::new()
-    };
-    let (non_return_fixed, return_fixed_uses) = analyze_fixed_uses(function);
-    let mut fixed_use_assigned: Vec<bool> = (0..vreg_count)
-        .map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32)))
-        .collect();
+        scratch.known_zero_ext_bytes.clear();
+    }
+    let known_zero_ext_bytes = scratch.known_zero_ext_bytes.as_slice();
+    analyze_fixed_uses_into(
+        function,
+        &mut scratch.non_return_fixed,
+        &mut scratch.return_fixed_uses,
+    );
+    let non_return_fixed = scratch.non_return_fixed.as_slice();
+    let return_fixed_uses = scratch.return_fixed_uses.as_slice();
+    let fixed_use_assigned = &mut scratch.fixed_use_assigned;
+    fixed_use_assigned.clear();
+    fixed_use_assigned
+        .extend((0..vreg_count).map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32))));
 
     // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
     // `CopyI64` / `AddressOffset` derivations of it) to `(slot, byte_offset)`,
     // and track SSA pointers derived from entry `StructuralParameter`s (which
     // point to caller-owned storage and cannot alias any function-local slot).
-    let mut local_addr: Vec<Option<(LocalStorageSlotId, u32)>> = vec![None; vreg_count];
-    let mut param_ptr: Vec<bool> = vec![false; vreg_count];
+    let local_addr = &mut scratch.fwd_local_addr;
+    local_addr.clear();
+    local_addr.resize(vreg_count, None);
+    let param_ptr = &mut scratch.param_ptr;
+    param_ptr.clear();
+    param_ptr.resize(vreg_count, false);
     let mut has_param_ptr = false;
     for vreg in &function.virtual_registers {
         if matches!(
@@ -424,8 +635,10 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
             has_param_ptr = true;
         }
     }
-    let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
-    let mut param_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let addr_edges = &mut scratch.addr_edges;
+    addr_edges.clear();
+    let param_edges = &mut scratch.param_edges;
+    param_edges.clear();
     let mut has_local_addr_root = false;
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -551,23 +764,34 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         return false;
     }
     if !addr_edges.is_empty()
-        && let Some((offsets, edge_indices)) =
-            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize)
+        && build_vreg_edge_csr_into(
+            vreg_count,
+            addr_edges,
+            |(src, _, _)| src.0 as usize,
+            &mut scratch.csr_offsets,
+            &mut scratch.csr_cursor,
+            &mut scratch.csr_edge_indices,
+        )
     {
-        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
+        let worklist = &mut scratch.worklist;
+        worklist.clear();
         for (vreg_index, slot_entry) in local_addr.iter().enumerate() {
-            if slot_entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index as u32);
+            if slot_entry.is_some()
+                && scratch.csr_offsets[vreg_index] < scratch.csr_offsets[vreg_index + 1]
+            {
+                worklist.push(vreg_index as u32);
             }
         }
-        while let Some(src_u32) = worklist.pop_front() {
-            let src_index = src_u32 as usize;
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src_index = worklist[head] as usize;
+            head += 1;
             let Some((slot, off)) = local_addr[src_index] else {
                 continue;
             };
-            let start = offsets[src_index] as usize;
-            let end = offsets[src_index + 1] as usize;
-            for &edge_index in &edge_indices[start..end] {
+            let start = scratch.csr_offsets[src_index] as usize;
+            let end = scratch.csr_offsets[src_index + 1] as usize;
+            for &edge_index in &scratch.csr_edge_indices[start..end] {
                 let (_, dst, delta) = addr_edges[edge_index as usize];
                 let dst_idx = dst.0 as usize;
                 if dst_idx < vreg_count
@@ -575,8 +799,8 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     && let Some(new_off) = off.checked_add(delta)
                 {
                     local_addr[dst_idx] = Some((slot, new_off));
-                    if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx as u32);
+                    if scratch.csr_offsets[dst_idx] < scratch.csr_offsets[dst_idx + 1] {
+                        worklist.push(dst_idx as u32);
                     }
                 }
             }
@@ -584,25 +808,34 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     }
     if has_param_ptr
         && !param_edges.is_empty()
-        && let Some((offsets, edge_indices)) =
-            build_vreg_edge_csr(vreg_count, &param_edges, |(src, _)| src.0 as usize)
+        && build_vreg_edge_csr_into(
+            vreg_count,
+            param_edges,
+            |(src, _)| src.0 as usize,
+            &mut scratch.csr_offsets,
+            &mut scratch.csr_cursor,
+            &mut scratch.csr_edge_indices,
+        )
     {
-        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
+        let worklist = &mut scratch.worklist;
+        worklist.clear();
         for (vreg_index, &is_param) in param_ptr.iter().enumerate() {
-            if is_param && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index as u32);
+            if is_param && scratch.csr_offsets[vreg_index] < scratch.csr_offsets[vreg_index + 1] {
+                worklist.push(vreg_index as u32);
             }
         }
-        while let Some(src_u32) = worklist.pop_front() {
-            let src_index = src_u32 as usize;
-            let start = offsets[src_index] as usize;
-            let end = offsets[src_index + 1] as usize;
-            for &edge_index in &edge_indices[start..end] {
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src_index = worklist[head] as usize;
+            head += 1;
+            let start = scratch.csr_offsets[src_index] as usize;
+            let end = scratch.csr_offsets[src_index + 1] as usize;
+            for &edge_index in &scratch.csr_edge_indices[start..end] {
                 let dst_idx = param_edges[edge_index as usize].1.0 as usize;
                 if dst_idx < vreg_count && !param_ptr[dst_idx] {
                     param_ptr[dst_idx] = true;
-                    if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx as u32);
+                    if scratch.csr_offsets[dst_idx] < scratch.csr_offsets[dst_idx + 1] {
+                        worklist.push(dst_idx as u32);
                     }
                 }
             }
@@ -613,10 +846,12 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
     });
 
-    let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
-    let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenance>> =
-        Vec::new();
+    let substitutions = &mut scratch.substitutions;
+    substitutions.clear();
+    let deleted = &mut scratch.deleted;
+    deleted.clear();
+    let merged_term_prov = &mut scratch.merged_term_prov;
+    merged_term_prov.clear();
     let mut any_forwarded = false;
 
     struct ForwardCtx<'a> {
@@ -635,12 +870,14 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
         deleted: &'a mut Vec<bool>,
         merged_term_prov: &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
+        provenance_prefix: &'a mut ProvenanceBarrierPrefix,
         any_forwarded: &'a mut bool,
     }
 
     fn scan_block(block_idx: usize, stored: &mut Vec<TrackedLocalValue>, ctx: &mut ForwardCtx<'_>) {
         let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        ctx.provenance_prefix.reset_block();
         for (pos, inst) in block.instructions.iter().enumerate() {
             #[allow(
                 clippy::wildcard_enum_match_arm,
@@ -776,7 +1013,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 && inst.provenance.values.is_empty()
                                 && !inst_has_work
                                 && !inst_has_obl))
-                        && can_move_provenance_between(
+                        && ctx.provenance_prefix.can_move_between(
                             block,
                             &ctx.function.boundary_settlements,
                             pos,
@@ -1055,23 +1292,26 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         inst_accesses,
         usage,
         origin_index,
-        known_zero_ext_bytes: &known_zero_ext_bytes,
-        non_return_fixed: &non_return_fixed,
-        return_fixed_uses: &return_fixed_uses,
-        fixed_use_assigned: &mut fixed_use_assigned,
-        local_addr: &local_addr,
-        param_ptr: &param_ptr,
+        known_zero_ext_bytes,
+        non_return_fixed,
+        return_fixed_uses,
+        fixed_use_assigned,
+        local_addr,
+        param_ptr,
         sorted_foreign_ops,
         cfg,
-        substitutions: &mut substitutions,
-        deleted: &mut deleted,
-        merged_term_prov: &mut merged_term_prov,
+        substitutions,
+        deleted,
+        merged_term_prov,
+        provenance_prefix: &mut scratch.provenance_prefix,
         any_forwarded: &mut any_forwarded,
     };
 
-    let mut visited = vec![false; function.blocks.len()];
+    let visited = &mut scratch.visited;
+    visited.clear();
+    visited.resize(function.blocks.len(), false);
     if let Some(entry_idx) = cfg.entry_idx {
-        walk_dom_tree(entry_idx, Vec::new(), &mut ctx, &mut visited);
+        walk_dom_tree(entry_idx, Vec::new(), &mut ctx, visited);
     }
     for (block_idx, &was_visited) in visited.iter().enumerate() {
         if !was_visited {
@@ -1088,12 +1328,12 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     // Resolve transitive substitution chains before rewriting uses.
     for i in 0..vreg_count {
         if let Some(target) = substitutions[i] {
-            substitutions[i] = Some(resolve_substitution(target, &substitutions));
+            substitutions[i] = Some(resolve_substitution(target, substitutions));
         }
     }
-    apply_substitutions(function, &substitutions);
-    flush_merged_terminator_provenance(function, &mut merged_term_prov);
-    remove_deleted_instructions(function, &deleted);
+    apply_substitutions(function, substitutions);
+    flush_merged_terminator_provenance(function, merged_term_prov);
+    remove_deleted_instructions(function, deleted);
     index_pool.store_reusable(indexes);
     true
 }

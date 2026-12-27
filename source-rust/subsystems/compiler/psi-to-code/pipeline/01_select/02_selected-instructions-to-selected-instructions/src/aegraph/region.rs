@@ -169,6 +169,79 @@ impl RegionScratch {
     }
 }
 
+#[cfg(all(
+    not(feature = "dag-bytes"),
+    not(feature = "dag-profile"),
+    not(feature = "dag-trial")
+))]
+pub(super) fn is_irreducible_single_inst(
+    instruction: &SelectedInstruction,
+    virtual_register_capacity: usize,
+    total_uses: &[u32],
+    known_consts: &[Option<u64>],
+    entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
+    is_vec128: &[bool],
+    model: &TargetCostModel,
+) -> bool {
+    let Some(destination) = instruction.operands.last() else {
+        return false;
+    };
+    let destination_index = destination.virtual_register.0 as usize;
+    if destination_index >= virtual_register_capacity || total_uses[destination_index] == 0 {
+        return false;
+    }
+    let input_count = instruction.operands.len() - 1;
+    let inputs = &instruction.operands[..input_count];
+    let inputs_plain = inputs.iter().all(|operand| {
+        let register_index = operand.virtual_register.0 as usize;
+        register_index < virtual_register_capacity
+            && !is_vec128[register_index]
+            && known_consts[register_index].is_none()
+            && entry_ranges[register_index].is_none()
+    });
+    if !inputs_plain {
+        return false;
+    }
+    let distinct_inputs = match inputs {
+        [first, second] => first.virtual_register != second.virtual_register,
+        [] | [_] => true,
+        _ => false,
+    };
+    if !distinct_inputs {
+        return false;
+    }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match instruction.kind {
+        SelectedInstructionKind::MaterializeI64 { value } => {
+            !(model.arch == target::Architecture::X86_64 && integer_value_to_u64(value) == Some(0))
+        }
+        SelectedInstructionKind::CopyI64
+        | SelectedInstructionKind::BitwiseNotI64
+        | SelectedInstructionKind::ZeroExtendU8
+        | SelectedInstructionKind::ZeroExtendU16
+        | SelectedInstructionKind::ZeroExtendU32
+        | SelectedInstructionKind::SignExtendI8
+        | SelectedInstructionKind::SignExtendI16
+        | SelectedInstructionKind::SignExtendI32 => true,
+        SelectedInstructionKind::WrappingAddI64Immediate { offset } => offset != 0,
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
+        | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+            integer_value_to_u64(immediate).is_some_and(|immediate_value| immediate_value != 0)
+        }
+        SelectedInstructionKind::WrappingAddI64
+        | SelectedInstructionKind::ExactAddI64 { .. }
+        | SelectedInstructionKind::WrappingSubtractI64
+        | SelectedInstructionKind::ExactSubtractI64 { .. }
+        | SelectedInstructionKind::BitwiseAndI64
+        | SelectedInstructionKind::BitwiseOrI64
+        | SelectedInstructionKind::BitwiseXorI64
+        | SelectedInstructionKind::WrappingMultiplyI64
+        | SelectedInstructionKind::ExactMultiplyI64 { .. } => true,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct RegionContext<'a> {
     pub(super) known_flags: Option<KnownFlagOutcome>,
@@ -267,6 +340,24 @@ impl RegionScratch {
                 copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
                 return Some((Vec::new(), 0));
             }
+            return None;
+        }
+        #[cfg(all(
+            not(feature = "dag-bytes"),
+            not(feature = "dag-profile"),
+            not(feature = "dag-trial")
+        ))]
+        if region.len() == 1
+            && is_irreducible_single_inst(
+                &region[0],
+                virtual_register_capacity,
+                total_uses,
+                known_consts,
+                entry_ranges,
+                is_vec128,
+                model,
+            )
+        {
             return None;
         }
 
@@ -913,7 +1004,9 @@ impl RegionScratch {
                     debug_assert_ne!(raw, NO_REGION_POS, "root defined");
                     graph.find_const(EClassId(raw))
                 }));
-            let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
+            let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::with_schema(
+                byte_cost::FastByteCostSchema::from_emit_rows(emit_rows),
+            ));
             let dp = DpExtraction::solve_legal_roots_in(
                 &graph,
                 model,

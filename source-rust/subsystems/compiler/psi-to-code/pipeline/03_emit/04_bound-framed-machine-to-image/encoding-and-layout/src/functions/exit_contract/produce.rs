@@ -40,7 +40,8 @@ fn matches_positional_unique<A, B, K: Ord>(
 
 pub(crate) fn check_exits(
     program: &FunctionExitLayout<'_>,
-) -> Result<WholeFunctionExitContract, WholeFunctionExitContractError> {
+    retain: bool,
+) -> Result<Option<WholeFunctionExitContract>, WholeFunctionExitContractError> {
     let layout_custody = program.custody;
     let source = program.source;
     let machine = program.frame_demands;
@@ -251,7 +252,11 @@ pub(crate) fn check_exits(
 
     let mut clean_footprint_addrs = [0usize; 2048];
     let mut enc_cursor = 0usize;
-    let mut functions = Vec::with_capacity(source.functions.len());
+    let mut functions = if retain {
+        Vec::with_capacity(source.functions.len())
+    } else {
+        Vec::new()
+    };
     for (function_index, function) in source.functions.iter().enumerate() {
         let fn_row_count: usize = function
             .blocks
@@ -348,16 +353,16 @@ pub(crate) fn check_exits(
 
         let exact_control_privileged_exit = function_frame
             .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
-            && machine_function.blocks.iter().any(|block| {
-                block.instructions.iter().any(|row| {
-                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
-                })
-            })
             && !function.blocks.iter().any(|block| {
                 matches!(
                     block.terminator,
                     SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. }
                 )
+            })
+            && machine_function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+                })
             });
 
         let mut origin_cursor = FunctionOriginCursor::new(function);
@@ -497,7 +502,7 @@ pub(crate) fn check_exits(
                         end,
                         encoded,
                     )?;
-                    if let ExitControl::Crash { psi_edge, cause } = control {
+                    if retain && let ExitControl::Crash { psi_edge, cause } = control {
                         crashes.push(machine_code::WholeFunctionCrashEvidence {
                             block: block.id,
                             psi_edge,
@@ -565,13 +570,15 @@ pub(crate) fn check_exits(
                             )?;
                         }
                     }
-                    process_exits.push(machine_code::WholeFunctionProcessExitEvidence {
-                        block: block.id,
-                        completion_edge,
-                        instruction: instruction.id,
-                        offset: resolved_row.offset,
-                        bytes: resolved_row.bytes.to_vec(),
-                    });
+                    if retain {
+                        process_exits.push(machine_code::WholeFunctionProcessExitEvidence {
+                            block: block.id,
+                            completion_edge,
+                            instruction: instruction.id,
+                            offset: resolved_row.offset,
+                            bytes: resolved_row.bytes.to_vec(),
+                        });
+                    }
                 } else if let Some(psi_return_edge) = return_edge {
                     let encoding_row = ExitInstructionEncoding::from_row(enc_row);
                     let layout_block_end = resolved_block
@@ -687,16 +694,18 @@ pub(crate) fn check_exits(
                             instruction.id,
                         ));
                     }
-                    returns.push(WholeFunctionReturnEvidence {
-                        block: block.id,
-                        psi_return_edge,
-                        instruction: instruction.id,
-                        offset: resolved_row.offset,
-                        bytes: resolved_row.bytes.to_vec(),
-                        value,
-                        trap: effects.trap,
-                        mechanism,
-                    });
+                    if retain {
+                        returns.push(WholeFunctionReturnEvidence {
+                            block: block.id,
+                            psi_return_edge,
+                            instruction: instruction.id,
+                            offset: resolved_row.offset,
+                            bytes: resolved_row.bytes.to_vec(),
+                            value,
+                            trap: effects.trap,
+                            mechanism,
+                        });
+                    }
                 } else {
                     if let Some(call_target) = instruction.kind.call_target() {
                         if function_frame.is_none() {
@@ -826,21 +835,27 @@ pub(crate) fn check_exits(
                 function.machine,
             ));
         }
-        functions.push(WholeFunctionExitEvidence {
-            machine: function.machine,
-            entry_block: function.entry_block,
-            body_stack_delta: 0,
-            modified_callee_saved_units: modified_callee_saved.to_sorted_vec(),
-            returns,
-            process_exits,
-            crashes,
-        });
+        if retain {
+            functions.push(WholeFunctionExitEvidence {
+                machine: function.machine,
+                entry_block: function.entry_block,
+                body_stack_delta: 0,
+                modified_callee_saved_units: modified_callee_saved.to_sorted_vec(),
+                returns,
+                process_exits,
+                crashes,
+            });
+        }
     }
     if let Some(row) = all_enc_rows.get(enc_cursor) {
         return Err(InstructionRosterMismatch(row.instruction));
     }
 
-    Ok(WholeFunctionExitContract {
+    if !retain {
+        return Ok(None);
+    }
+
+    Ok(Some(WholeFunctionExitContract {
         post_allocation_machine: machine.plan.clone(),
         register_environment: machine.register_environment,
         physical_register_model: machine.physical_register_model,
@@ -858,5 +873,5 @@ pub(crate) fn check_exits(
         result_view,
         callee_saved_units: convention.callee_saved.clone(),
         functions: Arc::from(functions),
-    })
+    }))
 }

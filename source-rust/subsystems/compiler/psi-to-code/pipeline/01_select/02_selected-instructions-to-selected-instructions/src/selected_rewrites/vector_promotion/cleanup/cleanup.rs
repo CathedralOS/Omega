@@ -15,9 +15,11 @@
 // a surviving instruction or the block terminator, and `memory_accesses` are reconciled
 // against surviving instruction IDs after every deletion pass.
 
+#[cfg(test)]
 pub(crate) use super::cleanup_passes::fold_constant_branches;
 #[cfg(test)]
 pub(super) use super::cleanup_passes::forward_split_store32_to_load64;
+pub(crate) use super::cleanup_passes::{ConstBranchScratch, fold_constant_branches_with_scratch};
 pub(super) use super::cleanup_passes::{
     SplitStoreScratch, SplitStoreTarget, elide_x86_mul_high_round_scale_clamp,
     eliminate_redundant_extensions, fuse_compare_zero_branches, fuse_packed_reg_ops,
@@ -330,12 +332,34 @@ pub(super) fn collect_used_vregs(function: &SelectedFunction) -> StampSet {
     used
 }
 
+/// Reusable per-worker scratch buffers for `reconcile_memory_accesses_with_scratch`.
+#[derive(Default)]
+pub(super) struct ReconcileScratch {
+    expanded: Vec<selected_instructions::SelectedMemoryAccess>,
+    surviving_insts: StampSet,
+}
+
 pub(super) fn reconcile_memory_accesses_with<'a>(
     function: &mut SelectedFunction,
     get_remap: impl Fn(SelectedInstructionId) -> Option<&'a [(bool, SelectedInstructionId)]>,
     is_deleted: impl Fn(SelectedInstructionId) -> bool,
 ) {
-    let mut expanded = Vec::with_capacity(function.memory_accesses.len());
+    let mut scratch = ReconcileScratch::default();
+    reconcile_memory_accesses_with_scratch(function, get_remap, is_deleted, &mut scratch);
+}
+
+pub(super) fn reconcile_memory_accesses_with_scratch<'a>(
+    function: &mut SelectedFunction,
+    get_remap: impl Fn(SelectedInstructionId) -> Option<&'a [(bool, SelectedInstructionId)]>,
+    is_deleted: impl Fn(SelectedInstructionId) -> bool,
+    scratch: &mut ReconcileScratch,
+) {
+    if function.memory_accesses.is_empty() {
+        return;
+    }
+    let expanded = &mut scratch.expanded;
+    expanded.clear();
+    expanded.reserve(function.memory_accesses.len());
     for access in function.memory_accesses.drain(..) {
         if is_deleted(access.instruction) {
             continue;
@@ -370,7 +394,8 @@ pub(super) fn reconcile_memory_accesses_with<'a>(
         }
     }
 
-    let mut surviving_insts = StampSet::new();
+    let surviving_insts = &mut scratch.surviving_insts;
+    surviving_insts.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
             surviving_insts.insert(inst.id.0);
@@ -378,7 +403,7 @@ pub(super) fn reconcile_memory_accesses_with<'a>(
         surviving_insts.insert(terminator_instruction(&block.terminator).id.0);
     }
     expanded.retain(|access| surviving_insts.contains(access.instruction.0));
-    function.memory_accesses = expanded;
+    function.memory_accesses.append(expanded);
 }
 
 pub(super) fn make_operands(

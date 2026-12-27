@@ -308,6 +308,15 @@ impl SelectedFormEncodedRowStore {
         self.footprints.rows.get(Self::index(handle)?).cloned()
     }
 
+    pub fn snapshot_footprints(&self) -> Arc<[Arc<SelectedFormDecodedFootprint>]> {
+        Arc::from(self.footprints.rows.as_slice())
+    }
+
+    #[inline]
+    pub fn footprint_index(handle: SelectedFormDecodedFootprintHandle) -> Option<usize> {
+        Self::index(handle)
+    }
+
     pub fn footprint_mut(
         &mut self,
         handle: SelectedFormDecodedFootprintHandle,
@@ -593,8 +602,6 @@ impl SharedFootprints {
                 let row = self.rows[footprint_row_index].as_ref();
                 row.register_reads.as_slice() == register_reads
                     && row.register_writes.as_slice() == register_writes
-                    && row.implicit_defs == encoded.implicit_unit_defs
-                    && row.implicit_clobbers == encoded.implicit_unit_clobbers
                     && &row.encoded == encoded
             }) {
                 return existing;

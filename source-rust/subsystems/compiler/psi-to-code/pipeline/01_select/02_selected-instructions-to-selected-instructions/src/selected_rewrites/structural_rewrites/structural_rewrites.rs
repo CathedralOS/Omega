@@ -155,6 +155,8 @@ impl StructuralRewrite {
                                 proved_value_ranges: ranges,
                                 model: &model,
                                 machine,
+                                known_has_candidate: false,
+                                emit_rows: None,
                             },
                         ) {
                             selected_instructions::compaction::prune_dead_metadata(function);

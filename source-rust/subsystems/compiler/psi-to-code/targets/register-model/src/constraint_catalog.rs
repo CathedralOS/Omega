@@ -4,7 +4,7 @@
 use crate::identities;
 use crate::identities::{PhysicalRegisterModelIdentity, RegisterConstraintCatalogIdentity};
 use crate::{
-    PhysicalRegisterModel, RegisterClassId, RegisterUnitId, RegisterViewId,
+    PhysicalRegisterModel, RegisterClassId, RegisterUnitId, RegisterUnitList, RegisterViewId,
     ValidatedPhysicalRegisterModel,
 };
 use target::Architecture;
@@ -704,25 +704,128 @@ fn row_matches_operands(
             })
 }
 
+/// Pre-interned register-unit lists matching a constraint row's
+/// `implicit_uses`, `implicit_defs`, and `clobbers` in 1:1 row order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstraintUnitLists {
+    pub implicit_uses: RegisterUnitList,
+    pub implicit_defs: RegisterUnitList,
+    pub clobbers: RegisterUnitList,
+}
+
+#[derive(Debug)]
+struct ConstraintKeyIndex {
+    slots: Box<[(u64, u32)]>,
+    mask: usize,
+}
+
+impl ConstraintKeyIndex {
+    #[inline]
+    fn pack_key(key: RegisterConstraintKey) -> u64 {
+        (u64::from(key.family.tag()) << 32) | u64::from(key.variant)
+    }
+
+    #[inline]
+    fn hash_packed(packed: u64) -> usize {
+        let mixed = packed.wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn build(rows: &[RegisterInstructionConstraint]) -> Self {
+        let slot_count = (rows.len().saturating_mul(2)).max(8).next_power_of_two();
+        let mask = slot_count - 1;
+        let mut slots = vec![(0u64, u32::MAX); slot_count];
+        for (row_index, row) in rows.iter().enumerate() {
+            let packed = Self::pack_key(row.key);
+            let mut slot_index = Self::hash_packed(packed) & mask;
+            loop {
+                let (existing_key, existing_row) = slots[slot_index];
+                if existing_row == u32::MAX {
+                    slots[slot_index] = (packed, u32::try_from(row_index).expect("row fits u32"));
+                    break;
+                }
+                if existing_key == packed {
+                    // Preserve first-match semantics on duplicate keys.
+                    break;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+        Self {
+            slots: slots.into_boxed_slice(),
+            mask,
+        }
+    }
+
+    #[inline]
+    fn find(&self, key: RegisterConstraintKey) -> Option<usize> {
+        let packed = Self::pack_key(key);
+        let mut slot_index = Self::hash_packed(packed) & self.mask;
+        loop {
+            let (existing_key, row_index) = self.slots[slot_index];
+            if row_index == u32::MAX {
+                return None;
+            }
+            if existing_key == packed {
+                return Some(row_index as usize);
+            }
+            slot_index = (slot_index + 1) & self.mask;
+        }
+    }
+}
+
 /// Immutable constraints retained with their physical-model and catalog identities.
 /// A trusted producer or a supplied-catalog validator establishes the table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PreparedRegisterConstraintCatalog {
     architecture: Architecture,
     catalog: std::sync::Arc<RegisterConstraintCatalog>,
+    unit_lists: std::sync::Arc<[ConstraintUnitLists]>,
+    key_index: std::sync::Arc<std::sync::OnceLock<ConstraintKeyIndex>>,
     physical: PhysicalRegisterModelIdentity,
     identity: RegisterConstraintCatalogIdentity,
+}
+
+impl Eq for PreparedRegisterConstraintCatalog {}
+
+impl PartialEq for PreparedRegisterConstraintCatalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.architecture == other.architecture
+            && self.physical == other.physical
+            && self.identity == other.identity
+            && (std::sync::Arc::ptr_eq(&self.catalog, &other.catalog)
+                || self.catalog == other.catalog)
+            && (std::sync::Arc::ptr_eq(&self.unit_lists, &other.unit_lists)
+                || self.unit_lists == other.unit_lists)
+    }
 }
 
 impl PreparedRegisterConstraintCatalog {
     fn retain(catalog: RegisterConstraintCatalog, model: &ValidatedPhysicalRegisterModel) -> Self {
         let identity = identities::register_constraint_catalog_identity(model.identity(), &catalog);
+        let unit_lists: std::sync::Arc<[ConstraintUnitLists]> = catalog
+            .constraints
+            .iter()
+            .map(|row| ConstraintUnitLists {
+                implicit_uses: RegisterUnitList::from_slice(&row.implicit_uses),
+                implicit_defs: RegisterUnitList::from_slice(&row.implicit_defs),
+                clobbers: RegisterUnitList::from_slice(&row.clobbers),
+            })
+            .collect();
         Self {
             architecture: catalog.architecture,
             catalog: std::sync::Arc::new(catalog),
+            unit_lists,
+            key_index: std::sync::Arc::new(std::sync::OnceLock::new()),
             physical: model.identity(),
             identity,
         }
+    }
+
+    #[inline]
+    fn key_index(&self) -> &ConstraintKeyIndex {
+        self.key_index
+            .get_or_init(|| ConstraintKeyIndex::build(&self.catalog.constraints))
     }
 
     pub const fn architecture(&self) -> Architecture {
@@ -733,13 +836,28 @@ impl PreparedRegisterConstraintCatalog {
         &self.catalog
     }
 
+    pub fn unit_lists(&self) -> &[ConstraintUnitLists] {
+        &self.unit_lists
+    }
+
+    #[inline]
     pub fn constraint(&self, key: RegisterConstraintKey) -> Option<&RegisterInstructionConstraint> {
-        // `required` holds 8-byte keys in strict 1:1 order with `constraints` (112 B/row).
-        self.catalog
-            .required
-            .binary_search(&key)
-            .ok()
+        self.key_index()
+            .find(key)
             .map(|position| &self.catalog.constraints[position])
+    }
+
+    #[inline]
+    pub fn constraint_with_units(
+        &self,
+        key: RegisterConstraintKey,
+    ) -> Option<(&RegisterInstructionConstraint, ConstraintUnitLists)> {
+        self.key_index().find(key).map(|position| {
+            (
+                &self.catalog.constraints[position],
+                self.unit_lists[position],
+            )
+        })
     }
 
     pub fn row_matching(

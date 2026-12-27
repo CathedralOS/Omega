@@ -20,7 +20,7 @@ pub struct NativeBodyReadback {
     // The target's register environment shares one validated register model
     // behind an `Arc`; every body keeps a handle rather than its own copy.
     pub environment: register_environment::ValidatedTargetRegisterEnvironment,
-    pub instruction_effects: Arc<[PlacedInstructionEffects]>,
+    pub instruction_effects: PlacedInstructionEffectsTable,
     pub layout: Arc<ResolvedMachineLayout>,
     pub frame: Arc<TargetFrameLayoutPlan>,
     pub protocol: Arc<TargetFrameProtocolEncodingPlan>,
@@ -35,84 +35,164 @@ impl NativeBodyReadback {
     }
 }
 
-/// Object and image checks need each instruction's decoded effects and owning
-/// function. Footprints stay shared when several instructions have identical effects.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlacedInstructionEffects {
+/// Compact per-instruction row indexing the shared footprint palette without
+/// per-instruction `Arc` reference-count traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedInstructionEffectEntry {
     pub machine: semantic_vocabulary::MachineId,
     pub instruction: selected_instructions::SelectedInstructionId,
-    footprint: Option<Arc<crate::SelectedFormDecodedFootprint>>,
+    pub footprint_handle: crate::SelectedFormDecodedFootprintHandle,
 }
 
-impl PlacedInstructionEffects {
-    pub fn from_footprint(
-        machine: semantic_vocabulary::MachineId,
-        instruction: selected_instructions::SelectedInstructionId,
-        store: &crate::SelectedFormEncodedRowStore,
-        handle: crate::SelectedFormDecodedFootprintHandle,
+#[derive(Debug, Clone, Copy)]
+pub struct PlacedInstructionEffectRef<'a> {
+    pub machine: semantic_vocabulary::MachineId,
+    pub instruction: selected_instructions::SelectedInstructionId,
+    footprint: Option<&'a crate::SelectedFormDecodedFootprint>,
+}
+
+impl<'a> PlacedInstructionEffectRef<'a> {
+    #[inline]
+    pub fn footprint(&self) -> Option<&'a crate::SelectedFormDecodedFootprint> {
+        self.footprint
+    }
+
+    #[inline]
+    pub fn effects(&self) -> Option<&'a selected_instructions::MachineEncodedEffects> {
+        self.footprint.map(|footprint| &footprint.encoded)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PlacedInstructionEffectsTable {
+    footprints: Arc<[Arc<crate::SelectedFormDecodedFootprint>]>,
+    entries: Arc<[PlacedInstructionEffectEntry]>,
+}
+
+impl PlacedInstructionEffectsTable {
+    pub fn from_source(
+        encoding: &crate::SelectedFormEncoding,
+        functions: &selected_instructions::SelectedFunctions,
+    ) -> Self {
+        let rows = encoding.rows();
+        let decoded = encoding.encoded();
+        let footprints = decoded.snapshot_footprints();
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut cursor = 0usize;
+        for function in functions.iter() {
+            let count: usize = function
+                .blocks
+                .iter()
+                .map(|block| block.instructions.len() + 1)
+                .sum();
+            let end = cursor.saturating_add(count).min(rows.len());
+            for row in &rows[cursor..end] {
+                entries.push(PlacedInstructionEffectEntry {
+                    machine: function.machine,
+                    instruction: row.instruction,
+                    footprint_handle: row.footprint,
+                });
+            }
+            cursor = end;
+        }
+        Self {
+            footprints,
+            entries: entries.into(),
+        }
+    }
+
+    pub fn from_parts(
+        footprints: Arc<[Arc<crate::SelectedFormDecodedFootprint>]>,
+        entries: Arc<[PlacedInstructionEffectEntry]>,
     ) -> Self {
         Self {
-            machine,
-            instruction,
-            footprint: store.share_footprint(handle),
+            footprints,
+            entries,
         }
     }
 
-    pub fn footprint(&self) -> Option<&crate::SelectedFormDecodedFootprint> {
-        self.footprint.as_deref()
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.len()
     }
 
-    pub fn effects(&self) -> Option<&selected_instructions::MachineEncodedEffects> {
-        self.footprint.as_ref().map(|footprint| &footprint.encoded)
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
-}
 
-impl crate::exit_requirements::EncodedExitRequirements {
-    pub fn placed_instruction_effects(&self) -> Arc<[PlacedInstructionEffects]> {
-        self.functions
-            .iter()
-            .flat_map(|function| {
-                function.blocks.iter().flat_map(move |block| {
-                    block.instructions.iter().map(move |row| {
-                        PlacedInstructionEffects::from_footprint(
-                            function.machine,
-                            row.instruction,
-                            &self.encoding.decoded,
-                            row.encoding.footprint,
-                        )
-                    })
-                })
-            })
-            .collect()
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<PlacedInstructionEffectRef<'_>> {
+        let entry = self.entries.get(index)?;
+        Some(self.resolve(*entry))
     }
-}
 
-/// Project decoded per-instruction effects directly from the flat encoding store
-/// and the frozen selected functions without materializing `EncodedExitRequirements`.
-pub fn placed_instruction_effects_from_source(
-    encoding: &crate::SelectedFormEncoding,
-    functions: &selected_instructions::SelectedFunctions,
-) -> Arc<[PlacedInstructionEffects]> {
-    let rows = encoding.rows();
-    let decoded = encoding.encoded();
-    let mut effects = Vec::with_capacity(rows.len());
-    let mut cursor = 0usize;
-    for function in functions.iter() {
-        let count: usize = function
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len() + 1)
-            .sum();
-        let end = cursor.saturating_add(count).min(rows.len());
-        for row in &rows[cursor..end] {
-            effects.push(PlacedInstructionEffects::from_footprint(
-                function.machine,
-                row.instruction,
-                decoded,
-                row.footprint,
-            ));
+    #[inline]
+    fn resolve(&self, entry: PlacedInstructionEffectEntry) -> PlacedInstructionEffectRef<'_> {
+        let footprint = crate::SelectedFormEncodedRowStore::footprint_index(entry.footprint_handle)
+            .and_then(|index| self.footprints.get(index))
+            .map(Arc::as_ref);
+        PlacedInstructionEffectRef {
+            machine: entry.machine,
+            instruction: entry.instruction,
+            footprint,
         }
-        cursor = end;
     }
-    effects.into()
+
+    #[inline]
+    pub fn iter(&self) -> PlacedInstructionEffectsIter<'_> {
+        PlacedInstructionEffectsIter {
+            table: self,
+            index: 0,
+        }
+    }
 }
+
+impl PartialEq for PlacedInstructionEffectsTable {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.entries, &other.entries)
+            && Arc::ptr_eq(&self.footprints, &other.footprints)
+        {
+            return true;
+        }
+        if self.entries.len() != other.entries.len() {
+            return false;
+        }
+        let same_palette = Arc::ptr_eq(&self.footprints, &other.footprints);
+        self.entries.iter().zip(other.entries.iter()).all(|(a, b)| {
+            if a.machine != b.machine || a.instruction != b.instruction {
+                return false;
+            }
+            if same_palette && a.footprint_handle == b.footprint_handle {
+                return true;
+            }
+            self.resolve(*a).footprint() == other.resolve(*b).footprint()
+        })
+    }
+}
+
+impl Eq for PlacedInstructionEffectsTable {}
+
+pub struct PlacedInstructionEffectsIter<'a> {
+    table: &'a PlacedInstructionEffectsTable,
+    index: usize,
+}
+
+impl<'a> Iterator for PlacedInstructionEffectsIter<'a> {
+    type Item = PlacedInstructionEffectRef<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = self.table.get(self.index)?;
+        self.index += 1;
+        Some(row)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.table.len().saturating_sub(self.index);
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for PlacedInstructionEffectsIter<'_> {}

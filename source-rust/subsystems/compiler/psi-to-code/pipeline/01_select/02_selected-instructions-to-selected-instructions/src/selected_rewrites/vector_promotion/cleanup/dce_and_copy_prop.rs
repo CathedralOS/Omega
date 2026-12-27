@@ -58,6 +58,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     protected_ids: ScratchArena<VirtualRegisterId>,
     vreg_flags: ScratchArena<u8>,
     blocks_with_copies: ScratchArena<bool>,
+    block_has_forward_work: ScratchArena<bool>,
     prot_in_worklist: ScratchArena<bool>,
     protected_foreign_ops_buf: ScratchArena<semantic_vocabulary::OperationId>,
     protected_foreign_return_insts: ScratchArena<SelectedInstructionId>,
@@ -72,6 +73,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     prot_worklist: ScratchArena<usize>,
     high_tied: ScratchArena<usize>,
     drop_indices: ScratchArena<usize>,
+    drop_transfer: ScratchArena<bool>,
     transferred_provs: ScratchArena<SelectedInstructionProvenance>,
     to_term: ScratchArena<SelectedInstructionProvenance>,
     to_host: ScratchArena<SelectedInstructionProvenance>,
@@ -115,6 +117,13 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceInputs<'a> {
     pub(in crate::selected_rewrites::vector_promotion) structural_edge_read_slots:
         &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     pub(in crate::selected_rewrites::vector_promotion) allow_store_forwarding: bool,
+    pub(in crate::selected_rewrites::vector_promotion) run_dse: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct DceOutcome {
+    pub(in crate::selected_rewrites::vector_promotion) changed: bool,
+    pub(in crate::selected_rewrites::vector_promotion) deleted_mem_or_addr: bool,
 }
 
 impl DceScratch {
@@ -125,6 +134,17 @@ impl DceScratch {
         is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
         is_folded_ext_load: &impl Fn(SelectedInstructionId) -> bool,
     ) -> bool {
+        self.run_detailed(function, inputs, is_multi_def, is_folded_ext_load)
+            .changed
+    }
+
+    pub(in crate::selected_rewrites::vector_promotion) fn run_detailed(
+        &mut self,
+        function: &mut SelectedFunction,
+        inputs: DceInputs<'_>,
+        is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+        is_folded_ext_load: &impl Fn(SelectedInstructionId) -> bool,
+    ) -> DceOutcome {
         run_dce_and_copy_prop(function, inputs, is_multi_def, is_folded_ext_load, self)
     }
 }
@@ -145,6 +165,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop(
             non_escaping_slots,
             structural_edge_read_slots,
             allow_store_forwarding: true,
+            run_dse: true,
         },
         &is_multi_def,
         &is_folded_ext_load,
@@ -157,12 +178,13 @@ fn run_dce_and_copy_prop(
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
     is_folded_ext_load: &impl Fn(SelectedInstructionId) -> bool,
     scratch: &mut DceScratch,
-) -> bool {
+) -> DceOutcome {
     let DceInputs {
         slot_sizes,
         non_escaping_slots,
         structural_edge_read_slots,
         allow_store_forwarding,
+        run_dse: dse_enabled,
     } = inputs;
     let max_vreg = function
         .virtual_registers
@@ -207,6 +229,7 @@ fn run_dce_and_copy_prop(
         |v: VirtualRegisterId| vreg_meta.get(v.0).and_then(|meta| meta.source_value);
     let num_blocks = function.blocks.len();
     let blocks_with_copies = scratch.blocks_with_copies.filled(num_blocks, false);
+    let block_has_forward_work = scratch.block_has_forward_work.filled(num_blocks, false);
     let vreg_single_block = &mut scratch.vreg_single_block;
     vreg_single_block.clear();
     let mut record_block = |register, block| {
@@ -217,6 +240,7 @@ fn run_dce_and_copy_prop(
     let mut has_any_frame_address = false;
     let mut has_any_copy = false;
     let mut has_any_store_or_zero = false;
+    let mut has_zero_or_copy = false;
     let mut has_foreign_call = false;
     for (block_index, inst) in function
         .blocks
@@ -226,11 +250,49 @@ fn run_dce_and_copy_prop(
             block_instructions(block).map(move |instruction| (index, instruction))
         })
     {
+        if !block_has_forward_work[block_index]
+            && matches!(
+                inst.kind,
+                SelectedInstructionKind::SignExtendI32
+                    | SelectedInstructionKind::ZeroExtendU32
+                    | SelectedInstructionKind::SignExtendI16
+                    | SelectedInstructionKind::ZeroExtendU16
+                    | SelectedInstructionKind::SignExtendI8
+                    | SelectedInstructionKind::ZeroExtendU8
+                    | SelectedInstructionKind::Float32ToBits
+                    | SelectedInstructionKind::Float64ToBits
+                    | SelectedInstructionKind::BitsToFloat32
+                    | SelectedInstructionKind::BitsToFloat64
+                    | SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::PackedCopy128Reg
+                    | SelectedInstructionKind::PackedCopy256Reg
+                    | SelectedInstructionKind::PackedCopy512Reg
+                    | SelectedInstructionKind::ByteViewAddress
+                    | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedLoad256 { .. }
+                    | SelectedInstructionKind::PackedLoad512 { .. }
+                    | SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::Store { byte_size: 8, .. }
+                    | SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedStore256 { .. }
+                    | SelectedInstructionKind::PackedStore512 { .. }
+            )
+        {
+            block_has_forward_work[block_index] = true;
+        }
         if matches!(
             inst.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
         ) {
             has_foreign_call = true;
+        }
+        if matches!(
+            inst.kind,
+            SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::CopyBytes
+        ) {
+            has_zero_or_copy = true;
         }
         if matches!(
             inst.kind,
@@ -284,8 +346,24 @@ fn run_dce_and_copy_prop(
     // interfere (`UnsupportedEdgeTransfer`). Keep edge-transfer registers out
     // of copy/CSE substitution whenever substitution could extend a member's
     // live range across another member's definition.
+    let mut may_have_et_binding = false;
     for (block_index, block) in function.blocks.iter().enumerate() {
         for succ in terminator_successors(&block.terminator) {
+            if !may_have_et_binding
+                && !succ.structural_bindings.is_empty()
+                && matches!(
+                    succ.role,
+                    selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
+                )
+                && succ.structural_bindings.iter().any(|sb| {
+                    !matches!(
+                        sb.transport,
+                        selected_instructions::SelectedStructuralTransport::Unused
+                    )
+                })
+            {
+                may_have_et_binding = true;
+            }
             successor_registers(succ, |role, register| {
                 record_block(register, block_index);
                 if matches!(
@@ -467,7 +545,9 @@ fn run_dce_and_copy_prop(
     }
     let protected_foreign_ops: &[semantic_vocabulary::OperationId] = protected_foreign_ops_buf;
     let protected_foreign_return_insts = scratch.protected_foreign_return_insts.reset();
-    collect_foreign_transport_into(function, protected_foreign_return_insts);
+    if !function.normalized_foreign_calls.is_empty() {
+        collect_foreign_transport_into(function, protected_foreign_return_insts);
+    }
 
     let has_settlements = !function.boundary_settlements.is_empty();
     let settled_blocks = &mut scratch.settled_blocks_buf;
@@ -483,9 +563,17 @@ fn run_dce_and_copy_prop(
     let mut need_escaped_rebuild = true;
     // The first operand census already recorded block membership.
     let mut need_single_block_rebuild = false;
-    let mut need_dead_store_pass = true;
+    let mut need_dead_store_pass = dse_enabled;
+    let mut need_prot_rebuild = has_protected_liveness;
+    let has_structural_or_inlined_slots = slot_sizes.iter().any(|(slot, &byte_size)| {
+        byte_size > 0
+            && matches!(
+                slot,
+                LocalStorageSlotId::Structural { .. } | LocalStorageSlotId::Inlined { .. }
+            )
+    });
     let mut any_changed = false;
-    let mut may_have_et_binding = true;
+    let mut any_deleted_mem_or_addr = false;
     let fptr_edges = scratch.fptr_edges.reset();
     let escaped_slots_buf = scratch.escaped_slots_buf.reset();
     let transferred_provs = scratch.transferred_provs.reset();
@@ -495,6 +583,14 @@ fn run_dce_and_copy_prop(
         let mut changed = false;
         let mut operands_changed = false;
         let mut deleted_memory_inst = false;
+        let mut touched_protected = false;
+        let mut dead_may_affect_forward = false;
+        let mut dse_changed = false;
+        let mut et_changed_outer = false;
+        let is_prot = |v: VirtualRegisterId| {
+            has_protected_liveness
+                && vreg_to_prot_slot.get(v.0).copied().unwrap_or(usize::MAX) != usize::MAX
+        };
 
         if need_ptr_rebuild && !view_places.is_empty() {
             licm::build_pointer_origins_into(
@@ -742,7 +838,8 @@ fn run_dce_and_copy_prop(
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
         // already live at or past every use of `tmp` in the same block (zero live-range
         // extension, so no `SameHomeComponent` or clobber conflict can ever be introduced).
-        if has_protected_liveness {
+        if has_protected_liveness && need_prot_rebuild {
+            need_prot_rebuild = false;
             block_params.fill(0);
             protected_use_before_def.fill(0);
             protected_def.fill(0);
@@ -853,9 +950,15 @@ fn run_dce_and_copy_prop(
         // same-block PackedStore256 -> PackedLoad256 on FrameAddress slots.
         cse_removable_loads.clear();
         collect_storage_uses(function, used);
-        for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+        for b_idx in 0..num_blocks {
             // This loop removes instructions and substitutes operands. It
-            // cannot introduce a copy into a previously copy-free block.
+            // cannot introduce a copy, extend, float-bits, load64, or store64
+            // into a block that previously had none.
+            if !block_has_forward_work[b_idx] {
+                collect_block_uses(&function.blocks[b_idx], used);
+                continue;
+            }
+            let block = &function.blocks[b_idx];
             if blocks_with_copies[b_idx] {
                 last_use_in_block.clear();
                 defined_in_block.clear();
@@ -1311,97 +1414,101 @@ fn run_dce_and_copy_prop(
                     if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
                         known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
                     }
-                } else if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
-                    if !known_frame_loads.is_empty() {
-                        known_frame_loads.retain(|&(s, _, _), _| s != slot);
-                    }
-                    if is_escaped_slot(&slot) {
-                        known_ptr_loads.clear();
-                    }
-                    if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
-                        known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
-                    }
-                } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
-                    || matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
-                    )
+                } else if !known_frame_loads.is_empty()
+                    || !known_ptr_loads.is_empty()
+                    || !known_view_loads.is_empty()
                 {
-                    let dst_idx =
-                        usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
-                    if let Some(&(slot, base_off)) = inst
-                        .operands
-                        .get(dst_idx)
-                        .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
-                    {
-                        if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                            && let Ok(w32) = u32::try_from(width)
-                        {
-                            known_frame_loads.retain(|&(s, o, lw), _| {
-                                s != slot || disjoint_frame_range(o, lw, total_off, w32)
-                            });
-                        } else {
-                            if !known_frame_loads.is_empty() {
-                                known_frame_loads.retain(|&(s, _, _), _| s != slot);
-                            }
-                        }
-                        if is_escaped_slot(&slot) {
-                            known_ptr_loads.clear();
-                        }
-                    } else {
-                        if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
-                            known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
-                        }
-                        known_ptr_loads.clear();
-                    }
-                    if let Some(info) = ptr_info
-                        && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
-                            .operands
-                            .get(dst_idx)
-                            .and_then(|o| info.origins.get(&o.virtual_register))
-                    {
-                        known_view_loads.retain(|&(p, _), _| p != place);
-                    }
-                    if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
-                        known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
-                    }
-                } else if let Some(spec) = packed_op_spec(&inst.kind) {
-                    if let Some(&(slot, _)) = inst
-                        .operands
-                        .get(spec.in_count)
-                        .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
-                    {
+                    if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                         if !known_frame_loads.is_empty() {
                             known_frame_loads.retain(|&(s, _, _), _| s != slot);
                         }
                         if is_escaped_slot(&slot) {
                             known_ptr_loads.clear();
                         }
-                    } else {
-                        if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
-                            known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                        if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
+                            known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
                         }
-                        known_ptr_loads.clear();
-                    }
-                    if let Some(info) = ptr_info
-                        && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
+                    } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                        || matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
+                        )
+                    {
+                        let dst_idx =
+                            usize::from(matches!(inst.kind, SelectedInstructionKind::CopyBytes));
+                        if let Some(&(slot, base_off)) = inst
+                            .operands
+                            .get(dst_idx)
+                            .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
+                        {
+                            if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
+                                && let Some(total_off) = base_off.checked_add(byte_offset)
+                                && let Ok(w32) = u32::try_from(width)
+                            {
+                                known_frame_loads.retain(|&(s, o, lw), _| {
+                                    s != slot || disjoint_frame_range(o, lw, total_off, w32)
+                                });
+                            } else if !known_frame_loads.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            }
+                            if is_escaped_slot(&slot) {
+                                known_ptr_loads.clear();
+                            }
+                        } else {
+                            if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                            }
+                            known_ptr_loads.clear();
+                        }
+                        if let Some(info) = ptr_info
+                            && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) =
+                                inst.operands
+                                    .get(dst_idx)
+                                    .and_then(|o| info.origins.get(&o.virtual_register))
+                        {
+                            known_view_loads.retain(|&(p, _), _| p != place);
+                        }
+                        if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
+                            known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
+                        }
+                    } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                        if let Some(&(slot, _)) = inst
                             .operands
                             .get(spec.in_count)
-                            .and_then(|o| info.origins.get(&o.virtual_register))
-                    {
-                        known_view_loads.retain(|&(p, _), _| p != place);
+                            .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
+                        {
+                            if !known_frame_loads.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            }
+                            if is_escaped_slot(&slot) {
+                                known_ptr_loads.clear();
+                            }
+                        } else {
+                            if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                            }
+                            known_ptr_loads.clear();
+                        }
+                        if let Some(info) = ptr_info
+                            && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) =
+                                inst.operands
+                                    .get(spec.in_count)
+                                    .and_then(|o| info.origins.get(&o.virtual_register))
+                        {
+                            known_view_loads.retain(|&(p, _), _| p != place);
+                        }
+                        if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
+                            known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
+                        }
+                    } else if !inst.kind.preserves_external_loads() {
+                        known_frame_loads.clear();
+                        known_ptr_loads.clear();
+                        known_view_loads.clear();
                     }
-                    if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
-                        known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
-                    }
-                } else if !inst.kind.preserves_external_loads() {
-                    known_frame_loads.clear();
-                    known_ptr_loads.clear();
-                    known_view_loads.clear();
                 }
             }
             if has_copy || has_ext {
+                let block = &mut function.blocks[b_idx];
                 for inst in &mut block.instructions {
                     if has_copy {
                         let mut tied_mask = 0u64;
@@ -1447,7 +1554,11 @@ fn run_dce_and_copy_prop(
                                     || source_value_of(op.virtual_register).is_none()
                                     || source_value_of(op.virtual_register) == source_value_of(rep))
                             {
+                                let old_reg = op.virtual_register;
                                 op.virtual_register = rep;
+                                if is_prot(old_reg) || is_prot(rep) {
+                                    touched_protected = true;
+                                }
                                 changed = true;
                                 operands_changed = true;
                             }
@@ -1494,7 +1605,11 @@ fn run_dce_and_copy_prop(
                                 && store_bytes <= ext_bytes
                                 && reg_class_of(raw_src) == reg_class_of(op.virtual_register)
                             {
+                                let old_reg = op.virtual_register;
                                 op.virtual_register = raw_src;
+                                if is_prot(old_reg) || is_prot(raw_src) {
+                                    touched_protected = true;
+                                }
                                 changed = true;
                                 operands_changed = true;
                             }
@@ -1503,74 +1618,131 @@ fn run_dce_and_copy_prop(
                 }
             }
             // Count the rewritten operands while the block is still hot.
-            collect_block_uses(block, used);
+            collect_block_uses(&function.blocks[b_idx], used);
         }
 
         // Protect origin instructions of still-used virtual registers so
         // `prune_dead_metadata` never drops a live register whose origin
         // instruction was removed. Once a register is unused, its defining
         // CopyI64/Load/Store is free to be eliminated.
-        protected_origin_insts.clear();
-        for r in &function.virtual_registers {
-            if !used.contains(r.id.0) {
-                continue;
-            }
-            match r.origin {
-                VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-                | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-                | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-                | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-                | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-                | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
-                    protected_origin_insts.insert(instruction.0);
+        loop {
+            let mut inner_deleted = false;
+            let mut inner_deleted_had_use = false;
+            protected_origin_insts.clear();
+            for r in &function.virtual_registers {
+                if !used.contains(r.id.0) {
+                    continue;
                 }
-                VirtualRegisterOrigin::ActivationOwner
-                | VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. } => {}
-            }
-        }
-        // Stage 03 `established_views` resolves established and block-parameter
-        // view homes for internal calls through `AddressLocal` memory accesses;
-        // keep those `FrameAddress` anchors alive whenever the function has calls.
-        if !function.calls.is_empty() {
-            for access in &function.memory_accesses {
-                if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. })
-                    && access.byte_offset == 0
-                {
-                    protected_origin_insts.insert(access.instruction.0);
+                match r.origin {
+                    VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                    | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                    | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                    | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+                    | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
+                        protected_origin_insts.insert(instruction.0);
+                    }
+                    VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. } => {}
                 }
             }
-        }
+            // Stage 03 `established_views` resolves established and block-parameter
+            // view homes for internal calls through `AddressLocal` memory accesses;
+            // keep those `FrameAddress` anchors alive whenever the function has calls.
+            if !function.calls.is_empty() {
+                for access in &function.memory_accesses {
+                    if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. })
+                        && access.byte_offset == 0
+                    {
+                        protected_origin_insts.insert(access.instruction.0);
+                    }
+                }
+            }
 
-        for block in &mut function.blocks {
-            if has_settlements && settled_blocks.contains(block.id.0) {
-                continue;
-            }
-            let orig_len = block.instructions.len();
-            let can_transfer_to_term = !matches!(
-                block.terminator,
-                SelectedTerminator::OperationInvokeNoNormal { .. }
-                    | SelectedTerminator::OperationTrap { .. }
-            ) && !terminator_successors(&block.terminator)
-                .iter()
-                .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
-            let can_transfer_edges_to_term = can_transfer_to_term
-                && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
-                && matches!(block.terminator, SelectedTerminator::Jump { .. });
-            // Lazily check whether a surviving instruction can absorb work/edge
-            // provenance only when a dead instruction actually requires transfer.
-            let mut has_transfer_host_checked: Option<bool> = None;
-            let mut compute_has_transfer_host = |instructions: &[SelectedInstruction]| -> bool {
-                *has_transfer_host_checked.get_or_insert_with(|| {
-                    instructions.iter().any(|inst| {
-                        if !is_provenance_transfer_host(
-                            inst,
-                            protected_foreign_ops,
-                            protected_foreign_return_insts,
-                        ) {
-                            return false;
-                        }
+            let drop_transfer = scratch.drop_transfer.reset();
+            for b_idx in 0..num_blocks {
+                let block = &function.blocks[b_idx];
+                if has_settlements && settled_blocks.contains(block.id.0) {
+                    continue;
+                }
+                let orig_len = block.instructions.len();
+                let can_transfer_to_term = !matches!(
+                    block.terminator,
+                    SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                ) && !terminator_successors(&block.terminator)
+                    .iter()
+                    .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+                let can_transfer_edges_to_term = can_transfer_to_term
+                    && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                    && matches!(block.terminator, SelectedTerminator::Jump { .. });
+                // Lazily check whether a surviving instruction can absorb work/edge
+                // provenance only when a dead instruction actually requires transfer.
+                let mut has_transfer_host_checked: Option<bool> = None;
+                let mut compute_has_transfer_host = |instructions: &[SelectedInstruction]| -> bool {
+                    *has_transfer_host_checked.get_or_insert_with(|| {
+                        instructions.iter().any(|inst| {
+                            if !is_provenance_transfer_host(
+                                inst,
+                                protected_foreign_ops,
+                                protected_foreign_return_insts,
+                            ) {
+                                return false;
+                            }
+                            let protected =
+                                protected_origin_insts.contains(inst.id.0)
+                                    || obligation_read_insts.contains(inst.id.0)
+                                    || (!protected_foreign_ops.is_empty()
+                                        && inst.provenance.operations.iter().any(|op| {
+                                            protected_foreign_ops.binary_search(op).is_ok()
+                                        }));
+                            let mut has_any_def = false;
+                            let mut has_live_def = false;
+                            for op in &inst.operands {
+                                if matches!(
+                                    op.access,
+                                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                                ) {
+                                    has_any_def = true;
+                                    if used.contains(op.virtual_register.0)
+                                        || is_multi_def(op.virtual_register)
+                                    {
+                                        has_live_def = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if protected || !has_any_def || has_live_def {
+                                return true;
+                            }
+                            let removable_load = (pointer_access(&inst.kind)
+                                .is_some_and(|(writes, ..)| !writes)
+                                && ((!inst.operands.is_empty()
+                                    && frame_slot_ptr
+                                        .contains_key(inst.operands[0].virtual_register.0))
+                                    || is_folded_ext_load(inst.id)
+                                    || cse_removable_loads.contains(inst.id.0)
+                                    || view_desc_load_key(inst).is_some()))
+                                || (matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::Load32Indexed
+                                        | SelectedInstructionKind::Load64Indexed
+                                ) && is_folded_ext_load(inst.id))
+                                || (matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::Load64Frame { .. }
+                                ) && cse_removable_loads.contains(inst.id.0));
+                            register_op_purity(&inst.kind).is_none() && !removable_load
+                        })
+                    })
+                };
+                drop_indices.clear();
+                drop_transfer.clear();
+                for inst_idx in 0..orig_len {
+                    let (dead_candidate, purity, needs_work_transfer, needs_edge_transfer) = {
+                        let inst = &block.instructions[inst_idx];
                         let protected = protected_origin_insts.contains(inst.id.0)
                             || obligation_read_insts.contains(inst.id.0)
                             || (!protected_foreign_ops.is_empty()
@@ -1579,6 +1751,9 @@ fn run_dce_and_copy_prop(
                                     .operations
                                     .iter()
                                     .any(|op| protected_foreign_ops.binary_search(op).is_ok()));
+                        if protected {
+                            continue;
+                        }
                         let mut has_any_def = false;
                         let mut has_live_def = false;
                         for op in &inst.operands {
@@ -1595,17 +1770,20 @@ fn run_dce_and_copy_prop(
                                 }
                             }
                         }
-                        if protected || !has_any_def || has_live_def {
-                            return true;
+                        // Instructions with no explicit Def/UseDef operands exist solely
+                        // for their implicit or memory effects and must never be dropped by DCE.
+                        if !has_any_def || has_live_def {
+                            continue;
                         }
-                        let removable_load = (pointer_access(&inst.kind)
-                            .is_some_and(|(writes, ..)| !writes)
-                            && ((!inst.operands.is_empty()
-                                && frame_slot_ptr
-                                    .contains_key(inst.operands[0].virtual_register.0))
-                                || is_folded_ext_load(inst.id)
-                                || cse_removable_loads.contains(inst.id.0)
-                                || view_desc_load_key(inst).is_some()))
+                        let purity = register_op_purity(&inst.kind);
+                        let removable = purity.is_some()
+                            || (pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                                && ((!inst.operands.is_empty()
+                                    && frame_slot_ptr
+                                        .contains_key(inst.operands[0].virtual_register.0))
+                                    || is_folded_ext_load(inst.id)
+                                    || cse_removable_loads.contains(inst.id.0)
+                                    || view_desc_load_key(inst).is_some()))
                             || (matches!(
                                 inst.kind,
                                 SelectedInstructionKind::Load32Indexed
@@ -1613,247 +1791,279 @@ fn run_dce_and_copy_prop(
                             ) && is_folded_ext_load(inst.id))
                             || (matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })
                                 && cse_removable_loads.contains(inst.id.0));
-                        register_op_purity(&inst.kind).is_none() && !removable_load
-                    })
-                })
-            };
-            transferred_provs.clear();
-            drop_indices.clear();
-            for inst_idx in 0..orig_len {
-                let (dead_candidate, purity, needs_work_transfer, needs_edge_transfer) = {
-                    let inst = &block.instructions[inst_idx];
-                    let protected = protected_origin_insts.contains(inst.id.0)
-                        || obligation_read_insts.contains(inst.id.0)
-                        || (!protected_foreign_ops.is_empty()
-                            && inst
-                                .provenance
-                                .operations
-                                .iter()
-                                .any(|op| protected_foreign_ops.binary_search(op).is_ok()));
-                    if protected {
-                        continue;
-                    }
-                    let mut has_any_def = false;
-                    let mut has_live_def = false;
-                    for op in &inst.operands {
-                        if matches!(
-                            op.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) {
-                            has_any_def = true;
-                            if used.contains(op.virtual_register.0)
-                                || is_multi_def(op.virtual_register)
-                            {
-                                has_live_def = true;
-                                break;
-                            }
+                        if !removable {
+                            continue;
                         }
-                    }
-                    // Instructions with no explicit Def/UseDef operands exist solely
-                    // for their implicit or memory effects and must never be dropped by DCE.
-                    if !has_any_def || has_live_def {
+                        let pure_prov = is_pure_provenance(&inst.provenance);
+                        (
+                            true,
+                            purity,
+                            !pure_prov,
+                            !pure_prov && !inst.provenance.edges.is_empty(),
+                        )
+                    };
+                    if !dead_candidate {
                         continue;
                     }
-                    let purity = register_op_purity(&inst.kind);
-                    let removable = purity.is_some()
-                        || (pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-                            && ((!inst.operands.is_empty()
-                                && frame_slot_ptr
-                                    .contains_key(inst.operands[0].virtual_register.0))
-                                || is_folded_ext_load(inst.id)
-                                || cse_removable_loads.contains(inst.id.0)
-                                || view_desc_load_key(inst).is_some()))
-                        || (matches!(
-                            inst.kind,
-                            SelectedInstructionKind::Load32Indexed
-                                | SelectedInstructionKind::Load64Indexed
-                        ) && is_folded_ext_load(inst.id))
-                        || (matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })
-                            && cse_removable_loads.contains(inst.id.0));
-                    if !removable {
-                        continue;
-                    }
-                    let pure_prov = is_pure_provenance(&inst.provenance);
-                    (
-                        true,
-                        purity,
-                        !pure_prov,
-                        !pure_prov && !inst.provenance.edges.is_empty(),
-                    )
-                };
-                if !dead_candidate {
-                    continue;
-                }
-                let transfer_provenance = if !needs_work_transfer {
-                    false
-                } else {
-                    let can_work =
-                        can_transfer_to_term || compute_has_transfer_host(&block.instructions);
-                    let can_edges = !needs_edge_transfer
-                        || can_transfer_edges_to_term
-                        || compute_has_transfer_host(&block.instructions);
-                    if can_work && can_edges {
-                        true
-                    } else if purity == Some(true)
-                        && is_pure_scalar_provenance(&block.instructions[inst_idx].provenance)
-                    {
+                    let transfer_provenance = if !needs_work_transfer {
                         false
                     } else {
-                        continue;
-                    }
-                };
-                if purity.is_none() {
-                    deleted_memory_inst = true;
-                }
-                if transfer_provenance {
-                    transferred_provs
-                        .push(std::mem::take(&mut block.instructions[inst_idx].provenance));
-                }
-                drop_indices.push(inst_idx);
-            }
-            if !drop_indices.is_empty() {
-                let mut drop_pos = 0usize;
-                let mut write = 0usize;
-                for read in 0..orig_len {
-                    if drop_pos < drop_indices.len() && drop_indices[drop_pos] == read {
-                        drop_pos += 1;
-                    } else {
-                        if write != read {
-                            block.instructions.swap(write, read);
+                        let can_work =
+                            can_transfer_to_term || compute_has_transfer_host(&block.instructions);
+                        let can_edges = !needs_edge_transfer
+                            || can_transfer_edges_to_term
+                            || compute_has_transfer_host(&block.instructions);
+                        if can_work && can_edges {
+                            true
+                        } else if purity == Some(true)
+                            && is_pure_scalar_provenance(&block.instructions[inst_idx].provenance)
+                        {
+                            false
+                        } else {
+                            continue;
                         }
-                        write += 1;
+                    };
+                    if purity.is_none() {
+                        deleted_memory_inst = true;
+                    } else if matches!(
+                        block.instructions[inst_idx].kind,
+                        SelectedInstructionKind::FrameAddress { .. }
+                            | SelectedInstructionKind::AddressOffset { .. }
+                    ) {
+                        any_deleted_mem_or_addr = true;
                     }
-                }
-                block.instructions.truncate(write);
-            }
-            if !transferred_provs.is_empty() {
-                let is_conditional_branch_term = matches!(
-                    block.terminator,
-                    SelectedTerminator::ConditionalBranch { .. }
-                        | SelectedTerminator::ConditionalBranchZero { .. }
-                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
-                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
-                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
-                );
-                let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
-                    let frame_slot = match inst.kind.writes_frame_slot() {
-                        Some(FrameStorageSlotId::Local(local)) => Some(local),
-                        Some(
-                            FrameStorageSlotId::Incoming { .. }
-                            | FrameStorageSlotId::Outgoing(_)
-                            | FrameStorageSlotId::ActivationBase,
+                    if has_protected_liveness
+                        && block.instructions[inst_idx]
+                            .operands
+                            .iter()
+                            .any(|op| is_prot(op.virtual_register))
+                    {
+                        touched_protected = true;
+                    }
+                    if block.instructions[inst_idx].operands.iter().any(|operand| {
+                        matches!(
+                            operand.access,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         )
-                        | None => pointer_access(&inst.kind)
-                            .filter(|&(writes, ..)| writes)
-                            .and_then(|_| inst.operands.first())
-                            .and_then(|op| frame_slot_ptr.get(op.virtual_register.0))
-                            .and_then(|&(slot, _)| match slot {
-                                FrameStorageSlotId::Local(local) => Some(local),
-                                FrameStorageSlotId::Incoming { .. }
-                                | FrameStorageSlotId::Outgoing(_)
-                                | FrameStorageSlotId::ActivationBase => None,
-                            }),
-                    };
-                    frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
-                };
-                let host_idx = block
-                    .instructions
-                    .iter()
-                    .rposition(|inst| {
-                        is_provenance_transfer_host(
-                            inst,
-                            protected_foreign_ops,
-                            protected_foreign_return_insts,
-                        ) && !is_removable_local_store(inst)
-                            && !inst.kind.is_pure_flag_setter()
-                    })
-                    .or_else(|| {
-                        block.instructions.iter().rposition(|inst| {
-                            is_provenance_transfer_host(
-                                inst,
-                                protected_foreign_ops,
-                                protected_foreign_return_insts,
-                            ) && !is_removable_local_store(inst)
-                        })
-                    })
-                    .or_else(|| {
-                        block.instructions.iter().rposition(|inst| {
-                            is_provenance_transfer_host(
-                                inst,
-                                protected_foreign_ops,
-                                protected_foreign_return_insts,
-                            )
-                        })
-                    });
-                let to_term = scratch.to_term.reset();
-                let to_host = scratch.to_host.reset();
-                for p in transferred_provs.drain(..) {
-                    // Keep dead-instruction obligations off conditional-branch terminators
-                    // whenever a surviving host instruction exists in the block, so
-                    // downstream `if_convert` is not blocked from converting diamonds.
-                    let prefer_host =
-                        is_conditional_branch_term && p.has_any_obligations() && host_idx.is_some();
-                    let term_ok = if p.edges.is_empty() {
-                        can_transfer_to_term && !prefer_host
-                    } else {
-                        can_transfer_edges_to_term
-                    };
-                    if term_ok {
-                        to_term.push(p);
-                    } else {
-                        to_host.push(p);
+                    }) {
+                        inner_deleted_had_use = true;
                     }
+                    if blocks_with_copies[b_idx]
+                        || !block.instructions[inst_idx].kind.preserves_external_loads()
+                    {
+                        dead_may_affect_forward = true;
+                    }
+                    drop_indices.push(inst_idx);
+                    drop_transfer.push(transfer_provenance);
                 }
-                if !to_term.is_empty() {
-                    let tp = term_prov_mut(&mut block.terminator);
-                    merge_transfers(tp, to_term.drain(..));
-                }
-                if !to_host.is_empty()
-                    && let Some(idx) = host_idx
-                {
-                    let host = &mut block.instructions[idx];
-                    merge_transfers(&mut host.provenance, to_host.drain(..));
+                if !drop_indices.is_empty() {
+                    transferred_provs.clear();
+                    let block = &mut function.blocks[b_idx];
+                    for (&inst_idx, &transfer_provenance) in
+                        drop_indices.iter().zip(drop_transfer.iter())
+                    {
+                        if transfer_provenance {
+                            transferred_provs
+                                .push(std::mem::take(&mut block.instructions[inst_idx].provenance));
+                        }
+                    }
+                    let mut drop_pos = 0usize;
+                    let mut write = 0usize;
+                    for read in 0..orig_len {
+                        if drop_pos < drop_indices.len() && drop_indices[drop_pos] == read {
+                            drop_pos += 1;
+                        } else {
+                            if write != read {
+                                block.instructions.swap(write, read);
+                            }
+                            write += 1;
+                        }
+                    }
+                    block.instructions.truncate(write);
+                    if !transferred_provs.is_empty() {
+                        let is_conditional_branch_term = matches!(
+                            block.terminator,
+                            SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                        );
+                        let is_removable_local_store = |inst: &SelectedInstruction| -> bool {
+                            let frame_slot = match inst.kind.writes_frame_slot() {
+                                Some(FrameStorageSlotId::Local(local)) => Some(local),
+                                Some(
+                                    FrameStorageSlotId::Incoming { .. }
+                                    | FrameStorageSlotId::Outgoing(_)
+                                    | FrameStorageSlotId::ActivationBase,
+                                )
+                                | None => pointer_access(&inst.kind)
+                                    .filter(|&(writes, ..)| writes)
+                                    .and_then(|_| inst.operands.first())
+                                    .and_then(|op| frame_slot_ptr.get(op.virtual_register.0))
+                                    .and_then(|&(slot, _)| match slot {
+                                        FrameStorageSlotId::Local(local) => Some(local),
+                                        FrameStorageSlotId::Incoming { .. }
+                                        | FrameStorageSlotId::Outgoing(_)
+                                        | FrameStorageSlotId::ActivationBase => None,
+                                    }),
+                            };
+                            frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
+                        };
+                        let host_idx = block
+                            .instructions
+                            .iter()
+                            .rposition(|inst| {
+                                is_provenance_transfer_host(
+                                    inst,
+                                    protected_foreign_ops,
+                                    protected_foreign_return_insts,
+                                ) && !is_removable_local_store(inst)
+                                    && !inst.kind.is_pure_flag_setter()
+                            })
+                            .or_else(|| {
+                                block.instructions.iter().rposition(|inst| {
+                                    is_provenance_transfer_host(
+                                        inst,
+                                        protected_foreign_ops,
+                                        protected_foreign_return_insts,
+                                    ) && !is_removable_local_store(inst)
+                                })
+                            })
+                            .or_else(|| {
+                                block.instructions.iter().rposition(|inst| {
+                                    is_provenance_transfer_host(
+                                        inst,
+                                        protected_foreign_ops,
+                                        protected_foreign_return_insts,
+                                    )
+                                })
+                            });
+                        let to_term = scratch.to_term.reset();
+                        let to_host = scratch.to_host.reset();
+                        for p in transferred_provs.drain(..) {
+                            // Keep dead-instruction obligations off conditional-branch terminators
+                            // whenever a surviving host instruction exists in the block, so
+                            // downstream `if_convert` is not blocked from converting diamonds.
+                            let prefer_host = is_conditional_branch_term
+                                && p.has_any_obligations()
+                                && host_idx.is_some();
+                            let term_ok = if p.edges.is_empty() {
+                                can_transfer_to_term && !prefer_host
+                            } else {
+                                can_transfer_edges_to_term
+                            };
+                            if term_ok {
+                                to_term.push(p);
+                            } else {
+                                to_host.push(p);
+                            }
+                        }
+                        if !to_term.is_empty() {
+                            let tp = term_prov_mut(&mut block.terminator);
+                            merge_transfers(tp, to_term.drain(..));
+                        }
+                        if !to_host.is_empty()
+                            && let Some(idx) = host_idx
+                        {
+                            let host = &mut block.instructions[idx];
+                            merge_transfers(&mut host.provenance, to_host.drain(..));
+                        }
+                    }
+                    changed = true;
+                    inner_deleted = true;
                 }
             }
-            if block.instructions.len() != orig_len {
-                changed = true;
+            if !inner_deleted || !inner_deleted_had_use {
+                break;
+            }
+            collect_storage_uses(function, used);
+            for block in &function.blocks {
+                collect_block_uses(block, used);
             }
         }
-        if operands_changed || deleted_memory_inst {
+        if deleted_memory_inst {
+            any_deleted_mem_or_addr = true;
+        }
+        if dse_enabled && (operands_changed || deleted_memory_inst) {
             need_dead_store_pass = true;
         }
         if need_dead_store_pass {
             need_dead_store_pass = false;
-            if !slot_sizes.is_empty() && has_any_store_or_zero {
-                collect_const_u64_into(function, is_multi_def, const_u64);
-                if !non_escaping_slots.is_empty()
-                    && scratch.dse_scratch.eliminate_dead_local_stores(
-                        function,
-                        DseFacts {
+            if !slot_sizes.is_empty()
+                && has_any_store_or_zero
+                && (!non_escaping_slots.is_empty() || has_structural_or_inlined_slots)
+            {
+                let entry_has_candidate_writes = has_structural_or_inlined_slots
+                    && function
+                        .blocks
+                        .iter()
+                        .find(|block| block.id == function.entry_block)
+                        .is_some_and(|entry_block| {
+                            let mut writes = 0u8;
+                            for inst in &entry_block.instructions {
+                                if matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::ZeroBytes
+                                        | SelectedInstructionKind::CopyBytes
+                                ) || direct_frame_access(&inst.kind).is_some_and(
+                                    |(slot, is_write, _, _)| {
+                                        is_write && matches!(slot, FrameStorageSlotId::Local(_))
+                                    },
+                                ) || (pointer_access(&inst.kind)
+                                    .is_some_and(|(is_write, _, _)| is_write)
+                                    && !is_streaming_store(&inst.kind))
+                                {
+                                    writes += 1;
+                                    if writes >= 2 {
+                                        return true;
+                                    }
+                                }
+                            }
+                            false
+                        });
+                let run_dse = !non_escaping_slots.is_empty();
+                if run_dse || entry_has_candidate_writes {
+                    if has_zero_or_copy {
+                        collect_const_u64_into(function, is_multi_def, const_u64);
+                    }
+                    if run_dse
+                        && scratch.dse_scratch.eliminate_dead_local_stores(
+                            function,
+                            DseFacts {
+                                slot_sizes,
+                                local_slots: non_escaping_slots,
+                                frame_slot_ptr,
+                                structural_edge_read_slots,
+                                const_u64,
+                                protected_origin_insts,
+                            },
+                        )
+                    {
+                        changed = true;
+                        dse_changed = true;
+                        any_deleted_mem_or_addr = true;
+                        touched_protected = true;
+                    }
+                    if entry_has_candidate_writes
+                        && eliminate_entry_block_dead_zero_init(
+                            &mut scratch.dse_scratch,
+                            function,
                             slot_sizes,
-                            local_slots: non_escaping_slots,
                             frame_slot_ptr,
-                            structural_edge_read_slots,
+                            is_multi_def,
                             const_u64,
                             protected_origin_insts,
-                        },
-                    )
-                {
-                    changed = true;
-                }
-                if eliminate_entry_block_dead_zero_init(
-                    &mut scratch.dse_scratch,
-                    function,
-                    slot_sizes,
-                    frame_slot_ptr,
-                    is_multi_def,
-                    const_u64,
-                    protected_origin_insts,
-                ) {
-                    changed = true;
+                        )
+                    {
+                        changed = true;
+                        dse_changed = true;
+                        any_deleted_mem_or_addr = true;
+                        touched_protected = true;
+                    }
                 }
             }
         }
@@ -1868,7 +2078,12 @@ fn run_dce_and_copy_prop(
             may_have_et_binding = has_active;
             if et_changed {
                 changed = true;
-                need_dead_store_pass = true;
+                et_changed_outer = true;
+                any_deleted_mem_or_addr = true;
+                touched_protected = true;
+                if dse_enabled {
+                    need_dead_store_pass = true;
+                }
                 need_escaped_rebuild = true;
             }
         }
@@ -1876,16 +2091,29 @@ fn run_dce_and_copy_prop(
         if changed {
             any_changed = true;
         }
+        if touched_protected {
+            need_prot_rebuild = true;
+        }
         need_ptr_rebuild = operands_changed;
         if operands_changed || deleted_memory_inst {
             need_escaped_rebuild = true;
         }
         need_single_block_rebuild = operands_changed;
-        if !changed {
+        if !changed
+            || (!operands_changed
+                && !deleted_memory_inst
+                && !dse_changed
+                && !et_changed_outer
+                && !dead_may_affect_forward
+                && !touched_protected)
+        {
             break;
         }
     }
-    any_changed
+    DceOutcome {
+        changed: any_changed,
+        deleted_mem_or_addr: any_deleted_mem_or_addr,
+    }
 }
 
 #[cfg(test)]

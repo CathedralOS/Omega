@@ -133,10 +133,10 @@ macro_rules! presence_flags {
 pub fn machine_effect_catalog_identity(
     catalog: &MachineEffectCatalog,
 ) -> MachineEffectCatalogIdentity {
-    let mut hasher = wire::crypto::blake3::Hasher::new();
-    hasher.update(b"omega.terminal-machine-effect-catalog.v44\0");
-    hasher.update(&catalog.target.identity_bytes());
-    hasher.update(&catalog.register_constraints.bytes());
+    let mut encoded = Vec::with_capacity(65_536);
+    encoded.extend_from_slice(b"omega.terminal-machine-effect-catalog.v44\0");
+    encoded.extend_from_slice(&catalog.target.identity_bytes());
+    encoded.extend_from_slice(&catalog.register_constraints.bytes());
     // Hash explicit presence bits before the flattened `selected_keys` list so
     // moving a key between two optional slots changes the digest even when the
     // flattened list of present keys is unchanged.
@@ -153,32 +153,32 @@ pub fn machine_effect_catalog_identity(
         bits_to_float32, bits_to_float64, save_floating_control,
         restore_floating_control, float_result_trapping, float_result_saturating
     );
-    hasher.update(&key_presence);
-    encode_len(&mut hasher, catalog.selected_keys.call_unit.len());
-    encode_len(&mut hasher, catalog.selected_keys.call_unit_mixed.len());
-    encode_len(&mut hasher, catalog.selected_keys.call_scalar.len());
-    encode_len(&mut hasher, catalog.selected_keys.call_aggregate.len());
-    encode_len(&mut hasher, catalog.selected_keys.invoke_no_normal.len());
+    encoded.extend_from_slice(&key_presence);
+    encode_len(&mut encoded, catalog.selected_keys.call_unit.len());
+    encode_len(&mut encoded, catalog.selected_keys.call_unit_mixed.len());
+    encode_len(&mut encoded, catalog.selected_keys.call_scalar.len());
+    encode_len(&mut encoded, catalog.selected_keys.call_aggregate.len());
+    encode_len(&mut encoded, catalog.selected_keys.invoke_no_normal.len());
     for key in &catalog.selected_keys.invoke_no_normal {
-        encode_constraint_key_into(&mut hasher, *key);
+        encode_constraint_key_into(&mut encoded, *key);
     }
     encode_len(
-        &mut hasher,
+        &mut encoded,
         catalog.selected_keys.call_normalized_foreign.len(),
     );
-    encode_len(&mut hasher, catalog.selected_keys.return_aggregate.len());
+    encode_len(&mut encoded, catalog.selected_keys.return_aggregate.len());
     let selected_keys = catalog.selected_keys.in_identity_order();
-    encode_len(&mut hasher, selected_keys.len());
+    encode_len(&mut encoded, selected_keys.len());
     for key in selected_keys {
-        encode_constraint_key_into(&mut hasher, key);
+        encode_constraint_key_into(&mut encoded, key);
     }
-    encode_len(&mut hasher, catalog.declarations.len());
+    encode_len(&mut encoded, catalog.declarations.len());
     for declaration in &catalog.declarations {
-        hasher.update(&semantic_kind_tag(declaration.semantic).to_le_bytes());
+        encoded.extend_from_slice(&semantic_kind_tag(declaration.semantic).to_le_bytes());
         if let Some(payload) = semantic_kind_payload(declaration.semantic) {
-            hasher.update(&[payload]);
+            encoded.push(payload);
         }
-        encode_constraint_key_into(&mut hasher, declaration.constraint);
+        encode_constraint_key_into(&mut encoded, declaration.constraint);
         let mem_tag = memory_effect_tag(declaration.memory);
         let trap_tag = trap_behavior_tag!(MachineTrapBehavior, declaration.trap);
         let barrier_tag = match declaration.barrier {
@@ -205,11 +205,11 @@ pub fn machine_effect_catalog_identity(
         };
         match alignment {
             None => {
-                hasher.update(&[mem_tag, trap_tag, barrier_tag, call_tag, cleanup_tag]);
+                encoded.extend_from_slice(&[mem_tag, trap_tag, barrier_tag, call_tag, cleanup_tag]);
             }
             Some(pre_call_stack_alignment) => {
                 let align = pre_call_stack_alignment.to_le_bytes();
-                hasher.update(&[
+                encoded.extend_from_slice(&[
                     mem_tag,
                     trap_tag,
                     barrier_tag,
@@ -220,11 +220,13 @@ pub fn machine_effect_catalog_identity(
                 ]);
             }
         }
-        encode_len(&mut hasher, declaration.alternatives.len());
+        encode_len(&mut encoded, declaration.alternatives.len());
         for alternative in declaration.alternatives.iter() {
-            encode_machine_alternative_identity(&mut hasher, alternative);
+            encode_machine_alternative_identity(&mut encoded, alternative);
         }
     }
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    hasher.update(&encoded);
     MachineEffectCatalogIdentity::from_bytes(hasher.finalize().into())
 }
 
