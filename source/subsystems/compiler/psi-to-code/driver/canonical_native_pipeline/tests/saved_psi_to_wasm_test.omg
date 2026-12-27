@@ -30,7 +30,8 @@ public data SavedPsiWasmTestBuffers {
 public data SavedPsiWasmTestFn = machine(buffers: @mutable SavedPsiWasmTestBuffers, backend: @mutable |stack|::ModuleWorkspace) crashes? Trap;
 
 public machine with_saved_psi_wasm_bufs<const Test: SavedPsiWasmTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffers: SavedPsiWasmTestBuffers;
     // Establish the artifact fixture and the backend tables separately.
     mutable backend: |stack|::ModuleWorkspace;
@@ -49,7 +50,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -112,7 +114,8 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires first.length == second.length && byte_index <= first.length
-        terminates by first.length - byte_index {
+        terminates by first.length - byte_index
+    {
         transition byte_index >= first.length {
             true -> true,
             false ->
@@ -140,7 +143,8 @@ machine contains_subsequence(
         pattern_index: u64
     ) -> bool8
         requires start_offset <= source.length && pattern.length <= source.length - start_offset && pattern_index <= pattern.length
-        terminates by pattern.length - pattern_index {
+        terminates by pattern.length - pattern_index
+    {
         transition pattern_index >= pattern.length {
             true -> true,
             false ->
@@ -157,7 +161,8 @@ machine contains_subsequence(
         start_offset: u64
     ) -> bool8
         requires start_offset <= source.length
-        terminates by source.length - start_offset {
+        terminates by source.length - start_offset
+    {
         transition pattern.length > source.length - start_offset {
             true -> false,
             false ->
@@ -576,7 +581,8 @@ machine build_multi_block_diamond_psiart_v4(
         index: u64
     )
         requires index <= 17
-        terminates by 17 - index {
+        terminates by 17 - index
+    {
         transition index < 17 {
             false -> {},
             true -> {
@@ -746,7 +752,8 @@ machine build_parameterized_entry_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers,
     count: u64
 ) -> |canonical_publish|::CanonicalPublishResult
-    requires count >= 2 && count <= 17 {
+    requires count >= 2 && count <= 17
+{
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::compute_total_sum");
@@ -803,7 +810,8 @@ machine build_parameterized_entry_psiart_v4(
         index: u64
     )
         requires index <= count && count <= 17
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> {},
             true -> {
@@ -863,7 +871,8 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
 
     // 1. Constant addition: main() -> u64 { 19u64 +% 23u64 } (= 42).
@@ -895,7 +904,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     // Verify Type section (`0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7E`),
     // Function section (`0x03, 0x02, 0x01, 0x00`),
     // Export section (`0x07, 0x08, 0x01, 0x04, 'm','a','i','n', 0x00, 0x00`),
-    // and exact lowered body opcodes (`i64.const 19; local.set 0; i64.const 23; local.set 1; local.get 0; local.get 1; i64.add; local.set 2; local.get 2; end`).
+    // and exact optimized body opcodes (`i64.const 19; i64.const 23; i64.add; end`).
     let expected_type_and_func: [u8; 11] = [
         0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Eu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8
     ];
@@ -904,24 +913,12 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
         0x07u8, 0x08u8, 0x01u8, 0x04u8, 0x6Du8, 0x61u8, 0x69u8, 0x6Eu8, 0x00u8, 0x00u8
     ];
     require_true(bytes_equal(@buffers.wasm_output[19u64..29u64], @expected_export[..]));
-    let expected_body_ops: [u8; 18] = [
+    let expected_body_ops: [u8; 6] = [
         0x42u8,
         19u8, // i64.const 19
-        0x21u8,
-        0x00u8, // local.set 0
         0x42u8,
         23u8, // i64.const 23
-        0x21u8,
-        0x01u8, // local.set 1
-        0x20u8,
-        0x00u8, // local.get 0
-        0x20u8,
-        0x01u8, // local.get 1
         0x7Cu8, // i64.add
-        0x21u8,
-        0x02u8, // local.set 2
-        0x20u8,
-        0x02u8, // local.get 2
         0x0Bu8 // end
     ];
     require_true(contains_subsequence(@buffers.wasm_output[0u64..compiled.wasm_byte_length], @expected_body_ops[..]));
@@ -943,15 +940,15 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     require_true(compiled_calc.entry_has_result && compiled_calc.entry_result_val_type == 0x7Fu8); // bool -> i32
     require_true(compiled_calc.wasm_byte_length > 8u64 && compiled_calc.wasm_byte_length <= 8192u64);
     let calc_byte_length: u64 = compiled_calc.wasm_byte_length;
-    let sub_seq: [u8; 3] = [0x7Du8, 0x21u8, 0x02u8]; // i64.sub; local.set 2
-    let mul_seq: [u8; 3] = [0x7Eu8, 0x21u8, 0x03u8]; // i64.mul; local.set 3
-    let and_seq: [u8; 3] = [0x83u8, 0x21u8, 0x04u8]; // i64.and; local.set 4
-    let or_seq: [u8; 3] = [0x84u8, 0x21u8, 0x05u8]; // i64.or; local.set 5
-    let xor_seq: [u8; 3] = [0x85u8, 0x21u8, 0x06u8]; // i64.xor; local.set 6
-    let shl_seq: [u8; 3] = [0x86u8, 0x21u8, 0x08u8]; // i64.shl; local.set 8
-    let shru_seq: [u8; 3] = [0x88u8, 0x21u8, 0x09u8]; // i64.shr_u; local.set 9
-    let ltu_seq: [u8; 3] = [0x54u8, 0x21u8, 0x0Au8]; // i64.lt_u; local.set 10
-    let eqz_seq: [u8; 3] = [0x45u8, 0x21u8, 0x0Bu8]; // i32.eqz; local.set 11
+    // Constants propagate and single-use locals elide; `!(v10 < 50)` folds to `i64.ge_u`.
+    let sub_seq: [u8; 3] = [0x7Du8, 0x22u8, 0x00u8]; // i64.sub; local.tee 0
+    let mul_seq: [u8; 3] = [0x42u8, 8u8, 0x7Eu8]; // i64.const 8; i64.mul
+    let and_seq: [u8; 3] = [0x42u8, 50u8, 0x83u8]; // i64.const 50; i64.and
+    let or_seq: [u8; 3] = [0x42u8, 8u8, 0x84u8]; // i64.const 8; i64.or
+    let xor_seq: [u8; 3] = [0x20u8, 0x00u8, 0x85u8]; // local.get 0; i64.xor
+    let shl_seq: [u8; 3] = [0x42u8, 8u8, 0x86u8]; // i64.const 8; i64.shl
+    let shru_seq: [u8; 3] = [0x42u8, 8u8, 0x88u8]; // i64.const 8; i64.shr_u
+    let geu_seq: [u8; 4] = [0x42u8, 50u8, 0x5Au8, 0x0Bu8]; // i64.const 50; i64.ge_u; end
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @sub_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @mul_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @and_seq[..]));
@@ -959,8 +956,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @xor_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @shl_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @shru_seq[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @ltu_seq[..]));
-    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @eqz_seq[..]));
+    require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @geu_seq[..]));
 }
 
 public machine test_wrapping_integer_carriers(
@@ -968,17 +964,19 @@ public machine test_wrapping_integer_carriers(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
     let half: |scalar_body|::ScalarType = |scalar_body|::signed_type(16);
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     // 127i8 <<% 9u64 == -2. Reduce the count before shifting, then
-    // sign-extend the wrapped byte before storing it in an i32 local.
-    let narrow: [u8; 8] = [0xA7, 0x41, 7, 0x71, 0x74, 0xC0, 0x21, 2];
+    // sign-extend the wrapped byte. Constant-cast folding turns `i64.const 9; i32.wrap_i64`
+    // into `i32.const 9` and local optimization drops the unread result local.
+    let narrow: [u8; 8] = [0x41, 9, 0x41, 7, 0x71, 0x74, 0xC0, 0x0B];
     check(buffers, backend, byte, 127, word, 9, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @narrow[..]);
-    let wide: [u8; 4] = [0xAD, 0x88, 0x21, 2];
+    let wide: [u8; 4] = [0x42, 1, 0x88, 0x0B];
     check(buffers, backend, word, 63, byte, 1, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, @wide[..]);
-    let sum: [u8; 4] = [0x6A, 0xC1, 0x21, 2];
+    let sum: [u8; 3] = [0x6A, 0xC1, 0x0B];
     check(buffers, backend, half, 32767, half, 1, |scalar_body|::WRAPPING_INTEGER_ADD, @sum[..]);
 
     // Saturation selects the carrier bound when the operand magnitude
@@ -987,7 +985,7 @@ public machine test_wrapping_integer_carriers(
     let clamp: [u8; 4] = [0x54, 0x1b, 0xa7, 0xc0];
     check(buffers, backend, byte, 127, byte, 1, |scalar_body|::SATURATING_INTEGER_ADD, @clamp[..]);
     check(buffers, backend, byte, 18446744073709551488, byte, 1, |scalar_body|::SATURATING_INTEGER_SUBTRACT, @clamp[..]);
-    let product: [u8; 4] = [0x50, 0x1b, 0x80, 0x20];
+    let product: [u8; 5] = [0x50, 0x1b, 0x80, 0x42, 2];
     check(buffers, backend, word, 18446744073709551615, word, 2, |scalar_body|::SATURATING_INTEGER_MULTIPLY, @product[..]);
 
     // A negative count must be reduced before it is narrowed to i32.
@@ -998,8 +996,12 @@ public machine test_wrapping_integer_carriers(
 
     // Widen the signed left operand for i8 < u64. For u64 == i64,
     // identical bits do not imply equal values when i64 is negative.
-    let ordering: [u8; 10] = [0xAC, 0x20, 1, 0x54, 0x20, 0, 0x41, 0, 0x48, 0x72];
-    let equality: [u8; 8] = [0x51, 0x20, 1, 0x42, 0, 0x53, 0x45, 0x71];
+    // Constant propagation folds `i32.const -1; i64.extend_i32_s` to `i64.const -1`
+    // and peephole inversion turns `i64.lt_s; i32.eqz` into `i64.ge_s`.
+    let ordering: [u8; 11] = [
+        0x42, 0x7F, 0x42, 0x00, 0x54, 0x41, 0x7F, 0x41, 0x00, 0x48, 0x72
+    ];
+    let equality: [u8; 7] = [0x51, 0x42, 0x7F, 0x42, 0x00, 0x59, 0x71];
     check(buffers, backend, byte, 18446744073709551615, word, 0, |scalar_body|::INTEGER_LESS_THAN, @ordering[..]);
     check(buffers, backend, word, 18446744073709551615, signed, 18446744073709551615, |scalar_body|::INTEGER_EQUAL, @equality[..]);
 
@@ -1013,7 +1015,8 @@ public machine test_wrapping_integer_carriers(
         operation: u8,
         expected: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, left_type, left, right_type, right, true, operation);
         require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
         let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
@@ -1035,7 +1038,8 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Seventeen blocks with four values each fit the module's pools.
     // The last transfer must resolve block 17 and return local 67.
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -1088,41 +1092,15 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     let end: u64 = size.next_cursor +| (size.value as u64);
     require_true(size.next_cursor < end && end <= bytes.length);
     let body: @[u8] = @bytes[size.next_cursor..end];
-    // A single group of 68 i64 locals, with no dispatch counter.
-    require_true(body.length >= 3 && body[0] == 1 && body[1] == 68 && body[2] == |atomics|::BLOCK_VAL_I64);
-    require_true(linear_assignments(body, 3, 0));
-
-    machine linear_assignments(
-        body: @[u8],
-        cursor: u64,
-        index: u64
-    ) -> bool8
-        requires index <= 68
-        terminates by 68 - index {
-        transition {
-            cursor >= body.length -> false,
-            index == 68 -> {
-                // local.get 67, return, unreachable, end.
-                let tail: [u8; 5] = [0x20, 67, 0x0f, 0x00, 0x0b];
-                bytes_equal(@body[cursor..], @tail[..])
-            },
-            body[cursor] != 0x42 -> false,
-            _ -> {
-                let value: |leb|::DecodeU64Result = |leb|::decode_i64_bits(body, cursor + 1);
-                let set: u64 = value.next_cursor;
-                transition {
-                    value.status != |leb|::CODEC_OK || value.value != index || set >= body.length || body[set] != 0x21 -> false,
-                    _ -> {
-                        let local: |leb|::DecodeU32Result = |leb|::decode_u32(body, set + 1);
-                        transition local.status == |leb|::CODEC_OK && (local.value as u64) == index {
-                            true -> linear_assignments(body, local.next_cursor, index + 1),
-                            false -> false
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Local optimization propagates the final constant 67 across the 17
+    // fallthrough blocks and eliminates all 68 dead constant locals, leaving
+    // zero local declarations and no dispatch `br_table`:
+    //   0 locals; i64.const 67; return; unreachable; end.
+    require_true(body.length >= 2 && body[0] == 0 && body[1] == 0x42);
+    let final_const: |leb|::DecodeU64Result = |leb|::decode_i64_bits(body, 2);
+    let tail: [u8; 3] = [0x0f, 0x00, 0x0b];
+    require_true(final_const.status == |leb|::CODEC_OK && final_const.value == 67 && final_const.next_cursor <= body.length);
+    require_true(bytes_equal(@body[final_const.next_cursor..], @tail[..]));
 
     machine fill(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -1130,7 +1108,8 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
         index: u64
     )
         requires index <= 68
-        terminates by 68 - index {
+        terminates by 68 - index
+    {
         transition index < 68 {
             false -> {},
             true -> {
@@ -1170,7 +1149,8 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
 
     // 1. Multi-block diamond CFG with conditional branch and parallel block-argument join.
@@ -1229,8 +1209,9 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
     require_true(compiled_call.section_count == 4u64);
     require_true(compiled_call.wasm_byte_length > 8u64 && compiled_call.wasm_byte_length <= 8192u64);
     let call_byte_length: u64 = compiled_call.wasm_byte_length;
-    // Expected `call 1; local.set 2; local.get 2; end` in main function body.
-    let expected_call_seq: [u8; 7] = [0x10u8, 0x01u8, 0x21u8, 0x02u8, 0x20u8, 0x02u8, 0x0Bu8];
+    // Leaf wrapping-add helper `add_pair` is exposed inline into `main` by
+    // 2-pass arithmetic exposure: `i64.const 17; i64.const 25; i64.add; end`.
+    let expected_call_seq: [u8; 6] = [0x42u8, 17u8, 0x42u8, 25u8, 0x7Cu8, 0x0Bu8];
     require_true(contains_subsequence(@buffers.wasm_output[0u64..call_byte_length], @expected_call_seq[..]));
 }
 
@@ -1239,7 +1220,8 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
     require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
     // An undersized identity table must refuse before writing the module.
@@ -1322,7 +1304,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
 
     // 1. Parameterized u64 component + WIT rendering with camelCase/snake_case -> kebab-case normalization.
@@ -1461,7 +1444,8 @@ public machine test_component_flat_parameter_limit(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let flat: |canonical_publish|::CanonicalPublishResult = build_parameterized_entry_psiart_v4(buffers, 16);
     require_true(flat.ok && flat.written <= buffers.artifact_bytes.length);
     let direct: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
@@ -1503,7 +1487,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true, |scalar_body|::WRAPPING_INTEGER_ADD);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
@@ -1681,7 +1666,8 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
     backend: @mutable |stack|::ModuleWorkspace
 )
     satisfies SavedPsiToWasmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     seed_call(buffers);
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     extend_signature(@mutable buffers.publish_input, word, 2);
@@ -1719,7 +1705,8 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
         index: u64
     )
         requires index <= 9
-        terminates by 9 - index {
+        terminates by 9 - index
+    {
         transition index < 9 {
             false -> {},
             true -> {
@@ -1739,7 +1726,8 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
         index: u64
     )
         requires index <= ops.length && ops.length == 120
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         transition index < ops.length {
             false -> {},
             true -> {

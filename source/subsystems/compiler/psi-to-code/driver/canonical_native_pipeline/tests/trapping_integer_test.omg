@@ -28,7 +28,8 @@ public data TrappingIntegerTestBufs {
 public data TrappingIntegerTestFn = machine(bufs: @mutable TrappingIntegerTestBufs) crashes? Trap;
 
 public machine with_integer_bufs<const Test: TrappingIntegerTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TrappingIntegerTestBufs;
     Test(@mutable bufs);
 }
@@ -44,7 +45,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -60,7 +62,8 @@ machine text_has_u32(
     index: u64
 ) -> bool8
     requires byte_length <= 131072u64 && byte_length <= bytes.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     transition index + 3u64 < byte_length {
         false -> false,
         true -> {
@@ -85,7 +88,8 @@ machine publish_trapping(
     operand_const: u64,
     crash_mask: u8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -177,7 +181,8 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = publish_trapping(
         bufs,
         |structural|::TRAPPING_SHIFT_RIGHT,
@@ -318,7 +323,8 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Narrow signed left shift (i16 << u8): count bound check + narrow SXTH overflow check.
     let narrow_len: u64 = publish_trapping(
         bufs,
@@ -381,7 +387,8 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_SHIFT_RIGHT, |scalar_body|::signed_type(16), |scalar_body|::unsigned_type(64), 2, 16, 0);
     require_ok(length > 0 && length <= 16384);
     let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -418,7 +425,8 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(64);
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -426,7 +434,7 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
     // The start wrapper's independent result check cannot stand in for it.
     let limit: u32 = 0x00400454u32; // i64.lt_u, if empty, unreachable
     let pair: u32 = 0x00400471u32; // i32.and, if empty, unreachable
-    let count: u32 = 0x00400445u32; // i32.eqz, if empty, unreachable
+    let count: u32 = 0x0040045Au32; // i64.ge_u, if empty, unreachable (i64.lt_u; i32.eqz inverted by peephole)
     check(bufs, |structural|::TRAPPING_ADD, byte, byte, 127, 1, limit);
     check(bufs, |structural|::TRAPPING_SUBTRACT, word, word, 0, 1, limit);
     check(bufs, |structural|::TRAPPING_MULTIPLY, signed, signed, 4611686018427387904, 2, limit);
@@ -446,7 +454,8 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
         other: u64,
         guard: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let length: u64 = publish_trapping(bufs, primitive, result, operand, value, other, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_wasm(
@@ -467,7 +476,8 @@ public machine test_binary_traps_reach_checked_native_forms(
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_form(bufs, |structural|::TRAPPING_ADD, |scalar_body|::unsigned_type(32));
     check_form(bufs, |structural|::TRAPPING_SUBTRACT, |scalar_body|::signed_type(8));
     check_form(bufs, |structural|::TRAPPING_MULTIPLY, |scalar_body|::unsigned_type(64));
@@ -480,7 +490,8 @@ public machine test_binary_traps_reach_checked_native_forms(
         primitive: u8,
         ty: |scalar_body|::ScalarType
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let length: u64 = publish_trapping(bufs, primitive, ty, ty, 2, 16, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -511,7 +522,8 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
     bufs: @mutable TrappingIntegerTestBufs
 )
     satisfies TrappingIntegerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_convert(bufs, |scalar_body|::signed_type(8), |scalar_body|::unsigned_type(64));
     check_convert(bufs, |scalar_body|::unsigned_type(32), |scalar_body|::signed_type(8));
 
@@ -520,7 +532,8 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
         source: |scalar_body|::ScalarType,
         result: |scalar_body|::ScalarType
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_CONVERT, result, source, 5, 0, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let x86: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
