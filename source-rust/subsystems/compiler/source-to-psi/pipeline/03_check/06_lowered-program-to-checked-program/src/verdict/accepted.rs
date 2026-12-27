@@ -157,7 +157,7 @@ fn format_advisories(
 /// order. Each machine runs its own refutation searches over its own
 /// deferred inputs, and a large program has about a thousand of them, so
 /// the searches run on the invocation's workers. Outside a budget they
-/// stay on this thread: Rayon's global pool has small stacks.
+/// stay on this thread.
 fn impossible_arms_for<'program>(
     elaboration: &'program Elaboration,
     warnings_for: impl Fn(MachineId) -> Option<&'program crate::reports::branch_warnings::Deferred>
@@ -177,28 +177,19 @@ fn impossible_arms_for<'program>(
     if worker_budget::current_workers() == 1 || machines.len() < 2 {
         return machines.into_iter().filter_map(search).collect();
     }
-    use worker_budget::prelude::*;
-    // Schedule machines with the most branches first so tail stragglers
-    // start immediately, then restore original machine order.
-    let mut order: Vec<usize> = (0..machines.len()).collect();
-    order.sort_unstable_by_key(|&machine_index| {
-        let (machine_id, branches) = machines[machine_index];
+    // Rank searches by cost, but write each result to its original position.
+    let mut ordered = vec![None; machines.len()];
+    let mut jobs: Vec<_> = machines.into_iter().zip(&mut ordered).collect();
+    jobs.sort_unstable_by_key(|&((machine_id, branches), _)| {
         let blocks = elaboration
             .module
             .machine(machine_id)
             .map_or(1, |lowered| lowered.blocks.len().max(1));
         std::cmp::Reverse(branches.len().saturating_mul(blocks))
     });
-    let searched: Vec<_> = order
-        .into_par_iter()
-        .with_max_len(1)
-        .map(|machine_index| (machine_index, search(machines[machine_index])))
-        .collect();
-    let mut ordered: Vec<Option<(MachineId, &'program [Branch], &'program [ImpossibleArm])>> =
-        vec![None; machines.len()];
-    for (machine_index, result) in searched {
-        ordered[machine_index] = result;
-    }
+    crate::obligations::machine_batch::for_each_ranked(jobs, |(machine, slot)| {
+        *slot = search(machine);
+    });
     ordered.into_iter().flatten().collect()
 }
 
