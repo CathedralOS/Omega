@@ -241,7 +241,7 @@ pub fn x86_64_machine_effect_catalog(
                     ));
                 }
                 Ok(if matches!(semantic, memory::declared_semantics!()) {
-                    memory::declaration(semantic, constraint, constraints)
+                    memory::declaration(semantic, constraint, constraints)?
                 } else if matches!(
                     semantic,
                     Semantic::CallScalar
@@ -270,6 +270,141 @@ pub fn x86_64_machine_effect_catalog(
     })
 }
 
+macro_rules! dedicated_semantics {
+    () => {
+        Semantic::CallScalar
+            | Semantic::InvokeNoNormal
+            | Semantic::TailCall
+            | Semantic::CallAggregate
+            | Semantic::NormalizedForeignCall
+            | Semantic::HostedExitProcessI32
+            | Semantic::SaveFloatingControl
+            | Semantic::RestoreFloatingControl
+            | Semantic::HostedWriteByteI32
+            | Semantic::Float64ToVector128
+            | Semantic::Vector128ToFloat64
+            | Semantic::BranchIfNonZeroI64
+            | Semantic::BranchIfZeroI64
+            | Semantic::MultiplyAddI64
+            | Semantic::CompareShiftedI64
+            | Semantic::CompareShiftedI32
+            | Semantic::TestShiftedI64
+            | Semantic::TestShiftedI32
+            | Semantic::ShiftedAluI32
+            | Semantic::ShiftedAluI64
+            | Semantic::ExtractBitsU64
+            | Semantic::ConditionalCompareI64
+            | Semantic::ConditionalCompareI64Immediate
+            | Semantic::Load64Pair
+            | Semantic::Store64Pair
+            | Semantic::PackedLoad128Pair
+            | Semantic::PackedStore128Pair
+            | Semantic::PackedStore128Streaming
+            | Semantic::PackedWidenHighU8x16ToI16x8Reg
+            | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
+            | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
+            | Semantic::PackedWidenMulHighI16x8ToI32x4Reg
+            | Semantic::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | Semantic::PackedWidenMulI16x4ToI32x4Reg
+            | Semantic::PackedWidenMulAddI16x4ToI32x4Reg
+            | Semantic::PackedWidenMulI32x2ToI64x2Reg
+            | Semantic::PackedWidenMulHighI32x4ToI64x2Reg
+            | Semantic::PackedWidenMulU32x2ToU64x2Reg
+            | Semantic::PackedWidenMulHighU32x4ToU64x2Reg
+            | Semantic::PackedWidenMulAddI32x2ToI64x2Reg
+            | Semantic::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Semantic::PackedWidenMulAddU32x2ToU64x2Reg
+            | Semantic::PackedWidenMulAddHighU32x4ToU64x2Reg
+            | Semantic::PackedDifferenceReg
+            | Semantic::PackedLoad128FramePair
+            | Semantic::PackedStore128FramePair
+    };
+}
+
+pub(super) fn encoded_memory_summary(
+    memory: MachineEncodedMemoryEffect,
+) -> Result<MachineMemoryEffect, X86_64MachineEffectCatalogValidationError> {
+    match memory {
+        MachineEncodedMemoryEffect::NoneV1
+        | MachineEncodedMemoryEffect::ReadActivationStackV1 { .. }
+        | MachineEncodedMemoryEffect::WriteReturnAddressBelowStackPointerV1 { .. } => {
+            Ok(MachineMemoryEffect::NoneV1)
+        }
+        MachineEncodedMemoryEffect::ReadPointerV1 { .. }
+        | MachineEncodedMemoryEffect::ReadIndexedPointerV1 { .. } => {
+            Ok(MachineMemoryEffect::ReadPointerV1)
+        }
+        MachineEncodedMemoryEffect::WritePointerV1 { .. }
+        | MachineEncodedMemoryEffect::WriteIndexedPointerV1 { .. } => {
+            Ok(MachineMemoryEffect::WritePointerV1)
+        }
+        MachineEncodedMemoryEffect::ReadFrameStorageV1 { .. } => {
+            Ok(MachineMemoryEffect::ReadFrameStorageV1)
+        }
+        MachineEncodedMemoryEffect::WriteFrameStorageV1 { .. } => {
+            Ok(MachineMemoryEffect::WriteFrameStorageV1)
+        }
+        MachineEncodedMemoryEffect::CopyBytesV1 { .. } => Ok(MachineMemoryEffect::CopyBytesV1),
+        MachineEncodedMemoryEffect::ZeroBytesV1 { .. } => Ok(MachineMemoryEffect::ZeroBytesV1),
+        MachineEncodedMemoryEffect::ReadEncodedScalarV1 { .. } => {
+            Ok(MachineMemoryEffect::ReadEncodedScalarV1)
+        }
+        MachineEncodedMemoryEffect::WriteEncodedScalarV1 { .. } => {
+            Ok(MachineMemoryEffect::WriteEncodedScalarV1)
+        }
+        MachineEncodedMemoryEffect::ScanByteSequenceV1 { .. } => {
+            Ok(MachineMemoryEffect::ScanByteSequenceV1)
+        }
+        MachineEncodedMemoryEffect::CompareByteSequencesV1 { .. } => {
+            Ok(MachineMemoryEffect::CompareByteSequencesV1)
+        }
+        MachineEncodedMemoryEffect::PackedBinary16BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedBinary16BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedTernary16BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedVectorLoadBytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedVectorStoreBytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedUnary16To16BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedUnary8To16BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedUnary16To8BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedUnary4To16BytesV1)
+        }
+        MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. } => {
+            Ok(MachineMemoryEffect::PackedUnary16To4BytesV1)
+        }
+        MachineEncodedMemoryEffect::AtomicPointerV1 { .. } => {
+            Ok(MachineMemoryEffect::AtomicPointerV1)
+        }
+        MachineEncodedMemoryEffect::HostedWriteByteV1 { .. }
+        | MachineEncodedMemoryEffect::TemporaryStackStorageV1 { .. }
+        | MachineEncodedMemoryEffect::AtomicFenceV1
+        | MachineEncodedMemoryEffect::ReadTableFieldV1 { .. }
+        | MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1
+        | MachineEncodedMemoryEffect::WriteFixedPointerV1 { .. }
+        | MachineEncodedMemoryEffect::TaskRegisterActivationV1 { .. }
+        | MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 { .. }
+        | MachineEncodedMemoryEffect::InstalledInterruptCpuCheckV1 { .. }
+        | MachineEncodedMemoryEffect::InstalledInterruptTaskCommitV1 { .. }
+        | MachineEncodedMemoryEffect::InstalledInterruptTablePublicationV1 { .. }
+        | MachineEncodedMemoryEffect::CatalogFenceV1 => {
+            Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch)
+        }
+    }
+}
+
 fn declaration(
     semantic: Semantic,
     keys: &SelectedConstraintKeys,
@@ -277,45 +412,6 @@ fn declaration(
     let always = |width| alternative(semantic, 0, MachineAlternativeApplicability::Always, width);
     #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     let alternatives = match semantic {
-        Semantic::ExactDivideU64
-        | Semantic::ExactRemainderU64
-        | Semantic::MultiplyHighU64
-        | Semantic::MultiplyHighI64
-        | Semantic::WrappingRemainderI64
-        | Semantic::WrappingDivideI64
-        | Semantic::ExactDivideI64
-        | Semantic::ExactRemainderI64
-        | Semantic::SaturatingAdd(_)
-        | Semantic::SaturatingSubtract(_)
-        | Semantic::SaturatingDivide(_)
-        | Semantic::SaturatingRemainder(_)
-        | Semantic::SaturatingMultiply(_)
-        | Semantic::TrappingInteger(_)
-        | Semantic::Bmi1AndnI64
-        | Semantic::Bmi1BlsrI64
-        | Semantic::Bmi2BzhiU64
-        | Semantic::BitwiseAndI64
-        | Semantic::BitwiseOrI64
-        | Semantic::BitwiseNotI64
-        | Semantic::Bmi1TrailingZerosU64
-        | Semantic::Bmi1TrailingZerosU32
-        | Semantic::CountOnesU64
-        | Semantic::CountOnesU32
-        | Semantic::Sse42CountOnesU64
-        | Semantic::Sse42CountOnesU32
-        | Semantic::TrailingZerosU64
-        | Semantic::TrailingZerosU32
-        | Semantic::LeadingZerosU64
-        | Semantic::LeadingZerosU32
-        | Semantic::SwapBytesU64
-        | Semantic::SwapBytesU32
-        | Semantic::BitwiseXorI64
-        | Semantic::ByteViewAddress
-        | Semantic::AddShiftedLeftI64
-        | Semantic::WrappingAddI64
-        | Semantic::ExactAddI64 => {
-            vec![always(size(semantic))?]
-        }
         Semantic::ExactSubtractI64 | Semantic::WrappingSubtractI64 => binary_alias_ladder(
             semantic,
             [
@@ -339,19 +435,15 @@ fn declaration(
         | Semantic::ConditionalBranchU64GreaterOrEqual
         | Semantic::ConditionalBranchI64GreaterOrEqual
         | Semantic::ConditionalBranchU64LessOrEqual
-        | Semantic::ConditionalBranchU64GreaterThan => {
-            vec![always(Size::ExactBytes(6))?]
-        }
-        Semantic::WrappingShiftLeftI64
+        | Semantic::ConditionalBranchU64GreaterThan
+        | Semantic::WrappingShiftLeftI64
         | Semantic::WrappingShiftRightI64
         | Semantic::WrappingShiftRightU64
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
-        | Semantic::ExactShiftRightU64 => {
-            vec![always(Size::ExactBytes(6))?]
-        }
+        | Semantic::ExactShiftRightU64 => vec![always(Size::ExactBytes(6))?],
         Semantic::MaterializeI64 => vec![
-            always(size(semantic))?,
+            always(size(semantic)?)?,
             // `xor reg32, reg32` zero materialization clobbers `condition_flags`, so it is
             // exposed as an opt-in alternative separate from flag-preserving `mov`.
             alternative(
@@ -364,49 +456,60 @@ fn declaration(
                 crate::encoder_resolved(2, Some(3)),
             )?,
         ],
-        _ => vec![always(size(semantic))?],
+        _ => vec![always(size(semantic)?)?],
+    };
+    let primary = &alternatives[0].encoded;
+    let memory = encoded_memory_summary(primary.memory)?;
+    let trap = match primary.trap {
+        MachineEncodedTrapBehavior::TrappingIntegerV1 => MachineTrapBehavior::TrappingIntegerV1,
+        MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            if memory == MachineMemoryEffect::AtomicPointerV1 =>
+        {
+            MachineTrapBehavior::MayArchitecturalFaultV1
+        }
+        MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+        | MachineEncodedTrapBehavior::NeverV1 => MachineTrapBehavior::NeverV1,
+        MachineEncodedTrapBehavior::ExplicitCrashV1
+        | MachineEncodedTrapBehavior::HostedExitReturnedV1
+        | MachineEncodedTrapBehavior::HostedWriteFailureV1 => {
+            return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
+        }
+    };
+    let barrier = match primary.control {
+        MachineEncodedControlEffect::ConditionalRelativeBranchV1
+        | MachineEncodedControlEffect::UnconditionalRelativeBranchV1
+        | MachineEncodedControlEffect::ReturnFromActivationStackV1 => MachineBarrier::ControlFlow,
+        MachineEncodedControlEffect::FallThroughOrTrapV1
+        | MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => MachineBarrier::ExternalEffect,
+        MachineEncodedControlEffect::FallThroughV1 => {
+            if memory == MachineMemoryEffect::AtomicPointerV1 {
+                MachineBarrier::ExternalEffect
+            } else {
+                MachineBarrier::None
+            }
+        }
+        MachineEncodedControlEffect::CrashV1
+        | MachineEncodedControlEffect::FallThroughOrStopV1
+        | MachineEncodedControlEffect::PrivilegedStopV1
+        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
+        | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
+        | MachineEncodedControlEffect::DirectRelativeCallV1
+        | MachineEncodedControlEffect::DirectRelativeTailCallV1
+        | MachineEncodedControlEffect::IndirectExternalCallV1
+        | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
+        | MachineEncodedControlEffect::SupervisorCallV1 => {
+            return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
+        }
     };
     Ok(MachineEffectDeclaration {
         semantic,
         constraint: keys
             .for_semantic(semantic)
             .ok_or(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch)?,
-        memory: if matches!(semantic, Semantic::AtomicAccess(_)) {
-            MachineMemoryEffect::AtomicPointerV1
-        } else {
-            MachineMemoryEffect::NoneV1
-        },
-        trap: if matches!(semantic, Semantic::TrappingInteger(_)) {
-            MachineTrapBehavior::TrappingIntegerV1
-        } else if matches!(semantic, Semantic::AtomicAccess(_)) {
-            MachineTrapBehavior::MayArchitecturalFaultV1
-        } else {
-            MachineTrapBehavior::NeverV1
-        },
-        barrier: if matches!(
-            semantic,
-            Semantic::ConditionalBranchNonZero
-                | Semantic::ConditionalBranchZero
-                | Semantic::ConditionalBranchU64LessThan
-                | Semantic::ConditionalBranchI64LessThan
-                | Semantic::ConditionalBranchU64GreaterOrEqual
-                | Semantic::ConditionalBranchI64GreaterOrEqual
-                | Semantic::ConditionalBranchU64LessOrEqual
-                | Semantic::ConditionalBranchU64GreaterThan
-                | Semantic::ReturnScalar
-                | Semantic::ReturnAggregate
-                | Semantic::Jump
-                | Semantic::ReturnUnit
-        ) {
-            MachineBarrier::ControlFlow
-        } else if matches!(
-            semantic,
-            Semantic::TrappingInteger(_) | Semantic::AtomicAccess(_)
-        ) {
-            MachineBarrier::ExternalEffect
-        } else {
-            MachineBarrier::None
-        },
+        memory,
+        trap,
+        barrier,
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
         alternatives: alternatives.into_iter().map(std::sync::Arc::new).collect(),
@@ -489,11 +592,29 @@ fn encoded_effects(
 ) -> Result<MachineEncodedEffects, X86_64MachineEffectCatalogValidationError> {
     let cached = cached_units();
     let plain = MachineEncodedEffects::fallthrough_v1;
-    let clobber_flags = |reads, writes| {
+    let clobber = |reads, writes, range| {
         let mut effects = plain(reads, writes);
-        effects.implicit_unit_clobbers = cached.slice(cached.condition_flags).to_vec();
+        effects.implicit_unit_clobbers = cached.slice(range).to_vec();
         effects
     };
+    let use_unit = |reads, writes, range| {
+        let mut effects = plain(reads, writes);
+        effects.implicit_unit_uses = cached.slice(range).to_vec();
+        effects
+    };
+    let use_def = |reads, writes, uses, defs| {
+        let mut effects = plain(reads, writes);
+        effects.implicit_unit_uses = cached.slice(uses).to_vec();
+        effects.implicit_unit_defs = cached.slice(defs).to_vec();
+        effects
+    };
+    let use_clobber = |reads, writes, uses, clobbers| {
+        let mut effects = plain(reads, writes);
+        effects.implicit_unit_uses = cached.slice(uses).to_vec();
+        effects.implicit_unit_clobbers = cached.slice(clobbers).to_vec();
+        effects
+    };
+    let clobber_flags = |reads, writes| clobber(reads, writes, cached.condition_flags);
     Ok(match semantic {
         Semantic::Crash => MachineEncodedEffects::crash_v1(cached.slice(cached.rip)),
         Semantic::PrivilegedCrash => MachineEncodedEffects::privileged_stop_v1(
@@ -504,64 +625,46 @@ fn encoded_effects(
         Semantic::NearestIeeeFloatArithmetic(form) => {
             crate::form_effects::ieee_float_arithmetic::effects(form)
         }
-        Semantic::ScalarFloatBinaryReg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
-            effects
-        }
-        Semantic::ScalarFloatUnaryReg => {
-            let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
-            effects
-        }
+        Semantic::ScalarFloatBinaryReg => use_unit(vec![0, 1], vec![2], cached.mxcsr),
+        Semantic::ScalarFloatUnaryReg => use_unit(vec![0], vec![1], cached.mxcsr),
         Semantic::ScalarFloatCompareReg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
-            effects.implicit_unit_clobbers = cached.slice(cached.condition_flags).to_vec();
-            effects
+            use_clobber(vec![0, 1], vec![2], cached.mxcsr, cached.condition_flags)
         }
-        Semantic::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
+        Semantic::MaterializeScalarFloatImmediate | Semantic::PackedSseMaterializeZero => {
+            plain(vec![], vec![0])
+        }
         Semantic::ScalarFloatCompareFlags => {
-            let mut effects = plain(vec![0, 1], vec![]);
-            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
-            effects.implicit_unit_defs = cached.slice(cached.condition_flags).to_vec();
-            effects
+            use_def(vec![0, 1], vec![], cached.mxcsr, cached.condition_flags)
         }
         Semantic::CopyFloat64 => plain(vec![0], vec![1]),
-        Semantic::VZeroUpper => {
-            let mut effects = plain(vec![], vec![]);
-            effects.implicit_unit_clobbers = cached.slice(cached.ymm_high).to_vec();
-            effects
-        }
+        Semantic::VZeroUpper => clobber(vec![], vec![], cached.ymm_high),
         Semantic::Vpternlogd128
         | Semantic::Vpternlogd256
         | Semantic::Vpternlogd512
         | Semantic::PackedFmaF32x16
         | Semantic::PackedUsdotAddU8I8x64ToI32x16
-        | Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![3]),
-        Semantic::PackedAvxVnniDotAddU8I8x32Reg => plain(vec![0, 1, 2], vec![3]),
+        | Semantic::PackedFmaF32x8Reg
+        | Semantic::PackedAvxVnniDotAddU8I8x32Reg
+        | Semantic::PackedFmaF32x4Reg
+        | Semantic::PackedFmaF64x2Reg
+        | Semantic::PackedMulSubI32x4Reg
+        | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedSdotAddI8x32ToI32x8Reg | Semantic::PackedUsdotAddU8I8x32ToI32x8Reg => {
             plain(vec![0, 1, 2], vec![3, 4, 5])
         }
-        Semantic::PackedConvertF16x8ToF32x8Reg | Semantic::PackedConvertF32x8ToF16x8Reg => {
-            plain(vec![0], vec![1])
-        }
-        Semantic::PackedHsumF32x8ToF32Reg => {
-            let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
-            effects
-        }
-        Semantic::PackedConvertI32x8ToF32x8Reg => plain(vec![0], vec![1]),
+        Semantic::PackedConvertF16x8ToF32x8Reg
+        | Semantic::PackedConvertF32x8ToF16x8Reg
+        | Semantic::PackedConvertI32x8ToF32x8Reg => plain(vec![0], vec![1]),
+        Semantic::PackedHsumF32x8ToF32Reg
+        | Semantic::PackedRoundingShiftRightArithmeticI32x4Reg
+        | Semantic::PackedNegF32x4Reg => clobber(vec![0], vec![1], cached.xmm0_1),
         Semantic::PackedConvertF32x8ToI32x8SaturatingReg => {
-            let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
-            effects
+            clobber(vec![0], vec![1], cached.ymm0_3)
         }
-        Semantic::PackedMinF32x8Reg | Semantic::PackedMaxF32x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
-            effects
-        }
+        Semantic::PackedMinF32x8Reg
+        | Semantic::PackedMaxF32x8Reg
+        | Semantic::PackedMulHighRoundScaleI16x16Reg
+        | Semantic::PackedAbsDiffI16x16Reg => clobber(vec![0, 1], vec![2], cached.ymm0_3),
         Semantic::FloatResultPolicy(form) => {
             crate::form_effects::float_result_policy::effects(form)
         }
@@ -606,8 +709,8 @@ fn encoded_effects(
         }
         Semantic::PortWrite => crate::form_effects::port_write::effects(),
         Semantic::MemoryFence => MachineEncodedEffects::catalog_fence_v1(),
-        Semantic::CpuPause => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
-        Semantic::PrefetchRead => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
+        Semantic::CpuPause => plain(Vec::new(), Vec::new()),
+        Semantic::PrefetchRead => plain(vec![0], Vec::new()),
         Semantic::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
         Semantic::CompareI64Zero | Semantic::CompareI64Immediate | Semantic::CompareI64 => {
             let reads = if semantic == Semantic::CompareI64 {
@@ -625,19 +728,11 @@ fn encoded_effects(
         | Semantic::MaterializeBooleanI64LessThan
         | Semantic::MaterializeBooleanU64LessOrEqual
         | Semantic::MaterializeBooleanI64LessOrEqual => {
-            let mut effects = plain(vec![], vec![0]);
-            effects.implicit_unit_uses = cached.slice(cached.condition_flags).to_vec();
-            effects
+            use_unit(vec![], vec![0], cached.condition_flags)
         }
         Semantic::CountOnesU64 | Semantic::CountOnesU32 => {
             let mut effects = plain(vec![0], vec![1]);
-            let mut clobbers = units("rax");
-            clobbers.extend(units("rcx"));
-            clobbers.extend(units("rdx"));
-            clobbers.extend(cached.slice(cached.condition_flags).iter().copied());
-            clobbers.sort_unstable();
-            clobbers.dedup();
-            effects.implicit_unit_clobbers = clobbers;
+            effects.implicit_unit_clobbers = units_of(&["rax", "rcx", "rdx", "condition_flags"]);
             effects
         }
         Semantic::ExtendIntegerWord
@@ -719,6 +814,22 @@ fn encoded_effects(
         | Semantic::PackedConvertI32x4ToF32x4Reg
         | Semantic::PackedConvertF16x4ToF32x4Reg
         | Semantic::PackedConvertF32x4ToF16x4Reg
+        | Semantic::PackedShiftRightArithmeticI32x4Reg
+        | Semantic::PackedSanitizeTblIndicesU8x16Reg
+        | Semantic::PackedShiftLeftU32x4Reg
+        | Semantic::PackedShiftRightLogicalU32x4Reg
+        | Semantic::PackedShiftLeftI16x8Reg
+        | Semantic::PackedShiftRightLogicalI16x8Reg
+        | Semantic::PackedShiftLeftU64x2Reg
+        | Semantic::PackedShiftRightLogicalU64x2Reg
+        | Semantic::PackedShiftLeftBytesU8x16Reg
+        | Semantic::PackedShiftRightBytesU8x16Reg
+        | Semantic::PackedShuffleU32x4Reg
+        | Semantic::PackedWidenLowI16x8ToI32x4Reg
+        | Semantic::PackedWidenHighI16x8ToI32x4Reg
+        | Semantic::PackedWidenI16x4ToI32x4Reg
+        | Semantic::PackedWidenDupU8x4ToI16x8Reg
+        | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg
         | Semantic::CopyI64
         | Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16
@@ -874,63 +985,9 @@ fn encoded_effects(
         | Semantic::PackedCmpEqU64x2Reg
         | Semantic::PackedCmpGtI64x2Reg
         | Semantic::PackedSubF32x4Reg
-        | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
-        Semantic::PackedUdotU8x16ToU32x4Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_4).to_vec();
-            effects
-        }
-        Semantic::PackedClmulStepU64x2Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
-            effects
-        }
-        Semantic::PackedConcatU8x8Reg => plain(vec![0, 1], vec![2]),
-        Semantic::PackedShuffleGeneralI16x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.rax).to_vec();
-            effects
-        }
-        Semantic::PackedClmulXorU64x2Reg
-        | Semantic::PackedTableLookup2U8x16Reg
-        | Semantic::PackedUdotAddU8x16ToU32x4Reg
-        | Semantic::PackedSdotAddI8x16ToI32x4Reg
-        | Semantic::PackedUsdotAddU8I8x16ToI32x4Reg => {
-            let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_5).to_vec();
-            effects
-        }
-        Semantic::PackedBitSelectI16x8Reg => {
-            let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_4).to_vec();
-            effects
-        }
-        Semantic::PackedFmaF32x4Reg
-        | Semantic::PackedFmaF64x2Reg
-        | Semantic::PackedMulSubI32x4Reg
-        | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
-        Semantic::PackedMulAddI16x8Reg
-        | Semantic::PackedMulSubI16x8Reg
-        | Semantic::PackedWidenMulAddU8x8ToU16x8Reg => {
-            let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
-            effects
-        }
-        Semantic::PackedAbsDiffI16x8Reg
-        | Semantic::PackedMulHighRoundScaleI16x8Reg
-        | Semantic::PackedWidenAddU8x8ToI16x8Reg
-        | Semantic::PackedWidenAddHighU8x16ToI16x8Reg
-        | Semantic::PackedWidenMulU8x8ToU16x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
-            effects
-        }
-        Semantic::PackedMulHighRoundScaleI16x16Reg | Semantic::PackedAbsDiffI16x16Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
-            effects
-        }
-        Semantic::PackedMulI16x8Reg
+        | Semantic::PackedMulF32x4Reg
+        | Semantic::PackedConcatU8x8Reg
+        | Semantic::PackedMulI16x8Reg
         | Semantic::PackedTblU8x16Reg
         | Semantic::PackedTblU8x16RawReg
         | Semantic::PackedMulHighRoundScaleI16x8RawReg
@@ -942,38 +999,43 @@ fn encoded_effects(
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg
-        | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
-        Semantic::PackedShiftRightArithmeticI32x4Reg
-        | Semantic::PackedSanitizeTblIndicesU8x16Reg
-        | Semantic::PackedShiftLeftU32x4Reg
-        | Semantic::PackedShiftRightLogicalU32x4Reg
-        | Semantic::PackedShiftLeftI16x8Reg
-        | Semantic::PackedShiftRightLogicalI16x8Reg
-        | Semantic::PackedShiftLeftU64x2Reg
-        | Semantic::PackedShiftRightLogicalU64x2Reg
-        | Semantic::PackedShiftLeftBytesU8x16Reg
-        | Semantic::PackedShiftRightBytesU8x16Reg
-        | Semantic::PackedShuffleU32x4Reg
-        | Semantic::PackedWidenLowI16x8ToI32x4Reg
-        | Semantic::PackedWidenHighI16x8ToI32x4Reg
-        | Semantic::PackedWidenI16x4ToI32x4Reg
-        | Semantic::PackedWidenDupU8x4ToI16x8Reg
-        | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
-        Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
-            effects
+        | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg
+        | Semantic::PackedShiftLeftUniformI16x8Reg
+        | Semantic::PackedSseBinary128Reg
+        | Semantic::Bmi2WrappingShiftI64
+        | Semantic::Bmi2ExactShiftI64 => plain(vec![0, 1], vec![2]),
+        Semantic::PackedUdotU8x16ToU32x4Reg => clobber(vec![0, 1], vec![2], cached.xmm0_4),
+        Semantic::PackedClmulStepU64x2Reg
+        | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+            clobber(vec![0, 1], vec![2], cached.xmm0_1)
         }
-        Semantic::PackedRoundingShiftRightArithmeticI32x4Reg | Semantic::PackedNegF32x4Reg => {
-            let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
-            effects
+        Semantic::PackedShuffleGeneralI16x8Reg => clobber(vec![0, 1], vec![2], cached.rax),
+        Semantic::PackedClmulXorU64x2Reg
+        | Semantic::PackedTableLookup2U8x16Reg
+        | Semantic::PackedUdotAddU8x16ToU32x4Reg
+        | Semantic::PackedSdotAddI8x16ToI32x4Reg
+        | Semantic::PackedUsdotAddU8I8x16ToI32x4Reg => {
+            clobber(vec![0, 1, 2], vec![3], cached.xmm0_5)
         }
-        Semantic::PackedBitSelectF32x4Reg => {
-            let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
-            effects
+        Semantic::PackedBitSelectI16x8Reg => clobber(vec![0, 1, 2], vec![3], cached.xmm0_4),
+        Semantic::PackedMulAddI16x8Reg
+        | Semantic::PackedMulSubI16x8Reg
+        | Semantic::PackedWidenMulAddU8x8ToU16x8Reg => {
+            clobber(vec![0, 1, 2], vec![3], cached.xmm0_3)
         }
+        Semantic::PackedAbsDiffI16x8Reg
+        | Semantic::PackedMulHighRoundScaleI16x8Reg
+        | Semantic::PackedWidenAddU8x8ToI16x8Reg
+        | Semantic::PackedWidenAddHighU8x16ToI16x8Reg
+        | Semantic::PackedWidenMulU8x8ToU16x8Reg
+        | Semantic::PackedMinF32x4Reg
+        | Semantic::PackedMaxF32x4Reg
+        | Semantic::PackedMinF64x2Reg
+        | Semantic::PackedMaxF64x2Reg
+        | Semantic::PackedCmpGeU16x8Reg
+        | Semantic::PackedCmpGtU16x8Reg
+        | Semantic::PackedSubHalvingU16x8Reg => clobber(vec![0, 1], vec![2], cached.xmm0_3),
+        Semantic::PackedBitSelectF32x4Reg => clobber(vec![0, 1, 2], vec![3], cached.xmm0_1),
         Semantic::PackedConvertF32x4ToI32x4SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
@@ -981,35 +1043,12 @@ fn encoded_effects(
         | Semantic::PackedAbsF64x2Reg
         | Semantic::PackedNegF64x2Reg
         | Semantic::PackedReduceIntReg
-        | Semantic::PackedReduceFloatReg => {
-            let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
-            effects
-        }
-        Semantic::PackedMinF32x4Reg
-        | Semantic::PackedMaxF32x4Reg
-        | Semantic::PackedMinF64x2Reg
-        | Semantic::PackedMaxF64x2Reg
-        | Semantic::PackedCmpGeU16x8Reg
-        | Semantic::PackedCmpGtU16x8Reg
-        | Semantic::PackedSubHalvingU16x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
-            effects
-        }
-        Semantic::PackedShiftLeftUniformI16x8Reg
-        | Semantic::PackedSseBinary128Reg
-        | Semantic::Bmi2WrappingShiftI64
-        | Semantic::Bmi2ExactShiftI64 => plain(vec![0, 1], vec![2]),
-        Semantic::PackedSseMaterializeZero => plain(vec![], vec![0]),
+        | Semantic::PackedReduceFloatReg => clobber(vec![0], vec![1], cached.xmm0_3),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_5).to_vec();
-            effects
+            clobber(vec![0, 1], vec![2], cached.xmm0_5)
         }
         Semantic::ExactDivideU64 => {
-            let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);
-            effects.implicit_unit_clobbers = cached.slice(cached.rdx_condition_flags).to_vec();
+            let mut effects = clobber(vec![0, 1, 3], vec![2], cached.rdx_condition_flags);
             effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             effects
         }
@@ -1030,7 +1069,7 @@ fn encoded_effects(
         | Semantic::SaturatingDivide(carrier)
         | Semantic::SaturatingRemainder(carrier)
         | Semantic::SaturatingMultiply(carrier) => {
-            let (reads, writes) = saturating_form(semantic, carrier).operand_reads_and_writes();
+            let (reads, writes) = saturating_form(semantic, carrier)?.operand_reads_and_writes();
             let mut effects = clobber_flags(reads, writes);
             if matches!(
                 semantic,
@@ -1072,13 +1111,12 @@ fn encoded_effects(
         | Semantic::ConditionalBranchI64GreaterOrEqual
         | Semantic::ConditionalBranchU64LessOrEqual
         | Semantic::ConditionalBranchU64GreaterThan => {
-            let mut effects = plain(vec![], vec![]);
-            effects.implicit_unit_uses = if semantic == Semantic::Jump {
-                cached.slice(cached.rip).to_vec()
+            let uses = if semantic == Semantic::Jump {
+                cached.rip
             } else {
-                cached.slice(cached.condition_flags_rip).to_vec()
+                cached.condition_flags_rip
             };
-            effects.implicit_unit_defs = cached.slice(cached.rip).to_vec();
+            let mut effects = use_def(vec![], vec![], uses, cached.rip);
             effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             effects.control = if semantic == Semantic::Jump {
                 MachineEncodedControlEffect::UnconditionalRelativeBranchV1
@@ -1089,9 +1127,7 @@ fn encoded_effects(
         }
         Semantic::ReturnScalar | Semantic::ReturnAggregate | Semantic::ReturnUnit => {
             let stack_pointer = cached.rsp_view;
-            let mut effects = plain(vec![], vec![]);
-            effects.implicit_unit_uses = cached.slice(cached.rsp).to_vec();
-            effects.implicit_unit_defs = cached.slice(cached.rsp_rip).to_vec();
+            let mut effects = use_def(vec![], vec![], cached.rsp, cached.rsp_rip);
             effects.memory = MachineEncodedMemoryEffect::ReadActivationStackV1 {
                 stack_pointer,
                 byte_count: 8,
@@ -1104,65 +1140,18 @@ fn encoded_effects(
             effects.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
             effects
         }
-        Semantic::SelectI64 => {
-            let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.slice(cached.condition_flags).to_vec();
-            effects
-        }
+        Semantic::SelectI64 => use_unit(vec![0, 1], vec![2], cached.condition_flags),
         // These forms need their declaration's exact memory or call context.
-        Semantic::CallScalar
-        | Semantic::InvokeNoNormal
-        | Semantic::TailCall
-        | Semantic::CallAggregate
-        | Semantic::NormalizedForeignCall
-        | Semantic::HostedExitProcessI32
-        | Semantic::SaveFloatingControl
-        | Semantic::RestoreFloatingControl
-        | Semantic::HostedWriteByteI32
-        | Semantic::Float64ToVector128
-        | Semantic::Vector128ToFloat64
-        | Semantic::BranchIfNonZeroI64
-        | Semantic::BranchIfZeroI64
-        | Semantic::MultiplyAddI64
-        | Semantic::CompareShiftedI64
-        | Semantic::CompareShiftedI32
-        | Semantic::TestShiftedI64
-        | Semantic::TestShiftedI32
-        | Semantic::ShiftedAluI32
-        | Semantic::ShiftedAluI64
-        | Semantic::ExtractBitsU64
-        | Semantic::ConditionalCompareI64
-        | Semantic::ConditionalCompareI64Immediate
-        | Semantic::Load64Pair
-        | Semantic::Store64Pair
-        | Semantic::PackedLoad128Pair
-        | Semantic::PackedStore128Pair
-        | Semantic::PackedStore128Streaming
-        | Semantic::PackedWidenHighU8x16ToI16x8Reg
-        | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
-        | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
-        | Semantic::PackedWidenMulHighI16x8ToI32x4Reg
-        | Semantic::PackedWidenMulAddHighI16x8ToI32x4Reg
-        | Semantic::PackedWidenMulI16x4ToI32x4Reg
-        | Semantic::PackedWidenMulAddI16x4ToI32x4Reg
-        | Semantic::PackedWidenMulI32x2ToI64x2Reg
-        | Semantic::PackedWidenMulHighI32x4ToI64x2Reg
-        | Semantic::PackedWidenMulU32x2ToU64x2Reg
-        | Semantic::PackedWidenMulHighU32x4ToU64x2Reg
-        | Semantic::PackedWidenMulAddI32x2ToI64x2Reg
-        | Semantic::PackedWidenMulAddHighI32x4ToI64x2Reg
-        | Semantic::PackedWidenMulAddU32x2ToU64x2Reg
-        | Semantic::PackedWidenMulAddHighU32x4ToU64x2Reg
-        | Semantic::PackedDifferenceReg
-        | Semantic::PackedLoad128FramePair
-        | Semantic::PackedStore128FramePair
-        | memory::declared_semantics!() => {
+        dedicated_semantics!() | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
     })
 }
 
-fn saturating_form(semantic: Semantic, carrier: SaturatingCarrier) -> SaturatingForm {
+fn saturating_form(
+    semantic: Semantic,
+    carrier: SaturatingCarrier,
+) -> Result<SaturatingForm, X86_64MachineEffectCatalogValidationError> {
     #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     let operation = match semantic {
         Semantic::SaturatingAdd(_) => SaturatingOperation::Add,
@@ -1170,13 +1159,13 @@ fn saturating_form(semantic: Semantic, carrier: SaturatingCarrier) -> Saturating
         Semantic::SaturatingDivide(_) => SaturatingOperation::Divide,
         Semantic::SaturatingRemainder(_) => SaturatingOperation::Remainder,
         Semantic::SaturatingMultiply(_) => SaturatingOperation::Multiply,
-        _ => unreachable!("saturating semantics carry their operation"),
+        _ => return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch),
     };
-    SaturatingForm::of(operation, carrier)
+    Ok(SaturatingForm::of(operation, carrier))
 }
 
-fn size(semantic: Semantic) -> Size {
-    match semantic {
+fn size(semantic: Semantic) -> Result<Size, X86_64MachineEffectCatalogValidationError> {
+    let knowledge = match semantic {
         Semantic::PortRegisterRead
         | Semantic::PortRegisterWrite
         | Semantic::ModelSpecificRead
@@ -1215,7 +1204,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::FloatResultPolicy(form) => crate::form_effects::float_result_policy::size(form),
         Semantic::AtomicAccess(_) => crate::encoder_resolved(1, None),
         Semantic::NearestIeeeFloatArithmetic(_) => {
-            unreachable!("float arithmetic uses its dedicated declaration")
+            return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
         Semantic::ScalarFloatBinaryReg => crate::encoder_resolved(4, Some(5)),
         Semantic::ScalarFloatUnaryReg => crate::encoder_resolved(4, Some(5)),
@@ -1561,7 +1550,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SaturatingDivide(carrier)
         | Semantic::SaturatingRemainder(carrier)
         | Semantic::SaturatingMultiply(carrier) => {
-            Size::ExactBytes(saturating_form(semantic, carrier).byte_count())
+            Size::ExactBytes(saturating_form(semantic, carrier)?.byte_count())
         }
         Semantic::TrappingInteger(form) => Size::ExactBytes(TrappingShape::of(form).byte_count()),
         Semantic::Bmi1AndnI64 | Semantic::Bmi1BlsrI64 | Semantic::Bmi2BzhiU64 => {
@@ -1632,59 +1621,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::WrappingShiftRightU64
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
-        | Semantic::ExactShiftRightU64 => {
-            unreachable!("subtraction, multiplication, and shifts declare explicit alternatives")
-        }
-        Semantic::CallScalar
-        | Semantic::InvokeNoNormal
-        | Semantic::TailCall
-        | Semantic::CallAggregate
-        | Semantic::NormalizedForeignCall
-        | Semantic::HostedExitProcessI32
-        | Semantic::SaveFloatingControl
-        | Semantic::RestoreFloatingControl
-        | Semantic::HostedWriteByteI32
-        | Semantic::Float64ToVector128
-        | Semantic::Vector128ToFloat64
-        | Semantic::BranchIfNonZeroI64
-        | Semantic::BranchIfZeroI64
-        | Semantic::MultiplyAddI64
-        | Semantic::CompareShiftedI64
-        | Semantic::CompareShiftedI32
-        | Semantic::TestShiftedI64
-        | Semantic::TestShiftedI32
-        | Semantic::ShiftedAluI32
-        | Semantic::ShiftedAluI64
-        | Semantic::ExtractBitsU64
-        | Semantic::ConditionalCompareI64
-        | Semantic::ConditionalCompareI64Immediate
-        | Semantic::Load64Pair
-        | Semantic::Store64Pair
-        | Semantic::PackedLoad128Pair
-        | Semantic::PackedStore128Pair
-        | Semantic::PackedStore128Streaming
-        | Semantic::PackedWidenHighU8x16ToI16x8Reg
-        | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
-        | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
-        | Semantic::PackedWidenMulHighI16x8ToI32x4Reg
-        | Semantic::PackedWidenMulAddHighI16x8ToI32x4Reg
-        | Semantic::PackedWidenMulI16x4ToI32x4Reg
-        | Semantic::PackedWidenMulAddI16x4ToI32x4Reg
-        | Semantic::PackedWidenMulI32x2ToI64x2Reg
-        | Semantic::PackedWidenMulHighI32x4ToI64x2Reg
-        | Semantic::PackedWidenMulU32x2ToU64x2Reg
-        | Semantic::PackedWidenMulHighU32x4ToU64x2Reg
-        | Semantic::PackedWidenMulAddI32x2ToI64x2Reg
-        | Semantic::PackedWidenMulAddHighI32x4ToI64x2Reg
-        | Semantic::PackedWidenMulAddU32x2ToU64x2Reg
-        | Semantic::PackedWidenMulAddHighU32x4ToU64x2Reg
-        | Semantic::PackedDifferenceReg
-        | Semantic::PackedLoad128FramePair
-        | Semantic::PackedStore128FramePair
+        | Semantic::ExactShiftRightU64
+        | dedicated_semantics!()
         | memory::declared_semantics!() => {
-            unreachable!("semantics with a dedicated declaration have no generic size")
+            return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
-    }
+    };
+    Ok(knowledge)
 }
 
 #[cfg(test)]
