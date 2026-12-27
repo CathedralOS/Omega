@@ -133,18 +133,24 @@ machine verify_architecture(
     let start: u64 = |src|::append_bytes(@mutable storage[..], prelude, "use {omega}/");
     let end: u64 = |src|::append_bytes(@mutable storage[..], start, path);
     let body: u64 = |src|::append_bytes(@mutable storage[..], end, " as chip; public data Settings { feature: |chip|::Feature; }");
-    let limit: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    let stop: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    let entry_path: @[u8] = "build.omg";
+    let limit: u64 = |src|::append_bytes(@mutable storage[..], stop, entry_path);
     check(marker == entry.length);
     check(marker <= prelude);
     check(prelude <= start);
     check(start < end);
     check(end <= body);
-    check(body < limit);
+    check(body < stop);
+    check(stop <= limit && limit - stop == entry_path.length);
     mutable files: [|custody|::SourceFile; 3] = [
         file(0, 0, marker),
         file(1, prelude, body - prelude),
-        file(2, body, limit - body)
+        file(2, body, stop - body)
     ];
+    // Anonymous entries skip file retention. Use the Build path to check
+    // the same ownership record that publication consumes.
+    files[0].path = |custody|::TextSpan { start: stop, len: entry_path.length };
     files[1].path = |custody|::TextSpan { start: marker, len: prelude - marker };
     files[2].path = |custody|::TextSpan { start: start, len: end - start };
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
@@ -203,6 +209,7 @@ machine verify_architecture(
                             check((selected as u64) <= symbols.symbol_parent.length);
                             let slot: u64 = (selected - 1) as u64;
                             let declared: |side|::ModuleFile = |side|::declaration_file(@symbols, bindings[1].module_scope);
+                            check(declared.filename != 0);
                             check_core_owner(files[2], @storage[..limit], declared.owner);
                             let feature: |sealed|::SealedIntrinsicResult = |side|::installed_intrinsic(
                                 @symbols,
