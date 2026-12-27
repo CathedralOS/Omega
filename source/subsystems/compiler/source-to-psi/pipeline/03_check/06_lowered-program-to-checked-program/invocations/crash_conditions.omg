@@ -50,7 +50,8 @@ public machine forwarded_callback(
         start: u64,
         end: u64
     ) -> bool8
-        terminates by end {
+        terminates by end
+    {
         transition {
             end == start -> true,
             end == 0 || end > program.insts.length -> false,
@@ -180,7 +181,8 @@ public machine covers_site(
         slot_one_based: u64,
         budget: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
@@ -220,7 +222,8 @@ public machine covers_site(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
@@ -250,7 +253,8 @@ public machine covers_site(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && remaining <= branches.length {
             false -> false,
             true -> {
@@ -303,7 +307,8 @@ machine excludes_element(
         slot_one_based: u64,
         budget: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> false,
             false -> {
@@ -335,7 +340,8 @@ machine excludes_element(
         literal: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && remaining <= program.param_field_bounds.length {
             false -> false,
             true -> {
@@ -375,7 +381,8 @@ machine forwards_element(
         slot_one_based: u64,
         budget: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
@@ -412,7 +419,8 @@ machine forwards_element(
         endpoint: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
@@ -488,7 +496,8 @@ public machine covered_call(
         budget: u64,
         seen: bool8
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
             true -> seen,
             false -> {
@@ -528,7 +537,8 @@ public machine covered_call(
         budget: u64,
         seen: bool8
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> seen,
             false -> {
@@ -576,7 +586,8 @@ public machine covered_call(
         remaining: u64,
         seen: bool8
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> seen,
             remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
@@ -643,11 +654,15 @@ public machine covered_call(
                 ) || forwards_element(program, owner, cause, root, selector, literal, program.crash_route_count))
             },
             |ir|::CrashCondition::CpuFeatureAbsent { has_required, required_arch, required_feature, absent_arch, absent_feature } ->
-                owner != 0u32 && (|guards|::caller_cpu_guards_imply(program, owner, absent_arch, absent_feature) || (has_required && |guards|::caller_cpu_guards_exclude_arch(
+                owner != 0u32 && (|guards|::caller_cpu_guards_refute_absent_crash(
                     program,
                     owner,
-                    required_arch
-                )) || forwards_cpu_feature_crash(
+                    has_required,
+                    required_arch,
+                    required_feature,
+                    absent_arch,
+                    absent_feature
+                ) || forwards_cpu_feature_crash(
                     program,
                     owner,
                     cause,
@@ -669,7 +684,8 @@ machine known_nan(
     id: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let value: |ir|::LoweredInst = instruction(program, id);
     let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, id);
     transition {
@@ -752,7 +768,8 @@ machine forwards_cpu_feature_crash(
         slot_one_based: u64,
         budget: u64
     ) -> bool8
-        terminates by budget {
+        terminates by budget
+    {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
@@ -796,7 +813,8 @@ machine forwards_cpu_feature_crash(
         absent_feature: u8,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || remaining > program.crash_routes.length || remaining > program.crash_conditions.length {
             true -> false,
             false -> {
