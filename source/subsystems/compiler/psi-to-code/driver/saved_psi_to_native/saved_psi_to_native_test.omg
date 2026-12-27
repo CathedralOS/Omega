@@ -32,7 +32,8 @@ public data SavedPsiTestBuffers {
 public data SavedPsiTestFn = machine(buffers: @mutable SavedPsiTestBuffers) crashes? Trap;
 
 public machine with_saved_psi_bufs<const Test: SavedPsiTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffers: SavedPsiTestBuffers;
     Test(@mutable buffers);
 }
@@ -48,7 +49,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -100,7 +102,8 @@ machine read_u16_le(
     bytes: @[u8],
     offset: u64
 ) -> u16
-    requires offset <= 18446744073709551613u64 && offset + 1u64 < bytes.length {
+    requires offset <= 18446744073709551613u64 && offset + 1u64 < bytes.length
+{
     |codec_bytes|::u16_from_le_bytes(bytes[offset], bytes[offset + 1u64])
 }
 
@@ -108,7 +111,8 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= 18446744073709551611u64 && offset + 3u64 < bytes.length {
+    requires offset <= 18446744073709551611u64 && offset + 3u64 < bytes.length
+{
     |codec_bytes|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -116,7 +120,8 @@ machine read_u64_le(
     bytes: @[u8],
     offset: u64
 ) -> u64
-    requires offset <= 18446744073709551607u64 && offset + 7u64 < bytes.length {
+    requires offset <= 18446744073709551607u64 && offset + 7u64 < bytes.length
+{
     |codec_bytes|::u64_from_le_bytes(
         bytes[offset],
         bytes[offset + 1u64],
@@ -141,7 +146,8 @@ machine compile_image(
     limits: |closed_module|::PsiLoadLimits,
     profile: u8
 ) -> |pipeline|::CanonicalNativeResult
-    requires size <= 16384 {
+    requires size <= 16384
+{
     mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(profile);
     request.load_limits = limits;
     match |target_profile_mod|::profile_is_wasm(profile) {
@@ -252,7 +258,8 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a real canonical PSIART v4 module: main() -> u64 { 19u64 +% 23u64 } (= 42).
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true);
     require_true(published.ok && published.written > 0u64 && published.written <= 16384u64);
@@ -319,7 +326,8 @@ public machine test_saved_psi_to_elf64_and_macho_arm64(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a real canonical PSIART v4 module: main() -> u64 { 7u64 +% 35u64 } (= 42).
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 7u64, 35u64, true);
     require_true(published.ok && published.written > 0u64 && published.written <= 16384u64);
@@ -359,7 +367,8 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 10u64, 20u64, true);
     require_true(published.ok && published.written > 16u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
@@ -500,7 +509,8 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
 
@@ -755,7 +765,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
 
@@ -910,7 +921,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs: @mutable SavedPsiTestBuffers,
         limits: |closed_module|::PsiLoadLimits
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
         let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
         |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1033,7 +1045,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs: @mutable SavedPsiTestBuffers,
         limits: |closed_module|::PsiLoadLimits
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
         let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
         |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1192,7 +1205,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         found: u64
     ) -> u64
         requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && position <= text_len && found <= position
-        terminates by text_len - position {
+        terminates by text_len - position
+    {
         transition text_len - position < 4u64 {
             true -> found,
             false -> {
@@ -1222,7 +1236,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs: @mutable SavedPsiTestBuffers,
         limits: |closed_module|::PsiLoadLimits
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
         let utype: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
@@ -1567,7 +1582,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         total: u64
     )
         requires total <= ops.length && index >= 2u64 && index <= total
-        terminates by total - index {
+        terminates by total - index
+    {
         transition index >= total {
             true -> {},
             false -> {
@@ -1593,7 +1609,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         count: u64
     )
         requires count <= ops.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> {},
             false -> {
@@ -1618,7 +1635,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         count: u64
     )
         requires ops.length >= 15u64 && count <= 7u64 && step <= count
-        terminates by count - step {
+        terminates by count - step
+    {
         transition step >= count {
             true -> {},
             false -> {
@@ -1647,7 +1665,8 @@ public machine test_saved_psi_dormant_blocking_contract(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A second machine is present in the image but never called by main.
     let base: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true);
     require_true(base.ok == true);
@@ -1678,7 +1697,8 @@ public machine test_saved_psi_dormant_blocking_contract(
         buffers: @mutable SavedPsiTestBuffers,
         allowed: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let published: |canonical_publish|::CanonicalPublishResult = publish(buffers);
         require_true(published.ok && published.written > 0 && published.written <= 16384);
         check_target(buffers, published.written, |target_profile_mod|::PROFILE_LINUX_X64, allowed);
@@ -1692,7 +1712,8 @@ public machine test_saved_psi_dormant_blocking_contract(
         allowed: bool8
     )
         requires length <= 16384
-        crashes? Trap {
+        crashes? Trap
+    {
         buffers.image_output[0] = 91u8;
         let image: |pipeline|::CanonicalNativeResult = compile_image(buffers, length, |closed_module|::default_load_limits(), profile);
         match allowed {
@@ -1709,7 +1730,8 @@ public machine test_freestanding_closed_module(
     buffers: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true);
     require_true(published.ok && published.written > 16u64 && published.written <= 16384u64);
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
@@ -1719,23 +1741,25 @@ public machine test_freestanding_closed_module(
     require_true(result_image.object_format == |target_profile_mod|::FMT_WASM_MODULE && result_image.architecture == |target_profile_mod|::ARCH_WASM32);
     require_true(result_image.entry_machine_id == 1u64 && result_image.abstract_operation_count == 3u64);
     require_true(result_image.machine_count == 1);
-    // A private () -> i64 adds 19 and 23. Export memory and the () -> ()
-    // process wrapper, which traps on a nonzero exit. The arena reserves
-    // 18 pages and initializes the stack and heap pointers before exports.
-    let expected: [u8; 105] = [
+    // A private () -> i64 adds 19 and 23 (local optimization folds the single-use
+    // constant locals directly into `i64.const 19; i64.const 23; i64.add` and
+    // compacts out all dead temp locals). Export memory and the () -> () process
+    // wrapper, which traps on a nonzero exit. The arena reserves 18 pages and
+    // initializes the stack and heap pointers before exports.
+    let expected: [u8; 91] = [
         0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8, 1u8, 8u8, 2u8, 96u8, 0u8, 1u8, 126u8, 96u8, 0u8, 0u8, 3u8, 3u8, 2u8, 0u8, 1u8, 5u8, 3u8, 1u8, 0u8, 18u8,
         6u8, 17u8, 2u8, 127u8, 1u8, 65u8, 128u8, 136u8, 192u8, 0u8, 11u8, 127u8, 1u8, 65u8, 128u8, 128u8, 196u8, 0u8, 11u8, 7u8, 19u8, 2u8, 6u8, 109u8, 101u8,
-        109u8, 111u8, 114u8, 121u8, 2u8, 0u8, 6u8, 95u8, 115u8, 116u8, 97u8, 114u8, 116u8, 0u8, 1u8, 10u8, 35u8, 2u8, 21u8, 1u8, 3u8, 126u8, 66u8, 19u8, 33u8,
-        0u8, 66u8, 23u8, 33u8, 1u8, 32u8, 0u8, 32u8, 1u8, 124u8, 33u8, 2u8, 32u8, 2u8, 11u8, 11u8, 0u8, 16u8, 0u8, 66u8, 0u8, 82u8, 4u8, 64u8, 0u8, 11u8, 11u8
+        109u8, 111u8, 114u8, 121u8, 2u8, 0u8, 6u8, 95u8, 115u8, 116u8, 97u8, 114u8, 116u8, 0u8, 1u8, 10u8, 21u8, 2u8, 7u8, 0u8, 66u8, 19u8, 66u8, 23u8, 124u8,
+        11u8, 11u8, 0u8, 16u8, 0u8, 66u8, 0u8, 82u8, 4u8, 64u8, 0u8, 11u8, 11u8
     ];
-    require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..105], @expected[..]));
+    require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..91], @expected[..]));
     buffers.image_output[0u64] = 199u8;
     let short: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi_wasm(
         @buffers.artifact_bytes[..published.written],
         |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_workspace,
-        @mutable buffers.image_output[..104],
+        @mutable buffers.image_output[..90],
         @mutable buffers.identities[..],
         @mutable buffers.inspection
     );
@@ -1753,7 +1777,7 @@ public machine test_freestanding_closed_module(
         |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_workspace,
-        @mutable buffers.image_output[..105],
+        @mutable buffers.image_output[..91],
         @mutable buffers.identities[..],
         @mutable buffers.inspection
     );
@@ -1767,7 +1791,8 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     bufs: @mutable SavedPsiTestBuffers
 )
     satisfies SavedPsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let i64_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
@@ -2047,7 +2072,8 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         index: u64
     ) -> bool8
         requires byte_length <= text.length && index <= byte_length
-        terminates by byte_length - index {
+        terminates by byte_length - index
+    {
         transition byte_length < 4u64 || index > byte_length - 4u64 {
             true -> false,
             false -> {
@@ -2068,7 +2094,8 @@ machine text_contains(
     index: u64
 ) -> bool8
     requires index <= text.length
-    terminates by text.length - index {
+    terminates by text.length - index
+{
     transition {
         sequence.length > text.length - index -> false,
         |target_profile_mod|::bytes_eq(@text[index..index + sequence.length], sequence) -> true,
@@ -2081,7 +2108,8 @@ machine text_contains(
 machine verify_narrow_integer_semantics(
     bufs: @mutable SavedPsiTestBuffers
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
     let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let i16_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(16u16);
@@ -2257,7 +2285,8 @@ machine verify_profiles(
 )
     requires artifact_len <= 16384u64 && index <= targets.length
     terminates by targets.length - index
-    crashes? Trap {
+    crashes? Trap
+{
     transition index >= targets.length {
         true -> {},
         false -> {
