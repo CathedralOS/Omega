@@ -28,6 +28,10 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
+    let common_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../lib/common" });
+    _ = |dependency|::add(builder, common_dependency, @allowed[..]);
+    let host_process_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../lib/host_process" });
+    _ = |dependency|::add(builder, host_process_dependency, @allowed[..]);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);

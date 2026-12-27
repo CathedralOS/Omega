@@ -15,6 +15,8 @@ machine build(
         Build::service::<|filesystem_auth|::FilesystemMetadataMutation>(builder),
         Build::service::<|filesystem_auth|::FilesystemNamespaceMutation>(builder)
     ];
+    let common_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../lib/common" });
+    _ = |dependency|::add(builder, common_dependency, @allowed[..]);
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @allowed[..]);
     _ = builder.tests.group::<|unit_tests|::ConformanceVectorsTests::run>();

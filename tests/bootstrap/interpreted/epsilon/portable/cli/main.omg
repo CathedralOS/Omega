@@ -35,7 +35,8 @@ machine open_zero(
 ) -> |byte_buffer|::ByteBuffer
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
@@ -52,11 +53,18 @@ machine normalize_for_shell(
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition is_windows {
         false -> |byte_buffer|::buffer_push_slice(move output, path),
         true -> |byte_buffer|::buffer_replace_all(path, "\\", "/", move output)
     }
+}
+
+data ParseStep [linear] {
+    continue_loop: bool8;
+    next_index: u64;
+    state: CliConfig;
 }
 
 machine parse_cli(
@@ -64,7 +72,8 @@ machine parse_cli(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let empty_dir: |byte_buffer|::ByteBuffer = open_zero();
     let empty_receipt: |byte_buffer|::ByteBuffer = open_zero();
     let empty_closure: |byte_buffer|::ByteBuffer = open_zero();
@@ -83,14 +92,15 @@ machine parse_cli(
     parse_loop(1u64, move initial)
 
     machine read_arg(
-        index: u64,
+        argument_index: u64,
         buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
-        let outcome: |byte_buffer|::BufferGrowOutcome = match |proc_lib|::read_argument_into(index, move buffer) {
+        crashes? Abort
+    {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |proc_lib|::read_argument_into(argument_index, move buffer) {
             |proc_lib|::ArgumentOutcome::Ok { buffer as ready } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move ready },
             |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
@@ -101,417 +111,38 @@ machine parse_cli(
     machine mark_failed(
         state: CliConfig
     ) -> CliConfig
-        reaches none {
+        reaches none
+    {
         mutable next_state: CliConfig = move state;
         next_state.ok = false;
         move next_state
     }
 
-    machine parse_loop(
-        arg_index: u64,
-        state: CliConfig
-    ) -> CliConfig
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort {
-        transition state.ok {
-            false -> move state,
-            true -> parse_loop_finish(arg_index, move state)
-        }
-
-        machine parse_loop_finish(
-            arg_index: u64,
-            state: CliConfig
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort
-            requires state.ok {
-            let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
-            transition selected_branch {
-                |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
-                |byte_buffer|::BufferOpenOutcome::Ok { buffer as arg_init } -> parse_loop_step_2(arg_index, move state, move arg_init)
-            }
-
-            machine parse_loop_step_2(
-                arg_index: u64,
-                state: CliConfig,
-                arg_init: |byte_buffer|::ByteBuffer
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort
-                requires state.ok {
-                let selected_branch: |proc_lib|::ArgumentOutcome = |proc_lib|::read_argument_into(arg_index, move arg_init);
-                transition selected_branch {
-                    |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> parse_loop_step_3(move state, move kept_buffer),
-                    |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> parse_loop_step_4(move state, move kept_buffer),
-                    |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> handle_arg(arg_index, move state, move arg_buffer)
-                }
-
-                machine parse_loop_step_3(
-                    state: CliConfig,
-                    kept_buffer: |byte_buffer|::ByteBuffer
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires state.ok {
-                    |byte_buffer|::buffer_close(move kept_buffer);
-                    finalize(move state)
-                }
-
-                machine parse_loop_step_4(
-                    state: CliConfig,
-                    kept_buffer: |byte_buffer|::ByteBuffer
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires state.ok {
-                    |byte_buffer|::buffer_close(move kept_buffer);
-                    mark_failed(move state)
-                }
-            }
-        }
-    }
-
-    machine finalize(
-        state: CliConfig
-    ) -> CliConfig
-        reaches none {
-        let valid: bool8 = state.emit_requests || state.directory_path.length > 0u64;
-        transition valid {
-            true -> move state,
-            false -> mark_failed(move state)
-        }
-    }
-
-    machine handle_arg(
-        arg_index: u64,
-        state: CliConfig,
-        arg_buffer: |byte_buffer|::ByteBuffer
-    ) -> CliConfig
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-        crashes? Trap
-        crashes? Abort {
-        let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-        transition arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
-            false -> handle_arg_finish(move state, move arg_buffer, raw),
-            true -> handle_arg_finish_2(arg_index, move state, move arg_buffer, raw)
-        }
-
-        machine handle_arg_finish(
-            state: CliConfig,
-            arg_buffer: |byte_buffer|::ByteBuffer,
-            raw: @[u8]
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort
-            requires !(arg_buffer.length > 0u64 && arg_buffer.length <= raw.length) {
-            |byte_buffer|::buffer_close(move arg_buffer);
-            mark_failed(move state)
-        }
-
-        machine handle_arg_finish_2(
-            arg_index: u64,
-            state: CliConfig,
-            arg_buffer: |byte_buffer|::ByteBuffer,
-            raw: @[u8]
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort
-            requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
-            let arg_slice: @[u8] = @raw[0..arg_buffer.length];
-            let action: u8 = classify_arg(arg_slice);
-            transition action == 6u8 {
-                true -> handle_arg_step_2(arg_index, move state, move arg_buffer, raw, action, arg_slice),
-                false -> handle_arg_step_3(arg_index, move state, move arg_buffer, raw, action)
-            }
-
-            machine handle_arg_step_2(
-                arg_index: u64,
-                state: CliConfig,
-                arg_buffer: |byte_buffer|::ByteBuffer,
-                raw: @[u8],
-                action: u8,
-                arg_slice: @[u8]
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort
-                requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                requires action == 6u8 {
-                transition state.directory_path.length == 0u64 {
-                    false -> handle_arg_step_4(move state, move arg_buffer, raw, action),
-                    true -> handle_arg_step_5(arg_index, move state, move arg_buffer, raw, action, arg_slice)
-                }
-
-                machine handle_arg_step_4(
-                    state: CliConfig,
-                    arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
-                    action: u8
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                    requires action == 6u8
-                    requires state.directory_path.length > 0u64 {
-                    |byte_buffer|::buffer_close(move arg_buffer);
-                    mark_failed(move state)
-                }
-
-                machine handle_arg_step_5(
-                    arg_index: u64,
-                    state: CliConfig,
-                    arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
-                    action: u8,
-                    arg_slice: @[u8]
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                    requires action == 6u8
-                    requires state.directory_path.length == 0u64 {
-                    let CliConfig {
-                        ok,
-                        profile_code,
-                        run_omega,
-                        emit_requests,
-                        timeout_seconds,
-                        directory_path,
-                        receipt_path,
-                        closure_path,
-                        emit_dir
-                    } = move state;
-                    let dir_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move directory_path, arg_slice);
-                    |byte_buffer|::buffer_close(move arg_buffer);
-                    transition dir_outcome {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            CliConfig {
-                                ok: false,
-                                profile_code: profile_code,
-                                run_omega: run_omega,
-                                emit_requests: emit_requests,
-                                timeout_seconds: timeout_seconds,
-                                directory_path: move kept_buffer,
-                                receipt_path: move receipt_path,
-                                closure_path: move closure_path,
-                                emit_dir: move emit_dir
-                            },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_dir } ->
-                            parse_loop(
-                                arg_index +| 1u64,
-                                CliConfig {
-                                    ok: ok,
-                                    profile_code: profile_code,
-                                    run_omega: run_omega,
-                                    emit_requests: emit_requests,
-                                    timeout_seconds: timeout_seconds,
-                                    directory_path: move updated_dir,
-                                    receipt_path: move receipt_path,
-                                    closure_path: move closure_path,
-                                    emit_dir: move emit_dir
-                                }
-                            )
-                    }
-                }
-            }
-
-            machine handle_arg_step_3(
-                arg_index: u64,
-                state: CliConfig,
-                arg_buffer: |byte_buffer|::ByteBuffer,
-                raw: @[u8],
-                action: u8
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort
-                requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                requires action != 6u8 {
-                |byte_buffer|::buffer_close(move arg_buffer);
-                mutable next_state: CliConfig = move state;
-                transition action == 1u8 {
-                    true -> handle_arg_step_4(arg_index, move arg_buffer, raw, action, move next_state),
-                    false -> handle_arg_step_5(arg_index, move arg_buffer, raw, action, move next_state)
-                }
-
-                machine handle_arg_step_4(
-                    arg_index: u64,
-                    arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
-                    action: u8,
-                    initial_next_state: CliConfig
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                    requires action != 6u8
-                    requires action == 1u8 {
-                    mutable next_state: CliConfig = move initial_next_state;
-
-                    next_state.run_omega = true;
-                    parse_loop(arg_index +| 1u64, move next_state)
-                }
-
-                machine handle_arg_step_5(
-                    arg_index: u64,
-                    arg_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8],
-                    action: u8,
-                    next_state: CliConfig
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                    requires action != 6u8
-                    requires action != 1u8 {
-                    transition action == 2u8 {
-                        true -> parse_profile(arg_index, move next_state),
-                        false -> handle_arg_step_6(arg_index, move arg_buffer, raw, action, move next_state)
-                    }
-
-                    machine handle_arg_step_6(
-                        arg_index: u64,
-                        arg_buffer: |byte_buffer|::ByteBuffer,
-                        raw: @[u8],
-                        action: u8,
-                        next_state: CliConfig
-                    ) -> CliConfig
-                        terminates?
-                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                        crashes? Trap
-                        crashes? Abort
-                        requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                        requires action != 6u8
-                        requires action != 1u8
-                        requires action != 2u8 {
-                        transition action == 3u8 {
-                            true -> parse_path_flag(arg_index, move next_state, 1u8),
-                            false -> handle_arg_step_7(arg_index, move arg_buffer, raw, action, move next_state)
-                        }
-
-                        machine handle_arg_step_7(
-                            arg_index: u64,
-                            arg_buffer: |byte_buffer|::ByteBuffer,
-                            raw: @[u8],
-                            action: u8,
-                            next_state: CliConfig
-                        ) -> CliConfig
-                            terminates?
-                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                            crashes? Trap
-                            crashes? Abort
-                            requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                            requires action != 6u8
-                            requires action != 1u8
-                            requires action != 2u8
-                            requires action != 3u8 {
-                            transition action == 4u8 {
-                                true -> parse_path_flag(arg_index, move next_state, 2u8),
-                                false -> handle_arg_step_8(arg_index, move arg_buffer, raw, action, move next_state)
-                            }
-
-                            machine handle_arg_step_8(
-                                arg_index: u64,
-                                arg_buffer: |byte_buffer|::ByteBuffer,
-                                raw: @[u8],
-                                action: u8,
-                                next_state: CliConfig
-                            ) -> CliConfig
-                                terminates?
-                                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                                crashes? Trap
-                                crashes? Abort
-                                requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                                requires action != 6u8
-                                requires action != 1u8
-                                requires action != 2u8
-                                requires action != 3u8
-                                requires action != 4u8 {
-                                transition action == 5u8 {
-                                    true -> parse_path_flag(arg_index, move next_state, 3u8),
-                                    false -> handle_arg_step_9(arg_index, move arg_buffer, raw, action, move next_state)
-                                }
-
-                                machine handle_arg_step_9(
-                                    arg_index: u64,
-                                    arg_buffer: |byte_buffer|::ByteBuffer,
-                                    raw: @[u8],
-                                    action: u8,
-                                    next_state: CliConfig
-                                ) -> CliConfig
-                                    terminates?
-                                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                                    crashes? Trap
-                                    crashes? Abort
-                                    requires arg_buffer.length > 0u64 && arg_buffer.length <= raw.length
-                                    requires action != 6u8
-                                    requires action != 1u8
-                                    requires action != 2u8
-                                    requires action != 3u8
-                                    requires action != 4u8
-                                    requires action != 5u8 {
-                                    transition action == 7u8 {
-                                        true -> parse_seconds(arg_index, move next_state),
-                                        false -> mark_failed(move next_state)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     machine classify_arg(
-        arg_slice: @[u8]
+        argument_slice: @[u8]
     ) -> u8
-        requires arg_slice.length > 0u64
-        reaches none {
-        let outcome: u8 = match |byte_buffer|::bytes_equal(arg_slice, "--omega") {
+        requires argument_slice.length > 0u64
+        reaches none
+    {
+        let outcome: u8 = match |byte_buffer|::bytes_equal(argument_slice, "--omega") {
             true -> 1u8,
             false ->
-                match |byte_buffer|::bytes_equal(arg_slice, "--profile") {
+                match |byte_buffer|::bytes_equal(argument_slice, "--profile") {
                     true -> 2u8,
                     false ->
-                        match |byte_buffer|::bytes_equal(arg_slice, "--receipt") {
+                        match |byte_buffer|::bytes_equal(argument_slice, "--receipt") {
                             true -> 3u8,
                             false ->
-                                match |byte_buffer|::bytes_equal(arg_slice, "--closure") {
+                                match |byte_buffer|::bytes_equal(argument_slice, "--closure") {
                                     true -> 4u8,
                                     false ->
-                                        match |byte_buffer|::bytes_equal(arg_slice, "--emit-requests") {
+                                        match |byte_buffer|::bytes_equal(argument_slice, "--emit-requests") {
                                             true -> 5u8,
                                             false ->
-                                                match |byte_buffer|::bytes_equal(arg_slice, "--seconds") {
+                                                match |byte_buffer|::bytes_equal(argument_slice, "--seconds") {
                                                     true -> 7u8,
                                                     false ->
-                                                        match arg_slice[0] == 45u8 {
+                                                        match argument_slice[0] == 45u8 {
                                                             true -> 0u8,
                                                             false -> 6u8
                                                         }
@@ -524,125 +155,139 @@ machine parse_cli(
         outcome
     }
 
-    machine parse_profile(
-        arg_index: u64,
+    machine parse_loop(
+        argument_index: u64,
         state: CliConfig
     ) -> CliConfig
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
-        let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
-        transition selected_branch {
-            |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as prof_init } -> parse_profile_finish(arg_index, move state, move prof_init)
-        }
-
-        machine parse_profile_finish(
-            arg_index: u64,
-            state: CliConfig,
-            prof_init: |byte_buffer|::ByteBuffer
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move prof_init);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> parse_profile_step_2(move state, move kept_buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as prof_buffer } -> parse_profile_step_3(arg_index, move state, move prof_buffer)
-            }
-
-            machine parse_profile_step_2(
-                state: CliConfig,
-                kept_buffer: |byte_buffer|::ByteBuffer
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort {
-                |byte_buffer|::buffer_close(move kept_buffer);
-                mark_failed(move state)
-            }
-
-            machine parse_profile_step_3(
-                arg_index: u64,
-                state: CliConfig,
-                prof_buffer: |byte_buffer|::ByteBuffer
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort {
-                let raw: @[u8] = |pages|::as_slice::<u8>(@prof_buffer.run);
-                transition prof_buffer.length <= raw.length {
-                    false -> parse_profile_step_4(move state, move prof_buffer, raw),
-                    true -> parse_profile_step_5(arg_index, move state, move prof_buffer, raw)
+        crashes? Abort
+    {
+        let step: ParseStep = match !state.ok {
+            true -> ParseStep {
+                    continue_loop: false,
+                    next_index: argument_index,
+                    state: move state
+                },
+            false ->
+                match |byte_buffer|::buffer_open(64u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: mark_failed(move state)
+                        },
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as arg_init } ->
+                        match |proc_lib|::read_argument_into(argument_index, move arg_init) {
+                            |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                let valid: bool8 = state.emit_requests || state.directory_path.length > 0u64;
+                                let final_state: CliConfig = match valid {
+                                    true -> move state,
+                                    false -> mark_failed(move state)
+                                };
+                                ParseStep {
+                                    continue_loop: false,
+                                    next_index: argument_index,
+                                    state: move final_state
+                                }
+                            },
+                            |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                ParseStep {
+                                    continue_loop: false,
+                                    next_index: argument_index,
+                                    state: mark_failed(move state)
+                                }
+                            },
+                            |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> apply_argument(argument_index, move state, move arg_buffer)
+                        }
                 }
-
-                machine parse_profile_step_4(
-                    state: CliConfig,
-                    prof_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires prof_buffer.length > raw.length {
-                    |byte_buffer|::buffer_close(move prof_buffer);
-                    mark_failed(move state)
-                }
-
-                machine parse_profile_step_5(
-                    arg_index: u64,
-                    state: CliConfig,
-                    prof_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires prof_buffer.length <= raw.length {
-                    let code: u8 = |helpers|::select_profile_code(@raw[0..prof_buffer.length]);
-                    |byte_buffer|::buffer_close(move prof_buffer);
-                    transition code == 0u8 {
-                        true -> mark_failed(move state),
-                        false -> parse_profile_step_6(arg_index, move state, move prof_buffer, raw, code)
-                    }
-
-                    machine parse_profile_step_6(
-                        arg_index: u64,
-                        state: CliConfig,
-                        prof_buffer: |byte_buffer|::ByteBuffer,
-                        raw: @[u8],
-                        code: u8
-                    ) -> CliConfig
-                        terminates?
-                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                        crashes? Trap
-                        crashes? Abort
-                        requires prof_buffer.length <= raw.length
-                        requires code > 0u8 {
-                        mutable next_state: CliConfig = move state;
-                        next_state.profile_code = code;
-                        parse_loop(arg_index +| 2u64, move next_state)
-                    }
-                }
-            }
+        };
+        let ParseStep { continue_loop, next_index, state as updated_state } = move step;
+        transition continue_loop {
+            true -> parse_loop(next_index, move updated_state),
+            false -> move updated_state
         }
     }
 
-    machine parse_path_flag(
-        arg_index: u64,
+    machine apply_argument(
+        argument_index: u64,
         state: CliConfig,
-        slot: u8
-    ) -> CliConfig
+        arg_buffer: |byte_buffer|::ByteBuffer
+    ) -> ParseStep
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
+        let action: u8 = inspect_action(@arg_buffer);
+        let outcome: ParseStep = match action {
+            1u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                mutable next_state: CliConfig = move state;
+                next_state.run_omega = true;
+                ParseStep {
+                    continue_loop: true,
+                    next_index: argument_index +| 1u64,
+                    state: move next_state
+                }
+            },
+            2u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                parse_profile_option(argument_index, move state)
+            },
+            3u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                parse_path_option(argument_index, 3u8, move state)
+            },
+            4u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                parse_path_option(argument_index, 4u8, move state)
+            },
+            5u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                parse_path_option(argument_index, 5u8, move state)
+            },
+            7u8 -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                parse_seconds_option(argument_index, move state)
+            },
+            6u8 -> apply_directory_argument(argument_index, move state, move arg_buffer),
+            _ -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                ParseStep {
+                    continue_loop: false,
+                    next_index: argument_index,
+                    state: mark_failed(move state)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine inspect_action(
+        arg_buffer: @|byte_buffer|::ByteBuffer
+    ) -> u8
+        reaches none
+    {
+        let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
+        let outcome: u8 = match arg_buffer.length > 0u64 && arg_buffer.length <= raw_bytes.length {
+            false -> 0u8,
+            true -> classify_arg(@raw_bytes[0..arg_buffer.length])
+        };
+        outcome
+    }
+
+    machine apply_directory_argument(
+        argument_index: u64,
+        state: CliConfig,
+        arg_buffer: |byte_buffer|::ByteBuffer
+    ) -> ParseStep
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
         let CliConfig {
             ok,
             profile_code,
@@ -654,164 +299,13 @@ machine parse_cli(
             closure_path,
             emit_dir
         } = move state;
-        transition slot {
-            1u8 ->
-                parse_path_flag_finish(
-                    arg_index,
-                    move emit_dir,
-                    move closure_path,
-                    move receipt_path,
-                    move directory_path,
-                    timeout_seconds,
-                    emit_requests,
-                    run_omega,
-                    profile_code,
-                    ok
-                ),
-            2u8 ->
-                parse_path_flag_finish_2(
-                    arg_index,
-                    move emit_dir,
-                    move closure_path,
-                    move receipt_path,
-                    move directory_path,
-                    timeout_seconds,
-                    emit_requests,
-                    run_omega,
-                    profile_code,
-                    ok
-                ),
-            _ ->
-                parse_path_flag_finish_3(
-                    arg_index,
-                    move emit_dir,
-                    move closure_path,
-                    move receipt_path,
-                    move directory_path,
-                    timeout_seconds,
-                    emit_requests,
-                    run_omega,
-                    profile_code,
-                    ok
-                )
-        }
-
-        machine parse_path_flag_finish(
-            arg_index: u64,
-            emit_dir: |byte_buffer|::ByteBuffer,
-            closure_path: |byte_buffer|::ByteBuffer,
-            receipt_path: |byte_buffer|::ByteBuffer,
-            directory_path: |byte_buffer|::ByteBuffer,
-            timeout_seconds: u64,
-            emit_requests: bool8,
-            run_omega: bool8,
-            profile_code: u8,
-            ok: bool8
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move receipt_path);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                    CliConfig {
-                        ok: false,
-                        profile_code: profile_code,
-                        run_omega: run_omega,
-                        emit_requests: emit_requests,
-                        timeout_seconds: timeout_seconds,
-                        directory_path: move directory_path,
-                        receipt_path: move kept_buffer,
-                        closure_path: move closure_path,
-                        emit_dir: move emit_dir
-                    },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
-                    parse_loop(
-                        arg_index +| 2u64,
-                        CliConfig {
-                            ok: ok && path_value.length > 0u64,
-                            profile_code: profile_code,
-                            run_omega: run_omega,
-                            emit_requests: emit_requests,
-                            timeout_seconds: timeout_seconds,
-                            directory_path: move directory_path,
-                            receipt_path: move path_value,
-                            closure_path: move closure_path,
-                            emit_dir: move emit_dir
-                        }
-                    )
-            }
-        }
-
-        machine parse_path_flag_finish_2(
-            arg_index: u64,
-            emit_dir: |byte_buffer|::ByteBuffer,
-            closure_path: |byte_buffer|::ByteBuffer,
-            receipt_path: |byte_buffer|::ByteBuffer,
-            directory_path: |byte_buffer|::ByteBuffer,
-            timeout_seconds: u64,
-            emit_requests: bool8,
-            run_omega: bool8,
-            profile_code: u8,
-            ok: bool8
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move closure_path);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                    CliConfig {
-                        ok: false,
-                        profile_code: profile_code,
-                        run_omega: run_omega,
-                        emit_requests: emit_requests,
-                        timeout_seconds: timeout_seconds,
-                        directory_path: move directory_path,
-                        receipt_path: move receipt_path,
-                        closure_path: move kept_buffer,
-                        emit_dir: move emit_dir
-                    },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
-                    parse_loop(
-                        arg_index +| 2u64,
-                        CliConfig {
-                            ok: ok && path_value.length > 0u64,
-                            profile_code: profile_code,
-                            run_omega: run_omega,
-                            emit_requests: emit_requests,
-                            timeout_seconds: timeout_seconds,
-                            directory_path: move directory_path,
-                            receipt_path: move receipt_path,
-                            closure_path: move path_value,
-                            emit_dir: move emit_dir
-                        }
-                    )
-            }
-        }
-
-        machine parse_path_flag_finish_3(
-            arg_index: u64,
-            emit_dir: |byte_buffer|::ByteBuffer,
-            closure_path: |byte_buffer|::ByteBuffer,
-            receipt_path: |byte_buffer|::ByteBuffer,
-            directory_path: |byte_buffer|::ByteBuffer,
-            timeout_seconds: u64,
-            emit_requests: bool8,
-            run_omega: bool8,
-            profile_code: u8,
-            ok: bool8
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move emit_dir);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                    CliConfig {
+        let outcome: ParseStep = match directory_path.length == 0u64 {
+            false -> {
+                |byte_buffer|::buffer_close(move arg_buffer);
+                ParseStep {
+                    continue_loop: false,
+                    next_index: argument_index,
+                    state: CliConfig {
                         ok: false,
                         profile_code: profile_code,
                         run_omega: run_omega,
@@ -820,153 +314,278 @@ machine parse_cli(
                         directory_path: move directory_path,
                         receipt_path: move receipt_path,
                         closure_path: move closure_path,
-                        emit_dir: move kept_buffer
-                    },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
-                    parse_loop(
-                        arg_index +| 2u64,
-                        CliConfig {
-                            ok: ok && path_value.length > 0u64,
-                            profile_code: profile_code,
-                            run_omega: run_omega,
-                            emit_requests: path_value.length > 0u64,
-                            timeout_seconds: timeout_seconds,
-                            directory_path: move directory_path,
-                            receipt_path: move receipt_path,
-                            closure_path: move closure_path,
-                            emit_dir: move path_value
-                        }
-                    )
+                        emit_dir: move emit_dir
+                    }
+                }
+            },
+            true -> {
+                |byte_buffer|::buffer_close(move directory_path);
+                ParseStep {
+                    continue_loop: true,
+                    next_index: argument_index +| 1u64,
+                    state: CliConfig {
+                        ok: ok,
+                        profile_code: profile_code,
+                        run_omega: run_omega,
+                        emit_requests: emit_requests,
+                        timeout_seconds: timeout_seconds,
+                        directory_path: move arg_buffer,
+                        receipt_path: move receipt_path,
+                        closure_path: move closure_path,
+                        emit_dir: move emit_dir
+                    }
+                }
             }
-        }
+        };
+        outcome
     }
 
-    machine parse_seconds(
-        arg_index: u64,
+    machine parse_profile_option(
+        argument_index: u64,
         state: CliConfig
-    ) -> CliConfig
+    ) -> ParseStep
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
-        let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
-        transition selected_branch {
-            |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as sec_init } -> parse_seconds_finish(arg_index, move state, move sec_init)
-        }
-
-        machine parse_seconds_finish(
-            arg_index: u64,
-            state: CliConfig,
-            sec_init: |byte_buffer|::ByteBuffer
-        ) -> CliConfig
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-            crashes? Trap
-            crashes? Abort {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move sec_init);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> parse_seconds_step_2(move state, move kept_buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as sec_buffer } -> parse_seconds_step_3(arg_index, move state, move sec_buffer)
-            }
-
-            machine parse_seconds_step_2(
-                state: CliConfig,
-                kept_buffer: |byte_buffer|::ByteBuffer
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort {
-                |byte_buffer|::buffer_close(move kept_buffer);
-                mark_failed(move state)
-            }
-
-            machine parse_seconds_step_3(
-                arg_index: u64,
-                state: CliConfig,
-                sec_buffer: |byte_buffer|::ByteBuffer
-            ) -> CliConfig
-                terminates?
-                reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                crashes? Trap
-                crashes? Abort {
-                let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
-                transition sec_buffer.length <= raw.length {
-                    false -> parse_seconds_step_4(move state, move sec_buffer, raw),
-                    true -> parse_seconds_step_5(arg_index, move state, move sec_buffer, raw)
-                }
-
-                machine parse_seconds_step_4(
-                    state: CliConfig,
-                    sec_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires sec_buffer.length > raw.length {
-                    |byte_buffer|::buffer_close(move sec_buffer);
-                    mark_failed(move state)
-                }
-
-                machine parse_seconds_step_5(
-                    arg_index: u64,
-                    state: CliConfig,
-                    sec_buffer: |byte_buffer|::ByteBuffer,
-                    raw: @[u8]
-                ) -> CliConfig
-                    terminates?
-                    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires sec_buffer.length <= raw.length {
-                    let parsed: |byte_buffer|::ParseU64Outcome = |byte_buffer|::parse_u64(@raw[0..sec_buffer.length]);
-                    |byte_buffer|::buffer_close(move sec_buffer);
-                    transition parsed {
-                        |byte_buffer|::ParseU64Outcome::Invalid -> mark_failed(move state),
-                        |byte_buffer|::ParseU64Outcome::Ok { value } -> parse_seconds_step_6(arg_index, move state, move sec_buffer, raw, value)
-                    }
-
-                    machine parse_seconds_step_6(
-                        arg_index: u64,
-                        state: CliConfig,
-                        sec_buffer: |byte_buffer|::ByteBuffer,
-                        raw: @[u8],
-                        value: u64
-                    ) -> CliConfig
-                        terminates?
-                        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                        crashes? Trap
-                        crashes? Abort
-                        requires sec_buffer.length <= raw.length {
-                        transition value == 0u64 {
-                            true -> mark_failed(move state),
-                            false -> parse_seconds_step_7(arg_index, move state, move sec_buffer, raw, value)
+        crashes? Abort
+    {
+        let outcome: ParseStep = match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> ParseStep {
+                    continue_loop: false,
+                    next_index: argument_index,
+                    state: mark_failed(move state)
+                },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as profile_init } ->
+                match read_arg(argument_index +| 1u64, move profile_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: mark_failed(move state)
                         }
-
-                        machine parse_seconds_step_7(
-                            arg_index: u64,
-                            state: CliConfig,
-                            sec_buffer: |byte_buffer|::ByteBuffer,
-                            raw: @[u8],
-                            value: u64
-                        ) -> CliConfig
-                            terminates?
-                            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
-                            crashes? Trap
-                            crashes? Abort
-                            requires sec_buffer.length <= raw.length
-                            requires value > 0u64 {
-                            mutable next_state: CliConfig = move state;
-                            next_state.timeout_seconds = value;
-                            parse_loop(arg_index +| 2u64, move next_state)
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as profile_buffer } -> {
+                        let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@profile_buffer.run);
+                        let code: u8 = match profile_buffer.length <= raw_bytes.length {
+                            false -> 0u8,
+                            true -> |helpers|::select_profile_code(@raw_bytes[0..profile_buffer.length])
+                        };
+                        |byte_buffer|::buffer_close(move profile_buffer);
+                        match code == 0u8 {
+                            true -> ParseStep {
+                                    continue_loop: false,
+                                    next_index: argument_index,
+                                    state: mark_failed(move state)
+                                },
+                            false -> {
+                                mutable next_state: CliConfig = move state;
+                                next_state.profile_code = code;
+                                ParseStep {
+                                    continue_loop: true,
+                                    next_index: argument_index +| 2u64,
+                                    state: move next_state
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
+        };
+        outcome
+    }
+
+    machine parse_path_option(
+        argument_index: u64,
+        option_kind: u8,
+        state: CliConfig
+    ) -> ParseStep
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+    {
+        let CliConfig {
+            ok,
+            profile_code,
+            run_omega,
+            emit_requests,
+            timeout_seconds,
+            directory_path,
+            receipt_path,
+            closure_path,
+            emit_dir
+        } = move state;
+        let outcome: ParseStep = match option_kind {
+            3u8 ->
+                match read_arg(argument_index +| 1u64, move receipt_path) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                        ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: CliConfig {
+                                ok: false,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: emit_requests,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move kept_buffer,
+                                closure_path: move closure_path,
+                                emit_dir: move emit_dir
+                            }
+                        },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
+                        ParseStep {
+                            continue_loop: true,
+                            next_index: argument_index +| 2u64,
+                            state: CliConfig {
+                                ok: ok,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: emit_requests,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move path_value,
+                                closure_path: move closure_path,
+                                emit_dir: move emit_dir
+                            }
+                        }
+                },
+            4u8 ->
+                match read_arg(argument_index +| 1u64, move closure_path) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                        ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: CliConfig {
+                                ok: false,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: emit_requests,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move receipt_path,
+                                closure_path: move kept_buffer,
+                                emit_dir: move emit_dir
+                            }
+                        },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
+                        ParseStep {
+                            continue_loop: true,
+                            next_index: argument_index +| 2u64,
+                            state: CliConfig {
+                                ok: ok,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: emit_requests,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move receipt_path,
+                                closure_path: move path_value,
+                                emit_dir: move emit_dir
+                            }
+                        }
+                },
+            _ ->
+                match read_arg(argument_index +| 1u64, move emit_dir) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                        ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: CliConfig {
+                                ok: false,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: emit_requests,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move receipt_path,
+                                closure_path: move closure_path,
+                                emit_dir: move kept_buffer
+                            }
+                        },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_value } ->
+                        ParseStep {
+                            continue_loop: true,
+                            next_index: argument_index +| 2u64,
+                            state: CliConfig {
+                                ok: ok,
+                                profile_code: profile_code,
+                                run_omega: run_omega,
+                                emit_requests: path_value.length > 0u64,
+                                timeout_seconds: timeout_seconds,
+                                directory_path: move directory_path,
+                                receipt_path: move receipt_path,
+                                closure_path: move closure_path,
+                                emit_dir: move path_value
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine parse_seconds_option(
+        argument_index: u64,
+        state: CliConfig
+    ) -> ParseStep
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: ParseStep = match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> ParseStep {
+                    continue_loop: false,
+                    next_index: argument_index,
+                    state: mark_failed(move state)
+                },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as seconds_init } ->
+                match read_arg(argument_index +| 1u64, move seconds_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        ParseStep {
+                            continue_loop: false,
+                            next_index: argument_index,
+                            state: mark_failed(move state)
+                        }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as seconds_buffer } -> {
+                        let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@seconds_buffer.run);
+                        let parsed: |byte_buffer|::ParseU64Outcome = match seconds_buffer.length <= raw_bytes.length {
+                            false -> |byte_buffer|::ParseU64Outcome::Invalid,
+                            true -> |byte_buffer|::parse_u64(@raw_bytes[0..seconds_buffer.length])
+                        };
+                        |byte_buffer|::buffer_close(move seconds_buffer);
+                        match parsed {
+                            |byte_buffer|::ParseU64Outcome::Invalid ->
+                                ParseStep {
+                                    continue_loop: false,
+                                    next_index: argument_index,
+                                    state: mark_failed(move state)
+                                },
+                            |byte_buffer|::ParseU64Outcome::Ok { value } ->
+                                match value == 0u64 {
+                                    true -> ParseStep {
+                                            continue_loop: false,
+                                            next_index: argument_index,
+                                            state: mark_failed(move state)
+                                        },
+                                    false -> {
+                                        mutable next_state: CliConfig = move state;
+                                        next_state.timeout_seconds = value;
+                                        ParseStep {
+                                            continue_loop: true,
+                                            next_index: argument_index +| 2u64,
+                                            state: move next_state
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
     }
 }
 
@@ -979,7 +598,8 @@ machine collect_profile_observations(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |eps_vec|::ObservationListStepOutcome = match |eps_vec|::observation_list_open() {
         |eps_vec|::ObservationListOpenOutcome::Failed -> blocks? fail_open_list_blocking(),
         |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
@@ -997,7 +617,8 @@ machine collect_profile_observations(
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |eps_vec|::ObservationListStepOutcome = match |byte_buffer|::buffer_open(16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
@@ -1024,7 +645,8 @@ machine collect_profile_observations(
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |eps_vec|::append_epsilon_observations(move list, closure_bytes)
     }
 
@@ -1035,7 +657,8 @@ machine collect_profile_observations(
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |eps_vec|::append_epsilon_envelope_observations(move list, closure_bytes)
     }
 
@@ -1046,7 +669,8 @@ machine collect_profile_observations(
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |eps_vec|::append_epsilon_historical_at_observations(move list, closure_bytes)
     }
 }
@@ -1060,7 +684,8 @@ machine write_emitted_observations(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let total: u64 = |eps_vec|::observation_list_count(list);
     transition index < total {
         false -> true,
@@ -1078,7 +703,8 @@ machine write_emitted_observations(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort
-        requires index < total {
+        requires index < total
+    {
         let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
         transition selected_branch {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -1098,7 +724,8 @@ machine write_emitted_observations(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort
-            requires index < total {
+            requires index < total
+        {
             let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move name_init, "case_");
             transition selected_branch {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? write_emitted_observations_step_3(index, total, move kept_buffer),
@@ -1116,7 +743,8 @@ machine write_emitted_observations(
                 reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires index < total {
+                requires index < total
+            {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 false
             }
@@ -1133,7 +761,8 @@ machine write_emitted_observations(
                 reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires index < total {
+                requires index < total
+            {
                 let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(move after_prefix, index);
                 transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
@@ -1151,7 +780,8 @@ machine write_emitted_observations(
                     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
                     crashes? Trap
                     crashes? Abort
-                    requires index < total {
+                    requires index < total
+                {
                     |byte_buffer|::buffer_close(move kept_buffer);
                     false
                 }
@@ -1169,46 +799,17 @@ machine write_emitted_observations(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let name_raw: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
-        transition name_buffer.length <= name_raw.length {
-            false -> blocks? write_entry_and_step_finish(move name_buffer, name_raw),
-            true -> blocks? write_entry_and_step_finish_2(emit_dir, list, index, move name_buffer, name_raw)
-        }
-
-        machine write_entry_and_step_finish(
-            name_buffer: |byte_buffer|::ByteBuffer,
-            name_raw: @[u8]
-        ) -> bool8
-            blocks?
-            terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort
-            requires name_buffer.length > name_raw.length {
-            |byte_buffer|::buffer_close(move name_buffer);
-            false
-        }
-
-        machine write_entry_and_step_finish_2(
-            emit_dir: @[u8],
-            list: @|eps_vec|::ObservationList,
-            index: u64,
-            name_buffer: |byte_buffer|::ByteBuffer,
-            name_raw: @[u8]
-        ) -> bool8
-            blocks?
-            terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort
-            requires name_buffer.length <= name_raw.length {
-            let written: bool8 = blocks? emit_case_files(emit_dir, list, index, @name_raw[0..name_buffer.length]);
-            |byte_buffer|::buffer_close(move name_buffer);
-            transition written {
-                false -> false,
-                true -> blocks? write_emitted_observations(emit_dir, list, index +| 1u64)
-            }
+        let written: bool8 = match name_buffer.length <= name_raw.length {
+            false -> false,
+            true -> blocks? emit_case_files(emit_dir, list, index, @name_raw[0..name_buffer.length])
+        };
+        |byte_buffer|::buffer_close(move name_buffer);
+        transition written {
+            false -> false,
+            true -> blocks? write_emitted_observations(emit_dir, list, index +| 1u64)
         }
     }
 
@@ -1222,7 +823,8 @@ machine write_emitted_observations(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let item_meta: |eps_vec|::ObservationMeta = |eps_vec|::observation_list_meta(list, index);
         let data_raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
         let label_end: u64 = item_meta.label_start +| item_meta.label_len;
@@ -1256,7 +858,8 @@ machine write_emitted_observations(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let pay_ok: bool8 = blocks? write_with_ext(emit_dir, stem, ".payload", payload);
         let exp_ok: bool8 = blocks? write_with_ext(emit_dir, stem, ".expected", expected_bytes);
         let meta_ok: bool8 = blocks? write_meta_line(emit_dir, stem, label, expected_status);
@@ -1273,7 +876,8 @@ machine write_emitted_observations(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(dir.length +| stem.length +| ext.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
@@ -1341,7 +945,8 @@ machine write_emitted_observations(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as line_init } ->
@@ -1385,7 +990,8 @@ machine run_emit_mode(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let emit_raw: @[u8] = |pages|::as_slice::<u8>(@config.emit_dir.run);
     let clo_raw: @[u8] = |pages|::as_slice::<u8>(@config.closure_path.run);
     let outcome: bool8 = match config.emit_dir.length <= emit_raw.length && config.closure_path.length <= clo_raw.length {
@@ -1441,7 +1047,8 @@ machine run_emit_mode(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let closure_raw: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
         let outcome: bool8 = match closure_buffer.length <= closure_raw.length {
             false -> {
@@ -1480,7 +1087,8 @@ machine run_portable_gate(
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let dir_raw: @[u8] = |pages|::as_slice::<u8>(@config.directory_path.run);
     let rec_raw: @[u8] = |pages|::as_slice::<u8>(@config.receipt_path.run);
     let clo_raw: @[u8] = |pages|::as_slice::<u8>(@config.closure_path.run);
@@ -1528,7 +1136,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         let outcome: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -1586,7 +1195,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let wp_raw: @[u8] = |pages|::as_slice::<u8>(@work_posix_owner.run);
         let closure_res: |byte_buffer|::BufferGrowOutcome = blocks? read_work_rel(work_dir, "epsilon.delta");
         let outcome: bool8 = match closure_res {
@@ -1632,7 +1242,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(work_dir.length +| rel.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_work_rel_blocking(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
@@ -1664,7 +1275,8 @@ machine run_portable_gate(
             blocks?
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero() }
         }
 
@@ -1675,7 +1287,8 @@ machine run_portable_gate(
             terminates?
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |proc_lib|::open_sized_host_file(path_slice) {
                 |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move data_buffer }
@@ -1698,7 +1311,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match receipt_arg.length > 0u64 {
             true ->
                 blocks? run_with_receipt_outcome(
@@ -1740,7 +1354,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match receipt_res {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
@@ -1780,7 +1395,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |proc_lib|::open_sized_host_file(receipt_arg) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |source_lib|::ReadFileOutcome::Ok { buffer as rec_buffer } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move rec_buffer }
@@ -1799,7 +1415,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/delta/compiler_env.sh\"; materialize_delta_compiler \"$1/compiler.gamma\"; materialize_delta_support \"$1/support.bin\"";
         let args: [@[u8]; 1] = [work_posix];
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |proc_lib|::run_shell_script(repo_root, script, @args[..], timeout_seconds) {
@@ -1819,7 +1436,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let comp_res: |byte_buffer|::BufferGrowOutcome = blocks? read_work_rel(work_dir, "compiler.gamma");
         let outcome: |byte_buffer|::BufferGrowOutcome = match comp_res {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
@@ -1861,7 +1479,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_path_init } ->
@@ -1896,7 +1515,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(closure_bytes.length +| 8192u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as subj_init } ->
@@ -1934,7 +1554,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
         let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
         let sup_raw: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
@@ -2026,7 +1647,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         let outcome: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -2116,7 +1738,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let step: |eps_vec|::ObservationListStepOutcome = blocks? collect_profile_observations(repo_root, closure_bytes, profile_code);
         let outcome: bool8 = match step {
             |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
@@ -2146,7 +1769,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let total: u64 = |eps_vec|::observation_list_count(list);
         transition index < total {
             false -> true,
@@ -2166,7 +1790,8 @@ machine run_portable_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort
-            requires index < total {
+            requires index < total
+        {
             let selected_branch: bool8 = blocks? run_single_observation(work_dir, receipt_bytes, list, index, timeout_seconds);
             transition selected_branch {
                 false -> false,
@@ -2186,7 +1811,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let item_meta: |eps_vec|::ObservationMeta = |eps_vec|::observation_list_meta(list, index);
         let data_raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
         let label_end: u64 = item_meta.label_start +| item_meta.label_len;
@@ -2222,7 +1848,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let label_raw: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
         let payload_raw: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
         let expected_raw: @[u8] = |pages|::as_slice::<u8>(@expected_buffer.run);
@@ -2254,7 +1881,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
@@ -2340,7 +1968,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let verify_script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/omega/compiler_env.sh\"; require_omega_compiler_identity; require_omega_executable_entries_identity";
         let no_args: [@[u8]; 0] = [];
         let outcome: bool8 = match blocks? |proc_lib|::run_shell_script(repo_root, verify_script, @no_args[..], timeout_seconds) {
@@ -2372,7 +2001,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as comp_init } ->
@@ -2424,7 +2054,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as prog_init } ->
@@ -2494,7 +2125,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let epsilon_raw: @[u8] = |pages|::as_slice::<u8>(@eps_buffer.run);
         let guest_raw: @[u8] = |pages|::as_slice::<u8>(@guest_buffer.run);
         let ocreq_raw: @[u8] = |pages|::as_slice::<u8>(@ocreq_buffer.run);
@@ -2536,7 +2168,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let eq_raw: @[u8] = |pages|::as_slice::<u8>(@eereq_buffer.run);
         let outcome: bool8 = match eereq_buffer.length <= eq_raw.length {
             false -> false,
@@ -2570,7 +2203,8 @@ machine run_portable_gate(
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
@@ -2637,7 +2271,8 @@ public machine main()
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let config: CliConfig = parse_cli();
     let is_invalid_cli: bool8 = !config.ok;
     let passed: bool8 = blocks? run_validated_config(move config);
@@ -2658,7 +2293,8 @@ public machine main()
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |byte_buffer|::buffer_close(move config.directory_path);
         |byte_buffer|::buffer_close(move config.receipt_path);
         |byte_buffer|::buffer_close(move config.closure_path);
@@ -2673,7 +2309,8 @@ public machine main()
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match config.ok {
             false -> {
                 |stderr_svc|::ErrorConsole::write_line("portable: invalid arguments");

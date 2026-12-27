@@ -22,7 +22,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -34,7 +35,8 @@ machine require_true(
 machine verify_ocreq_framing(
     list: @|case_table|::OcreqCaseList
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let total: u64 = |case_table|::ocreq_case_list_count(list);
     walk(list, 0u64, total)
 
@@ -45,48 +47,49 @@ machine verify_ocreq_framing(
     ) -> bool8
         requires case_index <= total
         terminates by total - case_index
-        reaches none {
+        reaches none
+    {
         transition case_index >= total {
             true -> true,
             false -> walk_advance(list, case_index, total)
         }
 
-        machine walk_advance(list: @|case_table|::OcreqCaseList, case_index: u64, total: u64) -> bool8
-        requires case_index <= total
-        terminates by total - case_index
-        reaches none
-            requires case_index < total {
-                let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
-                let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
-                let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
-                transition bounds_ok {
-                    false -> false,
-                    true -> walk_step_2(list, case_index, total, bounds_ok, raw, meta)
-                }
-
-                machine walk_step_2(list: @|case_table|::OcreqCaseList, case_index: u64, total: u64, bounds_ok: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> bool8
-        requires case_index <= total
-        terminates by total - case_index
-        reaches none
+        machine walk_advance(
+            list: @|case_table|::OcreqCaseList,
+            case_index: u64,
+            total: u64
+        ) -> bool8
+            requires case_index <= total
+            terminates by total - case_index
+            reaches none
             requires case_index < total
-                    requires bounds_ok {
-                        let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
-                        let magic_ok: bool8 = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
-                        let subject_len: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
-                        let inv_len: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
-                        transition magic_ok && (16u64 +| subject_len +| inv_len == payload.length) {
-                            false -> false,
-                            true -> walk(list, case_index + 1u64, total)
-                        }
-                    }
+        {
+            let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
+            let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
+            let case_valid: bool8 = match bounds_ok {
+                false -> false,
+                true -> {
+                    let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
+                    let magic_ok: bool8 = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
+                    let subject_len: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
+                    let inv_len: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
+                    magic_ok && (16u64 +| subject_len +| inv_len == payload.length)
+                }
+            };
+            transition case_valid {
+                false -> false,
+                true -> walk(list, case_index + 1u64, total)
             }
+        }
     }
 }
 
 machine verify_gamma()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |case_table|::observation_list_open() {
         |case_table|::ObservationListOpenOutcome::Failed -> require_true(false),
         |case_table|::ObservationListOpenOutcome::Ok { list as init_list } ->
@@ -107,7 +110,8 @@ machine verify_gamma()
 machine verify_epsilon()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let empty_digest: [u8; 32];
     match |case_table|::program_case_list_open() {
         |case_table|::ProgramCaseListOpenOutcome::Failed -> require_true(false),
@@ -159,7 +163,8 @@ machine verify_epsilon()
         requires empty_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match |case_table|::program_case_list_open() {
             |case_table|::ProgramCaseListOpenOutcome::Failed -> require_true(false),
             |case_table|::ProgramCaseListOpenOutcome::Ok { list as init_views } ->
@@ -213,7 +218,8 @@ machine verify_epsilon()
 machine verify_ocreq_suites()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |case_table|::ocreq_case_list_open() {
         |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
         |case_table|::OcreqCaseListOpenOutcome::Ok { list as prov_init } ->
@@ -236,7 +242,8 @@ machine verify_ocreq_suites()
     machine verify_lineage_and_phase3()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match |case_table|::ocreq_case_list_open() {
             |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
             |case_table|::OcreqCaseListOpenOutcome::Ok { list as pay_init } ->
@@ -278,7 +285,8 @@ machine verify_ocreq_suites()
     machine verify_phase3_and_service()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match |case_table|::ocreq_case_list_open() {
             |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
             |case_table|::OcreqCaseListOpenOutcome::Ok { list as p3_init } ->
@@ -323,7 +331,8 @@ machine verify_ocreq_suites()
     machine verify_facade_multifile_smoke()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match |case_table|::ocreq_case_list_open() {
             |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
             |case_table|::OcreqCaseListOpenOutcome::Ok { list as mf_init } ->
@@ -349,7 +358,8 @@ public machine test_gamma()
     satisfies ConformanceVectorsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     verify_gamma();
 }
 
@@ -357,7 +367,8 @@ public machine test_epsilon()
     satisfies ConformanceVectorsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     verify_epsilon();
 }
 
@@ -365,6 +376,7 @@ public machine test_ocreq_suites()
     satisfies ConformanceVectorsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     verify_ocreq_suites();
 }

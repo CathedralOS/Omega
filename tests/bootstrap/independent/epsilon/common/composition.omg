@@ -21,10 +21,25 @@ public data RejectedObservation [copy] {
     offset: u32;
 }
 
+data ManifestMemberSpan [copy] {
+    found: bool8;
+    start_offset: u64;
+    byte_length: u64;
+}
+
+data PartStepState [linear] {
+    continue_loop: bool8;
+    ok: bool8;
+    output: |byte_buffer|::ByteBuffer;
+    path_buffer: |byte_buffer|::ByteBuffer;
+    scratch_buffer: |byte_buffer|::ByteBuffer;
+}
+
 public machine parse_rejected_observation(
     observation: @[u8]
 ) -> RejectedObservation
-    reaches none {
+    reaches none
+{
     let invalid: RejectedObservation = RejectedObservation { valid: false, code: 0u8, offset: 0u32 };
     let head_start: u64 = skip_ws(observation, 0u64);
     let head_end: u64 = skip_non_ws(observation, head_start);
@@ -73,7 +88,8 @@ data ManifestVerifyOutcome [linear] {
 public machine is_ws(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
 
@@ -84,23 +100,29 @@ public machine skip_ws(
     requires offset <= bytes.length
     ensures result >= offset && result <= bytes.length
     terminates by bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset < bytes.length {
         false -> offset,
-        true ->
-            skip_ws_advance(bytes, offset)
+        true -> skip_ws_advance(bytes, offset)
     }
 
-    machine skip_ws_advance(bytes: @[u8], offset: u64) -> u64
-    requires offset <= bytes.length
-    ensures result >= offset && result <= bytes.length
-    terminates by bytes.length - offset
-    reaches none
-        requires offset < bytes.length { let selected_branch: bool8 = is_ws(bytes[offset]);
+    machine skip_ws_advance(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= bytes.length
+        ensures result >= offset && result <= bytes.length
+        terminates by bytes.length - offset
+        reaches none
+        requires offset < bytes.length
+    {
+        let selected_branch: bool8 = is_ws(bytes[offset]);
         transition selected_branch {
-                true -> skip_ws(bytes, offset + 1u64),
-                false -> offset
-            } }
+            true -> skip_ws(bytes, offset + 1u64),
+            false -> offset
+        }
+    }
 }
 
 public machine skip_non_ws(
@@ -110,23 +132,29 @@ public machine skip_non_ws(
     requires offset <= bytes.length
     ensures result >= offset && result <= bytes.length
     terminates by bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset < bytes.length {
         false -> offset,
-        true ->
-            skip_non_ws_advance(bytes, offset)
+        true -> skip_non_ws_advance(bytes, offset)
     }
 
-    machine skip_non_ws_advance(bytes: @[u8], offset: u64) -> u64
-    requires offset <= bytes.length
-    ensures result >= offset && result <= bytes.length
-    terminates by bytes.length - offset
-    reaches none
-        requires offset < bytes.length { let selected_branch: bool8 = is_ws(bytes[offset]);
+    machine skip_non_ws_advance(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= bytes.length
+        ensures result >= offset && result <= bytes.length
+        terminates by bytes.length - offset
+        reaches none
+        requires offset < bytes.length
+    {
+        let selected_branch: bool8 = is_ws(bytes[offset]);
         transition selected_branch {
-                true -> offset,
-                false -> skip_non_ws(bytes, offset + 1u64)
-            } }
+            true -> offset,
+            false -> skip_non_ws(bytes, offset + 1u64)
+        }
+    }
 }
 
 public machine line_end_offset(
@@ -136,28 +164,35 @@ public machine line_end_offset(
     requires offset <= bytes.length
     ensures result >= offset && result <= bytes.length
     terminates by bytes.length - offset
-    reaches none {
+    reaches none
+{
     transition offset < bytes.length {
         false -> offset,
-        true ->
-            line_end_offset_advance(bytes, offset)
+        true -> line_end_offset_advance(bytes, offset)
     }
 
-    machine line_end_offset_advance(bytes: @[u8], offset: u64) -> u64
-    requires offset <= bytes.length
-    ensures result >= offset && result <= bytes.length
-    terminates by bytes.length - offset
-    reaches none
-        requires offset < bytes.length { transition bytes[offset] == 10u8 {
-                true -> offset,
-                false -> line_end_offset(bytes, offset + 1u64)
-            } }
+    machine line_end_offset_advance(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= bytes.length
+        ensures result >= offset && result <= bytes.length
+        terminates by bytes.length - offset
+        reaches none
+        requires offset < bytes.length
+    {
+        transition bytes[offset] == 10u8 {
+            true -> offset,
+            false -> line_end_offset(bytes, offset + 1u64)
+        }
+    }
 }
 
 public machine strip_trailing_cr(
     line: @[u8]
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition line.length > 0u64 && line[line.length - 1u64] == 13u8 {
         true -> @line[0..line.length - 1u64],
         false -> line
@@ -167,11 +202,12 @@ public machine strip_trailing_cr(
 public machine parse_manifest_row(
     line: @[u8]
 ) -> ManifestRow
-    reaches none {
+    reaches none
+{
     let invalid: ManifestRow = ManifestRow { valid: false, size: 0u64, name_start: 0u64, name_len: 0u64 };
     let end: u64 = skip_non_ws(line, |byte_buffer|::min_u64(7u64, line.length));
-    let outcome: ManifestRow = match line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") && end > 7u64 && end < line.length && line[end] == 32u8
-            && end + 1u64 < line.length && skip_non_ws(line, end + 1u64) == line.length && (line[7] != 48u8 || end == 8u64) {
+    let outcome: ManifestRow = match line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") && end > 7u64 && end < line.length
+            && line[end] == 32u8 && end + 1u64 < line.length && skip_non_ws(line, end + 1u64) == line.length && (line[7] != 48u8 || end == 8u64) {
         false -> invalid,
         true ->
             match |byte_buffer|::parse_u64_decimal(@line[7u64..end]) {
@@ -191,7 +227,8 @@ public machine parse_manifest_row(
 public machine first_member_offset(
     manifest: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let version_end: u64 = line_end_offset(manifest, 0u64);
     let pin_start: u64 = |byte_buffer|::min_u64(manifest.length, version_end +| 1u64);
     |byte_buffer|::min_u64(manifest.length, line_end_offset(manifest, pin_start) +| 1u64)
@@ -201,7 +238,8 @@ machine verify_pin(
     manifest: @[u8],
     packed: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let version_end: u64 = line_end_offset(manifest, 0u64);
     let outcome: bool8 = match version_end < manifest.length {
         false -> false,
@@ -237,7 +275,8 @@ public machine verify_packed_manifest(
     manifest: @[u8],
     packed: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let first_row: u64 = first_member_offset(manifest);
     let outcome: bool8 = match first_row < manifest.length && verify_pin(manifest, packed) {
         true -> step_verify(manifest, first_row, packed, 0u64),
@@ -253,29 +292,36 @@ public machine verify_packed_manifest(
     ) -> bool8
         requires cursor <= manifest.length && offset <= packed.length
         terminates by manifest.length - cursor
-        reaches none {
+        reaches none
+    {
         transition cursor >= manifest.length {
             true -> offset == packed.length,
             false -> step_verify_advance(manifest, cursor, packed, offset)
         }
 
-        machine step_verify_advance(manifest: @[u8], cursor: u64, packed: @[u8], offset: u64) -> bool8
-        requires cursor <= manifest.length && offset <= packed.length
-        terminates by manifest.length - cursor
-        reaches none
-            requires cursor < manifest.length {
-                let end_pos: u64 = line_end_offset(manifest, cursor);
-                let next_cursor: u64 = match end_pos < manifest.length {
-                    true -> end_pos + 1u64,
-                    false -> manifest.length
-                };
-                let line: @[u8] = strip_trailing_cr(@manifest[cursor..end_pos]);
-                let row: ManifestRow = parse_manifest_row(line);
-                transition row.valid && row.size <= packed.length - offset {
-                    false -> false,
-                    true -> step_verify(manifest, next_cursor, packed, offset + row.size)
-                }
+        machine step_verify_advance(
+            manifest: @[u8],
+            cursor: u64,
+            packed: @[u8],
+            offset: u64
+        ) -> bool8
+            requires cursor <= manifest.length && offset <= packed.length
+            terminates by manifest.length - cursor
+            reaches none
+            requires cursor < manifest.length
+        {
+            let end_pos: u64 = line_end_offset(manifest, cursor);
+            let next_cursor: u64 = match end_pos < manifest.length {
+                true -> end_pos + 1u64,
+                false -> manifest.length
+            };
+            let line: @[u8] = strip_trailing_cr(@manifest[cursor..end_pos]);
+            let row: ManifestRow = parse_manifest_row(line);
+            transition row.valid && row.size <= packed.length - offset {
+                false -> false,
+                true -> step_verify(manifest, next_cursor, packed, offset + row.size)
             }
+        }
     }
 }
 
@@ -284,7 +330,8 @@ machine verify_packed_bytes(
     expected_size: u64,
     expected_digest_hex: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match bytes.length == expected_size && expected_digest_hex.length == 64u64 {
         false -> false,
         true -> {
@@ -309,7 +356,8 @@ public machine pack_manifest(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active_out: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_out);
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
@@ -348,7 +396,8 @@ public machine pack_manifest(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let manifest_dir: @[u8] = parent_dir_slice(manifest_rel);
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::join_path(repo_root, manifest_rel, move path_buf) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
@@ -432,7 +481,8 @@ public machine pack_manifest(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
         let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
         let m_slice: @[u8] = @m_raw[0..m_len];
@@ -460,6 +510,112 @@ public machine pack_manifest(
         outcome
     }
 
+    machine process_manifest_row(
+        repo_root: @[u8],
+        manifest_dir: @[u8],
+        row_line: @[u8],
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer
+    ) -> PartStepState
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let parsed_row: ManifestRow = parse_manifest_row(row_line);
+        let step: PartStepState = match parsed_row.valid && parsed_row.name_start <= row_line.length && parsed_row.name_len <= row_line.length - parsed_row.name_start {
+            false -> PartStepState {
+                    continue_loop: false,
+                    ok: false,
+                    output: move output,
+                    path_buffer: move path_buffer,
+                    scratch_buffer: move scratch_buffer
+                },
+            true -> {
+                let member_name: @[u8] = @row_line[parsed_row.name_start..parsed_row.name_start + parsed_row.name_len];
+                match join_three_paths(repo_root, manifest_dir, member_name, move path_buffer) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_path } ->
+                        PartStepState {
+                            continue_loop: false,
+                            ok: false,
+                            output: move output,
+                            path_buffer: move kept_path,
+                            scratch_buffer: move scratch_buffer
+                        },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as member_path } -> {
+                        let path_raw: @[u8] = |pages|::as_slice::<u8>(@member_path.run);
+                        let path_length: u64 = |byte_buffer|::min_u64(member_path.length, path_raw.length);
+                        match blocks? |byte_buffer|::read_file_exact(@path_raw[0..path_length], move scratch_buffer) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_scratch } ->
+                                PartStepState {
+                                    continue_loop: false,
+                                    ok: false,
+                                    output: move output,
+                                    path_buffer: move member_path,
+                                    scratch_buffer: move kept_scratch
+                                },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_member } -> {
+                                let member_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_member.run);
+                                let member_length: u64 = |byte_buffer|::min_u64(loaded_member.length, member_raw.length);
+                                let member_slice: @[u8] = @member_raw[0..member_length];
+                                match member_slice.length == parsed_row.size {
+                                    false ->
+                                        PartStepState {
+                                            continue_loop: false,
+                                            ok: false,
+                                            output: move output,
+                                            path_buffer: move member_path,
+                                            scratch_buffer: move loaded_member
+                                        },
+                                    true ->
+                                        match |byte_buffer|::buffer_push_slice(move output, member_slice) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_output } ->
+                                                PartStepState {
+                                                    continue_loop: false,
+                                                    ok: false,
+                                                    output: move kept_output,
+                                                    path_buffer: move member_path,
+                                                    scratch_buffer: move loaded_member
+                                                },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                                                PartStepState {
+                                                    continue_loop: true,
+                                                    ok: true,
+                                                    output: move next_output,
+                                                    path_buffer: move member_path,
+                                                    scratch_buffer: move loaded_member
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        step
+    }
+
+    machine finish_rows(
+        ok: bool8,
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_close(move path_buffer);
+        |byte_buffer|::buffer_close(move scratch_buffer);
+        transition ok {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+        }
+    }
+
     machine step_rows(
         repo_root: @[u8],
         manifest_dir: @[u8],
@@ -474,202 +630,56 @@ public machine pack_manifest(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor >= m_slice.length {
-            true -> blocks? step_rows_finish(m_slice, cursor, move output, move path_buf, move scratch),
+            true -> finish_rows(true, move output, move path_buf, move scratch),
             false -> blocks? step_rows_advance(repo_root, manifest_dir, m_slice, cursor, move output, move path_buf, move scratch)
         }
 
-        machine step_rows_finish(m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor >= m_slice.length {
-                |byte_buffer|::buffer_close(move path_buf);
-                |byte_buffer|::buffer_close(move scratch);
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output }
+        machine step_rows_advance(
+            repo_root: @[u8],
+            manifest_dir: @[u8],
+            m_slice: @[u8],
+            cursor: u64,
+            output: |byte_buffer|::ByteBuffer,
+            path_buf: |byte_buffer|::ByteBuffer,
+            scratch: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires cursor < m_slice.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let end_offset: u64 = line_end_offset(m_slice, cursor);
+            let next_cursor: u64 = match end_offset < m_slice.length {
+                true -> end_offset + 1u64,
+                false -> m_slice.length
+            };
+            let row_line: @[u8] = strip_trailing_cr(@m_slice[cursor..end_offset]);
+            let step_state: PartStepState = blocks? process_manifest_row(repo_root, manifest_dir, row_line, move output, move path_buf, move scratch);
+            let {
+                continue_loop,
+                ok,
+                output as next_output,
+                path_buffer as next_path,
+                scratch_buffer as next_scratch
+            } = move step_state;
+            transition continue_loop {
+                false -> finish_rows(ok, move next_output, move next_path, move next_scratch),
+                true -> blocks? step_rows(repo_root, manifest_dir, m_slice, next_cursor, move next_output, move next_path, move next_scratch)
             }
-
-        machine step_rows_advance(repo_root: @[u8], manifest_dir: @[u8], m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length {
-                let end_pos: u64 = line_end_offset(m_slice, cursor);
-                let next_cursor: u64 = match end_pos < m_slice.length {
-                    true -> end_pos + 1u64,
-                    false -> m_slice.length
-                };
-                let line: @[u8] = strip_trailing_cr(@m_slice[cursor..end_pos]);
-                let row: ManifestRow = parse_manifest_row(line);
-                transition row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                    false -> blocks? step_rows_step_2(m_slice, cursor, move output, move path_buf, move scratch, row, line),
-                    true -> blocks? step_rows_step_3(repo_root, manifest_dir, m_slice, cursor, move output, move path_buf, move scratch, row, line, next_cursor)
-                }
-
-                machine step_rows_step_2(m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8]) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires !(row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start) {
-                        |byte_buffer|::buffer_close(move path_buf);
-                        |byte_buffer|::buffer_close(move scratch);
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                    }
-
-                machine step_rows_step_3(repo_root: @[u8], manifest_dir: @[u8], m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], next_cursor: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                        let name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
-                        let selected_branch: |byte_buffer|::BufferGrowOutcome = join_three_paths(repo_root, manifest_dir, name, move path_buf);
-                        transition selected_branch {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> blocks? step_rows_step_4(m_slice, cursor, move output, move scratch, row, line, move kept_p),
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as member_path } -> blocks? step_rows_step_5(repo_root, manifest_dir, m_slice, cursor, move output, move scratch, row, line, next_cursor, move member_path)
-                        }
-
-                        machine step_rows_step_4(m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], kept_p: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                                |byte_buffer|::buffer_close(move kept_p);
-                                |byte_buffer|::buffer_close(move scratch);
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                            }
-
-                        machine step_rows_step_5(repo_root: @[u8], manifest_dir: @[u8], m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], next_cursor: u64, member_path: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                                let mp_raw: @[u8] = |pages|::as_slice::<u8>(@member_path.run);
-                                let mp_len: u64 = |byte_buffer|::min_u64(member_path.length, mp_raw.length);
-                                let selected_branch: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch);
-                                transition selected_branch {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> blocks? step_rows_step_6(m_slice, cursor, move output, row, line, move member_path, move kept_s),
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_member } -> blocks? step_rows_step_7(repo_root, manifest_dir, m_slice, cursor, move output, row, line, next_cursor, move member_path, move loaded_member)
-                                }
-
-                                machine step_rows_step_6(m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], member_path: |byte_buffer|::ByteBuffer, kept_s: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                                        |byte_buffer|::buffer_close(move kept_s);
-                                        |byte_buffer|::buffer_close(move member_path);
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                    }
-
-                                machine step_rows_step_7(repo_root: @[u8], manifest_dir: @[u8], m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], next_cursor: u64, member_path: |byte_buffer|::ByteBuffer, loaded_member: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                                        let mem_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_member.run);
-                                        let mem_len: u64 = |byte_buffer|::min_u64(loaded_member.length, mem_raw.length);
-                                        let mem_slice: @[u8] = @mem_raw[0..mem_len];
-                                        transition mem_slice.length == row.size {
-                                            false -> blocks? step_rows_step_8(m_slice, cursor, move output, row, line, move member_path, move loaded_member, mem_slice),
-                                            true ->
-                                                blocks? step_rows_step_9(repo_root, manifest_dir, m_slice, cursor, move output, row, line, next_cursor, move member_path, move loaded_member, mem_slice)
-                                        }
-
-                                        machine step_rows_step_8(m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], member_path: |byte_buffer|::ByteBuffer, loaded_member: |byte_buffer|::ByteBuffer, mem_slice: @[u8]) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                                            requires mem_slice.length != row.size {
-                                                |byte_buffer|::buffer_close(move loaded_member);
-                                                |byte_buffer|::buffer_close(move member_path);
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                            }
-
-                                        machine step_rows_step_9(repo_root: @[u8], manifest_dir: @[u8], m_slice: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], next_cursor: u64, member_path: |byte_buffer|::ByteBuffer, loaded_member: |byte_buffer|::ByteBuffer, mem_slice: @[u8]) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                                            requires mem_slice.length == row.size { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, mem_slice);
-                                            transition selected_branch {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> blocks? step_rows_step_10(m_slice, cursor, row, line, move member_path, move loaded_member, mem_slice, move kept_out),
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                        blocks? step_rows(
-                                                            repo_root,
-                                                            manifest_dir,
-                                                            m_slice,
-                                                            next_cursor,
-                                                            move next_out,
-                                                            move member_path,
-                                                            move loaded_member
-                                                        )
-                                                }
-
-                                            machine step_rows_step_10(m_slice: @[u8], cursor: u64, row: ManifestRow, line: @[u8], member_path: |byte_buffer|::ByteBuffer, loaded_member: |byte_buffer|::ByteBuffer, mem_slice: @[u8], kept_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= m_slice.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < m_slice.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                                            requires mem_slice.length == row.size {
-                                                        |byte_buffer|::buffer_close(move loaded_member);
-                                                        |byte_buffer|::buffer_close(move member_path);
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                                    } }
-                                    }
-                            }
-                    }
-            }
+        }
     }
 }
 
 machine parent_dir_slice<'a>(
     path: @'a [u8]
 ) -> @'a [u8]
-    reaches none {
+    reaches none
+{
     scan_back(path, path.length)
 
     machine scan_back<'a>(
@@ -678,21 +688,27 @@ machine parent_dir_slice<'a>(
     ) -> @'a [u8]
         requires remaining <= path.length
         terminates by remaining
-        reaches none {
+        reaches none
+    {
         transition remaining == 0u64 {
             true -> "",
-            false ->
-                scan_back_advance(path, remaining)
+            false -> scan_back_advance(path, remaining)
         }
 
-        machine scan_back_advance(path: @'a [u8], remaining: u64) -> @'a [u8]
-        requires remaining <= path.length
-        terminates by remaining
-        reaches none
-            requires remaining > 0u64 { transition path[remaining - 1u64] == 47u8 || path[remaining - 1u64] == 92u8 {
-                    true -> @path[0..remaining - 1u64],
-                    false -> scan_back(path, remaining - 1u64)
-                } }
+        machine scan_back_advance(
+            path: @'a [u8],
+            remaining: u64
+        ) -> @'a [u8]
+            requires remaining <= path.length
+            terminates by remaining
+            reaches none
+            requires remaining > 0u64
+        {
+            transition path[remaining - 1u64] == 47u8 || path[remaining - 1u64] == 92u8 {
+                true -> @path[0..remaining - 1u64],
+                false -> scan_back(path, remaining - 1u64)
+            }
+        }
     }
 }
 
@@ -704,7 +720,8 @@ machine join_three_paths(
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(first.length +| second.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as pair_init } ->
@@ -733,7 +750,8 @@ public machine load_support(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? pack_manifest(repo_root, "bootstrap/delta/compiler/support/support.gamma.sources", false, "", move output)
 }
 
@@ -745,14 +763,16 @@ public machine load_evaluator_closure(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? pack_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", false, "", move output)
 }
 
 public machine decode_module(
     observation: @[u8]
 ) -> DecodeModuleOutcome
-    reaches none {
+    reaches none
+{
     let outcome: DecodeModuleOutcome = match |byte_buffer|::bytes_starts_with(observation, "compiled\n") {
         true -> DecodeModuleOutcome::Ok { module_start: 9u64, runtime: RUNTIME_PURE },
         false ->
@@ -787,7 +807,8 @@ public machine compose(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match has_packed {
         true -> blocks? compose_packed(repo_root, parts_rel, packed_evaluator, has_generated, generated, has_driver, driver, move output),
         false ->
@@ -834,7 +855,8 @@ machine compose_packed(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active_out: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_out);
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
@@ -899,7 +921,8 @@ machine compose_packed(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let verified: ManifestVerifyOutcome = blocks? read_and_verify_manifest(repo_root, packed_evaluator, move manifest_buf, move path_buf);
         let ManifestVerifyOutcome {
             ok as manifest_ok,
@@ -974,7 +997,8 @@ machine compose_packed(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let joined: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::join_path(
             repo_root,
             "bootstrap/epsilon/language/epsilon_compiler.delta.sources",
@@ -1010,6 +1034,277 @@ machine compose_packed(
         outcome
     }
 
+    machine find_manifest_member_span(
+        manifest: @[u8],
+        member_name: @[u8]
+    ) -> ManifestMemberSpan
+        terminates?
+        reaches none
+    {
+        let first_row: u64 = |byte_buffer|::min_u64(first_member_offset(manifest), manifest.length);
+        scan_manifest_rows(manifest, first_row, 0u64, member_name)
+
+        machine scan_manifest_rows(
+            manifest: @[u8],
+            manifest_cursor: u64,
+            packed_offset: u64,
+            member_name: @[u8]
+        ) -> ManifestMemberSpan
+            requires manifest_cursor <= manifest.length
+            terminates?
+            reaches none
+        {
+            transition manifest_cursor >= manifest.length {
+                true -> ManifestMemberSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
+                false -> scan_manifest_row_advance(manifest, manifest_cursor, packed_offset, member_name)
+            }
+
+            machine scan_manifest_row_advance(
+                manifest: @[u8],
+                manifest_cursor: u64,
+                packed_offset: u64,
+                member_name: @[u8]
+            ) -> ManifestMemberSpan
+                requires manifest_cursor < manifest.length
+                terminates?
+                reaches none
+            {
+                let end_offset: u64 = line_end_offset(manifest, manifest_cursor);
+                let next_cursor: u64 = match end_offset < manifest.length {
+                    true -> end_offset + 1u64,
+                    false -> manifest.length
+                };
+                let row_line: @[u8] = strip_trailing_cr(@manifest[manifest_cursor..end_offset]);
+                let parsed_row: ManifestRow = parse_manifest_row(row_line);
+                let row_valid: bool8 = parsed_row.valid && parsed_row.name_start <= row_line.length && parsed_row.name_len <= row_line.length - parsed_row.name_start;
+                let row_matches: bool8 = match row_valid {
+                    false -> false,
+                    true -> |byte_buffer|::bytes_equal(@row_line[parsed_row.name_start..parsed_row.name_start + parsed_row.name_len], member_name)
+                };
+                transition !row_valid {
+                    true -> ManifestMemberSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
+                    false -> match_or_advance(manifest, next_cursor, packed_offset, parsed_row.size, row_matches, member_name)
+                }
+            }
+
+            machine match_or_advance(
+                manifest: @[u8],
+                next_cursor: u64,
+                packed_offset: u64,
+                row_size: u64,
+                row_matches: bool8,
+                member_name: @[u8]
+            ) -> ManifestMemberSpan
+                requires next_cursor <= manifest.length
+                terminates?
+                reaches none
+            {
+                transition row_matches {
+                    true -> ManifestMemberSpan {
+                            found: true,
+                            start_offset: packed_offset,
+                            byte_length: row_size
+                        },
+                    false -> scan_manifest_rows(manifest, next_cursor, packed_offset +| row_size, member_name)
+                }
+            }
+        }
+    }
+
+    machine push_slice_step(
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer,
+        payload: @[u8],
+        continue_on_ok: bool8
+    ) -> PartStepState
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let step: PartStepState = match |byte_buffer|::buffer_push_slice(move output, payload) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_output } ->
+                PartStepState {
+                    continue_loop: false,
+                    ok: false,
+                    output: move kept_output,
+                    path_buffer: move path_buffer,
+                    scratch_buffer: move scratch_buffer
+                },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                PartStepState {
+                    continue_loop: continue_on_ok,
+                    ok: true,
+                    output: move next_output,
+                    path_buffer: move path_buffer,
+                    scratch_buffer: move scratch_buffer
+                }
+        };
+        step
+    }
+
+    machine push_compiler_file_step(
+        repo_root: @[u8],
+        relative_line: @[u8],
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer
+    ) -> PartStepState
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let step: PartStepState = match join_three_paths(repo_root, "bootstrap/epsilon/compiler", relative_line, move path_buffer) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_path } ->
+                PartStepState {
+                    continue_loop: false,
+                    ok: false,
+                    output: move output,
+                    path_buffer: move kept_path,
+                    scratch_buffer: move scratch_buffer
+                },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
+                let path_length: u64 = |byte_buffer|::min_u64(full_path.length, path_raw.length);
+                match blocks? |byte_buffer|::read_file_exact(@path_raw[0..path_length], move scratch_buffer) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_scratch } ->
+                        PartStepState {
+                            continue_loop: false,
+                            ok: false,
+                            output: move output,
+                            path_buffer: move full_path,
+                            scratch_buffer: move kept_scratch
+                        },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_file } -> {
+                        let file_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_file.run);
+                        let file_length: u64 = |byte_buffer|::min_u64(loaded_file.length, file_raw.length);
+                        match |byte_buffer|::buffer_push_slice(move output, @file_raw[0..file_length]) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_output } ->
+                                PartStepState {
+                                    continue_loop: false,
+                                    ok: false,
+                                    output: move kept_output,
+                                    path_buffer: move full_path,
+                                    scratch_buffer: move loaded_file
+                                },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                                PartStepState {
+                                    continue_loop: true,
+                                    ok: true,
+                                    output: move next_output,
+                                    path_buffer: move full_path,
+                                    scratch_buffer: move loaded_file
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        step
+    }
+
+    machine process_part_line(
+        repo_root: @[u8],
+        part_line: @[u8],
+        manifest: @[u8],
+        packed_evaluator: @[u8],
+        has_generated: bool8,
+        generated: @[u8],
+        has_driver: bool8,
+        driver: @[u8],
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer
+    ) -> PartStepState
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let language_prefix: @[u8] = "../language/";
+        let step: PartStepState = match part_line.length == 0u64 {
+            true -> push_slice_step(move output, move path_buffer, move scratch_buffer, "\n", true),
+            false ->
+                match |byte_buffer|::bytes_equal(part_line, "@module") {
+                    true ->
+                        match has_generated {
+                            false ->
+                                PartStepState {
+                                    continue_loop: false,
+                                    ok: false,
+                                    output: move output,
+                                    path_buffer: move path_buffer,
+                                    scratch_buffer: move scratch_buffer
+                                },
+                            true -> push_slice_step(move output, move path_buffer, move scratch_buffer, generated, true)
+                        },
+                    false ->
+                        match |byte_buffer|::bytes_equal(part_line, "@entry") {
+                            true ->
+                                match has_driver {
+                                    true -> push_slice_step(move output, move path_buffer, move scratch_buffer, driver, false),
+                                    false ->
+                                        PartStepState {
+                                            continue_loop: true,
+                                            ok: true,
+                                            output: move output,
+                                            path_buffer: move path_buffer,
+                                            scratch_buffer: move scratch_buffer
+                                        }
+                                },
+                            false ->
+                                match part_line.length >= language_prefix.length && |byte_buffer|::bytes_starts_with(part_line, language_prefix) {
+                                    true -> {
+                                        let member_name: @[u8] = @part_line[language_prefix.length..part_line.length];
+                                        let member_span: ManifestMemberSpan = find_manifest_member_span(manifest, member_name);
+                                        match member_span.found && member_span.start_offset <= packed_evaluator.length && member_span.byte_length <= packed_evaluator.length - member_span.start_offset {
+                                            false ->
+                                                PartStepState {
+                                                    continue_loop: false,
+                                                    ok: false,
+                                                    output: move output,
+                                                    path_buffer: move path_buffer,
+                                                    scratch_buffer: move scratch_buffer
+                                                },
+                                            true ->
+                                                push_slice_step(
+                                                    move output,
+                                                    move path_buffer,
+                                                    move scratch_buffer,
+                                                    @packed_evaluator[member_span.start_offset..member_span.start_offset + member_span.byte_length],
+                                                    true
+                                                )
+                                        }
+                                    },
+                                    false -> blocks? push_compiler_file_step(repo_root, part_line, move output, move path_buffer, move scratch_buffer)
+                                }
+                        }
+                }
+        };
+        step
+    }
+
+    machine finish_parts(
+        ok: bool8,
+        output: |byte_buffer|::ByteBuffer,
+        path_buffer: |byte_buffer|::ByteBuffer,
+        scratch_buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_close(move path_buffer);
+        |byte_buffer|::buffer_close(move scratch_buffer);
+        transition ok {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+        }
+    }
+
     machine step_parts(
         repo_root: @[u8],
         parts: @[u8],
@@ -1029,646 +1324,93 @@ machine compose_packed(
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition cursor >= parts.length {
-            true -> blocks? step_parts_finish(parts, cursor, move output, move path_buf, move scratch),
-            false -> blocks? step_parts_advance(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch)
+            true -> finish_parts(true, move output, move path_buf, move scratch),
+            false ->
+                blocks? step_parts_advance(
+                    repo_root,
+                    parts,
+                    cursor,
+                    manifest,
+                    packed_evaluator,
+                    has_generated,
+                    generated,
+                    has_driver,
+                    driver,
+                    move output,
+                    move path_buf,
+                    move scratch
+                )
         }
 
-        machine step_parts_finish(parts: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor >= parts.length {
-                |byte_buffer|::buffer_close(move path_buf);
-                |byte_buffer|::buffer_close(move scratch);
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output }
+        machine step_parts_advance(
+            repo_root: @[u8],
+            parts: @[u8],
+            cursor: u64,
+            manifest: @[u8],
+            packed_evaluator: @[u8],
+            has_generated: bool8,
+            generated: @[u8],
+            has_driver: bool8,
+            driver: @[u8],
+            output: |byte_buffer|::ByteBuffer,
+            path_buf: |byte_buffer|::ByteBuffer,
+            scratch: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires cursor < parts.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+        {
+            let end_offset: u64 = line_end_offset(parts, cursor);
+            let next_cursor: u64 = match end_offset < parts.length {
+                true -> end_offset + 1u64,
+                false -> parts.length
+            };
+            let part_line: @[u8] = strip_trailing_cr(@parts[cursor..end_offset]);
+            let step_state: PartStepState = blocks? process_part_line(
+                repo_root,
+                part_line,
+                manifest,
+                packed_evaluator,
+                has_generated,
+                generated,
+                has_driver,
+                driver,
+                move output,
+                move path_buf,
+                move scratch
+            );
+            let {
+                continue_loop,
+                ok,
+                output as next_output,
+                path_buffer as next_path,
+                scratch_buffer as next_scratch
+            } = move step_state;
+            transition continue_loop {
+                false -> finish_parts(ok, move next_output, move next_path, move next_scratch),
+                true ->
+                    blocks? step_parts(
+                        repo_root,
+                        parts,
+                        next_cursor,
+                        manifest,
+                        packed_evaluator,
+                        has_generated,
+                        generated,
+                        has_driver,
+                        driver,
+                        move next_output,
+                        move next_path,
+                        move next_scratch
+                    )
             }
-
-        machine step_parts_advance(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length {
-                let end_pos: u64 = line_end_offset(parts, cursor);
-                let next_cursor: u64 = match end_pos < parts.length {
-                    true -> end_pos + 1u64,
-                    false -> parts.length
-                };
-                let language_prefix: @[u8] = "../language/";
-                let line: @[u8] = strip_trailing_cr(@parts[cursor..end_pos]);
-                transition line.length == 0u64 {
-                    true ->
-                        blocks? step_parts_step_2(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, next_cursor),
-                    false ->
-                        blocks? step_parts_step_3(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, language_prefix, next_cursor)
-                }
-
-                machine step_parts_step_2(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length == 0u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 10u8);
-                    transition selected_branch {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> blocks? step_parts_step_4(parts, cursor, move path_buf, move scratch, line, move kept_out),
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                blocks? step_parts(
-                                    repo_root,
-                                    parts,
-                                    next_cursor,
-                                    manifest,
-                                    packed_evaluator,
-                                    has_generated,
-                                    generated,
-                                    has_driver,
-                                    driver,
-                                    move next_out,
-                                    move path_buf,
-                                    move scratch
-                                )
-                        }
-
-                    machine step_parts_step_4(parts: @[u8], cursor: u64, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], kept_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length == 0u64 {
-                                |byte_buffer|::buffer_close(move path_buf);
-                                |byte_buffer|::buffer_close(move scratch);
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                            } }
-
-                machine step_parts_step_3(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], language_prefix: @[u8], next_cursor: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64 { let selected_branch: bool8 = |byte_buffer|::bytes_equal(line, "@module");
-                    transition selected_branch {
-                            true ->
-                                blocks? step_parts_step_4(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, next_cursor, selected_branch),
-                            false ->
-                                blocks? step_parts_step_5(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, language_prefix, next_cursor, selected_branch)
-                        }
-
-                    machine step_parts_step_4(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires selected_branch { transition has_generated {
-                                    false -> blocks? step_parts_step_6(parts, cursor, has_generated, move output, move path_buf, move scratch, line, selected_branch),
-                                    true ->
-                                        blocks? step_parts_step_7(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, next_cursor, selected_branch)
-                                }
-
-                        machine step_parts_step_6(parts: @[u8], cursor: u64, has_generated: bool8, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires selected_branch
-                            requires !(has_generated) {
-                                        |byte_buffer|::buffer_close(move path_buf);
-                                        |byte_buffer|::buffer_close(move scratch);
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                    }
-
-                        machine step_parts_step_7(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires selected_branch
-                            requires has_generated { let selected_branch_next: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, generated);
-                            transition selected_branch_next {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> blocks? step_parts_step_10(parts, cursor, has_generated, move path_buf, move scratch, line, selected_branch, move kept_out),
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                blocks? step_parts(
-                                                    repo_root,
-                                                    parts,
-                                                    next_cursor,
-                                                    manifest,
-                                                    packed_evaluator,
-                                                    has_generated,
-                                                    generated,
-                                                    has_driver,
-                                                    driver,
-                                                    move next_out,
-                                                    move path_buf,
-                                                    move scratch
-                                                )
-                                        }
-
-                            machine step_parts_step_10(parts: @[u8], cursor: u64, has_generated: bool8, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], selected_branch: bool8, kept_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires selected_branch
-                            requires has_generated {
-                                                |byte_buffer|::buffer_close(move path_buf);
-                                                |byte_buffer|::buffer_close(move scratch);
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                            } } }
-
-                    machine step_parts_step_5(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], language_prefix: @[u8], next_cursor: u64, selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch) { let selected_branch_next: bool8 = |byte_buffer|::bytes_equal(line, "@entry");
-                        transition selected_branch_next {
-                                    true ->
-                                        blocks? step_parts_step_8(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, next_cursor, selected_branch, selected_branch_next),
-                                    false ->
-                                        blocks? step_parts_step_9(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, language_prefix, next_cursor, selected_branch, selected_branch_next)
-                                }
-
-                        machine step_parts_step_8(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires selected_branch_next { transition has_driver {
-                                            true -> blocks? step_parts_step_10(parts, cursor, has_driver, driver, move output, move path_buf, move scratch, line, selected_branch, selected_branch_next),
-                                            false ->
-                                                blocks? step_parts(
-                                                    repo_root,
-                                                    parts,
-                                                    next_cursor,
-                                                    manifest,
-                                                    packed_evaluator,
-                                                    has_generated,
-                                                    generated,
-                                                    has_driver,
-                                                    driver,
-                                                    move output,
-                                                    move path_buf,
-                                                    move scratch
-                                                )
-                                        }
-
-                            machine step_parts_step_10(parts: @[u8], cursor: u64, has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], selected_branch: bool8, selected_branch_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires selected_branch_next
-                                requires has_driver {
-                                                |byte_buffer|::buffer_close(move path_buf);
-                                                |byte_buffer|::buffer_close(move scratch);
-                                                |byte_buffer|::buffer_push_slice(move output, driver)
-                                            } }
-
-                        machine step_parts_step_9(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], language_prefix: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next) { let selected_branch_next_next: bool8 = line.length >= language_prefix.length && |byte_buffer|::bytes_starts_with(line, language_prefix);
-                            transition selected_branch_next_next {
-                                            true -> blocks? step_parts_step_11(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, language_prefix, next_cursor, selected_branch, selected_branch_next, selected_branch_next_next),
-                                            false ->
-                                                blocks? step_parts_step_12(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, line, next_cursor, selected_branch, selected_branch_next, selected_branch_next_next)
-                                        }
-
-                            machine step_parts_step_11(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], language_prefix: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires selected_branch_next_next {
-                                                let member_name: @[u8] = @line[language_prefix.length..line.length];
-                                                blocks? append_interpreter_member(
-                                                    repo_root,
-                                                    parts,
-                                                    next_cursor,
-                                                    manifest,
-                                                    member_name,
-                                                    packed_evaluator,
-                                                    has_generated,
-                                                    generated,
-                                                    has_driver,
-                                                    driver,
-                                                    move output,
-                                                    move path_buf,
-                                                    move scratch
-                                                )
-                                            }
-
-                            machine step_parts_step_12(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) { let selected_branch_next_next_next: |byte_buffer|::BufferGrowOutcome = join_three_paths(repo_root, "bootstrap/epsilon/compiler", line, move path_buf);
-                                transition selected_branch_next_next_next {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> blocks? step_parts_step_13(parts, cursor, move output, move scratch, line, selected_branch, selected_branch_next, selected_branch_next_next, move kept_p),
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> blocks? step_parts_step_14(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, move scratch, line, next_cursor, selected_branch, selected_branch_next, selected_branch_next_next, move full_path)
-                                                }
-
-                                machine step_parts_step_13(parts: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, kept_p: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) {
-                                                        |byte_buffer|::buffer_close(move kept_p);
-                                                        |byte_buffer|::buffer_close(move scratch);
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                    }
-
-                                machine step_parts_step_14(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, full_path: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) {
-                                                        let fp_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                                                        let fp_len: u64 = |byte_buffer|::min_u64(full_path.length, fp_raw.length);
-                                                        let selected_branch_next_next_next: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@fp_raw[0..fp_len], move scratch);
-                                                        transition selected_branch_next_next_next {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> blocks? step_parts_step_15(parts, cursor, move output, line, selected_branch, selected_branch_next, selected_branch_next_next, move full_path, move kept_s),
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_file } -> blocks? step_parts_step_16(repo_root, parts, cursor, manifest, packed_evaluator, has_generated, generated, has_driver, driver, move output, line, next_cursor, selected_branch, selected_branch_next, selected_branch_next_next, move full_path, move loaded_file)
-                                                        }
-
-                                                        machine step_parts_step_15(parts: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer, line: @[u8], selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, full_path: |byte_buffer|::ByteBuffer, kept_s: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) {
-                                                                |byte_buffer|::buffer_close(move kept_s);
-                                                                |byte_buffer|::buffer_close(move full_path);
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                            }
-
-                                                        machine step_parts_step_16(repo_root: @[u8], parts: @[u8], cursor: u64, manifest: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, line: @[u8], next_cursor: u64, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, full_path: |byte_buffer|::ByteBuffer, loaded_file: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) {
-                                                                let lf_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_file.run);
-                                                                let lf_len: u64 = |byte_buffer|::min_u64(loaded_file.length, lf_raw.length);
-                                                                let selected_branch_next_next_next: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @lf_raw[0..lf_len]);
-                                                                transition selected_branch_next_next_next {
-                                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> blocks? step_parts_step_17(parts, cursor, line, selected_branch, selected_branch_next, selected_branch_next_next, move full_path, move loaded_file, move kept_out),
-                                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                                        blocks? step_parts(
-                                                                            repo_root,
-                                                                            parts,
-                                                                            next_cursor,
-                                                                            manifest,
-                                                                            packed_evaluator,
-                                                                            has_generated,
-                                                                            generated,
-                                                                            has_driver,
-                                                                            driver,
-                                                                            move next_out,
-                                                                            move full_path,
-                                                                            move loaded_file
-                                                                        )
-                                                                }
-
-                                                                machine step_parts_step_17(parts: @[u8], cursor: u64, line: @[u8], selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, full_path: |byte_buffer|::ByteBuffer, loaded_file: |byte_buffer|::ByteBuffer, kept_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires cursor < parts.length
-                    requires line.length > 0u64
-                        requires !(selected_branch)
-                            requires !(selected_branch_next)
-                                requires !(selected_branch_next_next) {
-                                                                        |byte_buffer|::buffer_close(move loaded_file);
-                                                                        |byte_buffer|::buffer_close(move full_path);
-                                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                                                    }
-                                                            }
-                                                    } } } } }
-            }
-    }
-
-    machine append_interpreter_member(
-        repo_root: @[u8],
-        parts: @[u8],
-        next_parts_cursor: u64,
-        manifest: @[u8],
-        member_name: @[u8],
-        packed_evaluator: @[u8],
-        has_generated: bool8,
-        generated: @[u8],
-        has_driver: bool8,
-        driver: @[u8],
-        output: |byte_buffer|::ByteBuffer,
-        path_buf: |byte_buffer|::ByteBuffer,
-        scratch: |byte_buffer|::ByteBuffer
-    ) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let first_row: u64 = |byte_buffer|::min_u64(first_member_offset(manifest), manifest.length);
-        blocks? find_in_manifest(
-            repo_root,
-            parts,
-            next_parts_cursor,
-            manifest,
-            first_row,
-            0u64,
-            member_name,
-            packed_evaluator,
-            has_generated,
-            generated,
-            has_driver,
-            driver,
-            move output,
-            move path_buf,
-            move scratch
-        )
-    }
-
-    machine find_in_manifest(
-        repo_root: @[u8],
-        parts: @[u8],
-        next_parts_cursor: u64,
-        manifest: @[u8],
-        man_cursor: u64,
-        packed_offset: u64,
-        member_name: @[u8],
-        packed_evaluator: @[u8],
-        has_generated: bool8,
-        generated: @[u8],
-        has_driver: bool8,
-        driver: @[u8],
-        output: |byte_buffer|::ByteBuffer,
-        path_buf: |byte_buffer|::ByteBuffer,
-        scratch: |byte_buffer|::ByteBuffer
-    ) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition man_cursor >= manifest.length {
-            true -> blocks? find_in_manifest_finish(parts, next_parts_cursor, manifest, man_cursor, move output, move path_buf, move scratch),
-            false -> blocks? find_in_manifest_advance(repo_root, parts, next_parts_cursor, manifest, man_cursor, packed_offset, member_name, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch)
         }
-
-        machine find_in_manifest_finish(parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor >= manifest.length {
-                |byte_buffer|::buffer_close(move path_buf);
-                |byte_buffer|::buffer_close(move scratch);
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-            }
-
-        machine find_in_manifest_advance(repo_root: @[u8], parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, member_name: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length {
-                let end_pos: u64 = line_end_offset(manifest, man_cursor);
-                let next_man: u64 = match end_pos < manifest.length {
-                    true -> end_pos + 1u64,
-                    false -> manifest.length
-                };
-                let line: @[u8] = strip_trailing_cr(@manifest[man_cursor..end_pos]);
-                let row: ManifestRow = parse_manifest_row(line);
-                transition row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                    false -> blocks? find_in_manifest_step_2(parts, next_parts_cursor, manifest, man_cursor, move output, move path_buf, move scratch, row, line),
-                    true -> blocks? find_in_manifest_step_3(repo_root, parts, next_parts_cursor, manifest, man_cursor, packed_offset, member_name, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, row, line, next_man)
-                }
-
-                machine find_in_manifest_step_2(parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8]) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires !(row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start) {
-                        |byte_buffer|::buffer_close(move path_buf);
-                        |byte_buffer|::buffer_close(move scratch);
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                    }
-
-                machine find_in_manifest_step_3(repo_root: @[u8], parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, member_name: @[u8], packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], next_man: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
-                        let row_name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
-                        let selected_branch: bool8 = |byte_buffer|::bytes_equal(row_name, member_name);
-                        transition selected_branch {
-                            false ->
-                                blocks? find_in_manifest(
-                                    repo_root,
-                                    parts,
-                                    next_parts_cursor,
-                                    manifest,
-                                    next_man,
-                                    packed_offset +| row.size,
-                                    member_name,
-                                    packed_evaluator,
-                                    has_generated,
-                                    generated,
-                                    has_driver,
-                                    driver,
-                                    move output,
-                                    move path_buf,
-                                    move scratch
-                                ),
-                            true ->
-                                blocks? find_in_manifest_step_4(repo_root, parts, next_parts_cursor, manifest, man_cursor, packed_offset, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, row, line, selected_branch)
-                        }
-
-                        machine find_in_manifest_step_4(repo_root: @[u8], parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                            requires selected_branch { transition packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset {
-                                    false -> blocks? find_in_manifest_step_5(parts, next_parts_cursor, manifest, man_cursor, packed_offset, packed_evaluator, move output, move path_buf, move scratch, row, line, selected_branch),
-                                    true ->
-                                        blocks? find_in_manifest_step_6(repo_root, parts, next_parts_cursor, manifest, man_cursor, packed_offset, packed_evaluator, has_generated, generated, has_driver, driver, move output, move path_buf, move scratch, row, line, selected_branch)
-                                }
-
-                            machine find_in_manifest_step_5(parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, packed_evaluator: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                            requires selected_branch
-                                requires !(packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset) {
-                                        |byte_buffer|::buffer_close(move path_buf);
-                                        |byte_buffer|::buffer_close(move scratch);
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                    }
-
-                            machine find_in_manifest_step_6(repo_root: @[u8], parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, packed_evaluator: @[u8], has_generated: bool8, generated: @[u8], has_driver: bool8, driver: @[u8], output: |byte_buffer|::ByteBuffer, path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], selected_branch: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                            requires selected_branch
-                                requires packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset { let selected_branch_next: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @packed_evaluator[packed_offset..packed_offset + row.size]);
-                                transition selected_branch_next {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> blocks? find_in_manifest_step_7(parts, next_parts_cursor, manifest, man_cursor, packed_offset, packed_evaluator, move path_buf, move scratch, row, line, selected_branch, move kept_out),
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                blocks? step_parts(
-                                                    repo_root,
-                                                    parts,
-                                                    next_parts_cursor,
-                                                    manifest,
-                                                    packed_evaluator,
-                                                    has_generated,
-                                                    generated,
-                                                    has_driver,
-                                                    driver,
-                                                    move next_out,
-                                                    move path_buf,
-                                                    move scratch
-                                                )
-                                        }
-
-                                machine find_in_manifest_step_7(parts: @[u8], next_parts_cursor: u64, manifest: @[u8], man_cursor: u64, packed_offset: u64, packed_evaluator: @[u8], path_buf: |byte_buffer|::ByteBuffer, scratch: |byte_buffer|::ByteBuffer, row: ManifestRow, line: @[u8], selected_branch: bool8, kept_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires next_parts_cursor <= parts.length && man_cursor <= manifest.length
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-            requires man_cursor < manifest.length
-                    requires row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start
-                            requires selected_branch
-                                requires packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset {
-                                                |byte_buffer|::buffer_close(move path_buf);
-                                                |byte_buffer|::buffer_close(move scratch);
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                            } } }
-                    }
-            }
     }
 }
 
@@ -1682,7 +1424,8 @@ public machine compiler_source(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? compose(repo_root, "bootstrap/epsilon/compiler/compiler.parts", has_packed, packed_evaluator, false, "", false, "", move output)
 }
 
@@ -1698,7 +1441,8 @@ public machine program_source(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let parts_rel: @[u8] = match runtime == RUNTIME_PURE {
         true -> "bootstrap/epsilon/compiler/runtime/pure.parts",
         false -> "bootstrap/epsilon/compiler/runtime/storage.parts"
@@ -1718,7 +1462,8 @@ public machine runtime_source(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? program_source(repo_root, "", true, "", runtime, move output)
 }
 
@@ -1731,7 +1476,8 @@ public machine linked_program(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match decode_module(observation) {
         DecodeModuleOutcome::Ok { module_start, runtime } ->
             match module_start <= observation.length {
@@ -1752,7 +1498,8 @@ public machine pack_delta_compiler(
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? pack_manifest(
         repo_root,
         "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
@@ -1770,7 +1517,8 @@ public machine epsilon_request(
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
     let outcome: |byte_buffer|::BufferGrowOutcome = match source.length <= 4294967295u64 && stdin_bytes.length <= 4294967295u64 {

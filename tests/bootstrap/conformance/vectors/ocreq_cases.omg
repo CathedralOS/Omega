@@ -17,7 +17,8 @@ machine push_ws_lineage(
     requires workspace_digest.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_byte(move output, 3u8) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_tag } ->
@@ -41,7 +42,8 @@ machine push_ocreq_case_from_buffer(
     requires !has_key || key_bytes.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
     let safe_len: u64 = |byte_arena|::min_u64(request_buffer.length, raw.length);
     let outcome: |case_table|::OcreqCaseListStepOutcome = |case_table|::ocreq_case_list_push(
@@ -62,7 +64,8 @@ public machine append_ocreq_provenance_cases(
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable core_c: [u8; 32];
     mutable default_d: [u8; 32];
     mutable zeros: [u8; 32];
@@ -93,7 +96,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let dummy_key: [u8; 32];
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(rows_bytes.length +| edges_bytes.length +| 128u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -138,7 +142,8 @@ public machine append_ocreq_provenance_cases(
         ) -> |byte_arena|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, rows_count_in) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
@@ -179,7 +184,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_arena|::BufferGrowOutcome = match |ocreq|::push_owner(move output, owner_kind, build_mode, core_digest, default_digest) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as after_owner } ->
@@ -217,7 +223,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(extra_identity.length +| file_bytes.length +| 128u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as row_init } ->
@@ -258,7 +265,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(bad_path.length +| 64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as file_init } ->
@@ -301,7 +309,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, requester) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
@@ -328,7 +337,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64 && zero_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // Pack `main_file` bytes into an arena buffer (returned as `Ok`)
         let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
@@ -354,7 +364,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64 && zero_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let main_raw: @[u8] = |pages|::as_slice::<u8>(@main_file_buffer.run);
         let safe_main: u64 = |byte_arena|::min_u64(main_file_buffer.length, main_raw.length);
         let main_file: @[u8] = @main_raw[0..safe_main];
@@ -404,9 +415,23 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64 && zero_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let root_len: u64 = 72u64 +| 8u64 +| main_file.length;
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_single_row_case(move list, "anonymous-default", 2u32, 2u32, core_digest, default_digest, "", 2u32, 1u32, main_file, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_single_row_case(
+                move list,
+                "anonymous-default",
+                2u32,
+                2u32,
+                core_digest,
+                default_digest,
+                "",
+                2u32,
+                1u32,
+                main_file,
+                false,
+                0u64
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_single_row_case(move step1, "anonymous-local", 2u32, 1u32, core_digest, default_digest, "", 2u32, 2u32, local_and_main, false, 0u64) {
@@ -560,8 +585,15 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_bad_path_case(move list, "bad-path-b'/build.omg'", "/build.omg", core_digest, default_digest) {
+        crashes? Abort
+    {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_bad_path_case(
+                move list,
+                "bad-path-b'/build.omg'",
+                "/build.omg",
+                core_digest,
+                default_digest
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_bad_path_case(move step1, "bad-path-b'./build.omg'", "./build.omg", core_digest, default_digest) {
@@ -603,7 +635,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as sym_init } ->
@@ -659,7 +692,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // Build root row and main_main files
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -738,7 +772,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as mm_init } ->
@@ -785,7 +820,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable ws_w: [u8; 32];
         |ocreq|::fill_repeated_32(@mutable ws_w, 87u8);
         let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_open(64u64) {
@@ -815,7 +851,8 @@ public machine append_ocreq_provenance_cases(
         ) -> |byte_arena|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_arena|::BufferGrowOutcome = match |ocreq|::push_field(move target_buffer, pkg_name) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step1 } ->
@@ -853,7 +890,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
             |byte_arena|::BufferOpenOutcome::Ok { buffer as id_init } ->
@@ -908,7 +946,8 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match build_library_row(core_digest, default_digest, main_file, "lib", "lib", "rev") {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as lib_buffer } ->
@@ -964,11 +1003,21 @@ public machine append_ocreq_provenance_cases(
         requires core_digest.length == 32u64 && default_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let dup_named_offset: u64 = 20u64 +| library_row.length +| 72u64;
         let unreachable_offset: u64 = 20u64 +| library_row.length +| root_row.length +| 4u64;
 
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_three_rows_case(move list, "duplicate-named", library_row, library_row, root_row, 2u32, true, dup_named_offset) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_three_rows_case(
+                move list,
+                "duplicate-named",
+                library_row,
+                library_row,
+                root_row,
+                2u32,
+                true,
+                dup_named_offset
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_three_rows_case(move step1, "conflicting-resolution", library_row, changed_row, root_row, 2u32, true, dup_named_offset) {
@@ -1016,7 +1065,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(row_a.length +| row_b.length +| 16u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as rows_init } ->
@@ -1059,7 +1109,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(row_a.length +| row_b.length +| row_c.length +| 16u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as rows_init } ->
@@ -1099,7 +1150,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as cycle_init } ->
@@ -1174,10 +1226,23 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // first = edge(1, 1, "a", 0), second = edge(1, 1, "b", 0) -> each is 17 bytes
         let first_len: u64 = 17u64;
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_pair_edges_case(move list, "shared-target", library_row, root_row, "a", 0u32, "b", 0u32, 1u32, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_pair_edges_case(
+                move list,
+                "shared-target",
+                library_row,
+                root_row,
+                "a",
+                0u32,
+                "b",
+                0u32,
+                1u32,
+                false,
+                0u64
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_pair_edges_case(
@@ -1273,7 +1338,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(128u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as edges_init } ->
@@ -1324,7 +1390,8 @@ public machine append_ocreq_provenance_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as edges_init } ->
@@ -1361,7 +1428,8 @@ public machine append_ocreq_lineage_payloads(
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable digest: [u8; 32];
     |ocreq|::fill_sequence_32(@mutable digest);
     let dummy_key: [u8; 32];
@@ -1418,7 +1486,8 @@ public machine append_ocreq_lineage_payloads(
         requires dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -1462,7 +1531,8 @@ public machine append_ocreq_lineage_payloads(
         requires dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -1509,7 +1579,8 @@ public machine append_ocreq_lineage_payloads(
         requires dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(128u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -1535,7 +1606,8 @@ public machine append_ocreq_lineage_payloads(
         requires digest.length == 32u64 && dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // ssh_prefix = "\x02\x01\x01" + field("git") + host_field + "\x01"
         let ssh_head: @[u8] = "\x02\x01\x01\x03\x00\x00\x00git";
         let scp_head: @[u8] = "\x02\x02\x01\x03\x00\x00\x00git";
@@ -1570,7 +1642,8 @@ public machine append_ocreq_lineage_payloads(
     machine repo_field_with_zero(
         repo_field: @[u8]
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "\x00\x07\x00\x00\x00org/pkg"
     }
 
@@ -1587,7 +1660,8 @@ public machine append_ocreq_lineage_payloads(
         requires digest.length == 32u64 && dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // git-ssh: ssh_head + host_field + "\x01\xae\x08" + repo_field (2222 == 0x08ae -> LE \xae\x08)
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(128u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -1628,9 +1702,20 @@ public machine append_ocreq_lineage_payloads(
         requires digest.length == 32u64 && dummy_key.length == 32u64 && repo_field.length >= 1u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let git_len: u64 = 3u64 +| host_field.length +| 1u64 +| repo_field.length;
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_digest_tagged(move list, "workspace", 3u8, digest, true, "member", false, 0u64, dummy_key) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_digest_tagged(
+                move list,
+                "workspace",
+                3u8,
+                digest,
+                true,
+                "member",
+                false,
+                0u64,
+                dummy_key
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_digest_tagged(move step1, "external-local", 4u8, digest, true, "/example/pkg", false, 0u64, dummy_key) {
@@ -1705,8 +1790,18 @@ public machine append_ocreq_lineage_payloads(
         requires digest.length == 32u64 && dummy_key.length == 32u64 && repo_field.length >= 1u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_git_payload(move list, "unassigned-port-option", "\x02\x01\x00", host_field, "\x02", true, 3u64 +| host_field.length, dummy_key) {
+        crashes? Abort
+    {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_git_payload(
+                move list,
+                "unassigned-port-option",
+                "\x02\x01\x00",
+                host_field,
+                "\x02",
+                true,
+                3u64 +| host_field.length,
+                dummy_key
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_git_payload(move step1, "truncated-port", ssh_head, host_field, "\x01\x16", true, ssh_len +| 1u64, dummy_key) {
@@ -1765,7 +1860,8 @@ public machine append_ocreq_lineage_cases(
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let payload_at: u64 = 16u64 +| 4u64 +| 72u64 +| 4u64 +| 7u64 +| 4u64;
     let dummy_key: [u8; 32];
     let outcome: |case_table|::OcreqCaseListStepOutcome = match |case_table|::ocreq_case_list_open() {
@@ -1809,51 +1905,69 @@ public machine append_ocreq_lineage_cases(
         terminates by total - case_index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index >= total {
             true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move list },
             false -> wrap_payloads_advance(move list, payloads, case_index, total, payload_at, dummy_key)
         }
 
-        machine wrap_payloads_advance(list: |case_table|::OcreqCaseList, payloads: @|case_table|::OcreqCaseList, case_index: u64, total: u64, payload_at: u64, dummy_key: @[u8]) -> |case_table|::OcreqCaseListStepOutcome
-        requires dummy_key.length == 32u64 && case_index <= total
-        terminates by total - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index < total {
-                let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(payloads, case_index);
-                let raw: @[u8] = |pages|::as_slice::<u8>(@payloads.data_buffer.run);
-                let valid: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
-                    && meta.request_length <= raw.length - meta.request_start;
-                transition valid {
-                    false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
-                    true -> wrap_payloads_step_2(move list, payloads, case_index, total, payload_at, dummy_key, valid, raw, meta)
-                }
-
-                machine wrap_payloads_step_2(list: |case_table|::OcreqCaseList, payloads: @|case_table|::OcreqCaseList, case_index: u64, total: u64, payload_at: u64, dummy_key: @[u8], valid: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> |case_table|::OcreqCaseListStepOutcome
-        requires dummy_key.length == 32u64 && case_index <= total
-        terminates by total - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
+        machine wrap_payloads_advance(
+            list: |case_table|::OcreqCaseList,
+            payloads: @|case_table|::OcreqCaseList,
+            case_index: u64,
+            total: u64,
+            payload_at: u64,
+            dummy_key: @[u8]
+        ) -> |case_table|::OcreqCaseListStepOutcome
+            requires dummy_key.length == 32u64 && case_index <= total
+            terminates by total - case_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
             requires case_index < total
-                    requires valid {
-                        let label_slice: @[u8] = @raw[meta.label_start..meta.label_start + meta.label_length];
-                        let payload_slice: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
-                        let expected_off: u64 = match meta.has_expected_value {
-                            true -> payload_at +| meta.expected_value,
-                            false -> 0u64
-                        };
-                        let selected_branch: |case_table|::OcreqCaseListStepOutcome = push_framed_lineage_case(move list, label_slice, payload_slice, true, meta.has_expected_value, expected_off, dummy_key);
-                        transition selected_branch {
-                            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } ->
-                                |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                            |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } ->
-                                wrap_payloads(move next_list, payloads, case_index + 1u64, total, payload_at, dummy_key)
-                        }
-                    }
+        {
+            let selected_branch: |case_table|::OcreqCaseListStepOutcome = wrap_single_lineage_payload(move list, payloads, case_index, payload_at, dummy_key);
+            transition selected_branch {
+                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } ->
+                    wrap_payloads(move next_list, payloads, case_index + 1u64, total, payload_at, dummy_key)
             }
+        }
+
+        machine wrap_single_lineage_payload(
+            list: |case_table|::OcreqCaseList,
+            payloads: @|case_table|::OcreqCaseList,
+            case_index: u64,
+            payload_at: u64,
+            dummy_key: @[u8]
+        ) -> |case_table|::OcreqCaseListStepOutcome
+            requires dummy_key.length == 32u64
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(payloads, case_index);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@payloads.data_buffer.run);
+            let expected_off: u64 = match meta.has_expected_value {
+                true -> payload_at +| meta.expected_value,
+                false -> 0u64
+            };
+            transition meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
+                    && meta.request_length <= raw.length - meta.request_start {
+                false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
+                true ->
+                    push_framed_lineage_case(
+                        move list,
+                        @raw[meta.label_start..meta.label_start + meta.label_length],
+                        @raw[meta.request_start..meta.request_start + meta.request_length],
+                        true,
+                        meta.has_expected_value,
+                        expected_off,
+                        dummy_key
+                    )
+            }
+        }
     }
 
     machine push_framed_lineage_case(
@@ -1868,7 +1982,8 @@ public machine append_ocreq_lineage_cases(
         requires dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(lineage_payload.length +| 16u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as lin_init } ->
@@ -1906,7 +2021,8 @@ public machine append_ocreq_lineage_cases(
             requires dummy_key.length == 32u64
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buffer.run);
             let safe_lin: u64 = |byte_arena|::min_u64(lin_buffer.length, lin_raw.length);
             let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(safe_lin +| 512u64) {
@@ -1939,10 +2055,19 @@ public machine append_ocreq_lineage_cases(
         requires dummy_key.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let retired_1: @[u8] = "\x01\x00\x00\x00\x00\x00\x00\x00";
         let retired_2: @[u8] = "\x02\x00\x00\x00\x03\x00\x00\x00git";
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_framed_lineage_case(move list, "retired-origin-1", retired_1, false, true, payload_at +| 1u64, dummy_key) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_framed_lineage_case(
+                move list,
+                "retired-origin-1",
+                retired_1,
+                false,
+                true,
+                payload_at +| 1u64,
+                dummy_key
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 push_framed_lineage_case(move step1, "retired-origin-2", retired_2, false, true, payload_at +| 2u64, dummy_key)
@@ -1956,7 +2081,8 @@ public machine append_ocreq_phase3_lineage_cases(
 ) -> |case_table|::OcreqCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable digest: [u8; 32];
     |ocreq|::fill_sequence_32(@mutable digest);
     let host_field: @[u8] = "\x0b\x00\x00\x00git.example";
@@ -1987,7 +2113,8 @@ public machine append_ocreq_phase3_lineage_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable key_bytes: [u8; 32];
         let key_ok: bool8 = match compute_key {
             false -> true,
@@ -2075,7 +2202,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -2127,13 +2255,25 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let github_payload: @[u8] = "\x00\x07\x00\x00\x00example\x03\x00\x00\x00pkg";
         let gitlab_payload: @[u8] = "\x01\x07\x00\x00\x00org/pkg";
         let git_https_payload: @[u8] = "\x02\x00\x00\x0b\x00\x00\x00git.example\x00\x07\x00\x00\x00org/pkg";
         let git_ssh_payload: @[u8] = "\x02\x01\x01\x03\x00\x00\x00git\x0b\x00\x00\x00git.example\x01\xae\x08\x07\x00\x00\x00org/pkg";
         let git_scp_payload: @[u8] = "\x02\x02\x01\x03\x00\x00\x00git\x0b\x00\x00\x00git.example\x00\x07\x00\x00\x00org/pkg";
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_single_pkg_case(move list, "origin-github", "program", github_payload, "", "", "", true, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_single_pkg_case(
+                move list,
+                "origin-github",
+                "program",
+                github_payload,
+                "",
+                "",
+                "",
+                true,
+                false,
+                0u64
+            ) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_single_pkg_case(move step1, "origin-gitlab", "program", gitlab_payload, "", "", "", true, false, 0u64) {
@@ -2193,7 +2333,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires key_bytes.length == 32u64 && (has_commitment_override == false || commitment_override.length == 32u64)
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |ocreq|::ocreq_multi_builder_open() {
             |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as builder0 } ->
@@ -2273,7 +2414,8 @@ public machine append_ocreq_phase3_lineage_cases(
             requires key_bytes.length == 32u64 && (has_commitment_override == false || commitment_override.length == 32u64)
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let second_off: u64 = |ocreq|::ocreq_multi_builder_row_offset(@ready, 1u64);
             let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> {
@@ -2313,7 +2455,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let github_payload: @[u8] = "\x00\x07\x00\x00\x00example\x03\x00\x00\x00pkg";
         let git_ssh_payload: @[u8] = "\x02\x01\x01\x03\x00\x00\x00git\x0b\x00\x00\x00git.example\x01\xae\x08\x07\x00\x00\x00org/pkg";
         mutable gh_key: [u8; 32];
@@ -2400,7 +2543,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64 && gh_key.length == 32u64 && ssh_key.length == 32u64 && zero_commit.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let github_payload: @[u8] = "\x00\x07\x00\x00\x00example\x03\x00\x00\x00pkg";
         let git_ssh_payload: @[u8] = "\x02\x01\x01\x03\x00\x00\x00git\x0b\x00\x00\x00git.example\x01\xae\x08\x07\x00\x00\x00org/pkg";
         let payload_at: u64 = 16u64 +| 4u64 +| 72u64 +| 4u64 +| 7u64 +| 4u64;
@@ -2536,7 +2680,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -2589,7 +2734,8 @@ public machine append_ocreq_phase3_lineage_cases(
         requires digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let host_field: @[u8] = "\x0b\x00\x00\x00git.example";
         let github_payload: @[u8] = "\x00\x07\x00\x00\x00example\x03\x00\x00\x00pkg";
         let host_len: u64 = host_field.length;
@@ -2766,7 +2912,8 @@ public machine append_ocreq_service_cases(
     requires workspace_digest.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let mod_common: @[u8] = "public boundary trait Audit {} public boundary trait Admin: Audit {} public machine answer()->u8 reaches Audit {42}";
     let dummy_key: [u8; 32];
 
@@ -2830,8 +2977,14 @@ public machine append_ocreq_service_cases(
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_three(move buffer, "let ", name, ":DependencyDescription=|dependency|::from_source(Source::Path{location:\"../") {
+        crashes? Abort
+    {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_three(
+                move buffer,
+                "let ",
+                name,
+                ":DependencyDescription=|dependency|::from_source(Source::Path{location:\"../"
+            ) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
                 match |byte_arena|::buffer_push_three(move step0, name, "\"});_ = |dependency|::add(builder, ", name) {
@@ -2853,7 +3006,8 @@ public machine append_ocreq_service_cases(
     ) -> |byte_arena|::BufferOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let mod_common: @[u8] = "public boundary trait Audit {} public boundary trait Admin: Audit {} public machine answer()->u8 reaches Audit {42}";
         let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
@@ -2910,7 +3064,8 @@ public machine append_ocreq_service_cases(
     ) -> |byte_arena|::BufferOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let head: @[u8] = "use {omega}/build/dependency.omg; use {right}/mod.omg as leaf; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};let allowed:[BoundaryServiceReference;1]=[Build::service::<|leaf|::Audit>(builder)];";
         let helper: @[u8] = "use {right}/mod.omg as leaf; public machine answer()->u8 reaches |leaf|::Audit { |leaf|::answer() }";
         let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(1024u64) {
@@ -2979,7 +3134,8 @@ public machine append_ocreq_service_cases(
     ) -> |byte_arena|::BufferOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let main_code: @[u8] = match transitive {
             false -> "use {left}/mod.omg; public machine start()->u8 reaches |mod|::Audit { |mod|::answer() }",
             true -> "use {right}/mod.omg as leaf; use {left}/mod.omg; public machine start()->u8 reaches |leaf|::Audit { |mod|::answer() }"
@@ -3068,7 +3224,8 @@ public machine append_ocreq_service_cases(
         requires ws_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let transitive: bool8 = onward_grant_mode != 0u8;
         let onward_grant: bool8 = onward_grant_mode == 2u8;
 
@@ -3151,7 +3308,8 @@ public machine append_ocreq_service_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_lin_raw: @[u8] = |pages|::as_slice::<u8>(@app_lineage.run);
         let left_lin_raw: @[u8] = |pages|::as_slice::<u8>(@left_lineage.run);
         let right_lin_raw: @[u8] = |pages|::as_slice::<u8>(@right_lineage.run);
@@ -3266,7 +3424,8 @@ public machine append_ocreq_service_cases(
         ) -> |case_table|::OcreqCaseListStepOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |case_table|::OcreqCaseListStepOutcome = match build_service_pkg_snapshots("right") {
                 |byte_arena|::BufferOpenOutcome::Failed -> {
                     |byte_arena|::buffer_close(move left_snaps);
@@ -3315,7 +3474,8 @@ public machine append_ocreq_service_cases(
     ) -> |ocreq|::OcreqMultiBuilderStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |ocreq|::OcreqMultiBuilderStepOutcome = match rank_app == target_rank {
             true -> |ocreq|::ocreq_multi_builder_add_default_named(move builder, "app", app_lin, "", "", "", "src/app", 2u32, 1u32, 2u32, app_snaps_slice),
             false ->
@@ -3362,7 +3522,8 @@ public machine append_ocreq_service_cases(
     ) -> |ocreq|::OcreqMultiBuilderStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         // Possible edges:
         // (rank_app, 1, "left", rank_left), (rank_app, 1, "right", rank_right), and if transitive: (rank_left, 1, "right", rank_right).
         // Sort by (requester, alias):
@@ -3425,7 +3586,8 @@ public machine append_ocreq_service_cases(
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let app_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
         let left_raw: @[u8] = |pages|::as_slice::<u8>(@left_snaps.run);
         let right_raw: @[u8] = |pages|::as_slice::<u8>(@right_snaps.run);

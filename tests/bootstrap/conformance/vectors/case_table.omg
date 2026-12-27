@@ -92,7 +92,8 @@ public machine observation_list_open(
 ) -> ObservationListOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ObservationListOpenOutcome = match |byte_arena|::buffer_open(65536u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> ObservationListOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
@@ -118,7 +119,8 @@ public machine observation_list_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |byte_arena|::buffer_close(move list.data_buffer);
     |byte_arena|::buffer_close(move list.index_buffer);
 }
@@ -126,7 +128,8 @@ public machine observation_list_close(
 public machine observation_list_count(
     list: @ObservationList
 ) -> u64
-    reaches none {
+    reaches none
+{
     list.index_buffer.length / OBSERVATION_ROW_BYTES
 }
 
@@ -134,7 +137,8 @@ public machine observation_list_meta(
     list: @ObservationList,
     case_index: u64
 ) -> ObservationMeta
-    reaches none {
+    reaches none
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@list.index_buffer.run);
     let offset: u64 = case_index *| OBSERVATION_ROW_BYTES;
     let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= OBSERVATION_ROW_BYTES && list.index_buffer.length >= OBSERVATION_ROW_BYTES
@@ -175,7 +179,8 @@ public machine observation_list_push(
 ) -> ObservationListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let label_start: u64 = list.data_buffer.length;
     let outcome: ObservationListStepOutcome = match |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
@@ -246,7 +251,8 @@ public machine program_case_list_open(
 ) -> ProgramCaseListOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ProgramCaseListOpenOutcome = match |byte_arena|::buffer_open(65536u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> ProgramCaseListOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
@@ -272,7 +278,8 @@ public machine program_case_list_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |byte_arena|::buffer_close(move list.data_buffer);
     |byte_arena|::buffer_close(move list.index_buffer);
 }
@@ -280,7 +287,8 @@ public machine program_case_list_close(
 public machine program_case_list_count(
     list: @ProgramCaseList
 ) -> u64
-    reaches none {
+    reaches none
+{
     list.index_buffer.length / PROGRAM_CASE_ROW_BYTES
 }
 
@@ -288,7 +296,8 @@ public machine program_case_list_meta(
     list: @ProgramCaseList,
     case_index: u64
 ) -> ProgramCaseMeta
-    reaches none {
+    reaches none
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@list.index_buffer.run);
     let offset: u64 = case_index *| PROGRAM_CASE_ROW_BYTES;
     let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= PROGRAM_CASE_ROW_BYTES && list.index_buffer.length >= PROGRAM_CASE_ROW_BYTES
@@ -331,7 +340,8 @@ public machine program_case_list_push(
 ) -> ProgramCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let label_start: u64 = list.data_buffer.length;
     let outcome: ProgramCaseListStepOutcome = match |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
@@ -415,7 +425,8 @@ public machine ocreq_case_list_open(
 ) -> OcreqCaseListOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: OcreqCaseListOpenOutcome = match |byte_arena|::buffer_open(65536u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> OcreqCaseListOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
@@ -441,7 +452,8 @@ public machine ocreq_case_list_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |byte_arena|::buffer_close(move list.data_buffer);
     |byte_arena|::buffer_close(move list.index_buffer);
 }
@@ -449,7 +461,8 @@ public machine ocreq_case_list_close(
 public machine ocreq_case_list_count(
     list: @OcreqCaseList
 ) -> u64
-    reaches none {
+    reaches none
+{
     list.index_buffer.length / OCREQ_CASE_ROW_BYTES
 }
 
@@ -457,7 +470,8 @@ public machine ocreq_case_list_meta(
     list: @OcreqCaseList,
     case_index: u64
 ) -> OcreqCaseMeta
-    reaches none {
+    reaches none
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@list.index_buffer.run);
     let offset: u64 = case_index *| OCREQ_CASE_ROW_BYTES;
     let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= OCREQ_CASE_ROW_BYTES && list.index_buffer.length >= OCREQ_CASE_ROW_BYTES
@@ -523,7 +537,8 @@ public machine ocreq_case_list_push(
     requires !has_key || key_bytes.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let label_start: u64 = list.data_buffer.length;
     let outcome: OcreqCaseListStepOutcome = match |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
@@ -595,20 +610,25 @@ public machine ocreq_case_list_push(
     )
         requires byte_index <= destination.length
         terminates by destination.length - byte_index
-        reaches none {
+        reaches none
+    {
         transition byte_index < destination.length {
             true -> zero_slice_advance(destination, byte_index),
             false -> {}
         }
 
-        machine zero_slice_advance(destination: @mutable [u8], byte_index: u64)
-        requires byte_index <= destination.length
-        terminates by destination.length - byte_index
-        reaches none
-            requires byte_index < destination.length {
-                destination[byte_index] = 0u8;
-                zero_slice(destination, byte_index + 1u64)
-            }
+        machine zero_slice_advance(
+            destination: @mutable [u8],
+            byte_index: u64
+        )
+            requires byte_index <= destination.length
+            terminates by destination.length - byte_index
+            reaches none
+            requires byte_index < destination.length
+        {
+            destination[byte_index] = 0u8;
+            zero_slice(destination, byte_index + 1u64)
+        }
     }
 }
 
@@ -619,42 +639,53 @@ machine encode_u64_words(
 )
     requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index <= words.length
     terminates by words.length - word_index
-    reaches none {
+    reaches none
+{
     transition word_index < words.length {
         true -> encode_u64_words_advance(destination, words, word_index),
         false -> {}
     }
 
-    machine encode_u64_words_advance(destination: @mutable [u8], words: @[u64], word_index: u64)
-    requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index <= words.length
-    terminates by words.length - word_index
-    reaches none
-        requires word_index < words.length {
-            let offset: u64 = word_index * 8u64;
-            transition 8u64 <= destination.length - offset {
-                false -> {},
-                true -> encode_u64_words_step_2(destination, words, word_index, offset)
-            }
-
-            machine encode_u64_words_step_2(destination: @mutable [u8], words: @[u64], word_index: u64, offset: u64)
-    requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index <= words.length
-    terminates by words.length - word_index
-    reaches none
+    machine encode_u64_words_advance(
+        destination: @mutable [u8],
+        words: @[u64],
+        word_index: u64
+    )
+        requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index <= words.length
+        terminates by words.length - word_index
+        reaches none
         requires word_index < words.length
-                requires 8u64 <= destination.length - offset {
-                    let value: u64 = words[word_index];
-                    let encoded: [u8; 8] = [
-                        (value & 255u64) as u8,
-                        ((value >> 8u64) & 255u64) as u8,
-                        ((value >> 16u64) & 255u64) as u8,
-                        ((value >> 24u64) & 255u64) as u8,
-                        ((value >> 32u64) & 255u64) as u8,
-                        ((value >> 40u64) & 255u64) as u8,
-                        ((value >> 48u64) & 255u64) as u8,
-                        ((value >> 56u64) & 255u64) as u8
-                    ];
-                    |byte_arena|::copy_bytes(destination, offset, @encoded[..]);
-                    encode_u64_words(destination, words, word_index + 1u64)
-                }
+    {
+        let offset: u64 = word_index * 8u64;
+        transition offset <= destination.length && 8u64 <= destination.length - offset {
+            false -> {},
+            true -> encode_u64_words_step_2(destination, words, word_index, offset)
         }
+
+        machine encode_u64_words_step_2(
+            destination: @mutable [u8],
+            words: @[u64],
+            word_index: u64,
+            offset: u64
+        )
+            requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index < words.length
+            requires offset <= destination.length && 8u64 <= destination.length - offset
+            terminates by words.length - word_index
+            reaches none
+        {
+            let value: u64 = words[word_index];
+            let encoded: [u8; 8] = [
+                (value & 255u64) as u8,
+                ((value >> 8u64) & 255u64) as u8,
+                ((value >> 16u64) & 255u64) as u8,
+                ((value >> 24u64) & 255u64) as u8,
+                ((value >> 32u64) & 255u64) as u8,
+                ((value >> 40u64) & 255u64) as u8,
+                ((value >> 48u64) & 255u64) as u8,
+                ((value >> 56u64) & 255u64) as u8
+            ];
+            |byte_arena|::copy_bytes(destination, offset, @encoded[..]);
+            encode_u64_words(destination, words, word_index + 1u64)
+        }
+    }
 }

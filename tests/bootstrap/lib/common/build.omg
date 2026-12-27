@@ -1,0 +1,21 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bootstrap_common" };
+    let allowed: [BoundaryServiceReference; 6] = [
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|filesystem_auth|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_auth|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_auth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_auth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_auth|::FilesystemNamespaceMutation>(builder)
+    ];
+    let alpha_vm_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../interpreted/alpha/reference/lib" });
+    _ = Build::dependency(builder, alpha_vm_dependency);
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+}
