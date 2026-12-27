@@ -1710,6 +1710,7 @@ edge	syntax_trees_to_symbol_resolved_trees	symbol_table	symbol_table
 edge	syntax_trees_to_symbol_resolved_trees	syntax_trees_display_and_root_bindings	syntax_trees_display_and_root_bindings
 edge	syntax_trees_to_symbol_resolved_trees	syntax_trees_text	syntax_trees_text
 edge	syntax_trees_to_symbol_resolved_trees	system	system
+edge	target_lowering_control_flow_and_calls	structural_arguments	structural_arguments
 edge	terminal_work	omega_record_storage	omega_record_storage
 edge	typed_trees_to_prepared_typed_trees	compiler_foundation	compiler_foundation
 edge	typed_trees_to_prepared_typed_trees	omega_bignum	omega_bignum
@@ -2360,6 +2361,7 @@ package	stage07_build_custody	source/subsystems/compiler/source-to-psi/pipeline/
 package	standalone_request	source/subsystems/compiler/facade/standalone_request
 package	storage_allocation	source/subsystems/interpreter/host/storage-allocation
 package	strength_reduce_and_cleanup	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup
+package	structural_arguments	source/subsystems/compiler/psi-to-code/representations/target-vocabulary
 package	structural_records_arrays_and_runs	source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/records_arrays_and_runs
 package	suspension_frontier	source/subsystems/compiler/psi/semantics/execution/suspension-frontier
 package	suspension_loans	source/subsystems/compiler/psi/semantics/references/suspension-loans
