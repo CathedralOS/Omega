@@ -75,14 +75,19 @@ public data ProductRun {
     directories: |inputs|::Scope;
 }
 
-public machine take_product(options: |invocation|::RunOptions, scope: @mutable |inputs|::Scope) -> ProductRun {
+public machine take_product(
+    options: |invocation|::RunOptions,
+    scope: @mutable |inputs|::Scope
+) -> ProductRun {
     let windows: bool8 = scope.windows;
     let product: |inputs|::Scope = move $scope;
     $scope = |inputs|::empty(windows);
     ProductRun { options: options, directories: move product }
 }
 
-public machine release_product(runtime: ProductRun)
+public machine release_product(
+    runtime: ProductRun
+)
     reaches |vmem|::OsPageMemory {
     let { options as _, directories } = move runtime;
     |inputs|::release(move directories);
@@ -407,7 +412,8 @@ machine execute_saved_with_catalog(
                     };
                     let contained_admitted: bool8 = match saved_route {
                         |run_policy|::SavedProgramRoute::Trusted -> true,
-                        |run_policy|::SavedProgramRoute::Contained -> |exec_policy|::admit_contained_execution(product_run.options.has_work_budget, product_run.options.work_budget)
+                        |run_policy|::SavedProgramRoute::Contained ->
+                            |exec_policy|::admit_contained_execution(product_run.options.has_work_budget, product_run.options.work_budget)
                     };
                     transition {
                         !contained_admitted -> {
@@ -439,7 +445,8 @@ machine execute_saved_with_catalog(
                                                     |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                                                     @mutable scratch.verify_scratch
                                                 ) {
-                                                |executable|::SavedExecutionCheck::MissingTargetEntry -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                                                |executable|::SavedExecutionCheck::MissingTargetEntry ->
+                                                    execution_result(|engine|::RunEvent::NoTargetEntry, target),
                                                 |executable|::SavedExecutionCheck::Refused -> execution_result(|engine|::RunEvent::InvalidArtifact, target),
                                                 |executable|::SavedExecutionCheck::Admitted ->
                                                     blocks? run_guest(
@@ -739,7 +746,7 @@ machine read_guest(
     requires first <= end
     terminates? {
     transition first == end {
-        true -> true,
+        true -> |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, used),
         false -> {
             let current_len: u64 = |db|::len::<u8>(@guest.bytes);
             let available: u64 = match used <= current_len {
@@ -947,8 +954,15 @@ machine finish_checked_source(
                 true -> |frontend|::publish_checked_application("main", target, frontend_workspace, @mutable scratch.publication_workspace, artifact_bytes)
             };
             blocks? execute_source(
-                published, @scratch.publication_workspace, false, product_run, target, budget,
-                @mutable scratch.execution, dec_scratch, artifact_bytes
+                published,
+                @scratch.publication_workspace,
+                false,
+                product_run,
+                target,
+                budget,
+                @mutable scratch.execution,
+                dec_scratch,
+                artifact_bytes
             )
         }
     }
@@ -1103,7 +1117,14 @@ machine execute_guest(
                                 guest,
                                 @mutable vm
                             );
-                            let event: |engine|::RunEvent = blocks? |streams|::finish(@active, first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
+                            let event: |engine|::RunEvent = blocks? |streams|::finish(
+                                @active,
+                                first_event,
+                                artifact,
+                                @scratch.runtime.tables,
+                                catalog_bufs,
+                                @mutable vm
+                            );
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move vm);
                             execution_result(event, target)
@@ -1135,7 +1156,21 @@ machine run_guest(
         GuestArgumentsOutcome::Failed -> guest_failure("virtual memory allocation failed"),
         GuestArgumentsOutcome::Ok { buffers as owned } -> {
             mutable guest: GuestArgumentsBuffers = move owned;
-            let code: i32 = blocks? execute_guest(program, material, reviewed, published, target, budget, product_run, scratch, dec_scratch, artifact, manifest, catalog_bufs, @mutable guest);
+            let code: i32 = blocks? execute_guest(
+                program,
+                material,
+                reviewed,
+                published,
+                target,
+                budget,
+                product_run,
+                scratch,
+                dec_scratch,
+                artifact,
+                manifest,
+                catalog_bufs,
+                @mutable guest
+            );
             release_guest_arguments(move guest);
             code
         }
@@ -1177,10 +1212,18 @@ machine run_cli_entry(
             };
             match published.entry_machine_id == scratch.bound.machine_id {
                 false -> source_failure("could not bind the selected CLI entry"),
-                true -> blocks? execute_source(
-                    published, @scratch.publication_workspace, true, product_run, target, budget,
-                    @mutable scratch.execution, dec_scratch, artifact_bytes
-                )
+                true ->
+                    blocks? execute_source(
+                        published,
+                        @scratch.publication_workspace,
+                        true,
+                        product_run,
+                        target,
+                        budget,
+                        @mutable scratch.execution,
+                        dec_scratch,
+                        artifact_bytes
+                    )
             }
         }
     }

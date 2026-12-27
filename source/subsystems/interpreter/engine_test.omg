@@ -1182,11 +1182,16 @@ public machine test_launch_indexes_every_published_structural_type(
         mutable declarations: [u8; 65536];
         mutable metadata: |mi|::EntryMetadataBuffer;
         let no_bindings: [|native|::Published; 0] = [];
-        let no_args: [|views|::FieldSpan; 0] = [];
+        // As with a reopened artifact, a plain source entry receives no
+        // parameters even when the caller forwarded process arguments.
+        let arguments: [|views|::FieldSpan; 2] = [
+            |views|::FieldSpan { offset: 0, length: 3 },
+            |views|::FieldSpan { offset: 3, length: 0 }
+        ];
         let event: |eng|::RunEvent = |eng|::execute_compilation(
             false,
-            @no_args[..],
-            "",
+            @arguments[..],
+            "arg",
             "",
             @no_bindings[..],
             @artifact[..result.written],
