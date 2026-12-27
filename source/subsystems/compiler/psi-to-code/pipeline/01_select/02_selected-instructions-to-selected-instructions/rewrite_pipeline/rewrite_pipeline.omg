@@ -5,6 +5,7 @@
 // - `passes/chain_reassociation.omg`: immediate rewriting, RR cancellation, and immediate chain reassociation
 // - `passes/constant_fold_and_bits.omg`: flag-free constant folding, clean/signed bit tracking, and compare-RR folding
 // - `passes/aarch64_fusion_and_memory.omg`: AArch64 shifted/extended ALU/compare/csel fusion and memory rewrites
+// - `passes/address_cse_pass.omg`: AArch64 large-offset page splitting and same-block address/immediate/literal CSE
 // - `passes/trailing_branches_and_cfg.omg`: compaction, use counts, trailing branch fusion, and edge threading
 use passes/constant_track.omg as ctrack;
 use {omega_page_slab}/page_slab.omg;
@@ -13,6 +14,7 @@ use passes/leaf_inline.omg;
 use passes/chain_reassociation.omg as chain;
 use passes/constant_fold_and_bits.omg as cfold;
 use passes/aarch64_fusion_and_memory.omg as a64fuse;
+use passes/address_cse_pass.omg as addr_cse_pass;
 use passes/trailing_branches_and_cfg.omg as branch_cfg;
 use passes/dead_store_and_overwrite.omg as dso;
 use {native_selected_instructions}/conditions.omg;
@@ -5875,6 +5877,7 @@ machine run_rewrite_bound_borrowed(
     cleanup: bool8,
     bufs: @mutable RewriteBuffers
 ) -> u32
+    reaches |vm|::OsPageMemory
     requires
     blocks <= |selected_ir|::MAX_SELECTED_BLOCKS && functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -5959,10 +5962,49 @@ machine run_rewrite_bound_borrowed(
                 },
                 false -> {}
             };
-            match {
-                !alpha && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8) && |leaf_inline|::inline_leaf_calls(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) && pack_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) != |selected_ir|::REWRITE_OK ->
-                    program.refusal_code,
-                local && !rewrite_functions_local(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, @mutable bufs.constants, @mutable bufs.work, tracks, dirty_vregs, incoming, bv_expressions, bv_accesses, bv_defined, bv_previous, succ_spans, succ_targets, a_defs, a_reached, a_input, a_queue) ->
+            let inline_failed: bool8 = !alpha && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8)
+                && |leaf_inline|::inline_leaf_calls(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits
+            ) && pack_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) != |selected_ir|::REWRITE_OK;
+            let after_inline: u32 = match inline_failed {
+                true -> program.refusal_code,
+                false -> |selected_ir|::REWRITE_OK
+            };
+            let after_local: u32 = match after_inline == |selected_ir|::REWRITE_OK && local && !rewrite_functions_local(
+                    program,
+                    si_functions,
+                    si_blocks,
+                    si_instructions,
+                    si_terminators,
+                    si_trapping,
+                    si_arg_vregs,
+                    si_arg_param_bits,
+                    0,
+                    functions,
+                    @mutable bufs.constants,
+                    @mutable bufs.work,
+                    tracks,
+                    dirty_vregs,
+                    incoming,
+                    bv_expressions,
+                    bv_accesses,
+                    bv_defined,
+                    bv_previous,
+                    succ_spans,
+                    succ_targets,
+                    a_defs,
+                    a_reached,
+                    a_input,
+                    a_queue
+                ) {
+                true ->
                     match program.admitted {
                         false -> program.refusal_code,
                         true ->
@@ -5979,6 +6021,26 @@ machine run_rewrite_bound_borrowed(
                                 blocks
                             )
                     },
+                false -> after_inline
+            };
+            match after_local == |selected_ir|::REWRITE_OK && program.admitted && !alpha && (rules.addresses || rules.scalar) {
+                true ->
+                    |addr_cse_pass|::run_address_cse_functions(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_arg_vregs,
+                        0u64,
+                        functions,
+                        rules.addresses,
+                        rules.scalar
+                    ),
+                false -> {}
+            };
+            match {
+                after_local != |selected_ir|::REWRITE_OK -> after_local,
                 cleanup && !rewrite_functions_cleanup(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, rules, @mutable bufs.work, incoming, u_used, u_head, u_defs, u_pend, f_blocks, f_prev, f_queue, a_defs, a_reached, a_input, a_queue, dso_last, dso_dirty, dso_is_dirty, succ_spans, succ_targets, uc_inst, uc_term, uc_dirty, uc_mark, fw_reach, fw_work, fw_routes, fw_threaded) ->
                     |ctrack|::record_rewrite_refusal(
                         program,
