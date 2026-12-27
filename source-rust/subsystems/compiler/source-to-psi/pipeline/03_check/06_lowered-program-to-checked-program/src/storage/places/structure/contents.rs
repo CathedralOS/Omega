@@ -4,6 +4,14 @@ use terminal_check_tables::values::ValueOrigin;
 
 use super::super::*;
 
+#[derive(Clone, Copy)]
+struct FormalClauseOwnerScope {
+    block: BlockId,
+    has_whole_qualifications: bool,
+    has_projected_qualifications: bool,
+    concerns: Construct,
+}
+
 impl<'a> Storage<'a> {
     /// A byte formal's declared qualifications nominate destination facts.
     /// They become knowledge only through the join's ordinary checked
@@ -974,12 +982,14 @@ impl<'a> Storage<'a> {
                 segments: Vec::new(),
             };
             self.push_formal_clause_owners(
-                self.lowered.entry,
+                FormalClauseOwnerScope {
+                    block: self.lowered.entry,
+                    has_whole_qualifications: has_whole,
+                    has_projected_qualifications: has_projected,
+                    concerns,
+                },
                 &mut place,
                 formal.structural_type,
-                has_whole,
-                has_projected,
-                concerns,
                 &mut owners,
                 &mut visited,
             )?;
@@ -1005,12 +1015,14 @@ impl<'a> Storage<'a> {
                     segments: Vec::new(),
                 };
                 self.push_formal_clause_owners(
-                    block.id,
+                    FormalClauseOwnerScope {
+                        block: block.id,
+                        has_whole_qualifications: has_whole,
+                        has_projected_qualifications: has_projected,
+                        concerns,
+                    },
                     &mut place,
                     formal.structural_type,
-                    has_whole,
-                    has_projected,
-                    concerns,
                     &mut owners,
                     &mut visited,
                 )?;
@@ -1310,18 +1322,20 @@ impl<'a> Storage<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn push_formal_clause_owners(
         &self,
-        block: BlockId,
+        scope: FormalClauseOwnerScope,
         place: &mut Lineage,
         structural_type: StructuralTypeId,
-        has_whole_qualifications: bool,
-        has_projected_qualifications: bool,
-        concerns: Construct,
         owners: &mut Vec<(BlockId, Lineage)>,
         visited: &mut Vec<StructuralTypeId>,
     ) -> Checked<()> {
+        let FormalClauseOwnerScope {
+            block,
+            has_whole_qualifications,
+            has_projected_qualifications,
+            concerns,
+        } = scope;
         if visited.contains(&structural_type) {
             return Ok(());
         }
@@ -1350,16 +1364,7 @@ impl<'a> Storage<'a> {
                         }
                         if let StructuralFieldType::Structural(nested) = field.field_type {
                             place.segments.push(Segment::Field(field.id));
-                            self.push_formal_clause_owners(
-                                block,
-                                place,
-                                nested,
-                                has_whole_qualifications,
-                                has_projected_qualifications,
-                                concerns,
-                                owners,
-                                visited,
-                            )?;
+                            self.push_formal_clause_owners(scope, place, nested, owners, visited)?;
                             place.segments.pop();
                         }
                     }
@@ -1371,16 +1376,7 @@ impl<'a> Storage<'a> {
                     ) =>
                 {
                     place.segments.push(Segment::Referent);
-                    self.push_formal_clause_owners(
-                        block,
-                        place,
-                        *referent,
-                        has_whole_qualifications,
-                        has_projected_qualifications,
-                        concerns,
-                        owners,
-                        visited,
-                    )?;
+                    self.push_formal_clause_owners(scope, place, *referent, owners, visited)?;
                     place.segments.pop();
                 }
                 StructuralTypeShape::Opaque

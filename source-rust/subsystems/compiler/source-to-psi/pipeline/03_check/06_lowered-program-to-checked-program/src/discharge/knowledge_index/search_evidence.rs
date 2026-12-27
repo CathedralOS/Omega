@@ -61,7 +61,16 @@ pub(crate) fn search_proof_evidence<'v>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ProofSearchTarget<'a> {
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &'a Proposition,
+    assumptions: PropositionSlice<'a>,
+    axioms: &'a [Proposition],
+    unreached: &'a [ValueId],
+    call_witnesses: &'a [prove::CallResultWitness],
+}
+
 pub(crate) fn search_proof_evidence_compact_fast_path<'v>(
     context: &PropositionContext,
     values: impl Into<known::ProofValues<'v>>,
@@ -76,13 +85,15 @@ pub(crate) fn search_proof_evidence_compact_fast_path<'v>(
     search_proof_evidence_inner(
         context,
         values.into(),
-        id,
-        obligation,
-        goal,
-        assumptions,
-        axioms,
-        unreached,
-        &[],
+        ProofSearchTarget {
+            id,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            unreached,
+            call_witnesses: &[],
+        },
         activity,
         None,
         false,
@@ -104,13 +115,15 @@ pub(crate) fn search_proof_evidence_full_budget<'v>(
     search_proof_evidence_inner(
         context,
         values.into(),
-        id,
-        obligation,
-        goal,
-        assumptions,
-        axioms,
-        unreached,
-        &[],
+        ProofSearchTarget {
+            id,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            unreached,
+            call_witnesses: &[],
+        },
         activity,
         None,
         false,
@@ -135,13 +148,15 @@ pub(crate) fn search_proof_evidence_with_witnesses<'v>(
     search_proof_evidence_inner(
         context,
         values.into(),
-        id,
-        obligation,
-        goal,
-        assumptions,
-        axioms,
-        unreached,
-        call_witnesses,
+        ProofSearchTarget {
+            id,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            unreached,
+            call_witnesses,
+        },
         activity,
         counterexamples,
         diagnose,
@@ -153,22 +168,24 @@ pub(crate) fn search_proof_evidence_with_witnesses<'v>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn search_proof_evidence_inner(
     context: &PropositionContext,
     values: known::ProofValues<'_>,
-    id: MachineId,
-    obligation: ObligationId,
-    goal: &Proposition,
-    assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
-    unreached: &[ValueId],
-    call_witnesses: &[prove::CallResultWitness],
+    target: ProofSearchTarget<'_>,
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
     budget: SearchBudget,
 ) -> Checked<ProofEvidenceEnvelope> {
+    let ProofSearchTarget {
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        call_witnesses,
+    } = target;
     #[cfg(feature = "publication-profile")]
     crate::reports::profile::search_inputs((
         id.get(),

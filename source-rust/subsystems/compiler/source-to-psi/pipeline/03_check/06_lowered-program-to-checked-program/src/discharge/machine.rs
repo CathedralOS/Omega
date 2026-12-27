@@ -1844,16 +1844,19 @@ fn check_prepared_machine(
             }
         }
     }
-    for judged in super::each_custody::check_sparse_each_custody(
-        module,
-        lowered,
-        id,
+    let mut sparse_decision = super::goals::DecisionContext {
         context,
         graph,
         tables,
-        &mut knowledge,
+        knowledge: &mut knowledge,
+        id,
         activity,
-    )? {
+        proof_hints: None,
+        verified_goals: None,
+    };
+    for judged in
+        super::each_custody::check_sparse_each_custody(module, lowered, &mut sparse_decision)?
+    {
         let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
         match use_index.find_first_at(&uses, judged.at) {
             Some(used_slot) if uses[used_slot].verdict.is_ok() => {

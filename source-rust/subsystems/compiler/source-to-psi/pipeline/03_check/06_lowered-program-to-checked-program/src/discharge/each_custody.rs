@@ -9,14 +9,12 @@
 // proved.
 
 use super::goals::{DecisionContext, decide_storage_predicate};
-use super::knowledge_index::KnowledgeIndex;
 use super::refusal;
-use crate::control_flow::graph::Graph;
-use crate::{ProofSearchActivity, StorageUse};
+use crate::StorageUse;
 use language_core::sealed_intrinsics::CoreEachOperation;
 use semantic_vocabulary::{
     BlockId, IntegerMathLiteral, IntegerMathTerm, MachineId, OperationId, PlaceId, Proposition,
-    PropositionContext, ScalarTerm, StructuralFieldId, StructuralTypeId, ValueId,
+    ScalarTerm, StructuralFieldId, StructuralTypeId, ValueId,
 };
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 use terminal_psi::{
@@ -442,16 +440,10 @@ fn sparse_refusal(
 
 /// Checks every `SparseEach` / `SparseEachAt` custody operation in `lowered`
 /// against the machine's live `KnowledgeIndex`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn check_sparse_each_custody(
     module: &TerminalModule,
     lowered: &TerminalMachine,
-    machine_id: MachineId,
-    context: &PropositionContext,
-    graph: &Graph,
-    tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex,
-    activity: &mut ProofSearchActivity,
+    decision: &mut DecisionContext<'_, '_>,
 ) -> Checked<Vec<StorageUse>> {
     let has_sparse = lowered.blocks.iter().any(|block| {
         block.operations.iter().any(|operation| {
@@ -462,28 +454,19 @@ pub(super) fn check_sparse_each_custody(
         return Ok(Vec::new());
     }
 
+    let machine_id = decision.id;
     let field_identities = collect_field_identities(module);
-    let rpo = graph.reverse_postorder()?;
+    let rpo = decision.graph.reverse_postorder()?;
     let block_count = lowered.blocks.len();
     let mut exit_states: Vec<Option<SparseState>> = vec![None; block_count];
     let mut verdicts = Vec::new();
-    let mut decision = DecisionContext {
-        context,
-        graph,
-        tables,
-        knowledge,
-        id: machine_id,
-        activity,
-        proof_hints: None,
-        verified_goals: None,
-    };
 
     for &block_id in rpo {
         let block_slot = usize::try_from(block_id.get() - 1).expect("block id fits in usize");
         let Some(block) = lowered.blocks.get(block_slot) else {
             continue;
         };
-        let predecessors = graph.predecessors(block_id)?;
+        let predecessors = decision.graph.predecessors(block_id)?;
         let mut state = if predecessors.is_empty() {
             SparseState::default()
         } else {
@@ -537,14 +520,16 @@ pub(super) fn check_sparse_each_custody(
                 check_sparse_operation(
                     module,
                     machine_id,
-                    operation.id,
-                    prior_point,
-                    each_op,
-                    arguments,
-                    structural_arguments,
-                    &operation.result,
+                    SparseOperationSite {
+                        operation_id: operation.id,
+                        point: prior_point,
+                        each_op,
+                        arguments,
+                        structural_arguments,
+                        result: &operation.result,
+                    },
                     &mut state,
-                    &mut decision,
+                    decision,
                     &mut verdicts,
                 )?;
                 prior_point = ProgramPoint::AfterOperation(operation.id);
@@ -559,20 +544,31 @@ pub(super) fn check_sparse_each_custody(
     Ok(verdicts)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_sparse_operation(
-    module: &TerminalModule,
-    machine_id: MachineId,
+struct SparseOperationSite<'a> {
     operation_id: OperationId,
     point: ProgramPoint,
     each_op: CoreEachOperation,
-    arguments: &[ValueId],
-    structural_arguments: &[StructuralArgument],
-    result: &OperationResult,
+    arguments: &'a [ValueId],
+    structural_arguments: &'a [StructuralArgument],
+    result: &'a OperationResult,
+}
+
+fn check_sparse_operation(
+    module: &TerminalModule,
+    machine_id: MachineId,
+    site: SparseOperationSite<'_>,
     state: &mut SparseState,
     decision: &mut DecisionContext<'_, '_>,
     verdicts: &mut Vec<StorageUse>,
 ) -> Checked<()> {
+    let SparseOperationSite {
+        operation_id,
+        point,
+        each_op,
+        arguments,
+        structural_arguments,
+        result,
+    } = site;
     match each_op {
         CoreEachOperation::SparseEmpty => {
             if let Some(dest) = result.as_structural() {

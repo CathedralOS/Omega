@@ -745,7 +745,6 @@ impl<'a> Storage<'a> {
     ///
     /// Returned as `Discharged::Preserved`, so it neither opens a new invariant window
     /// nor closes any already-open window on the array (`dependent_values.md`).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn preserves_fixed_byte_array_domain(
         &self,
         references: &mut DescriptorAnalysis<'a>,
