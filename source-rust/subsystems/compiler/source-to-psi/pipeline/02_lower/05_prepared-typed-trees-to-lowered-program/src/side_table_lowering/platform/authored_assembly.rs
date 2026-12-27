@@ -598,55 +598,25 @@ fn lower_block_instructions(
                 exit = AssemblyGraphExit::Return;
             }
             AsmInstructionShape::JumpState => {
-                let [target_handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly jump requires a single target label",
-                    ));
-                };
-                let Some(label_name) = bare_identifier(lowerer.context.syntax, *target_handle)
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly jump requires a target block label",
-                    ));
-                };
-                let Some(target_raw) = raw_labels.iter().position(|label| label == label_name)
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly jump names unknown block `{label_name}`"),
-                    ));
-                };
+                let target_raw = resolve_branch_target(
+                    lowerer,
+                    operand_handles,
+                    raw_labels,
+                    "jump",
+                    "jump",
+                    instr_source,
+                )?;
                 exit = AssemblyGraphExit::Jump(target_raw);
             }
             AsmInstructionShape::JumpZeroFlag { when_set } => {
-                let [target_handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly zero-flag branch requires a single target label",
-                    ));
-                };
-                let Some(label_name) = bare_identifier(lowerer.context.syntax, *target_handle)
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly zero-flag branch requires a target block label",
-                    ));
-                };
-                let Some(target_raw) = raw_labels.iter().position(|label| label == label_name)
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly branch names unknown block `{label_name}`"),
-                    ));
-                };
+                let target_raw = resolve_branch_target(
+                    lowerer,
+                    operand_handles,
+                    raw_labels,
+                    "zero-flag branch",
+                    "branch",
+                    instr_source,
+                )?;
                 let zf = zf_slot.expect("zf slot allocated when JumpZeroFlag is present");
                 exit = AssemblyGraphExit::ZeroFlag {
                     zf_slot: zf,
@@ -654,31 +624,7 @@ fn lower_block_instructions(
                     when_set,
                 };
             }
-            AsmInstructionShape::RegisterMove => {
-                let [dst_handle, src_handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` requires two operands"),
-                    ));
-                };
-                check_no_zf_write(lowerer, *dst_handle, instr_source)?;
-                check_operand_targets(
-                    lowerer,
-                    &mut contract.target,
-                    &[*dst_handle, *src_handle],
-                    instr_source,
-                )?;
-                let dst_expr = lowerer.lower_expression(*dst_handle)?;
-                let mut src_expr = lowerer.lower_expression(*src_handle)?;
-                if let Some(dest_ty) = dst_expr.result
-                    && src_expr.result != Some(dest_ty)
-                {
-                    lowerer.coerce_literal_expression(*src_handle, &mut src_expr, dest_ty);
-                }
-                emit_assignment(lowerer, dst_expr, src_expr, instr_source, out);
-            }
-            AsmInstructionShape::MemoryTransfer(kind) => {
+            AsmInstructionShape::RegisterMove | AsmInstructionShape::MemoryTransfer(_) => {
                 let [first, second] = operand_handles.as_ref() else {
                     return Err(reject(
                         lowerer.machine_id,
@@ -686,11 +632,21 @@ fn lower_block_instructions(
                         format!("assembly `{mnemonic}` requires two operands"),
                     ));
                 };
-                let (dst_handle, src_handle) = match kind {
-                    AsmMemoryTransferKind::Load => (*first, *second),
-                    AsmMemoryTransferKind::Store => (*second, *first),
+                let (dst_handle, src_handle) = match contract.shape {
+                    AsmInstructionShape::MemoryTransfer(AsmMemoryTransferKind::Store) => {
+                        (*second, *first)
+                    }
+                    _ => (*first, *second),
                 };
                 check_no_zf_write(lowerer, dst_handle, instr_source)?;
+                if contract.shape == AsmInstructionShape::RegisterMove {
+                    check_operand_targets(
+                        lowerer,
+                        &mut contract.target,
+                        &[dst_handle, src_handle],
+                        instr_source,
+                    )?;
+                }
                 let dst_expr = lowerer.lower_expression(dst_handle)?;
                 let mut src_expr = lowerer.lower_expression(src_handle)?;
                 if let Some(dest_ty) = dst_expr.result
@@ -874,27 +830,16 @@ fn lower_block_instructions(
             }
             AsmInstructionShape::MemoryFence(kind) => {
                 let effective_kind = if kind.target() == AsmTargetApplicability::Aarch64 {
+                    let msg =
+                        "dmb requires an explicit supported full-system option: ld, st, or sy";
                     let [opt_handle] = operand_handles.as_ref() else {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            "dmb requires an explicit supported full-system option: ld, st, or sy",
-                        ));
+                        return Err(reject(lowerer.machine_id, instr_source, msg));
                     };
                     let Some(opt_str) = bare_identifier(lowerer.context.syntax, *opt_handle) else {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            "dmb requires an explicit supported full-system option: ld, st, or sy",
-                        ));
+                        return Err(reject(lowerer.machine_id, instr_source, msg));
                     };
-                    AsmFenceKind::from_aarch64_option(opt_str).ok_or_else(|| {
-                        reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            "dmb requires an explicit supported full-system option: ld, st, or sy",
-                        )
-                    })?
+                    AsmFenceKind::from_aarch64_option(opt_str)
+                        .ok_or_else(|| reject(lowerer.machine_id, instr_source, msg))?
                 } else {
                     if !operand_handles.is_empty() {
                         return Err(reject(
@@ -914,14 +859,7 @@ fn lower_block_instructions(
                         Unserved::Statement("unknown memory fence register operation"),
                     ));
                 };
-                out.push(Statement::RegisterAccess {
-                    operation,
-                    inputs: std::sync::Arc::from([]),
-                    entry_target: None,
-                    source_service: None,
-                    service: None,
-                    source: instr_source,
-                });
+                push_register_access(out, operation, &[], None, None, None, instr_source);
             }
             AsmInstructionShape::SchedulingHint(_) => {
                 if !operand_handles.is_empty() {
@@ -947,17 +885,8 @@ fn lower_block_instructions(
                         Unserved::Statement("missing asm#rdtsc register operation"),
                     ));
                 };
-                let raw_tsc = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation,
-                        inputs: std::sync::Arc::from([]),
-                        source_service: None,
-                        service: None,
-                    },
-                    result: Some(u64_ty),
-                    source: instr_source,
-                };
+                let raw_tsc =
+                    register_access_expr(operation, &[], None, None, u64_ty, instr_source);
                 let dst_expr = lowerer.lower_expression(*dst_handle)?;
                 emit_assignment(lowerer, dst_expr, raw_tsc, instr_source, out);
             }
@@ -977,17 +906,8 @@ fn lower_block_instructions(
                         Unserved::Statement("missing asm#pushfq register operation"),
                     ));
                 };
-                let raw_env = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation,
-                        inputs: std::sync::Arc::from([]),
-                        source_service: None,
-                        service: None,
-                    },
-                    result: Some(u64_ty),
-                    source: instr_source,
-                };
+                let raw_env =
+                    register_access_expr(operation, &[], None, None, u64_ty, instr_source);
                 let dst_expr = lowerer.lower_expression(*dst_handle)?;
                 if let Some(fs) = flag_slots {
                     out.push(Statement::Bind {
@@ -1092,63 +1012,29 @@ fn lower_block_instructions(
                         Unserved::Statement("missing asm#popfq register operation"),
                     ));
                 };
-                out.push(Statement::RegisterAccess {
+                push_register_access(
+                    out,
                     operation,
-                    inputs: std::sync::Arc::from([src_expr]),
-                    entry_target: None,
+                    &[src_expr],
+                    None,
                     source_service,
                     service,
-                    source: instr_source,
-                });
+                    instr_source,
+                );
             }
             AsmInstructionShape::FxState(operation) => {
-                use language_core::ReferenceAccess;
-                let [handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("{mnemonic} requires one buffer loan"),
-                    ));
-                };
-                let expression = lowerer.lower_expression(*handle)?;
-                let ExpressionKind::Borrow {
-                    place,
-                    access,
-                    window: None,
-                    home: None,
-                } = expression.kind
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("{mnemonic} requires a borrowed [u8; 512] place"),
-                    ));
-                };
-                let valid_access = if operation.writes_operand() {
-                    matches!(
-                        access,
-                        ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
-                    )
-                } else {
-                    access == ReferenceAccess::Shared
-                };
-                if !valid_access || !assembly_array_matches(lowerer, &place, 512, 8) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!(
-                            "{mnemonic} requires {} [u8; 512]",
-                            if operation.writes_operand() {
-                                "a writable"
-                            } else {
-                                "a shared"
-                            }
-                        ),
-                    ));
-                }
+                let (operand, access) = extract_borrowed_byte_array(
+                    lowerer,
+                    operand_handles,
+                    &mnemonic,
+                    512,
+                    "buffer loan",
+                    operation.writes_operand(),
+                    instr_source,
+                )?;
                 out.push(Statement::FxState {
                     operation,
-                    operand: std::sync::Arc::unwrap_or_clone(place),
+                    operand,
                     access,
                     source: instr_source,
                 });
@@ -1262,44 +1148,33 @@ fn lower_block_instructions(
                         format!("assembly `{mnemonic}` requires port and value operands"),
                     ));
                 };
-                let mut port_expr = lowerer.lower_expression(*port_handle)?;
-                if port_expr.result.and_then(ValueType::scalar) != Some(u16_scalar)
-                    && is_untyped_integer_literal(lowerer.context.syntax, *port_handle)
-                {
-                    lowerer.coerce_literal_expression(*port_handle, &mut port_expr, u16_ty);
-                }
-                if port_expr.result.and_then(ValueType::scalar) != Some(u16_scalar) {
-                    return Err(reject_scalar_width(
-                        lowerer.machine_id,
-                        instr_source,
-                        port_expr.result.and_then(ValueType::scalar),
-                        "u16",
-                    ));
-                }
-                let mut val_expr = lowerer.lower_expression(*val_handle)?;
-                if val_expr.result.and_then(ValueType::scalar) != Some(val_scalar)
-                    && is_untyped_integer_literal(lowerer.context.syntax, *val_handle)
-                {
-                    lowerer.coerce_literal_expression(*val_handle, &mut val_expr, val_ty);
-                }
-                if val_expr.result.and_then(ValueType::scalar) != Some(val_scalar) {
-                    return Err(reject_scalar_width(
-                        lowerer.machine_id,
-                        instr_source,
-                        val_expr.result.and_then(ValueType::scalar),
-                        val_name,
-                    ));
-                }
+                let port_expr = coerce_scalar_width(
+                    lowerer,
+                    *port_handle,
+                    u16_scalar,
+                    u16_ty,
+                    "u16",
+                    instr_source,
+                )?;
+                let val_expr = coerce_scalar_width(
+                    lowerer,
+                    *val_handle,
+                    val_scalar,
+                    val_ty,
+                    val_name,
+                    instr_source,
+                )?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
+                push_register_access(
+                    out,
                     operation,
-                    inputs: std::sync::Arc::from([port_expr, val_expr]),
-                    entry_target: None,
+                    &[port_expr, val_expr],
+                    None,
                     source_service,
                     service,
-                    source: instr_source,
-                });
+                    instr_source,
+                );
                 emit_register_clobbers(register_slots, contract.clobbers, None, out);
             }
             AsmInstructionShape::PortIn
@@ -1335,36 +1210,33 @@ fn lower_block_instructions(
                         ),
                     ));
                 }
-                let mut port_expr = lowerer.lower_expression(*port_handle)?;
-                if port_expr.result.and_then(ValueType::scalar) != Some(u16_scalar) {
-                    lowerer.coerce_literal_expression(*port_handle, &mut port_expr, u16_ty);
-                }
-                if port_expr.result.and_then(ValueType::scalar) != Some(u16_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` port operand must have type `u16`"),
-                    ));
-                }
+                let port_expr = coerce_scalar_operand(
+                    lowerer,
+                    *port_handle,
+                    u16_scalar,
+                    u16_ty,
+                    &format!("assembly `{mnemonic}` port operand must have type `u16`"),
+                    instr_source,
+                )?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                let read_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation,
-                        inputs: std::sync::Arc::from([port_expr]),
-                        source_service,
-                        service,
-                    },
-                    result: Some(dst_ty),
-                    source: instr_source,
-                };
-                let dst_slot = match dst_expr.kind {
-                    ExpressionKind::Slot(slot) => Some(slot),
-                    _ => None,
-                };
-                emit_assignment(lowerer, dst_expr, read_expr, instr_source, out);
-                emit_register_clobbers(register_slots, contract.clobbers, dst_slot, out);
+                let read_expr = register_access_expr(
+                    operation,
+                    &[port_expr],
+                    source_service,
+                    service,
+                    dst_ty,
+                    instr_source,
+                );
+                emit_read_with_clobbers(
+                    lowerer,
+                    dst_expr,
+                    read_expr,
+                    register_slots,
+                    contract.clobbers,
+                    instr_source,
+                    out,
+                );
             }
             AsmInstructionShape::SoftwareInterrupt => {
                 let [vector_handle] = operand_handles.as_ref() else {
@@ -1398,74 +1270,48 @@ fn lower_block_instructions(
                 })?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::SoftwareInterrupt(vector),
-                    inputs: std::sync::Arc::from([]),
-                    entry_target: None,
+                push_register_access(
+                    out,
+                    AsmRegisterOperation::SoftwareInterrupt(vector),
+                    &[],
+                    None,
                     source_service,
                     service,
-                    source: instr_source,
-                });
+                    instr_source,
+                );
                 emit_register_clobbers(register_slots, contract.clobbers, None, out);
             }
-            AsmInstructionShape::InterruptControl(kind) => {
-                if !operand_handles.is_empty() {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
+            AsmInstructionShape::InterruptControl(_)
+            | AsmInstructionShape::Halt
+            | AsmInstructionShape::SwapGsBase => {
+                let (operation, err_msg) = match contract.shape {
+                    AsmInstructionShape::InterruptControl(kind) => (
+                        AsmRegisterOperation::InterruptControl(kind),
                         format!("assembly `{mnemonic}` takes no operands"),
-                    ));
-                }
-                let (source_service, service) =
-                    resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::InterruptControl(kind),
-                    inputs: std::sync::Arc::from([]),
-                    entry_target: None,
-                    source_service,
-                    service,
-                    source: instr_source,
-                });
-                emit_register_clobbers(register_slots, contract.clobbers, None, out);
-            }
-            AsmInstructionShape::Halt => {
+                    ),
+                    AsmInstructionShape::Halt => (
+                        AsmRegisterOperation::ProcessorHalt,
+                        "assembly `hlt` takes no operands".to_owned(),
+                    ),
+                    _ => (
+                        AsmRegisterOperation::SwapGsBase,
+                        "assembly `swapgs` takes no operands".to_owned(),
+                    ),
+                };
                 if !operand_handles.is_empty() {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly `hlt` takes no operands",
-                    ));
+                    return Err(reject(lowerer.machine_id, instr_source, err_msg));
                 }
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::ProcessorHalt,
-                    inputs: std::sync::Arc::from([]),
-                    entry_target: None,
+                push_register_access(
+                    out,
+                    operation,
+                    &[],
+                    None,
                     source_service,
                     service,
-                    source: instr_source,
-                });
-                emit_register_clobbers(register_slots, contract.clobbers, None, out);
-            }
-            AsmInstructionShape::SwapGsBase => {
-                if !operand_handles.is_empty() {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly `swapgs` takes no operands",
-                    ));
-                }
-                let (source_service, service) =
-                    resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::SwapGsBase,
-                    inputs: std::sync::Arc::from([]),
-                    entry_target: None,
-                    source_service,
-                    service,
-                    source: instr_source,
-                });
+                    instr_source,
+                );
                 emit_register_clobbers(register_slots, contract.clobbers, None, out);
             }
             AsmInstructionShape::MsrRead => {
@@ -1485,36 +1331,33 @@ fn lower_block_instructions(
                         "assembly `rdmsr` destination operand must have type `u64`",
                     ));
                 }
-                let mut index_expr = lowerer.lower_expression(*index_handle)?;
-                if index_expr.result.and_then(ValueType::scalar) != Some(u32_scalar) {
-                    lowerer.coerce_literal_expression(*index_handle, &mut index_expr, u32_ty);
-                }
-                if index_expr.result.and_then(ValueType::scalar) != Some(u32_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly `rdmsr` index operand must have type `u32`",
-                    ));
-                }
+                let index_expr = coerce_scalar_operand(
+                    lowerer,
+                    *index_handle,
+                    u32_scalar,
+                    u32_ty,
+                    "assembly `rdmsr` index operand must have type `u32`",
+                    instr_source,
+                )?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                let read_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation: AsmRegisterOperation::ModelSpecificRead,
-                        inputs: std::sync::Arc::from([index_expr]),
-                        source_service,
-                        service,
-                    },
-                    result: Some(u64_ty),
-                    source: instr_source,
-                };
-                let dst_slot = match dst_expr.kind {
-                    ExpressionKind::Slot(slot) => Some(slot),
-                    _ => None,
-                };
-                emit_assignment(lowerer, dst_expr, read_expr, instr_source, out);
-                emit_register_clobbers(register_slots, contract.clobbers, dst_slot, out);
+                let read_expr = register_access_expr(
+                    AsmRegisterOperation::ModelSpecificRead,
+                    &[index_expr],
+                    source_service,
+                    service,
+                    u64_ty,
+                    instr_source,
+                );
+                emit_read_with_clobbers(
+                    lowerer,
+                    dst_expr,
+                    read_expr,
+                    register_slots,
+                    contract.clobbers,
+                    instr_source,
+                    out,
+                );
             }
             AsmInstructionShape::MsrWrite => {
                 let [index_handle, val_handle] = operand_handles.as_ref() else {
@@ -1524,17 +1367,14 @@ fn lower_block_instructions(
                         "assembly `wrmsr` requires MSR index and value operands",
                     ));
                 };
-                let mut index_expr = lowerer.lower_expression(*index_handle)?;
-                if index_expr.result.and_then(ValueType::scalar) != Some(u32_scalar) {
-                    lowerer.coerce_literal_expression(*index_handle, &mut index_expr, u32_ty);
-                }
-                if index_expr.result.and_then(ValueType::scalar) != Some(u32_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        "assembly `wrmsr` index operand must have type `u32`",
-                    ));
-                }
+                let index_expr = coerce_scalar_operand(
+                    lowerer,
+                    *index_handle,
+                    u32_scalar,
+                    u32_ty,
+                    "assembly `wrmsr` index operand must have type `u32`",
+                    instr_source,
+                )?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 let entry_target = lowerer
@@ -1561,40 +1401,51 @@ fn lower_block_instructions(
                         })
                     });
                 if let Some(target_machine) = entry_target {
-                    out.push(Statement::RegisterAccess {
-                        operation: AsmRegisterOperation::ModelSpecificEntryWrite,
-                        inputs: std::sync::Arc::from([index_expr]),
-                        entry_target: Some(target_machine),
+                    push_register_access(
+                        out,
+                        AsmRegisterOperation::ModelSpecificEntryWrite,
+                        &[index_expr],
+                        Some(target_machine),
                         source_service,
                         service,
-                        source: instr_source,
-                    });
+                        instr_source,
+                    );
                 } else {
-                    let mut val_expr = lowerer.lower_expression(*val_handle)?;
-                    if val_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                        lowerer.coerce_literal_expression(*val_handle, &mut val_expr, u64_ty);
+                    let val_expr = coerce_scalar_operand(
+                        lowerer,
+                        *val_handle,
+                        u64_scalar,
+                        u64_ty,
+                        "assembly `wrmsr` value operand must have type `u64`",
+                        instr_source,
+                    )?;
+                    push_register_access(
+                        out,
+                        AsmRegisterOperation::ModelSpecificWrite,
+                        &[index_expr, val_expr],
+                        None,
+                        source_service,
+                        service,
+                        instr_source,
+                    );
+                }
+                emit_register_clobbers(register_slots, contract.clobbers, None, out);
+            }
+            AsmInstructionShape::ControlRegisterRead(_)
+            | AsmInstructionShape::SystemRegisterRead(_) => {
+                let sys_reg = match contract.shape {
+                    AsmInstructionShape::ControlRegisterRead(control_reg) => {
+                        language_core::inline_assembly::AsmSystemRegister::Control(control_reg)
                     }
-                    if val_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                        return Err(reject(
+                    AsmInstructionShape::SystemRegisterRead(sys_reg) => sys_reg,
+                    _ => {
+                        return Err(refuse(
                             lowerer.machine_id,
-                            instr_source,
-                            "assembly `wrmsr` value operand must have type `u64`",
+                            Construct::Machine,
+                            Unserved::Statement("invalid system register read shape"),
                         ));
                     }
-                    out.push(Statement::RegisterAccess {
-                        operation: AsmRegisterOperation::ModelSpecificWrite,
-                        inputs: std::sync::Arc::from([index_expr, val_expr]),
-                        entry_target: None,
-                        source_service,
-                        service,
-                        source: instr_source,
-                    });
-                }
-                emit_register_clobbers(register_slots, contract.clobbers, None, out);
-            }
-            AsmInstructionShape::ControlRegisterRead(control_reg) => {
-                let sys_reg =
-                    language_core::inline_assembly::AsmSystemRegister::Control(control_reg);
+                };
                 let [dst_handle] = operand_handles.as_ref() else {
                     return Err(reject(
                         lowerer.machine_id,
@@ -1613,27 +1464,39 @@ fn lower_block_instructions(
                 }
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                let read_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation: AsmRegisterOperation::SystemRead(sys_reg),
-                        inputs: std::sync::Arc::from([]),
-                        source_service,
-                        service,
-                    },
-                    result: Some(u64_ty),
-                    source: instr_source,
-                };
-                let dst_slot = match dst_expr.kind {
-                    ExpressionKind::Slot(slot) => Some(slot),
-                    _ => None,
-                };
-                emit_assignment(lowerer, dst_expr, read_expr, instr_source, out);
-                emit_register_clobbers(register_slots, contract.clobbers, dst_slot, out);
+                let read_expr = register_access_expr(
+                    AsmRegisterOperation::SystemRead(sys_reg),
+                    &[],
+                    source_service,
+                    service,
+                    u64_ty,
+                    instr_source,
+                );
+                emit_read_with_clobbers(
+                    lowerer,
+                    dst_expr,
+                    read_expr,
+                    register_slots,
+                    contract.clobbers,
+                    instr_source,
+                    out,
+                );
             }
-            AsmInstructionShape::ControlRegisterWrite(control_reg) => {
-                let sys_reg =
-                    language_core::inline_assembly::AsmSystemRegister::Control(control_reg);
+            AsmInstructionShape::ControlRegisterWrite(_)
+            | AsmInstructionShape::SystemRegisterWrite(_) => {
+                let sys_reg = match contract.shape {
+                    AsmInstructionShape::ControlRegisterWrite(control_reg) => {
+                        language_core::inline_assembly::AsmSystemRegister::Control(control_reg)
+                    }
+                    AsmInstructionShape::SystemRegisterWrite(sys_reg) => sys_reg,
+                    _ => {
+                        return Err(refuse(
+                            lowerer.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement("invalid system register write shape"),
+                        ));
+                    }
+                };
                 let [src_handle] = operand_handles.as_ref() else {
                     return Err(reject(
                         lowerer.machine_id,
@@ -1641,142 +1504,37 @@ fn lower_block_instructions(
                         format!("assembly `{mnemonic}` requires a single source operand"),
                     ));
                 };
-                let mut src_expr = lowerer.lower_expression(*src_handle)?;
-                if src_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                    lowerer.coerce_literal_expression(*src_handle, &mut src_expr, u64_ty);
-                }
-                if src_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` source operand must have type `u64`"),
-                    ));
-                }
+                let src_expr = coerce_scalar_operand(
+                    lowerer,
+                    *src_handle,
+                    u64_scalar,
+                    u64_ty,
+                    &format!("assembly `{mnemonic}` source operand must have type `u64`"),
+                    instr_source,
+                )?;
                 let (source_service, service) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::SystemWrite(sys_reg),
-                    inputs: std::sync::Arc::from([src_expr]),
-                    entry_target: None,
+                push_register_access(
+                    out,
+                    AsmRegisterOperation::SystemWrite(sys_reg),
+                    &[src_expr],
+                    None,
                     source_service,
                     service,
-                    source: instr_source,
-                });
-                emit_register_clobbers(register_slots, contract.clobbers, None, out);
-            }
-            AsmInstructionShape::SystemRegisterRead(sys_reg) => {
-                let [dst_handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` requires a single destination operand"),
-                    ));
-                };
-                check_no_zf_write(lowerer, *dst_handle, instr_source)?;
-                let dst_expr = lowerer.lower_expression(*dst_handle)?;
-                if dst_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` destination operand must have type `u64`"),
-                    ));
-                }
-                let (source_service, service) =
-                    resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                let read_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::RegisterAccess {
-                        operation: AsmRegisterOperation::SystemRead(sys_reg),
-                        inputs: std::sync::Arc::from([]),
-                        source_service,
-                        service,
-                    },
-                    result: Some(u64_ty),
-                    source: instr_source,
-                };
-                let dst_slot = match dst_expr.kind {
-                    ExpressionKind::Slot(slot) => Some(slot),
-                    _ => None,
-                };
-                emit_assignment(lowerer, dst_expr, read_expr, instr_source, out);
-                emit_register_clobbers(register_slots, contract.clobbers, dst_slot, out);
-            }
-            AsmInstructionShape::SystemRegisterWrite(sys_reg) => {
-                let [src_handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` requires a single source operand"),
-                    ));
-                };
-                let mut src_expr = lowerer.lower_expression(*src_handle)?;
-                if src_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                    lowerer.coerce_literal_expression(*src_handle, &mut src_expr, u64_ty);
-                }
-                if src_expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("assembly `{mnemonic}` source operand must have type `u64`"),
-                    ));
-                }
-                let (source_service, service) =
-                    resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
-                out.push(Statement::RegisterAccess {
-                    operation: AsmRegisterOperation::SystemWrite(sys_reg),
-                    inputs: std::sync::Arc::from([src_expr]),
-                    entry_target: None,
-                    source_service,
-                    service,
-                    source: instr_source,
-                });
+                    instr_source,
+                );
                 emit_register_clobbers(register_slots, contract.clobbers, None, out);
             }
             AsmInstructionShape::GlobalDescriptorTable(operation) => {
-                use language_core::ReferenceAccess;
-                let [handle] = operand_handles.as_ref() else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("{mnemonic} requires one [u8; 10] descriptor borrow"),
-                    ));
-                };
-                let expression = lowerer.lower_expression(*handle)?;
-                let ExpressionKind::Borrow {
-                    place,
-                    access,
-                    window: None,
-                    home: None,
-                } = expression.kind
-                else {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!("{mnemonic} requires a borrowed [u8; 10] place"),
-                    ));
-                };
-                let valid_access = if operation.writes_operand() {
-                    matches!(
-                        access,
-                        ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
-                    )
-                } else {
-                    access == ReferenceAccess::Shared
-                };
-                if !valid_access || !assembly_array_matches(lowerer, &place, 10, 8) {
-                    return Err(reject(
-                        lowerer.machine_id,
-                        instr_source,
-                        format!(
-                            "{mnemonic} requires {} [u8; 10]",
-                            if operation.writes_operand() {
-                                "a writable"
-                            } else {
-                                "a shared"
-                            }
-                        ),
-                    ));
-                }
+                let (operand, access) = extract_borrowed_byte_array(
+                    lowerer,
+                    operand_handles,
+                    &mnemonic,
+                    10,
+                    "[u8; 10] descriptor borrow",
+                    operation.writes_operand(),
+                    instr_source,
+                )?;
                 let (Some(source_service), Some(service)) =
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?
                 else {
@@ -1788,7 +1546,7 @@ fn lower_block_instructions(
                 };
                 out.push(Statement::GlobalDescriptorTable {
                     operation,
-                    operand: std::sync::Arc::unwrap_or_clone(place),
+                    operand,
                     access,
                     source_service,
                     service,
@@ -1803,21 +1561,16 @@ fn lower_block_instructions(
                     (source_machine_control, machine_control),
                     (source_interrupt_control, interrupt_control),
                 ) = resolve_asm_dual_authority(lowerer, instr_source)?;
-                let lower_u64 = |lowerer: &mut BodyLowerer<'_, '_>,
-                                 operand_handle: ExpressionHandle|
-                 -> Checked<Expression> {
-                    let mut expr = lowerer.lower_expression(operand_handle)?;
-                    if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                        lowerer.coerce_literal_expression(operand_handle, &mut expr, u64_ty);
-                    }
-                    if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                        return Err(reject(
-                            lowerer.machine_id,
-                            instr_source,
-                            format!("assembly `{mnemonic}` scalar operand must have type `u64`"),
-                        ));
-                    }
-                    Ok(expr)
+                let u64_err = format!("assembly `{mnemonic}` scalar operand must have type `u64`");
+                let lower_u64 = |lowerer: &mut BodyLowerer<'_, '_>, handle: ExpressionHandle| {
+                    coerce_scalar_operand(
+                        lowerer,
+                        handle,
+                        u64_scalar,
+                        u64_ty,
+                        &u64_err,
+                        instr_source,
+                    )
                 };
                 let lower_array_borrow =
                     |lowerer: &mut BodyLowerer<'_, '_>,
@@ -2384,11 +2137,8 @@ fn resolve_asm_authority(
     Option<semantic_vocabulary::ServiceId>,
 )> {
     use super::context::IntrinsicService;
-    if matches!(authority, AsmAuthorityRequirement::None) {
-        return Ok((None, None));
-    }
     match authority {
-        AsmAuthorityRequirement::None => unreachable!(),
+        AsmAuthorityRequirement::None => Ok((None, None)),
         AsmAuthorityRequirement::PortIo => {
             let (reach, id) =
                 resolve_single_asm_service(lowerer, IntrinsicService::PortIo, source)?;
@@ -2875,6 +2625,194 @@ fn collect_scratch_register_names(
     }
 }
 
+fn resolve_branch_target(
+    lowerer: &BodyLowerer<'_, '_>,
+    operand_handles: &[ExpressionHandle],
+    raw_labels: &[String],
+    operand_kind: &str,
+    unknown_kind: &str,
+    instr_source: SourceOrigin,
+) -> Checked<usize> {
+    let [target_handle] = operand_handles else {
+        return Err(reject(
+            lowerer.machine_id,
+            instr_source,
+            format!("assembly {operand_kind} requires a single target label"),
+        ));
+    };
+    let Some(label_name) = bare_identifier(lowerer.context.syntax, *target_handle) else {
+        return Err(reject(
+            lowerer.machine_id,
+            instr_source,
+            format!("assembly {operand_kind} requires a target block label"),
+        ));
+    };
+    raw_labels
+        .iter()
+        .position(|label| label == label_name)
+        .ok_or_else(|| {
+            reject(
+                lowerer.machine_id,
+                instr_source,
+                format!("assembly {unknown_kind} names unknown block `{label_name}`"),
+            )
+        })
+}
+
+fn push_register_access(
+    out: &mut Vec<Statement>,
+    operation: AsmRegisterOperation,
+    inputs: &[Expression],
+    entry_target: Option<semantic_vocabulary::MachineId>,
+    source_service: Option<ServiceReachId>,
+    service: Option<semantic_vocabulary::ServiceId>,
+    source: SourceOrigin,
+) {
+    out.push(Statement::RegisterAccess {
+        operation,
+        inputs: std::sync::Arc::from(inputs),
+        entry_target,
+        source_service,
+        service,
+        source,
+    });
+}
+
+fn register_access_expr(
+    operation: AsmRegisterOperation,
+    inputs: &[Expression],
+    source_service: Option<ServiceReachId>,
+    service: Option<semantic_vocabulary::ServiceId>,
+    result: ValueType,
+    source: SourceOrigin,
+) -> Expression {
+    Expression {
+        call_context: None,
+        kind: ExpressionKind::RegisterAccess {
+            operation,
+            inputs: std::sync::Arc::from(inputs),
+            source_service,
+            service,
+        },
+        result: Some(result),
+        source,
+    }
+}
+
+fn emit_read_with_clobbers(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    dst_expr: Expression,
+    read_expr: Expression,
+    register_slots: &[(String, usize, AsmTargetApplicability, AsmRegisterView)],
+    clobbers: &[&str],
+    instr_source: SourceOrigin,
+    out: &mut Vec<Statement>,
+) {
+    let dst_slot = match dst_expr.kind {
+        ExpressionKind::Slot(slot) => Some(slot),
+        _ => None,
+    };
+    emit_assignment(lowerer, dst_expr, read_expr, instr_source, out);
+    emit_register_clobbers(register_slots, clobbers, dst_slot, out);
+}
+
+fn coerce_scalar_width(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    handle: ExpressionHandle,
+    expected: ScalarType,
+    ty: ValueType,
+    expected_name: &'static str,
+    instr_source: SourceOrigin,
+) -> Checked<Expression> {
+    let mut expr = lowerer.lower_expression(handle)?;
+    if expr.result.and_then(ValueType::scalar) != Some(expected)
+        && is_untyped_integer_literal(lowerer.context.syntax, handle)
+    {
+        lowerer.coerce_literal_expression(handle, &mut expr, ty);
+    }
+    if expr.result.and_then(ValueType::scalar) != Some(expected) {
+        return Err(reject_scalar_width(
+            lowerer.machine_id,
+            instr_source,
+            expr.result.and_then(ValueType::scalar),
+            expected_name,
+        ));
+    }
+    Ok(expr)
+}
+
+fn coerce_scalar_operand(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    handle: ExpressionHandle,
+    expected: ScalarType,
+    ty: ValueType,
+    error_message: &str,
+    instr_source: SourceOrigin,
+) -> Checked<Expression> {
+    let mut expr = lowerer.lower_expression(handle)?;
+    if expr.result.and_then(ValueType::scalar) != Some(expected) {
+        lowerer.coerce_literal_expression(handle, &mut expr, ty);
+    }
+    if expr.result.and_then(ValueType::scalar) != Some(expected) {
+        return Err(reject(lowerer.machine_id, instr_source, error_message));
+    }
+    Ok(expr)
+}
+
+fn extract_borrowed_byte_array(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    operand_handles: &[ExpressionHandle],
+    mnemonic: &str,
+    byte_count: u64,
+    arity_desc: &str,
+    writes_operand: bool,
+    instr_source: SourceOrigin,
+) -> Checked<(Expression, language_core::ReferenceAccess)> {
+    use language_core::ReferenceAccess;
+    let [handle] = operand_handles else {
+        return Err(reject(
+            lowerer.machine_id,
+            instr_source,
+            format!("{mnemonic} requires one {arity_desc}"),
+        ));
+    };
+    let expression = lowerer.lower_expression(*handle)?;
+    let ExpressionKind::Borrow {
+        place,
+        access,
+        window: None,
+        home: None,
+    } = expression.kind
+    else {
+        return Err(reject(
+            lowerer.machine_id,
+            instr_source,
+            format!("{mnemonic} requires a borrowed [u8; {byte_count}] place"),
+        ));
+    };
+    let valid_access = if writes_operand {
+        matches!(
+            access,
+            ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
+        )
+    } else {
+        access == ReferenceAccess::Shared
+    };
+    if !valid_access || !assembly_array_matches(lowerer, &place, byte_count, 8) {
+        let qualifier = if writes_operand {
+            "a writable"
+        } else {
+            "a shared"
+        };
+        return Err(reject(
+            lowerer.machine_id,
+            instr_source,
+            format!("{mnemonic} requires {qualifier} [u8; {byte_count}]"),
+        ));
+    }
+    Ok((std::sync::Arc::unwrap_or_clone(place), access))
+}
+
 fn slot_expr(slot: usize, ty: ValueType, source: SourceOrigin) -> Expression {
     Expression {
         call_context: None,
@@ -2884,9 +2822,9 @@ fn slot_expr(slot: usize, ty: ValueType, source: SourceOrigin) -> Expression {
     }
 }
 
-fn u32_literal(value: u64, source: SourceOrigin) -> Expression {
+fn unsigned_literal(bits: u16, value: u64, source: SourceOrigin) -> Expression {
     let ty = ValueType::plain(ScalarType::Integer(
-        IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        IntegerType::new(IntegerSign::Unsigned, bits).expect("valid unsigned width"),
     ));
     Expression {
         call_context: None,
@@ -2896,16 +2834,12 @@ fn u32_literal(value: u64, source: SourceOrigin) -> Expression {
     }
 }
 
+fn u32_literal(value: u64, source: SourceOrigin) -> Expression {
+    unsigned_literal(32, value, source)
+}
+
 fn u64_literal(value: u64, source: SourceOrigin) -> Expression {
-    let ty = ValueType::plain(ScalarType::Integer(
-        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-    ));
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(value))),
-        result: Some(ty),
-        source,
-    }
+    unsigned_literal(64, value, source)
 }
 
 fn strict_bin(
