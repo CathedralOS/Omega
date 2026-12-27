@@ -603,8 +603,7 @@ public machine scan_added_unsafe(
                                     true -> {
                                         let added_code: @[u8] = @line[1..line.length];
                                         let checked_line_no: u64 = current_line;
-                                        let cur_file_view: @[u8] = |pages|::as_slice::<u8>(@current_file.run);
-                                        let rel_path: @[u8] = @cur_file_view[0..|byte_helpers|::min_u64(current_file.length, cur_file_view.length)];
+                                        let rel_path: @[u8] = |dyn|::buffer_view(@current_file);
                                         let relevant: bool8 = has_current_file && |byte_helpers|::ends_with(rel_path, ".rs") && |hygiene|::is_product_rel_path(rel_path);
                                         let need_check: bool8 = match relevant {
                                             false -> false,
@@ -968,8 +967,7 @@ machine run_self_subcommand(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             };
-            let candidate_bytes: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
-            let candidate_slice: @[u8] = @candidate_bytes[0..|byte_helpers|::min_u64(candidate.length, candidate_bytes.length)];
+            let candidate_slice: @[u8] = |dyn|::buffer_view(@candidate);
             match blocks? |dyn|::is_regular_file_checked(candidate_slice) {
                 true -> move candidate,
                 false -> {
@@ -987,8 +985,7 @@ machine run_self_subcommand(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-            let exe_view: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-            let exe_slice: @[u8] = @exe_view[0..|byte_helpers|::min_u64(exe_path.length, exe_view.length)];
+            let exe_slice: @[u8] = |dyn|::buffer_view(@exe_path);
             let already_xtask: bool8 = is_xtask_executable(exe_slice);
             let parent_end: u64 = match |byte_helpers|::last_separator_index(exe_slice) {
                 |byte_helpers|::FindOutcome::Found { index } -> |byte_helpers|::min_u64(index, exe_slice.length),
@@ -1005,8 +1002,7 @@ machine run_self_subcommand(
                 },
                 false -> {
                     |byte_helpers|::buffer_release(move exe_path);
-                    let parent_view: @[u8] = |pages|::as_slice::<u8>(@parent_dir_copy.run);
-                    let parent_slice: @[u8] = @parent_view[0..|byte_helpers|::min_u64(parent_dir_copy.length, parent_view.length)];
+                    let parent_slice: @[u8] = |dyn|::buffer_view(@parent_dir_copy);
                     let sibling_exe: |byte_helpers|::DynamicBytes = match parent_slice.length > 0 {
                         true -> blocks? try_candidate(parent_slice, "xtask.exe"),
                         false -> make_bytes_from_slice("")
@@ -1087,14 +1083,12 @@ public machine build_packet(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        let base_rev0_view: @[u8] = |pages|::as_slice::<u8>(@base_rev_bytes.run);
-        let base_rev: @[u8] = @base_rev0_view[0..|byte_helpers|::min_u64(base_rev_bytes.length, base_rev0_view.length)];
+        let base_rev: @[u8] = |dyn|::buffer_view(@base_rev_bytes);
         let head_args: [@[u8]; 3] = ["rev-parse", "--short=12", "HEAD"];
         let head_outcome: |dyn|::UnlimitedCommandResult = blocks? run_git_capture(repo_root, @head_args[..]);
         match head_outcome.succeeded && head_outcome.exit_code == 0 {
             false -> {
-                let herr_view: @[u8] = |pages|::as_slice::<u8>(@head_outcome.stderr.run);
-                let herr_slice: @[u8] = @herr_view[0..|byte_helpers|::min_u64(head_outcome.stderr.length, herr_view.length)];
+                let herr_slice: @[u8] = |dyn|::buffer_view(@head_outcome.stderr);
                 let herr_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(herr_slice);
                 let trimmed_herr: @[u8] = @herr_slice[herr_span.start..herr_span.end_offset];
                 let failure_message: |byte_helpers|::DynamicBytes = match trimmed_herr.length > 0 {
@@ -1106,8 +1100,7 @@ public machine build_packet(
                 PacketBuildOutcome::Failed { packet: move packet_out, error_message: move failure_message }
             },
             true -> {
-                let hout_view: @[u8] = |pages|::as_slice::<u8>(@head_outcome.stdout.run);
-                let hout_slice: @[u8] = @hout_view[0..|byte_helpers|::min_u64(head_outcome.stdout.length, hout_view.length)];
+                let hout_slice: @[u8] = |dyn|::buffer_view(@head_outcome.stdout);
                 let hout_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(hout_slice);
                 let head_rev_bytes: |byte_helpers|::DynamicBytes = make_bytes_from_slice(@hout_slice[hout_span.start..hout_span.end_offset]);
                 |dyn|::release_unlimited_command_result(move head_outcome);
@@ -1131,8 +1124,7 @@ public machine build_packet(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        let base_rev1_view: @[u8] = |pages|::as_slice::<u8>(@base_rev_bytes.run);
-        let base_rev: @[u8] = @base_rev1_view[0..|byte_helpers|::min_u64(base_rev_bytes.length, base_rev1_view.length)];
+        let base_rev: @[u8] = |dyn|::buffer_view(@base_rev_bytes);
         let short_length: u64 = |byte_helpers|::min_u64(base_rev.length, 12);
         let short_base: @[u8] = @base_rev[0..short_length];
 
@@ -1147,8 +1139,7 @@ public machine build_packet(
         |byte_helpers|::buffer_release(move range_head);
         match ahead_outcome.succeeded && ahead_outcome.exit_code == 0 {
             false -> {
-                let aerr_view: @[u8] = |pages|::as_slice::<u8>(@ahead_outcome.stderr.run);
-                let aerr_slice: @[u8] = @aerr_view[0..|byte_helpers|::min_u64(ahead_outcome.stderr.length, aerr_view.length)];
+                let aerr_slice: @[u8] = |dyn|::buffer_view(@ahead_outcome.stderr);
                 let aerr_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(aerr_slice);
                 let trimmed_aerr: @[u8] = @aerr_slice[aerr_span.start..aerr_span.end_offset];
                 let failure_message: |byte_helpers|::DynamicBytes = match trimmed_aerr.length > 0 {
@@ -1161,8 +1152,7 @@ public machine build_packet(
                 PacketBuildOutcome::Failed { packet: move packet_out, error_message: move failure_message }
             },
             true -> {
-                let aout_view: @[u8] = |pages|::as_slice::<u8>(@ahead_outcome.stdout.run);
-                let aout_slice: @[u8] = @aout_view[0..|byte_helpers|::min_u64(ahead_outcome.stdout.length, aout_view.length)];
+                let aout_slice: @[u8] = |dyn|::buffer_view(@ahead_outcome.stdout);
                 let aout_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(aout_slice);
                 let ahead_count: u64 = match |byte_helpers|::parse_u64_decimal(@aout_slice[aout_span.start..aout_span.end_offset]) {
                     |byte_helpers|::U64ParseOutcome::Ok { value } -> value,
@@ -1185,8 +1175,7 @@ public machine build_packet(
                 match target_ahead_outcome.succeeded && target_ahead_outcome.exit_code == 0 {
                     false -> {},
                     true -> {
-                        let tout_view: @[u8] = |pages|::as_slice::<u8>(@target_ahead_outcome.stdout.run);
-                        let tout_slice: @[u8] = @tout_view[0..|byte_helpers|::min_u64(target_ahead_outcome.stdout.length, tout_view.length)];
+                        let tout_slice: @[u8] = |dyn|::buffer_view(@target_ahead_outcome.stdout);
                         let tout_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(tout_slice);
                         match |byte_helpers|::parse_u64_decimal(@tout_slice[tout_span.start..tout_span.end_offset]) {
                             |byte_helpers|::U64ParseOutcome::Ok { value } -> {
@@ -1203,8 +1192,7 @@ public machine build_packet(
                 let numstat_outcome: |dyn|::UnlimitedCommandResult = blocks? run_git_capture(repo_root, @numstat_args[..]);
                 match numstat_outcome.succeeded && numstat_outcome.exit_code == 0 {
                     false -> {
-                        let nerr_view: @[u8] = |pages|::as_slice::<u8>(@numstat_outcome.stderr.run);
-                        let nerr_slice: @[u8] = @nerr_view[0..|byte_helpers|::min_u64(numstat_outcome.stderr.length, nerr_view.length)];
+                        let nerr_slice: @[u8] = |dyn|::buffer_view(@numstat_outcome.stderr);
                         let nerr_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(nerr_slice);
                         let trimmed_nerr: @[u8] = @nerr_slice[nerr_span.start..nerr_span.end_offset];
                         let failure_message: |byte_helpers|::DynamicBytes = match trimmed_nerr.length > 0 {
@@ -1410,7 +1398,7 @@ public machine build_packet(
                 let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out14, "\nOverlapping paths modified on both branch and `");
                 let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, target_arg);
                 let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, "`:\n");
-                append_bullet_backticks(move next_out2, overlaps, 0)
+                append_bullets(move next_out2, overlaps, 0, true)
             }
         }
     }
@@ -1529,21 +1517,21 @@ public machine build_packet(
             false -> move packet_out,
             true -> {
                 let header_out: |byte_helpers|::DynamicBytes = append_bytes_safe(move packet_out, "\n### Verification / ratchet / workflow files modified\n");
-                append_bullet_backticks(move header_out, sensitive, 0)
+                append_bullets(move header_out, sensitive, 0, true)
             }
         };
         let out1: |byte_helpers|::DynamicBytes = match anticheat_hits.count > 0 {
             false -> move out0,
             true -> {
                 let header_out: |byte_helpers|::DynamicBytes = append_bytes_safe(move out0, "\n### Anti-cheat flags\n");
-                append_bullet_plain(move header_out, anticheat_hits, 0)
+                append_bullets(move header_out, anticheat_hits, 0, false)
             }
         };
         transition unsafe_hits.count > 0 {
             false -> move out1,
             true -> {
                 let header_out: |byte_helpers|::DynamicBytes = append_bytes_safe(move out1, "\n### Production `unsafe` additions\n");
-                append_bullet_plain(move header_out, unsafe_hits, 0)
+                append_bullets(move header_out, unsafe_hits, 0, false)
             }
         }
     }
@@ -1560,9 +1548,7 @@ public machine build_packet(
         transition position < files.count {
             false -> move map,
             true -> {
-                let f_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, position, f_text_view.length);
-                let updated: |dyn|::StringMap = insert_map_safe(move map, @f_text_view[file_span.start..file_span.end_offset], 1);
+                let updated: |dyn|::StringMap = insert_map_safe(move map, |dyn|::string_list_item(files, position), 1);
                 index_file_list(files, position + 1, move updated)
             }
         }
@@ -1619,12 +1605,9 @@ public machine build_packet(
                 move areas
             },
             true -> {
-                let af_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let af_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, position, af_text_view.length);
-                let rel: @[u8] = @af_text_view[af_span.start..af_span.end_offset];
+                let rel: @[u8] = |dyn|::string_list_item(files, position);
                 let area_bytes: |byte_helpers|::DynamicBytes = blocks? area_for_path(repo_root, rel, move scratch);
-                let area_view: @[u8] = |pages|::as_slice::<u8>(@area_bytes.run);
-                let next_areas: |dyn|::StringMap = insert_map_safe(move areas, @area_view[0..|byte_helpers|::min_u64(area_bytes.length, area_view.length)], 1);
+                let next_areas: |dyn|::StringMap = insert_map_safe(move areas, |dyn|::buffer_view(@area_bytes), 1);
                 blocks? collect_areas(repo_root, files, position + 1, move area_bytes, move next_areas)
             }
         }
@@ -1642,9 +1625,7 @@ public machine build_packet(
         transition position < files.count {
             false -> move sensitive,
             true -> {
-                let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, position, sf_text_view.length);
-                let rel: @[u8] = @sf_text_view[selection_file_span.start..selection_file_span.end_offset];
+                let rel: @[u8] = |dyn|::string_list_item(files, position);
                 let next_sensitive: |dyn|::StringList = match is_sensitive_verification_path(rel) {
                     true -> push_string_safe(move sensitive, rel),
                     false -> move sensitive
@@ -1654,10 +1635,11 @@ public machine build_packet(
         }
     }
 
-    machine append_bullet_backticks(
+    machine append_bullets(
         out: |byte_helpers|::DynamicBytes,
         items: @|dyn|::StringList,
-        position: u64
+        position: u64,
+        backticks: bool8
     ) -> |byte_helpers|::DynamicBytes
         crashes? Trap
         crashes? Abort
@@ -1666,34 +1648,19 @@ public machine build_packet(
         transition position < items.count {
             false -> move out,
             true -> {
-                let it_text_view: @[u8] = |pages|::as_slice::<u8>(@items.text.run);
-                let it_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(items, position, it_text_view.length);
-                let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "- `");
-                let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, @it_text_view[it_span.start..it_span.end_offset]);
-                let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, "`\n");
-                append_bullet_backticks(move next_out2, items, position + 1)
-            }
-        }
-    }
-
-    machine append_bullet_plain(
-        out: |byte_helpers|::DynamicBytes,
-        items: @|dyn|::StringList,
-        position: u64
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |vm_api|::OsPageMemory {
-        transition position < items.count {
-            false -> move out,
-            true -> {
-                let ip_text_view: @[u8] = |pages|::as_slice::<u8>(@items.text.run);
-                let ip_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(items, position, ip_text_view.length);
-                let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "- ");
-                let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, @ip_text_view[ip_span.start..ip_span.end_offset]);
-                let next_out2: |byte_helpers|::DynamicBytes = append_byte_safe(move next_out1, 10);
-                append_bullet_plain(move next_out2, items, position + 1)
+                let item: @[u8] = |dyn|::string_list_item(items, position);
+                let lead: @[u8] = match backticks {
+                    true -> "- `",
+                    false -> "- "
+                };
+                let tail: @[u8] = match backticks {
+                    true -> "`\n",
+                    false -> "\n"
+                };
+                let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, lead);
+                let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, item);
+                let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, tail);
+                append_bullets(move next_out2, items, position + 1, backticks)
             }
         }
     }
@@ -1740,10 +1707,8 @@ public machine build_packet(
                         false -> move out
                     };
                     let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
-                    let ar_text_view: @[u8] = |pages|::as_slice::<u8>(@areas.text.run);
-                    let ar_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(areas, entry_index, ar_text_view.length);
                     let next_out1: |byte_helpers|::DynamicBytes = append_byte_safe(move next_out0, 96);
-                    let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, @ar_text_view[ar_span.start..ar_span.end_offset]);
+                    let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, |dyn|::string_map_key(areas, entry_index));
                     let next_out3: |byte_helpers|::DynamicBytes = append_byte_safe(move next_out2, 96);
                     append_area_items(move next_out3, areas, sorted, position + 1)
                 }
@@ -1839,8 +1804,7 @@ public machine build_packet(
         let diff_outcome: |dyn|::UnlimitedCommandResult = blocks? run_git_capture(repo_root, @diff_args[..]);
         match diff_outcome.succeeded && diff_outcome.exit_code == 0 {
             false -> {
-                let derr_view: @[u8] = |pages|::as_slice::<u8>(@diff_outcome.stderr.run);
-                let derr_slice: @[u8] = @derr_view[0..|byte_helpers|::min_u64(diff_outcome.stderr.length, derr_view.length)];
+                let derr_slice: @[u8] = |dyn|::buffer_view(@diff_outcome.stderr);
                 let derr_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(derr_slice);
                 let trimmed_derr: @[u8] = @derr_slice[derr_span.start..derr_span.end_offset];
                 let failure_message: |byte_helpers|::DynamicBytes = match trimmed_derr.length > 0 {
@@ -1851,8 +1815,7 @@ public machine build_packet(
                 PacketBuildOutcome::Failed { packet: move out, error_message: move failure_message }
             },
             true -> {
-                let d_out_view: @[u8] = |pages|::as_slice::<u8>(@diff_outcome.stdout.run);
-                let diff_view: @[u8] = @d_out_view[0..|byte_helpers|::min_u64(diff_outcome.stdout.length, d_out_view.length)];
+                let diff_view: @[u8] = |dyn|::buffer_view(@diff_outcome.stdout);
                 let total_lines: u64 = count_text_lines(diff_view, 0, 0);
                 let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "\n## 3. Raw diff (excluding `Cargo.lock`)\n\n```diff\n");
                 let next_out1: |byte_helpers|::DynamicBytes = emit_diff_lines(diff_view, 0, 0, max_diff_lines, move next_out0);
@@ -1947,9 +1910,7 @@ public machine run_cli_from_list(
         transition position < arguments.count {
             false -> false,
             true -> {
-                let h_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let h_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, position, h_text_view.length);
-                let item: @[u8] = @h_text_view[h_span.start..h_span.end_offset];
+                let item: @[u8] = |dyn|::string_list_item(arguments, position);
                 match |byte_helpers|::slice_equal(item, "-h") || |byte_helpers|::slice_equal(item, "--help") {
                     true -> true,
                     false -> has_help_flag(arguments, position + 1)
@@ -1995,9 +1956,7 @@ public machine run_cli_from_list(
         transition position < arguments.count {
             false -> blocks? execute_packet(arguments, has_base, base_index, has_target, target_index, has_out, out_index, max_diff_lines, no_diff, skip_gates),
             true -> {
-                let p_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let p_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, position, p_text_view.length);
-                let current_arg: @[u8] = @p_text_view[p_span.start..p_span.end_offset];
+                let current_arg: @[u8] = |dyn|::string_list_item(arguments, position);
                 match |byte_helpers|::slice_equal(current_arg, "--base") {
                     true ->
                         match (position + 1) < arguments.count {
@@ -2158,10 +2117,8 @@ public machine run_cli_from_list(
                 1
             },
             |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer as git_root } -> {
-                let git_root_view: @[u8] = |pages|::as_slice::<u8>(@git_root.run);
-                let safe_git_root_length: u64 = |byte_helpers|::min_u64(git_root.length, git_root_view.length);
                 |stderr_api|::ErrorConsole::write("xtask: Git checkout ");
-                |stderr_api|::ErrorConsole::write(@git_root_view[0..safe_git_root_length]);
+                |stderr_api|::ErrorConsole::write(|dyn|::buffer_view(@git_root));
                 |stderr_api|::ErrorConsole::write_line(" is not an Omega workspace");
                 |byte_helpers|::buffer_release(move git_root);
                 1
@@ -2233,11 +2190,8 @@ public machine run_cli_from_list(
                         0
                     },
                     true -> {
-                        let f_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                        let out_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, out_index, f_text_view.length);
-                        let out_arg: @[u8] = @f_text_view[out_span.start..out_span.end_offset];
-                        let pkt_w_view: @[u8] = |pages|::as_slice::<u8>(@packet.run);
-                        let pkt_w_slice: @[u8] = @pkt_w_view[0..|byte_helpers|::min_u64(packet.length, pkt_w_view.length)];
+                        let out_arg: @[u8] = |dyn|::string_list_item(arguments, out_index);
+                        let pkt_w_slice: @[u8] = |dyn|::buffer_view(@packet);
                         let parent_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(out_arg) {
                             |byte_helpers|::WriteOutcome::Ok -> true,
                             |byte_helpers|::WriteOutcome::InvalidPath -> false,
