@@ -1,13 +1,13 @@
-use {entry_planning_entry_dispatch}/hosted_program.omg as hp;
-use {native_stack_demand}/model/physical_stack.omg as ps;
-use {native_stack_demand}/stack_demand.omg as demand;
-use {function_identity}/function_identity.omg as fi;
-use {physical_recipes}/frame_and_imports.omg as physical;
-use {backend_target}/target_profile.omg as tp;
-use {entry_planning_hosted}/hosted_entry.omg as plan;
-use {physical_recipes}/hosted_entry.omg as recipe;
-use {machine_code_core}/encoding/encoding_records.omg as mc;
-use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
+use {entry_planning_entry_dispatch}/hosted_program.omg;
+use {native_stack_demand}/model/physical_stack.omg;
+use {native_stack_demand}/stack_demand.omg;
+use {function_identity}/function_identity.omg;
+use {physical_recipes}/frame_and_imports.omg;
+use {backend_target}/target_profile.omg;
+use {entry_planning_hosted}/hosted_entry.omg as entry_planning;
+use {physical_recipes}/hosted_entry.omg as entry_recipe;
+use {machine_code_core}/encoding/encoding_records.omg;
+use {encoding_and_layout_entry_encoders}/entry_encoders.omg;
 
 public data Trap {}
 
@@ -38,67 +38,67 @@ machine check(
 public machine test_windows_loader_fixups()
     satisfies HostedEntryTests::run
     crashes? Trap {
-    let empty: [|plan|::ReceiverStorageSpec; 0] = [];
-    let data_pool: [u8; 0] = [];
-    mutable ops: [|recipe|::HostedEntryOperation; 4];
-    mutable out: [u8; 20];
-    mutable fixups: [|mc|::EntryFixup; 2];
-    mutable failures: [u64; 0];
-    let win: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
-        |tp|::PROFILE_WINDOWS_X64,
-        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
-        @empty[..],
-        @mutable ops[..]
+    let no_receiver_storage: [|entry_planning|::ReceiverStorageSpec; 0] = [];
+    let no_initialization_bytes: [u8; 0] = [];
+    mutable entry_operations: [|entry_recipe|::HostedEntryOperation; 4];
+    mutable encoded_bytes: [u8; 20];
+    mutable fixups: [|encoding_records|::EntryFixup; 2];
+    mutable failure_patch_offsets: [u64; 0];
+    let windows_x64_plan: |entry_planning|::HostedEntryPlanResult = |entry_planning|::plan_hosted_entry(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        |entry_recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
+        @no_receiver_storage[..],
+        @mutable entry_operations[..]
     );
-    check(win.status == |plan|::STATUS_OK && win.op_count == 4 && win.import_count == 1);
-    let x: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        win.architecture,
-        @ops[..],
-        @data_pool[..],
-        @mutable out[..],
+    check(windows_x64_plan.status == |entry_planning|::STATUS_OK && windows_x64_plan.op_count == 4 && windows_x64_plan.import_count == 1);
+    let x64_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+        windows_x64_plan.architecture,
+        @entry_operations[..],
+        @no_initialization_bytes[..],
+        @mutable encoded_bytes[..],
         @mutable fixups[..],
-        @mutable failures[..]
+        @mutable failure_patch_offsets[..]
     );
-    check(x.status == |enc|::HOSTED_ENCODE_OK && x.bytes_written == 16 && x.fixup_count == 2);
-    check(out[0] == 0x48 && out[1] == 0x83 && out[2] == 0xec && out[3] == 40 && out[4] == 0xe8);
-    check(out[9] == 0x31 && out[10] == 0xc9 && out[11] == 0xe8);
-    check(fixups[0].destination in |recipe|::EntrySymbol::Body && fixups[0].offset == 5);
+    check(x64_encoding.status == |entry_encoders|::HOSTED_ENCODE_OK && x64_encoding.bytes_written == 16 && x64_encoding.fixup_count == 2);
+    check(encoded_bytes[0] == 0x48 && encoded_bytes[1] == 0x83 && encoded_bytes[2] == 0xec && encoded_bytes[3] == 40 && encoded_bytes[4] == 0xe8);
+    check(encoded_bytes[9] == 0x31 && encoded_bytes[10] == 0xc9 && encoded_bytes[11] == 0xe8);
+    check(fixups[0].destination in |entry_recipe|::EntrySymbol::Body && fixups[0].offset == 5);
     check(
         match fixups[1].destination {
-            |recipe|::EntrySymbol::Import { index } -> index == 0,
+            |entry_recipe|::EntrySymbol::Import { index } -> index == 0,
             _ -> false
         } && fixups[1].offset == 12
     );
-    let wrong: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        |tp|::ARCH_AARCH64,
-        @ops[..],
-        @data_pool[..],
-        @mutable out[..],
+    let mismatched_architecture_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+        |target_profile|::ARCH_AARCH64,
+        @entry_operations[..],
+        @no_initialization_bytes[..],
+        @mutable encoded_bytes[..],
         @mutable fixups[..],
-        @mutable failures[..]
+        @mutable failure_patch_offsets[..]
     );
-    check(wrong.status == |enc|::HOSTED_ENCODE_ERR_ARCH);
-    let arm: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
-        |tp|::PROFILE_WINDOWS_ARM64,
-        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
-        @empty[..],
-        @mutable ops[..]
+    check(mismatched_architecture_encoding.status == |entry_encoders|::HOSTED_ENCODE_ERR_ARCH);
+    let windows_arm64_plan: |entry_planning|::HostedEntryPlanResult = |entry_planning|::plan_hosted_entry(
+        |target_profile|::PROFILE_WINDOWS_ARM64,
+        |entry_recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
+        @no_receiver_storage[..],
+        @mutable entry_operations[..]
     );
-    check(arm.status == |plan|::STATUS_OK && arm.op_count == 4);
-    let a: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        arm.architecture,
-        @ops[..],
-        @data_pool[..],
-        @mutable out[..],
+    check(windows_arm64_plan.status == |entry_planning|::STATUS_OK && windows_arm64_plan.op_count == 4);
+    let arm64_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+        windows_arm64_plan.architecture,
+        @entry_operations[..],
+        @no_initialization_bytes[..],
+        @mutable encoded_bytes[..],
         @mutable fixups[..],
-        @mutable failures[..]
+        @mutable failure_patch_offsets[..]
     );
-    check(a.status == |enc|::HOSTED_ENCODE_OK && a.bytes_written == 20 && a.fixup_count == 2);
-    check(out[0] == 0xfd && out[3] == 0xa9 && out[11] == 0x94 && out[15] == 0x52 && out[19] == 0x94);
-    check(fixups[0].destination in |recipe|::EntrySymbol::Body && fixups[0].offset == 8);
+    check(arm64_encoding.status == |entry_encoders|::HOSTED_ENCODE_OK && arm64_encoding.bytes_written == 20 && arm64_encoding.fixup_count == 2);
+    check(encoded_bytes[0] == 0xfd && encoded_bytes[3] == 0xa9 && encoded_bytes[11] == 0x94 && encoded_bytes[15] == 0x52 && encoded_bytes[19] == 0x94);
+    check(fixups[0].destination in |entry_recipe|::EntrySymbol::Body && fixups[0].offset == 8);
     check(
         match fixups[1].destination {
-            |recipe|::EntrySymbol::Import { index } -> index == 0,
+            |entry_recipe|::EntrySymbol::Import { index } -> index == 0,
             _ -> false
         } && fixups[1].offset == 16
     );
@@ -107,146 +107,146 @@ public machine test_windows_loader_fixups()
 public machine test_receiver_initialization_spans()
     satisfies HostedEntryTests::run
     crashes? Trap {
-    let storage: [|plan|::ReceiverStorageSpec; 1] = [|plan|::ReceiverStorageSpec { contents_start: 2, observation_header_start: 1, extent: |physical|::PrivateRamExtent { alignment: 8, contents_bytes: 2, observation_header_bytes: 1 }, runtime_position: 0 }];
-    let pool: [u8; 4] = [0, 0x21, 0x42, 0x43];
-    mutable ops: [|recipe|::HostedEntryOperation; 64];
-    mutable out: [u8; 512];
-    mutable fixups: [|mc|::EntryFixup; 32];
-    mutable failures: [u64; 8];
-    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
-        |tp|::PROFILE_LINUX_X64,
-        |recipe|::HostedEntryMode::Receiver,
-        @storage[..],
-        @mutable ops[..]
+    let receiver_storage: [|entry_planning|::ReceiverStorageSpec; 1] = [|entry_planning|::ReceiverStorageSpec { contents_start: 2, observation_header_start: 1, extent: |frame_and_imports|::PrivateRamExtent { alignment: 8, contents_bytes: 2, observation_header_bytes: 1 }, runtime_position: 0 }];
+    let initialization_bytes: [u8; 4] = [0, 0x21, 0x42, 0x43];
+    mutable entry_operations: [|entry_recipe|::HostedEntryOperation; 64];
+    mutable encoded_bytes: [u8; 512];
+    mutable fixups: [|encoding_records|::EntryFixup; 32];
+    mutable failure_patch_offsets: [u64; 8];
+    let receiver_plan: |entry_planning|::HostedEntryPlanResult = |entry_planning|::plan_hosted_entry(
+        |target_profile|::PROFILE_LINUX_X64,
+        |entry_recipe|::HostedEntryMode::Receiver,
+        @receiver_storage[..],
+        @mutable entry_operations[..]
     );
-    check(job.status == |plan|::STATUS_OK);
-    match job.op_count <= ops.length {
+    check(receiver_plan.status == |entry_planning|::STATUS_OK);
+    match receiver_plan.op_count <= entry_operations.length {
         false -> {
             crash Trap;
         },
         true -> {
-            let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                job.architecture,
-                @ops[..job.op_count],
-                @pool[..],
-                @mutable out[..],
+            let receiver_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+                receiver_plan.architecture,
+                @entry_operations[..receiver_plan.op_count],
+                @initialization_bytes[..],
+                @mutable encoded_bytes[..],
                 @mutable fixups[..],
-                @mutable failures[..]
+                @mutable failure_patch_offsets[..]
             );
-            check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count >= 6);
+            check(receiver_encoding.status == |entry_encoders|::HOSTED_ENCODE_OK && receiver_encoding.fixup_count >= 6);
             check(
                 match fixups[2].destination {
-                    |recipe|::EntrySymbol::PrivateRam { index } -> index == 0,
+                    |entry_recipe|::EntrySymbol::PrivateRam { index } -> index == 0,
                     _ -> false
                 }
             );
-            check(out[20] == 0x42 && out[27] == 0x43);
-            let short: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                job.architecture,
-                @ops[..job.op_count],
-                @pool[..3],
-                @mutable out[..],
+            check(encoded_bytes[20] == 0x42 && encoded_bytes[27] == 0x43);
+            let truncated_pool_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+                receiver_plan.architecture,
+                @entry_operations[..receiver_plan.op_count],
+                @initialization_bytes[..3],
+                @mutable encoded_bytes[..],
                 @mutable fixups[..],
-                @mutable failures[..]
+                @mutable failure_patch_offsets[..]
             );
-            check(short.status == |enc|::HOSTED_ENCODE_ERR_OP);
+            check(truncated_pool_encoding.status == |entry_encoders|::HOSTED_ENCODE_ERR_OP);
         }
     };
 }
 
-machine check_linux_arguments(
-    profile: u8,
-    mapping: u64,
-    expected_fixup: u64,
-    expected_cost: u64
+machine check_linux_argument_stack_layout(
+    linux_profile: u8,
+    expected_mapping_bytes: u64,
+    expected_body_fixup_offset: u64,
+    expected_call_overhead_bytes: u64
 )
     crashes? Trap {
-    let empty: [|plan|::ReceiverStorageSpec; 0] = [];
-    let data_pool: [u8; 0] = [];
-    mutable ops: [|recipe|::HostedEntryOperation; 4];
-    mutable out: [u8; 256];
-    mutable fixups: [|mc|::EntryFixup; 1];
-    mutable failures: [u64; 0];
+    let no_receiver_storage: [|entry_planning|::ReceiverStorageSpec; 0] = [];
+    let no_initialization_bytes: [u8; 0] = [];
+    mutable entry_operations: [|entry_recipe|::HostedEntryOperation; 4];
+    mutable encoded_bytes: [u8; 256];
+    mutable fixups: [|encoding_records|::EntryFixup; 1];
+    mutable failure_patch_offsets: [u64; 0];
     // The large case needs 16 MiB after adapter and loader headroom.
-    let frame: u64 = match mapping == 0 {
+    let local_frame_bytes: u64 = match expected_mapping_bytes == 0 {
         true -> 64,
-        false -> 16711680 -| expected_cost
+        false -> 16711680 -| expected_call_overhead_bytes
     };
-    let functions: [|ps|::PhysicalStackFunction; 1] = [|ps|::PhysicalStackFunction { machine_id: 1, local: |ps|::local_finite(frame),.. }];
-    let calls: [|ps|::PhysicalStackCall; 0] = [];
-    let foreign_calls: [|ps|::PhysicalForeignStackCall; 0] = [];
-    let callbacks: [u64; 0] = [];
-    let private_demands: [|ps|::PrivateDemandEntry; 0] = [];
-    mutable nodes: [|demand|::VisitNode; 1];
-    mutable stack: [|demand|::DfsFrame; 1];
-    mutable path: [u64; 1];
-    mutable contributing: [u64; 1];
-    let measured: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
+    let stack_functions: [|physical_stack|::PhysicalStackFunction; 1] = [|physical_stack|::PhysicalStackFunction { machine_id: 1, local: |physical_stack|::local_finite(local_frame_bytes),.. }];
+    let internal_calls: [|physical_stack|::PhysicalStackCall; 0] = [];
+    let foreign_calls: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
+    let callback_machine_ids: [u64; 0] = [];
+    let private_demands: [|physical_stack|::PrivateDemandEntry; 0] = [];
+    mutable visit_nodes: [|stack_demand|::VisitNode; 1];
+    mutable traversal_stack: [|stack_demand|::DfsFrame; 1];
+    mutable peak_path_machine_ids: [u64; 1];
+    mutable contributing_machine_ids: [u64; 1];
+    let measured_stack_demand: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
         1,
-        |demand|::StackEntry::Primary { primary: 1 },
-        profile as u32,
-        @functions[..],
-        @calls[..],
+        |stack_demand|::StackEntry::Primary { primary: 1 },
+        linux_profile as u32,
+        @stack_functions[..],
+        @internal_calls[..],
         @foreign_calls[..],
-        @callbacks[..],
+        @callback_machine_ids[..],
         @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable visit_nodes[..],
+        @mutable traversal_stack[..],
+        @mutable peak_path_machine_ids[..],
+        @mutable contributing_machine_ids[..]
     );
-    let terminal: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 9, .. };
-    let slot: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(profile);
-    let request: |hp|::HostedProgramEntryRequest = |hp|::HostedProgramEntryRequest {
-        terminal: terminal,
-        profile: profile,
+    let program_identity: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 9, .. };
+    let alternate_entry_slot: |target_profile|::EntrySlotInfo = |target_profile|::profile_alternate_entry_slot(linux_profile);
+    let entry_request: |hosted_program|::HostedProgramEntryRequest = |hosted_program|::HostedProgramEntryRequest {
+        terminal: program_identity,
+        profile: linux_profile,
         primary: 1,
-        measured: measured,
-        demand_terminal: terminal,
-        selection: |hp|::EntrySelection::Receiver {
-            receipt: |recipe|::ReceiverReceipt {
-                terminal: terminal,
+        measured: measured_stack_demand,
+        demand_terminal: program_identity,
+        selection: |hosted_program|::EntrySelection::Receiver {
+            receipt: |entry_recipe|::ReceiverReceipt {
+                terminal: program_identity,
                 entry_machine: 1,
-                source_slot: slot,
-                physical_slot: slot
+                source_slot: alternate_entry_slot,
+                physical_slot: alternate_entry_slot
             }
         }
     };
-    match |hp|::plan_hosted_program_entry(request, @empty[..], @mutable ops[..]) {
-        |hp|::Plan::Planned { program } -> {
+    match |hosted_program|::plan_hosted_program_entry(entry_request, @no_receiver_storage[..], @mutable entry_operations[..]) {
+        |hosted_program|::Plan::Planned { program } -> {
             check(
                 match program.backing {
-                    |recipe|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> mapping_bytes == mapping,
+                    |entry_recipe|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> mapping_bytes == expected_mapping_bytes,
                     _ -> false
                 }
             );
-            let job: |plan|::HostedEntryPlanResult = program.entry;
-            check(job.status == |plan|::STATUS_OK && job.call_overhead == expected_cost && job.import_count == 0);
+            let linux_entry_plan: |entry_planning|::HostedEntryPlanResult = program.entry;
+            check(linux_entry_plan.status == |entry_planning|::STATUS_OK && linux_entry_plan.call_overhead == expected_call_overhead_bytes && linux_entry_plan.import_count == 0);
             check(
-                match mapping == 0 {
-                    true -> job.op_count == 3,
+                match expected_mapping_bytes == 0 {
+                    true -> linux_entry_plan.op_count == 3,
                     false ->
-                        job.op_count == 4 && match ops[1] {
-                            |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes == mapping,
+                        linux_entry_plan.op_count == 4 && match entry_operations[1] {
+                            |entry_recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes == expected_mapping_bytes,
                             _ -> false
                         }
                 }
             );
-            match job.op_count <= ops.length {
+            match linux_entry_plan.op_count <= entry_operations.length {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                        job.architecture,
-                        @ops[..job.op_count],
-                        @data_pool[..],
-                        @mutable out[..],
+                    let linux_entry_encoding: |entry_encoders|::HostedEntryEncodeResult = |entry_encoders|::encode_hosted_entry(
+                        linux_entry_plan.architecture,
+                        @entry_operations[..linux_entry_plan.op_count],
+                        @no_initialization_bytes[..],
+                        @mutable encoded_bytes[..],
                         @mutable fixups[..],
-                        @mutable failures[..]
+                        @mutable failure_patch_offsets[..]
                     );
-                    check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count == 1);
-                    check(fixups[0].offset == expected_fixup && fixups[0].destination in |recipe|::EntrySymbol::Body);
+                    check(linux_entry_encoding.status == |entry_encoders|::HOSTED_ENCODE_OK && linux_entry_encoding.fixup_count == 1);
+                    check(fixups[0].offset == expected_body_fixup_offset && fixups[0].destination in |entry_recipe|::EntrySymbol::Body);
                 }
             };
         },
@@ -261,8 +261,8 @@ public machine test_linux_argument_views_precede_stack_switch()
     crashes? Trap {
     // Argument views occupy 128 bytes on each architecture. The body fixup
     // follows either the views alone or the views plus the guarded mapping.
-    check_linux_arguments(|tp|::PROFILE_LINUX_X64, 0, 129, 24);
-    check_linux_arguments(|tp|::PROFILE_LINUX_X64, 16842752, 226, 24);
-    check_linux_arguments(|tp|::PROFILE_LINUX_ARM64, 0, 128, 16);
-    check_linux_arguments(|tp|::PROFILE_LINUX_ARM64, 16842752, 232, 16);
+    check_linux_argument_stack_layout(|target_profile|::PROFILE_LINUX_X64, 0, 129, 24);
+    check_linux_argument_stack_layout(|target_profile|::PROFILE_LINUX_X64, 16842752, 226, 24);
+    check_linux_argument_stack_layout(|target_profile|::PROFILE_LINUX_ARM64, 0, 128, 16);
+    check_linux_argument_stack_layout(|target_profile|::PROFILE_LINUX_ARM64, 16842752, 232, 16);
 }
