@@ -1,86 +1,90 @@
-// Buffered JSON file writer with ASCII-safe string escaping and line-oriented re-indentation for `collect_dashboard.omg` in `tools/bench/`.
+// Buffered JSON file writer with ASCII-safe string escaping, row-compact raw JSON emission, and line-oriented re-indentation for `collect_dashboard.omg` in `tools/bench/`.
 
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {system}/filesystem/filesystem.omg as fs;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/filesystem/filesystem.omg;
 use text.omg;
 
 public const JW_BUF_CAP: u64 = 8192;
 
 public data JsonWriter {
-    file: |fs|::File; // Open writable output handle; caller is responsible for closing after `jw_flush`.
+    file: |filesystem|::File; // Open writable output handle; caller is responsible for closing after `jw_flush`.
     buf: [u8; 8192]; // Pending write buffer; flushed automatically when a write would exceed `JW_BUF_CAP`.
     len: u64; // Active bytes in `buf` (`<= JW_BUF_CAP`).
     ok: bool8; // Latches `false` on the first short or failed write so later writes become no-ops.
 }
 
 public machine jw_init(
-    file: |fs|::File
+    file: |filesystem|::File
 ) -> JsonWriter
-    terminates? {
+    terminates?
+{
     mutable bytes: [u8; 8192];
     JsonWriter { file: file, buf: bytes, len: 0, ok: true }
 }
 
 public machine jw_flush(
-    jw: @mutable JsonWriter
+    writer: @mutable JsonWriter
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    let total_count: u64 = jw.len;
-    match jw.ok && total_count > 0 && total_count <= JW_BUF_CAP {
-        true -> blocks? do_write(jw, total_count),
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    let total_count: u64 = writer.len;
+    match writer.ok && total_count > 0 && total_count <= JW_BUF_CAP {
+        true -> blocks? write_buffered_bytes(writer, total_count),
         false -> {
-            jw.len = 0;
+            writer.len = 0;
         }
     };
 
-    machine do_write(
-        jw: @mutable JsonWriter,
+    machine write_buffered_bytes(
+        writer: @mutable JsonWriter,
         total_count: u64
     )
         requires total_count > 0 && total_count <= JW_BUF_CAP
         blocks?
-        terminates? {
-        let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::write(jw.file, @jw.buf[0..total_count]);
+        terminates?
+    {
+        let outcome: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(writer.file, @writer.buf[0..total_count]);
         match outcome {
-            |fs|::IoResult::Ok { count } -> {
+            |filesystem|::IoResult::Ok { count } -> {
                 match count == total_count {
                     true -> {
-                        jw.len = 0;
+                        writer.len = 0;
                     },
                     false -> {
-                        jw.ok = false;
-                        jw.len = 0;
+                        writer.ok = false;
+                        writer.len = 0;
                     }
                 }
             },
-            _ -> {
-                jw.ok = false;
-                jw.len = 0;
+            |filesystem|::IoResult::Error { kind as _unused_kind } -> {
+                writer.ok = false;
+                writer.len = 0;
             }
         };
     }
 }
 
 public machine jw_byte(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     byte: u8
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    match jw.ok {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    match writer.ok {
         true -> {
-            match jw.len >= JW_BUF_CAP {
-                true -> blocks? jw_flush(jw),
+            match writer.len >= JW_BUF_CAP {
+                true -> blocks? jw_flush(writer),
                 false -> {}
             };
-            let count: u64 = jw.len;
-            match jw.ok && count < JW_BUF_CAP {
+            let count: u64 = writer.len;
+            match writer.ok && count < JW_BUF_CAP {
                 true -> {
-                    jw.buf[count] = byte;
-                    jw.len = count + 1;
+                    writer.buf[count] = byte;
+                    writer.len = count + 1;
                 },
                 false -> {}
             }
@@ -90,27 +94,28 @@ public machine jw_byte(
 }
 
 public machine jw_bytes(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     source: @[u8]
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    match jw.ok && source.length > 0 {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    match writer.ok && source.length > 0 {
         true -> {
-            let base: u64 = jw.len;
+            let base: u64 = writer.len;
             // Flush and write large/overflowing slices directly so we avoid splitting or extra copies.
             match source.length >= JW_BUF_CAP || base > JW_BUF_CAP - source.length {
                 true -> {
-                    blocks? jw_flush(jw);
-                    match jw.ok {
-                        true -> blocks? write_direct(jw, source),
+                    blocks? jw_flush(writer);
+                    match writer.ok {
+                        true -> blocks? write_direct(writer, source),
                         false -> {}
                     }
                 },
                 false -> {
-                    copy_into_buf(jw, source, base, 0);
-                    jw.len = base + source.length;
+                    copy_into_buffer(writer, source, base, 0);
+                    writer.len = base + source.length;
                 }
             }
         },
@@ -118,105 +123,126 @@ public machine jw_bytes(
     };
 
     machine write_direct(
-        jw: @mutable JsonWriter,
+        writer: @mutable JsonWriter,
         source: @[u8]
     )
         blocks?
-        terminates? {
-        let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::write(jw.file, source);
+        terminates?
+    {
+        let outcome: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(writer.file, source);
         match outcome {
-            |fs|::IoResult::Ok { count } -> {
+            |filesystem|::IoResult::Ok { count } -> {
                 match count == source.length {
                     true -> {},
                     false -> {
-                        jw.ok = false;
+                        writer.ok = false;
                     }
                 }
             },
-            _ -> {
-                jw.ok = false;
+            |filesystem|::IoResult::Error { kind as _unused_kind } -> {
+                writer.ok = false;
             }
         };
     }
 
-    machine copy_into_buf(
-        jw: @mutable JsonWriter,
+    machine copy_into_buffer(
+        writer: @mutable JsonWriter,
         source: @[u8],
         base: u64,
         index: u64
     )
         requires base <= JW_BUF_CAP && source.length <= JW_BUF_CAP - base && index <= source.length
-        terminates? {
+        terminates?
+    {
         transition index < source.length {
-            true -> copy_into_buf_advance(jw, source, base, index),
+            true -> copy_into_buffer_advance(writer, source, base, index),
             false -> {}
         }
 
-        machine copy_into_buf_advance(jw: @mutable JsonWriter, source: @[u8], base: u64, index: u64)
-        requires base <= JW_BUF_CAP && source.length <= JW_BUF_CAP - base && index <= source.length
-        terminates?
-            requires index < source.length {
-                jw.buf[base + index] = source[index];
-                copy_into_buf(jw, source, base, index + 1)
-            }
+        machine copy_into_buffer_advance(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            base: u64,
+            index: u64
+        )
+            requires base <= JW_BUF_CAP && source.length <= JW_BUF_CAP - base && index <= source.length
+            terminates?
+            requires index < source.length
+        {
+            writer.buf[base + index] = source[index];
+            copy_into_buffer(writer, source, base, index + 1)
+        }
     }
 }
 
 public machine jw_indent(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     spaces: u64
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    let sp: @[u8] = "                                ";
-    blocks? walk(jw, sp, spaces)
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    let spaces_block: @[u8] = "                                ";
+    blocks? write_space_chunks(writer, spaces_block, spaces)
 
-    machine walk(
-        jw: @mutable JsonWriter,
-        sp: @[u8],
+    machine write_space_chunks(
+        writer: @mutable JsonWriter,
+        spaces_block: @[u8],
         remaining: u64
     )
-        requires sp.length == 32
+        requires spaces_block.length == 32
         blocks?
-        terminates? {
-        transition jw.ok && remaining > 0 {
-            true -> blocks? walk_advance(jw, sp, remaining),
+        terminates?
+    {
+        transition writer.ok && remaining > 0 {
+            true -> blocks? write_space_chunk_step(writer, spaces_block, remaining),
             false -> {}
         }
 
-        machine walk_advance(jw: @mutable JsonWriter, sp: @[u8], remaining: u64)
-        requires sp.length == 32
-        blocks?
-        terminates?
-            requires jw.ok && remaining > 0 {
-                transition remaining >= 32 {
-                    true -> blocks? walk_step_2(jw, sp, remaining),
-                    false -> blocks? jw_bytes(jw, @sp[0..remaining])
-                }
-
-                machine walk_step_2(jw: @mutable JsonWriter, sp: @[u8], remaining: u64)
-        requires sp.length == 32
-        blocks?
-        terminates?
-            requires jw.ok && remaining > 0
-                    requires remaining >= 32 {
-                        blocks? jw_bytes(jw, sp);
-                        blocks? walk(jw, sp, remaining - 32)
-                    }
+        machine write_space_chunk_step(
+            writer: @mutable JsonWriter,
+            spaces_block: @[u8],
+            remaining: u64
+        )
+            requires spaces_block.length == 32
+            blocks?
+            terminates?
+            requires writer.ok && remaining > 0
+        {
+            transition remaining >= 32 {
+                true -> blocks? write_full_space_block(writer, spaces_block, remaining),
+                false -> blocks? jw_bytes(writer, @spaces_block[0..remaining])
             }
+
+            machine write_full_space_block(
+                writer: @mutable JsonWriter,
+                spaces_block: @[u8],
+                remaining: u64
+            )
+                requires spaces_block.length == 32
+                blocks?
+                terminates?
+                requires writer.ok && remaining > 0
+                requires remaining >= 32
+            {
+                blocks? jw_bytes(writer, spaces_block);
+                blocks? write_space_chunks(writer, spaces_block, remaining - 32)
+            }
+        }
     }
 }
 
 machine hex_lower(
-    value: u8
+    nibble: u8
 ) -> u8
-    terminates? {
-    let outcome: u8 = match value < 10 {
-        true -> (48 + value),
+    terminates?
+{
+    let outcome: u8 = match nibble < 10 {
+        true -> (48 + nibble),
         false -> {
-            match value < 16 {
-                true -> (87 + value),
+            match nibble < 16 {
+                true -> (87 + nibble),
                 false -> 48
             }
         }
@@ -224,35 +250,37 @@ machine hex_lower(
     outcome
 }
 
-machine jw_unicode_escape(
-    jw: @mutable JsonWriter,
-    cp: u32
+machine write_unicode_escape(
+    writer: @mutable JsonWriter,
+    code_point: u32
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    mutable esc: [u8; 6];
-    esc[0] = 92;
-    esc[1] = 117;
-    esc[2] = hex_lower(((cp >> 12) & 15) as u8);
-    esc[3] = hex_lower(((cp >> 8) & 15) as u8);
-    esc[4] = hex_lower(((cp >> 4) & 15) as u8);
-    esc[5] = hex_lower((cp & 15) as u8);
-    blocks? jw_bytes(jw, @esc[0..6]);
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable escape_bytes: [u8; 6];
+    escape_bytes[0] = 92;
+    escape_bytes[1] = 117;
+    escape_bytes[2] = hex_lower(((code_point >> 12) & 15) as u8);
+    escape_bytes[3] = hex_lower(((code_point >> 8) & 15) as u8);
+    escape_bytes[4] = hex_lower(((code_point >> 4) & 15) as u8);
+    escape_bytes[5] = hex_lower((code_point & 15) as u8);
+    blocks? jw_bytes(writer, @escape_bytes[0..6]);
 }
 
 // Write a JSON string literal with ASCII-safe escaping (`\"`, `\\`, `\n`, `\r`, `\t`,
 // and `\uXXXX` for 2-byte/3-byte UTF-8 sequences), emitting clean ASCII runs in bulk.
 public machine jw_json_str(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     source: @[u8]
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    blocks? jw_byte(jw, 34);
-    blocks? emit_runs(jw, source, 0);
-    blocks? jw_byte(jw, 34);
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    blocks? jw_byte(writer, 34);
+    blocks? emit_runs(writer, source, 0);
+    blocks? jw_byte(writer, 34);
 
     machine scan_clean(
         source: @[u8],
@@ -260,228 +288,495 @@ public machine jw_json_str(
     ) -> u64
         requires index <= source.length
         ensures result >= index && result <= source.length
-        terminates? {
+        terminates?
+    {
         transition index < source.length {
             true -> scan_clean_advance(source, index),
             false -> index
         }
 
-        machine scan_clean_advance(source: @[u8], index: u64) -> u64
-        requires index <= source.length
-        ensures result >= index && result <= source.length
-        terminates?
-            requires index < source.length {
-                let ch: u8 = source[index];
-                let clean: bool8 = ch >= 32 && ch < 127 && ch != 34 && ch != 92;
-                transition clean {
-                    true -> scan_clean(source, index + 1),
-                    false -> index
-                }
+        machine scan_clean_advance(
+            source: @[u8],
+            index: u64
+        ) -> u64
+            requires index <= source.length
+            ensures result >= index && result <= source.length
+            terminates?
+            requires index < source.length
+        {
+            let byte: u8 = source[index];
+            let is_clean: bool8 = byte >= 32 && byte < 127 && byte != 34 && byte != 92;
+            transition is_clean {
+                true -> scan_clean(source, index + 1),
+                false -> index
             }
+        }
     }
 
     machine emit_runs(
-        jw: @mutable JsonWriter,
+        writer: @mutable JsonWriter,
         source: @[u8],
         index: u64
     )
         requires index <= source.length
         blocks?
-        terminates? {
-        transition jw.ok && index < source.length {
-            true -> blocks? emit_runs_finish(jw, source, index),
+        terminates?
+    {
+        transition writer.ok && index < source.length {
+            true -> blocks? emit_runs_step(writer, source, index),
             false -> {}
         }
 
-        machine emit_runs_finish(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index <= source.length
-        blocks?
-        terminates?
-            requires jw.ok && index < source.length {
-                let clean_end: u64 = scan_clean(source, index);
-                match clean_end > index {
-                    true -> blocks? jw_bytes(jw, @source[index..clean_end]),
-                    false -> {}
-                };
-                transition clean_end < source.length {
-                    true -> blocks? emit_special(jw, source, clean_end),
-                    false -> {}
-                }
+        machine emit_runs_step(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index <= source.length
+            blocks?
+            terminates?
+            requires writer.ok && index < source.length
+        {
+            let clean_end: u64 = scan_clean(source, index);
+            match clean_end > index {
+                true -> blocks? jw_bytes(writer, @source[index..clean_end]),
+                false -> {}
+            };
+            transition clean_end < source.length {
+                true -> blocks? emit_special(writer, source, clean_end),
+                false -> {}
             }
+        }
     }
 
     machine emit_special(
-        jw: @mutable JsonWriter,
+        writer: @mutable JsonWriter,
         source: @[u8],
         index: u64
     )
         requires index < source.length
         blocks?
-        terminates? {
-        let ch: u8 = source[index];
-        transition ch {
-            34 -> blocks? emit_special_finish(jw, source, index),
-            92 -> blocks? emit_special_finish_2(jw, source, index),
-            10 -> blocks? emit_special_finish_3(jw, source, index),
-            13 -> blocks? emit_special_finish_4(jw, source, index),
-            9 -> blocks? emit_special_finish_5(jw, source, index),
-            _ -> blocks? emit_utf8(jw, source, index, ch)
+        terminates?
+    {
+        let byte: u8 = source[index];
+        transition byte {
+            34 -> blocks? emit_escaped_quote(writer, source, index),
+            92 -> blocks? emit_escaped_backslash(writer, source, index),
+            10 -> blocks? emit_escaped_newline(writer, source, index),
+            13 -> blocks? emit_escaped_carriage_return(writer, source, index),
+            9 -> blocks? emit_escaped_tab(writer, source, index),
+            _ -> blocks? emit_utf8(writer, source, index, byte)
         }
 
-        machine emit_special_finish(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index < source.length
-        blocks?
-        terminates? {
-                blocks? jw_bytes(jw, "\\\"");
-                blocks? emit_runs(jw, source, index + 1)
-            }
+        machine emit_escaped_quote(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, "\\\"");
+            blocks? emit_runs(writer, source, index + 1)
+        }
 
-        machine emit_special_finish_2(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index < source.length
-        blocks?
-        terminates? {
-                blocks? jw_bytes(jw, "\\\\");
-                blocks? emit_runs(jw, source, index + 1)
-            }
+        machine emit_escaped_backslash(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, "\\\\");
+            blocks? emit_runs(writer, source, index + 1)
+        }
 
-        machine emit_special_finish_3(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index < source.length
-        blocks?
-        terminates? {
-                blocks? jw_bytes(jw, "\\n");
-                blocks? emit_runs(jw, source, index + 1)
-            }
+        machine emit_escaped_newline(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, "\\n");
+            blocks? emit_runs(writer, source, index + 1)
+        }
 
-        machine emit_special_finish_4(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index < source.length
-        blocks?
-        terminates? {
-                blocks? jw_bytes(jw, "\\r");
-                blocks? emit_runs(jw, source, index + 1)
-            }
+        machine emit_escaped_carriage_return(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, "\\r");
+            blocks? emit_runs(writer, source, index + 1)
+        }
 
-        machine emit_special_finish_5(jw: @mutable JsonWriter, source: @[u8], index: u64)
-        requires index < source.length
-        blocks?
-        terminates? {
-                blocks? jw_bytes(jw, "\\t");
-                blocks? emit_runs(jw, source, index + 1)
-            }
+        machine emit_escaped_tab(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, "\\t");
+            blocks? emit_runs(writer, source, index + 1)
+        }
     }
 
     machine emit_utf8(
-        jw: @mutable JsonWriter,
+        writer: @mutable JsonWriter,
         source: @[u8],
         index: u64,
-        ch: u8
+        byte: u8
     )
         requires index < source.length
         blocks?
-        terminates? {
-        transition ch >= 192 && ch < 224 && source.length > 1 && index < source.length - 1 {
-            true -> blocks? emit_utf8_finish(jw, source, index, ch),
-            false -> blocks? emit_utf8_finish_2(jw, source, index, ch)
+        terminates?
+    {
+        transition byte >= 192 && byte < 224 && source.length > 1 && index < source.length - 1 {
+            true -> blocks? emit_two_byte_utf8(writer, source, index, byte),
+            false -> blocks? emit_other_utf8(writer, source, index, byte)
         }
 
-        machine emit_utf8_finish(jw: @mutable JsonWriter, source: @[u8], index: u64, ch: u8)
-        requires index < source.length
-        blocks?
-        terminates?
-            requires ch >= 192 && ch < 224 && source.length > 1 && index < source.length - 1 {
-                let b1: u32 = (ch & 31) as u32;
-                let b2: u32 = (source[index + 1] & 63) as u32;
-                blocks? jw_unicode_escape(jw, (b1 << 6) | b2);
-                blocks? emit_runs(jw, source, index + 2)
+        machine emit_two_byte_utf8(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64,
+            byte: u8
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+            requires byte >= 192 && byte < 224 && source.length > 1 && index < source.length - 1
+        {
+            let first_bits: u32 = (byte & 31) as u32;
+            let second_bits: u32 = (source[index + 1] & 63) as u32;
+            blocks? write_unicode_escape(writer, (first_bits << 6) | second_bits);
+            blocks? emit_runs(writer, source, index + 2)
+        }
+
+        machine emit_other_utf8(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64,
+            byte: u8
+        )
+            requires index < source.length
+            blocks?
+            terminates?
+            requires !(byte >= 192 && byte < 224 && source.length > 1 && index < source.length - 1)
+        {
+            transition byte >= 224 && byte < 240 && source.length > 2 && index < source.length - 2 {
+                true -> blocks? emit_three_byte_utf8(writer, source, index, byte),
+                false -> blocks? emit_raw_byte(writer, source, index, byte)
             }
 
-        machine emit_utf8_finish_2(jw: @mutable JsonWriter, source: @[u8], index: u64, ch: u8)
-        requires index < source.length
-        blocks?
-        terminates?
-            requires !(ch >= 192 && ch < 224 && source.length > 1 && index < source.length - 1) {
-                transition ch >= 224 && ch < 240 && source.length > 2 && index < source.length - 2 {
-                    true -> blocks? emit_utf8_step_2(jw, source, index, ch),
-                    false -> blocks? emit_utf8_step_3(jw, source, index, ch)
-                }
-
-                machine emit_utf8_step_2(jw: @mutable JsonWriter, source: @[u8], index: u64, ch: u8)
-        requires index < source.length
-        blocks?
-        terminates?
-            requires !(ch >= 192 && ch < 224 && source.length > 1 && index < source.length - 1)
-                    requires ch >= 224 && ch < 240 && source.length > 2 && index < source.length - 2 {
-                        let b1: u32 = (ch & 15) as u32;
-                        let b2: u32 = (source[index + 1] & 63) as u32;
-                        let b3: u32 = (source[index + 2] & 63) as u32;
-                        blocks? jw_unicode_escape(jw, (b1 << 12) | (b2 << 6) | b3);
-                        blocks? emit_runs(jw, source, index + 3)
-                    }
-
-                machine emit_utf8_step_3(jw: @mutable JsonWriter, source: @[u8], index: u64, ch: u8)
-        requires index < source.length
-        blocks?
-        terminates?
-            requires !(ch >= 192 && ch < 224 && source.length > 1 && index < source.length - 1)
-                    requires !(ch >= 224 && ch < 240 && source.length > 2 && index < source.length - 2) {
-                        // @Incomplete: 4-byte non-BMP UTF-8 sequences are passed through raw instead of surrogate-pair `\uXXXX\uXXXX` escapes.
-                        blocks? jw_byte(jw, ch);
-                        blocks? emit_runs(jw, source, index + 1)
-                    }
+            machine emit_three_byte_utf8(
+                writer: @mutable JsonWriter,
+                source: @[u8],
+                index: u64,
+                byte: u8
+            )
+                requires index < source.length
+                blocks?
+                terminates?
+                requires !(byte >= 192 && byte < 224 && source.length > 1 && index < source.length - 1)
+                requires byte >= 224 && byte < 240 && source.length > 2 && index < source.length - 2
+            {
+                let first_bits: u32 = (byte & 15) as u32;
+                let second_bits: u32 = (source[index + 1] & 63) as u32;
+                let third_bits: u32 = (source[index + 2] & 63) as u32;
+                blocks? write_unicode_escape(writer, (first_bits << 12) | (second_bits << 6) | third_bits);
+                blocks? emit_runs(writer, source, index + 3)
             }
+
+            machine emit_raw_byte(
+                writer: @mutable JsonWriter,
+                source: @[u8],
+                index: u64,
+                byte: u8
+            )
+                requires index < source.length
+                blocks?
+                terminates?
+                requires !(byte >= 192 && byte < 224 && source.length > 1 && index < source.length - 1)
+                requires !(byte >= 224 && byte < 240 && source.length > 2 && index < source.length - 2)
+            {
+                // @Incomplete: 4-byte non-BMP UTF-8 sequences are passed through raw instead of surrogate-pair `\uXXXX\uXXXX` escapes.
+                blocks? jw_byte(writer, byte);
+                blocks? emit_runs(writer, source, index + 1)
+            }
+        }
     }
 }
 
 public machine jw_u64(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     value: u64
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    mutable dbuf: [u8; 24];
-    let count: u64 = |text|::format_u64_into(value, @mutable dbuf);
-    blocks? jw_bytes(jw, @dbuf[0..count]);
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable digit_buffer: [u8; 24];
+    let count: u64 = |text|::format_u64_into(value, @mutable digit_buffer);
+    blocks? jw_bytes(writer, @digit_buffer[0..count]);
 }
 
 // Write tenths (`scaled = value * 10`, e.g. `123` -> `12.3`, `24890` -> `2489.0`).
 public machine jw_tenths(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     scaled: u64
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable buffer: [u8; 32];
     let count: u64 = |text|::format_tenths_into(scaled, @mutable buffer);
-    blocks? jw_bytes(jw, @buffer[0..count]);
+    blocks? jw_bytes(writer, @buffer[0..count]);
 }
 
 // Write hundredths matching Python's `round(x, 2)` float formatting:
 // `640` -> `6.4`, `7165` -> `71.65`, `0` -> `0.0`.
 public machine jw_hundredths_trimmed(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     scaled: u64
 )
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
     let whole: u64 = scaled / 100;
     let remaining: u64 = scaled % 100;
-    let d1: u64 = remaining / 10;
-    let d2: u64 = remaining % 10;
-    blocks? jw_u64(jw, whole);
-    blocks? jw_byte(jw, 46);
-    blocks? jw_byte(jw, (48 + d1) as u8);
-    transition d2 != 0 {
-        true -> blocks? jw_byte(jw, (48 + d2) as u8),
+    let tenths_digit: u64 = remaining / 10;
+    let hundredths_digit: u64 = remaining % 10;
+    blocks? jw_u64(writer, whole);
+    blocks? jw_byte(writer, 46);
+    blocks? jw_byte(writer, (48 + tenths_digit) as u8);
+    transition hundredths_digit != 0 {
+        true -> blocks? jw_byte(writer, (48 + hundredths_digit) as u8),
         false -> {}
     }
 }
 
-// Write a raw JSON value slice `src[start..end]`, re-indenting subsequent lines
+// Write a raw JSON value slice `source[start..end]` as a single compact line,
+// stripping ASCII whitespace outside string literals while preserving every byte
+// inside quoted strings verbatim.
+public machine jw_raw_compact(
+    writer: @mutable JsonWriter,
+    source: @[u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= source.length
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    blocks? emit_compact_runs(writer, source, start, end)
+
+    machine is_json_whitespace(
+        byte: u8
+    ) -> bool8
+        terminates?
+    {
+        byte == 32 || byte == 9 || byte == 10 || byte == 13
+    }
+
+    machine skip_json_whitespace(
+        source: @[u8],
+        cursor: u64,
+        end: u64
+    ) -> u64
+        requires cursor <= end && end <= source.length
+        ensures result >= cursor && result <= end
+        terminates?
+    {
+        transition cursor < end {
+            true -> skip_step(source, cursor, end),
+            false -> cursor
+        }
+
+        machine skip_step(
+            source: @[u8],
+            cursor: u64,
+            end: u64
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            let is_whitespace: bool8 = is_json_whitespace(source[cursor]);
+            transition is_whitespace {
+                true -> skip_json_whitespace(source, cursor + 1, end),
+                false -> cursor
+            }
+        }
+    }
+
+    machine scan_compact_run(
+        source: @[u8],
+        cursor: u64,
+        end: u64,
+        in_string: bool8
+    ) -> u64
+        requires cursor <= end && end <= source.length
+        ensures result >= cursor && result <= end
+        terminates?
+    {
+        transition cursor < end {
+            true -> scan_step(source, cursor, end, in_string),
+            false -> cursor
+        }
+
+        machine scan_step(
+            source: @[u8],
+            cursor: u64,
+            end: u64,
+            in_string: bool8
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            let byte: u8 = source[cursor];
+            transition in_string {
+                true -> scan_string_byte(source, cursor, end, byte),
+                false -> scan_outside_byte(source, cursor, end, byte)
+            }
+        }
+
+        machine scan_outside_byte(
+            source: @[u8],
+            cursor: u64,
+            end: u64,
+            byte: u8
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            let is_whitespace: bool8 = is_json_whitespace(byte);
+            transition is_whitespace {
+                true -> cursor,
+                false -> scan_compact_run(source, cursor + 1, end, byte == 34)
+            }
+        }
+
+        machine scan_string_byte(
+            source: @[u8],
+            cursor: u64,
+            end: u64,
+            byte: u8
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            transition byte == 34 {
+                true -> scan_compact_run(source, cursor + 1, end, false),
+                false -> scan_string_non_quote(source, cursor, end, byte)
+            }
+        }
+
+        machine scan_string_non_quote(
+            source: @[u8],
+            cursor: u64,
+            end: u64,
+            byte: u8
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            transition byte == 92 {
+                true -> scan_string_escape(source, cursor, end),
+                false -> scan_compact_run(source, cursor + 1, end, true)
+            }
+        }
+
+        machine scan_string_escape(
+            source: @[u8],
+            cursor: u64,
+            end: u64
+        ) -> u64
+            requires cursor < end && end <= source.length
+            ensures result >= cursor && result <= end
+            terminates?
+        {
+            transition end > 1 && cursor < end - 1 {
+                true -> scan_compact_run(source, cursor + 2, end, true),
+                false -> end
+            }
+        }
+    }
+
+    machine emit_compact_runs(
+        writer: @mutable JsonWriter,
+        source: @[u8],
+        cursor: u64,
+        end: u64
+    )
+        requires cursor <= end && end <= source.length
+        blocks?
+        terminates?
+    {
+        let token_start: u64 = skip_json_whitespace(source, cursor, end);
+        transition writer.ok && token_start < end {
+            true -> blocks? emit_compact_run_step(writer, source, token_start, end),
+            false -> {}
+        }
+
+        machine emit_compact_run_step(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            token_start: u64,
+            end: u64
+        )
+            requires token_start < end && end <= source.length
+            blocks?
+            terminates?
+        {
+            let run_end: u64 = scan_compact_run(source, token_start, end, false);
+            transition run_end > token_start {
+                true -> blocks? emit_and_continue(writer, source, token_start, run_end, end),
+                false -> {}
+            }
+        }
+
+        machine emit_and_continue(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            token_start: u64,
+            run_end: u64,
+            end: u64
+        )
+            requires token_start < run_end && run_end <= end && end <= source.length
+            blocks?
+            terminates?
+        {
+            blocks? jw_bytes(writer, @source[token_start..run_end]);
+            blocks? emit_compact_runs(writer, source, run_end, end)
+        }
+    }
+}
+
+// Write a raw JSON value slice `source[start..end]`, re-indenting subsequent lines
 // from the source line's original leading spaces to `target_indent`.
 public machine jw_raw_reindented(
-    jw: @mutable JsonWriter,
+    writer: @mutable JsonWriter,
     source: @[u8],
     start: u64,
     end: u64,
@@ -489,12 +784,13 @@ public machine jw_raw_reindented(
 )
     requires start <= end && end <= source.length
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-    let old_indent: u64 = measure_line_indent(source, start);
-    transition old_indent == target_indent {
-        true -> blocks? jw_bytes(jw, @source[start..end]),
-        false -> blocks? copy_lines(jw, source, start, end, old_indent, target_indent)
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    let original_indent: u64 = measure_line_indent(source, start);
+    transition original_indent == target_indent {
+        true -> blocks? jw_bytes(writer, @source[start..end]),
+        false -> blocks? copy_lines(writer, source, start, end, original_indent, target_indent)
     }
 
     machine measure_line_indent(
@@ -502,7 +798,8 @@ public machine jw_raw_reindented(
         position: u64
     ) -> u64
         requires position <= source.length
-        terminates? {
+        terminates?
+    {
         let line_start: u64 = find_line_start(source, position);
         count_spaces(source, line_start, position, 0)
     }
@@ -513,22 +810,27 @@ public machine jw_raw_reindented(
     ) -> u64
         requires position <= source.length
         ensures result <= position
-        terminates? {
+        terminates?
+    {
         transition position > 0 {
             true -> find_line_start_advance(source, position),
             false -> 0
         }
 
-        machine find_line_start_advance(source: @[u8], position: u64) -> u64
-        requires position <= source.length
-        ensures result <= position
-        terminates?
-            requires position > 0 {
-                transition source[position - 1] == 10 {
-                    true -> position,
-                    false -> find_line_start(source, position - 1)
-                }
+        machine find_line_start_advance(
+            source: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= source.length
+            ensures result <= position
+            terminates?
+            requires position > 0
+        {
+            transition source[position - 1] == 10 {
+                true -> position,
+                false -> find_line_start(source, position - 1)
             }
+        }
     }
 
     machine count_spaces(
@@ -538,62 +840,87 @@ public machine jw_raw_reindented(
         accumulator: u64
     ) -> u64
         requires index <= limit && limit <= source.length
-        terminates? {
+        terminates?
+    {
         transition index < limit && accumulator < 1000000 {
             true -> count_spaces_advance(source, index, limit, accumulator),
             false -> accumulator
         }
 
-        machine count_spaces_advance(source: @[u8], index: u64, limit: u64, accumulator: u64) -> u64
-        requires index <= limit && limit <= source.length
-        terminates?
-            requires index < limit && accumulator < 1000000 {
-                transition source[index] == 32 {
-                    true -> count_spaces(source, index + 1, limit, accumulator + 1),
-                    false -> accumulator
-                }
+        machine count_spaces_advance(
+            source: @[u8],
+            index: u64,
+            limit: u64,
+            accumulator: u64
+        ) -> u64
+            requires index <= limit && limit <= source.length
+            terminates?
+            requires index < limit && accumulator < 1000000
+        {
+            transition source[index] == 32 {
+                true -> count_spaces(source, index + 1, limit, accumulator + 1),
+                false -> accumulator
             }
+        }
     }
 
     machine copy_lines(
-        jw: @mutable JsonWriter,
+        writer: @mutable JsonWriter,
         source: @[u8],
         index: u64,
         end: u64,
-        old_indent: u64,
+        original_indent: u64,
         target_indent: u64
     )
         requires index <= end && end <= source.length
         blocks?
-        terminates? {
-        transition jw.ok && index < end {
-            true -> blocks? copy_lines_advance(jw, source, index, end, old_indent, target_indent),
+        terminates?
+    {
+        transition writer.ok && index < end {
+            true -> blocks? copy_lines_advance(writer, source, index, end, original_indent, target_indent),
             false -> {}
         }
 
-        machine copy_lines_advance(jw: @mutable JsonWriter, source: @[u8], index: u64, end: u64, old_indent: u64, target_indent: u64)
-        requires index <= end && end <= source.length
-        blocks?
-        terminates?
-            requires jw.ok && index < end {
-                let nl: u64 = |text|::find_byte(@source[0..end], index, 10);
-                transition nl < end {
-                    true -> blocks? copy_lines_step_2(jw, source, index, end, old_indent, target_indent, nl),
-                    false -> blocks? jw_bytes(jw, @source[index..end])
-                }
-
-                machine copy_lines_step_2(jw: @mutable JsonWriter, source: @[u8], index: u64, end: u64, old_indent: u64, target_indent: u64, nl: u64)
-        requires index <= end && end <= source.length
-        blocks?
-        terminates?
-            requires jw.ok && index < end
-                    requires index <= nl && nl < end {
-                        blocks? jw_bytes(jw, @source[index..(nl + 1)]);
-                        let after_old: u64 = skip_up_to(source, nl + 1, end, old_indent);
-                        blocks? jw_indent(jw, target_indent);
-                        blocks? copy_lines(jw, source, after_old, end, old_indent, target_indent)
-                    }
+        machine copy_lines_advance(
+            writer: @mutable JsonWriter,
+            source: @[u8],
+            index: u64,
+            end: u64,
+            original_indent: u64,
+            target_indent: u64
+        )
+            requires index <= end && end <= source.length
+            blocks?
+            terminates?
+            requires writer.ok && index < end
+        {
+            let newline_index: u64 = |text|::find_byte(@source[0..end], index, 10);
+            transition newline_index < end {
+                true -> blocks? copy_line_with_indent(writer, source, index, end, original_indent, target_indent, newline_index),
+                false -> blocks? jw_bytes(writer, @source[index..end])
             }
+
+            machine copy_line_with_indent(
+                writer: @mutable JsonWriter,
+                source: @[u8],
+                index: u64,
+                end: u64,
+                original_indent: u64,
+                target_indent: u64,
+                newline_index: u64
+            )
+                requires index <= end && end <= source.length
+                blocks?
+                terminates?
+                requires writer.ok && index < end
+                requires index <= newline_index && newline_index < end
+            {
+                blocks? jw_bytes(writer, @source[index..(newline_index + 1)]);
+                let after_original_indent: u64 = skip_up_to(source, newline_index + 1, end, original_indent);
+                blocks? jw_indent(writer, target_indent);
+                blocks? copy_lines(writer, source, after_original_indent, end, original_indent, target_indent)
+            }
+        }
     }
 
     machine skip_up_to(
@@ -604,21 +931,28 @@ public machine jw_raw_reindented(
     ) -> u64
         requires index <= end && end <= source.length
         ensures result >= index && result <= end
-        terminates? {
+        terminates?
+    {
         transition index < end && remaining > 0 {
             true -> skip_up_to_advance(source, index, end, remaining),
             false -> index
         }
 
-        machine skip_up_to_advance(source: @[u8], index: u64, end: u64, remaining: u64) -> u64
-        requires index <= end && end <= source.length
-        ensures result >= index && result <= end
-        terminates?
-            requires index < end && remaining > 0 {
-                transition source[index] == 32 {
-                    true -> skip_up_to(source, index + 1, end, remaining - 1),
-                    false -> index
-                }
+        machine skip_up_to_advance(
+            source: @[u8],
+            index: u64,
+            end: u64,
+            remaining: u64
+        ) -> u64
+            requires index <= end && end <= source.length
+            ensures result >= index && result <= end
+            terminates?
+            requires index < end && remaining > 0
+        {
+            transition source[index] == 32 {
+                true -> skip_up_to(source, index + 1, end, remaining - 1),
+                false -> index
             }
+        }
     }
 }

@@ -213,10 +213,10 @@ checked checksum verified against Psi on small inputs:
 - `report.omg`: One-screen stage table, scaling-ratio summary, and `# omega-bench-results/1` serializer.
 - `diff.omg`: Paired `suite/v1` TSV diff and slowdown-cause classifier.
 - `runtime_bench.omg`: Frozen `runtime/v1` native/Psi verifier, timed native runner, Rust `Psi 00` head-to-head parity comparator, `# omega-runtime-bench-results/1` serializer, and `runtime-diff`.
-- `collect_dashboard.omg`: Dashboard JSON collector (`collect-dashboard`) merging compile/runtime TSVs and app carveouts into `wiki/benchmarks/data/*.json`.
+- `collect_dashboard.omg`: Dashboard JSON collector (`collect-dashboard`) merging compile/runtime TSVs and app carveouts into row-compact `wiki/benchmarks/data/*.json`.
 - `dashboard_tsv.omg`: `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV parsers and rounding helpers for dashboard collection.
 - `json_scan.omg`: Zero-allocation JSON value and container scanner.
-- `json_writer.omg`: Buffered 2-space indented JSON file writer with ASCII-safe string escaping.
+- `json_writer.omg`: Buffered row-compact JSON file writer with ASCII-safe string escaping, raw value compaction, and line-oriented re-indentation.
 - `sha256_stream.omg`: Streaming FIPS 180-4 SHA-256 file hasher.
 - `text.omg`: Overflow-checked ASCII formatting, parsing, slicing, and median sorting primitives.
 - `runtime/`: Shared `harness/` package plus the 5 frozen runtime kernels (`omega_lexer/`, `numerical/`, `aggregate_memory/`, `call_heavy/`, `simd/`).
