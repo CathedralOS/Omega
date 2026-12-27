@@ -921,14 +921,6 @@ public machine clear_expression(
 
 // These columns are cleared only when an index epoch wraps. Write them in
 // place, so a reset that skips the clear does not probe a frame that large.
-machine clear_field_epochs(
-    selection: @mutable FieldSelection
-) {
-    let rows: @mutable [u32] = fsel_epochs_mut_slice(selection);
-    let end: u64 = rows.length;
-    |symbols|::clear_u32_rows(rows, end);
-}
-
 machine clear_field_application_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) {
@@ -1413,7 +1405,10 @@ public machine begin_field_selection(
 {
     match selection.epoch == 4294967295u32 {
         true -> {
-            clear_field_epochs(selection);
+            // No word survives a wrap. Discard both live prefixes and let
+            // select_field_once zero just the range the next check uses.
+            |dyn|::clear::<u32>(@mutable selection.epochs);
+            |dyn|::clear::<u64>(@mutable selection.words);
             selection.epoch = 1;
         },
         false -> {
