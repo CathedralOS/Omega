@@ -21,9 +21,9 @@ const RECEIPT_DIGEST_DOMAIN: &[u8] = b"omega.behavior-exclusion-receipt.v1";
 /// separate artifacts and replacements can compare policies directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CanonicalBehaviorExclusionSet {
-    crash_causes: Vec<CrashCause>, // Strictly sorted and deduplicated.
-    service_identities: Vec<std::sync::Arc<str>>, // Strictly sorted and deduplicated canonical service names.
-    physical_authority_classes: Vec<TerminalAuthorityClass>, // Strictly sorted and deduplicated.
+    crash_causes: std::sync::Arc<[CrashCause]>, // Strictly sorted and deduplicated.
+    service_identities: std::sync::Arc<[std::sync::Arc<str>]>, // Strictly sorted and deduplicated canonical service names.
+    physical_authority_classes: std::sync::Arc<[TerminalAuthorityClass]>, // Strictly sorted and deduplicated.
 }
 
 impl CanonicalBehaviorExclusionSet {
@@ -36,9 +36,9 @@ impl CanonicalBehaviorExclusionSet {
         crate::sort_and_dedup_strict(&mut service_identities);
         crate::sort_and_dedup_strict(&mut physical_authority_classes);
         Self {
-            crash_causes,
-            service_identities,
-            physical_authority_classes,
+            crash_causes: crash_causes.into(),
+            service_identities: service_identities.into(),
+            physical_authority_classes: physical_authority_classes.into(),
         }
     }
 
@@ -123,19 +123,19 @@ impl CanonicalBehaviorExclusionSet {
     }
 
     pub fn union(&self, other: &Self) -> Self {
-        let mut crash_causes = self.crash_causes.clone();
+        let mut crash_causes = self.crash_causes.to_vec();
         crate::union_sorted_dedup(&mut crash_causes, &other.crash_causes);
-        let mut service_identities = self.service_identities.clone();
+        let mut service_identities = self.service_identities.to_vec();
         crate::union_sorted_dedup(&mut service_identities, &other.service_identities);
-        let mut physical_authority_classes = self.physical_authority_classes.clone();
+        let mut physical_authority_classes = self.physical_authority_classes.to_vec();
         crate::union_sorted_dedup(
             &mut physical_authority_classes,
             &other.physical_authority_classes,
         );
         Self {
-            crash_causes,
-            service_identities,
-            physical_authority_classes,
+            crash_causes: crash_causes.into(),
+            service_identities: service_identities.into(),
+            physical_authority_classes: physical_authority_classes.into(),
         }
     }
 
@@ -149,14 +149,14 @@ impl CanonicalBehaviorExclusionSet {
     ) -> Result<BehaviorExclusions, Vec<Diagnostic>> {
         let mut selections = Vec::new();
         let mut absent = Vec::new();
-        for &cause in &self.crash_causes {
+        for &cause in self.crash_causes.iter() {
             selections.push(BehaviorExclusion::CrashCause(cause));
         }
-        for &class in &self.physical_authority_classes {
+        for &class in self.physical_authority_classes.iter() {
             selections.push(BehaviorExclusion::PhysicalAuthorityClass(class));
         }
         let service_index = crate::ModuleServiceIndex::new(module, self.service_identities.len());
-        for identity in &self.service_identities {
+        for identity in self.service_identities.iter() {
             match service_index.lookup(identity) {
                 crate::ServiceMatch::Unique(service_id) => {
                     selections.push(BehaviorExclusion::Service(service_id));
@@ -192,7 +192,7 @@ pub struct BehaviorExclusionReceipt {
     terminal_psi: TerminalPsiIdentity,
     target: std::sync::Arc<str>,
     entry: MachineId,
-    selected_machines: Vec<MachineId>, // Sorted and deduplicated during `seal`.
+    selected_machines: std::sync::Arc<[MachineId]>, // Sorted and deduplicated during `seal`.
     selected_provider_closure: [u8; 32],
     terminal_authority_closure_review: [u8; 32],
     realization_identity: Option<[u8; 32]>,
@@ -236,7 +236,7 @@ impl BehaviorExclusionReceipt {
             terminal_psi,
             target,
             entry,
-            selected_machines,
+            selected_machines: selected_machines.into(),
             selected_provider_closure,
             terminal_authority_closure_review,
             realization_identity,
@@ -290,18 +290,21 @@ impl BehaviorExclusionReceipt {
     }
 
     /// Re-seals this receipt with a specific native build identity.
-    pub fn with_realization_identity(self, realization_identity: [u8; 32]) -> Self {
-        Self::seal(
-            self.artifact_identity,
+    pub fn with_realization_identity(mut self, realization_identity: [u8; 32]) -> Self {
+        self.realization_identity = Some(realization_identity);
+        self.evidence_digest = compute_receipt_digest(
+            self.schema,
+            &self.artifact_identity,
             self.terminal_psi,
-            self.target,
+            &self.target,
             self.entry,
-            self.selected_machines,
-            self.selected_provider_closure,
-            self.terminal_authority_closure_review,
-            Some(realization_identity),
-            self.exclusions,
-        )
+            &self.selected_machines,
+            &self.selected_provider_closure,
+            &self.terminal_authority_closure_review,
+            self.realization_identity.as_ref(),
+            &self.exclusions,
+        );
+        self
     }
 
     pub fn verify_integrity(&self) -> Result<(), Vec<Diagnostic>> {
@@ -496,7 +499,7 @@ pub fn verify_saved_publication_exclusions(
     }
     let expected_scope =
         canonical_scope(inputs.artifact.semantic_module(), inputs.selected_machines);
-    if claimed.selected_machines != expected_scope {
+    if claimed.selected_machines.as_ref() != expected_scope.as_slice() {
         return Err(vec![
             Diagnostic::error("stale behavior exclusion receipt: selected execution scope differs")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),

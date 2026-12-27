@@ -33,12 +33,23 @@ pub use realization::{
 };
 use terminal_psi::TerminalBoundaryApplicationDemands;
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalBoundaryApplicationCoverage {
+struct TerminalBoundaryApplicationCoverageData {
     demands: TerminalBoundaryApplicationDemands,
     realizations: TerminalBoundaryApplicationRealizations, // Aligned 1:1 with `demands.rows()` by `terminal_operation`.
-    references: Vec<OperatorApplicationCoverageRef>, // Reconstructed and checked against `(demands, realizations)` on validation.
+    references: Arc<[OperatorApplicationCoverageRef]>, // Reconstructed and checked against `(demands, realizations)` on validation.
     opaque_applications: opaque_applications::BoundaryOpaqueRepresentationApplications,
+}
+
+#[derive(Debug, Clone, Eq)]
+pub struct TerminalBoundaryApplicationCoverage(Arc<TerminalBoundaryApplicationCoverageData>);
+
+impl PartialEq for TerminalBoundaryApplicationCoverage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
 }
 
 impl TerminalBoundaryApplicationCoverage {
@@ -47,20 +58,20 @@ impl TerminalBoundaryApplicationCoverage {
         realizations: TerminalBoundaryApplicationRealizations,
     ) -> Result<Self, &'static str> {
         let references = realizations.coverage_references(&demands)?;
-        Ok(Self {
+        Ok(Self(Arc::new(TerminalBoundaryApplicationCoverageData {
             demands,
             realizations,
-            references,
+            references: references.into(),
             opaque_applications:
                 opaque_applications::BoundaryOpaqueRepresentationApplications::EMPTY,
-        })
+        })))
     }
 
     pub fn with_opaque_applications(
         mut self,
         applications: opaque_applications::BoundaryOpaqueRepresentationApplications,
     ) -> Self {
-        self.opaque_applications = applications;
+        Arc::make_mut(&mut self.0).opaque_applications = applications;
         self
     }
 
@@ -68,33 +79,34 @@ impl TerminalBoundaryApplicationCoverage {
         &self,
         terminal: terminal_psi::TerminalPsiIdentity,
     ) -> Result<(), &'static str> {
-        self.demands.validate_for_terminal(terminal)?;
-        self.realizations.validate_for_demands(&self.demands)?;
+        self.0.demands.validate_for_terminal(terminal)?;
+        self.0.realizations.validate_for_demands(&self.0.demands)?;
         if !self
+            .0
             .realizations
-            .matches_coverage_references_validated(&self.demands, &self.references)
+            .matches_coverage_references_validated(&self.0.demands, &self.0.references)
         {
             return Err("boundary application coverage references do not replay");
         }
         Ok(())
     }
 
-    pub const fn demands(&self) -> &TerminalBoundaryApplicationDemands {
-        &self.demands
+    pub fn demands(&self) -> &TerminalBoundaryApplicationDemands {
+        &self.0.demands
     }
 
-    pub const fn realizations(&self) -> &TerminalBoundaryApplicationRealizations {
-        &self.realizations
+    pub fn realizations(&self) -> &TerminalBoundaryApplicationRealizations {
+        &self.0.realizations
     }
 
     pub fn references(&self) -> &[OperatorApplicationCoverageRef] {
-        &self.references
+        &self.0.references
     }
 
-    pub const fn opaque_applications(
+    pub fn opaque_applications(
         &self,
     ) -> &opaque_applications::BoundaryOpaqueRepresentationApplications {
-        &self.opaque_applications
+        &self.0.opaque_applications
     }
 
     pub fn into_parts(
@@ -104,6 +116,7 @@ impl TerminalBoundaryApplicationCoverage {
         TerminalBoundaryApplicationRealizations,
         opaque_applications::BoundaryOpaqueRepresentationApplications,
     ) {
-        (self.demands, self.realizations, self.opaque_applications)
+        let data = Arc::unwrap_or_clone(self.0);
+        (data.demands, data.realizations, data.opaque_applications)
     }
 }
