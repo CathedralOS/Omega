@@ -778,36 +778,26 @@ impl Selector<'_> {
             Instruction::Imm(TEMP7, 0),
         ]);
         if signed {
-            let left_nonneg = self.label();
-            let right_nonneg = self.label();
-            self.code.extend([
-                Instruction::Imm(TEMP1, 0),
-                Instruction::Imm(TEMP2, 1),
-                Instruction::JumpLess(TEMP5, TEMP1, left_nonneg),
-                Instruction::Jump(right_nonneg),
-                Instruction::Label(left_nonneg),
-                Instruction::Imm(AUXILIARY, 0),
-                Instruction::Sub(AUXILIARY, TEMP5),
-                Instruction::Mov(TEMP5, AUXILIARY),
-                Instruction::Mov(AUXILIARY, TEMP2),
-                Instruction::Sub(AUXILIARY, TEMP7),
-                Instruction::Mov(TEMP7, AUXILIARY),
-                Instruction::Label(right_nonneg),
-            ]);
-            let right_is_neg = self.label();
-            let magnitudes_ready = self.label();
-            self.code.extend([
-                Instruction::JumpLess(TEMP6, TEMP1, right_is_neg),
-                Instruction::Jump(magnitudes_ready),
-                Instruction::Label(right_is_neg),
-                Instruction::Imm(AUXILIARY, 0),
-                Instruction::Sub(AUXILIARY, TEMP6),
-                Instruction::Mov(TEMP6, AUXILIARY),
-                Instruction::Mov(AUXILIARY, TEMP2),
-                Instruction::Sub(AUXILIARY, TEMP7),
-                Instruction::Mov(TEMP7, AUXILIARY),
-                Instruction::Label(magnitudes_ready),
-            ]);
+            self.code
+                .extend([Instruction::Imm(TEMP1, 0), Instruction::Imm(TEMP2, 1)]);
+            let mut abs_operand = |operand_reg: Register| {
+                let is_neg = self.label();
+                let ready = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(operand_reg, TEMP1, is_neg),
+                    Instruction::Jump(ready),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(AUXILIARY, 0),
+                    Instruction::Sub(AUXILIARY, operand_reg),
+                    Instruction::Mov(operand_reg, AUXILIARY),
+                    Instruction::Mov(AUXILIARY, TEMP2),
+                    Instruction::Sub(AUXILIARY, TEMP7),
+                    Instruction::Mov(TEMP7, AUXILIARY),
+                    Instruction::Label(ready),
+                ]);
+            };
+            abs_operand(TEMP5);
+            abs_operand(TEMP6);
             let pos_limit = max;
             let neg_limit = 1u64 << (bits - 1);
             let use_pos = self.label();
@@ -955,12 +945,11 @@ impl Selector<'_> {
                     ]);
                 }
             }
-            TrappingOperation::ShiftLeft => {
+            TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight => {
                 // Count must satisfy 0 <= count < bits (in 64-bit signed order,
                 // negative counts and unsigned counts >= 2^63 are < 0).
                 let trap = self.label();
                 let count_ok = self.label();
-                let done = self.label();
                 self.code.extend([
                     Instruction::Imm(TEMP1, 0),
                     Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, trap),
@@ -970,7 +959,9 @@ impl Selector<'_> {
                     Instruction::Trap,
                     Instruction::Label(count_ok),
                 ]);
-                if bits < 64 {
+                if matches!(form.operation, TrappingOperation::ShiftRight) {
+                    self.shift_right_loop(signed);
+                } else if bits < 64 {
                     // For narrow carriers (u8..u32, i8..i32) with count < bits,
                     // the exact shifted value fits in signed 64-bit without wrapping.
                     self.shift_left_loop();
@@ -995,21 +986,6 @@ impl Selector<'_> {
                         Instruction::Mov(SCRATCH, TEMP7),
                     ]);
                 }
-                self.code.push(Instruction::Label(done));
-            }
-            TrappingOperation::ShiftRight => {
-                let trap = self.label();
-                let count_ok = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 0),
-                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, trap),
-                    Instruction::Imm(TEMP1, u64::from(bits)),
-                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, count_ok),
-                    Instruction::Label(trap),
-                    Instruction::Trap,
-                    Instruction::Label(count_ok),
-                ]);
-                self.shift_right_loop(signed);
             }
             TrappingOperation::Convert { .. } => {
                 return Err("Alpha trapping binary cannot execute Convert form".into());

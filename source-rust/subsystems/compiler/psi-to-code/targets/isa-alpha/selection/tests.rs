@@ -5,9 +5,60 @@ use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
+fn vid(id: u64) -> ValueId {
+    ValueId::new(id).unwrap()
+}
+
+fn pid(id: u64) -> PlaceId {
+    PlaceId::new(id).unwrap()
+}
+
+fn tid(id: u64) -> StructuralTypeId {
+    StructuralTypeId::new(id).unwrap()
+}
+
+fn mid(id: u64) -> MachineId {
+    MachineId::new(id).unwrap()
+}
+
+fn write_packed_bytes(sel: &mut Selector<'_>, place: PlaceId, data: &[u8]) {
+    for (idx, chunk) in data.chunks(8).enumerate() {
+        let mut bytes = [0u8; 8];
+        bytes[..chunk.len()].copy_from_slice(chunk);
+        sel.local_address(place).unwrap();
+        sel.code.extend([
+            Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
+            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
+            Instruction::Store(SCRATCH, RIGHT_SCRATCH),
+        ]);
+    }
+}
+
+fn read_packed_bytes(
+    sel: &Selector<'_>,
+    base_slot: usize,
+    out_len: usize,
+    frame_words: usize,
+) -> Vec<u8> {
+    let word_count = out_len.div_ceil(8);
+    let mut out = vec![0u8; word_count * 8];
+    for word in 0..word_count {
+        let mut code = sel.code.clone();
+        code.extend([
+            Instruction::LocalAddress(base_slot + word),
+            Instruction::Load(Value(vid(90)), SCRATCH),
+        ]);
+        let val = eval_selected_with_locals(&code, &[], vid(90), frame_words).unwrap();
+        out[word * 8..(word + 1) * 8].copy_from_slice(&val.to_le_bytes());
+    }
+    out.truncate(out_len);
+    out
+}
+
 fn selector<'a>() -> Selector<'a> {
     Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: None,
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -265,10 +316,10 @@ fn eval_selected_with_locals_and_output(
 
 #[test]
 fn returned_literal_survives_reuse_of_the_callee_frame() {
-    let first = Label::Function(MachineId::new(1).unwrap());
-    let second = Label::Function(MachineId::new(2).unwrap());
+    let first = Label::Function(mid(1));
+    let second = Label::Function(mid(2));
     let saved = Fixed(16);
-    let slot = PlaceId::new(1).unwrap();
+    let slot = pid(1);
     let expected = b"first\0literal crossing a chunk";
     let mut code = vec![
         Instruction::Call(first),
@@ -460,8 +511,8 @@ fn eval_alpha_tape(bytes: &[u8]) -> Result<(u64, Vec<u8>), ()> {
 #[test]
 fn swapped_arguments_are_staged_before_touching_parameter_registers() {
     let mut selected = selector();
-    let first = ValueId::new(1).unwrap();
-    let second = ValueId::new(2).unwrap();
+    let first = vid(1);
+    let second = vid(2);
     selected
         .parallel_copy(
             [
@@ -485,17 +536,10 @@ fn swapped_arguments_are_staged_before_touching_parameter_registers() {
 #[test]
 fn signed_word_remainder_by_minus_one_bypasses_the_alpha_overflow_trap() {
     let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let divisor = ValueId::new(2).unwrap();
+    let divisor = vid(2);
     let mut selected = selector();
     selected
-        .arithmetic(
-            Operator::Remainder,
-            false,
-            integer,
-            ValueId::new(3).unwrap(),
-            ValueId::new(1).unwrap(),
-            divisor,
-        )
+        .arithmetic(Operator::Remainder, false, integer, vid(3), vid(1), divisor)
         .unwrap();
     assert!(selected.code.windows(7).any(|sequence| matches!(sequence, [
         Instruction::Imm(flag, u64::MAX),
@@ -512,9 +556,9 @@ fn signed_word_remainder_by_minus_one_bypasses_the_alpha_overflow_trap() {
 #[test]
 fn unsigned_64_bit_division_and_remainder_execute_all_boundary_regimes() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let left = vid(1);
+    let right = vid(2);
+    let out = vid(3);
 
     for (n, d) in [
         (0u64, 1u64),
@@ -568,9 +612,9 @@ fn unsigned_64_bit_division_and_remainder_execute_all_boundary_regimes() {
 fn wrapping_63_bit_arithmetic_avoids_signed_min_modulus() {
     let u63_ty = IntegerType::new(IntegerSign::Unsigned, 63).unwrap();
     let i63_ty = IntegerType::new(IntegerSign::Signed, 63).unwrap();
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let left = vid(1);
+    let right = vid(2);
+    let out = vid(3);
 
     let mut u_add = selector();
     u_add
@@ -608,9 +652,9 @@ fn wrapping_63_bit_arithmetic_avoids_signed_min_modulus() {
 
 #[test]
 fn bitwise_operations_match_two_complement_semantics_across_widths() {
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let left = vid(1);
+    let right = vid(2);
+    let out = vid(3);
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
@@ -662,9 +706,9 @@ fn bitwise_operations_match_two_complement_semantics_across_widths() {
 
 #[test]
 fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
-    let val = ValueId::new(1).unwrap();
-    let cnt = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let val = vid(1);
+    let cnt = vid(2);
+    let out = vid(3);
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let u24_ty = IntegerType::new(IntegerSign::Unsigned, 24).unwrap();
@@ -777,9 +821,9 @@ fn saturating_arithmetic_executes_all_operators_and_carriers() {
     use optimization_core::AcceptedObligationFactIdentity;
     use semantic_vocabulary::ObligationId;
 
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let left = vid(1);
+    let right = vid(2);
+    let out = vid(3);
     let dummy_div = Sat::Divide {
         obligation: ObligationId::new(1).unwrap(),
         accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"nz"),
@@ -934,9 +978,9 @@ fn saturating_arithmetic_executes_all_operators_and_carriers() {
 fn trapping_operations_execute_and_trap_across_all_forms() {
     use target_vocabulary::{SaturatingCarrier as C, TrappingForm, TrappingOperation as Op};
 
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let out = ValueId::new(3).unwrap();
+    let left = vid(1);
+    let right = vid(2);
+    let out = vid(3);
 
     let run_bin = |op: Op, carrier: C, a: u64, b: u64| {
         let mut sel = selector();
@@ -1070,8 +1114,8 @@ fn trapping_operations_execute_and_trap_across_all_forms() {
 fn bit_operations_execute_clz_ctz_and_bswap() {
     use semantic_vocabulary::ScalarBitOperation as BitOp;
 
-    let input = ValueId::new(1).unwrap();
-    let out = ValueId::new(2).unwrap();
+    let input = vid(1);
+    let out = vid(2);
 
     let run = |op: BitOp, bits: u16, x: u64| {
         let ty = IntegerType::new(IntegerSign::Unsigned, bits).unwrap();
@@ -1129,8 +1173,8 @@ fn bit_operations_execute_clz_ctz_and_bswap() {
 
     // 128-bit u128 LeadingZeros, TrailingZeros, CountOnes, and SwapBytes on Alpha VM.
     let u128_ty = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
-    let v_in = ValueId::new(10).unwrap();
-    let v_out = ValueId::new(11).unwrap();
+    let v_in = vid(10);
+    let v_out = vid(11);
     let run_u128_narrow = |op: BitOp, val: u128| -> u64 {
         let mut sel = selector();
         sel.set_wide_values(vec![(v_in, 0)]);
@@ -1163,8 +1207,8 @@ fn bit_operations_execute_clz_ctz_and_bswap() {
     sel.wide_constant(v_in, semantic_vocabulary::IntegerValue::Unsigned(sample))
         .unwrap();
     sel.bit_op(BitOp::SwapBytes, u128_ty, v_out, v_in).unwrap();
-    let out_lo = ValueId::new(900).unwrap();
-    let out_hi = ValueId::new(901).unwrap();
+    let out_lo = vid(900);
+    let out_hi = vid(901);
     let mut lo_code = sel.code.clone();
     lo_code.extend([
         Instruction::LocalAddress(2),
@@ -1195,8 +1239,8 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
             jump(target),
         ],
     };
-    let arg = ValueId::new(1).unwrap();
-    let param = ValueId::new(2).unwrap();
+    let arg = vid(1);
+    let param = vid(2);
     let mut entry = block(1, 2);
     entry.parameters.push(arg);
     let mut transfer = block(4, 5);
@@ -1232,8 +1276,8 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
 fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     use semantic_vocabulary::{ClosedIntegerType, IeeeFloatFormat};
 
-    let src = ValueId::new(1).unwrap();
-    let dst = ValueId::new(2).unwrap();
+    let src = vid(1);
+    let dst = vid(2);
     let u8_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let i8_ty = ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
@@ -1279,9 +1323,9 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
 
     // Sorted locals resolve sparse PlaceIds to their original slot indices.
     let mut sel = selector();
-    let p10 = PlaceId::new(10).unwrap();
-    let p2 = PlaceId::new(2).unwrap();
-    let p7 = PlaceId::new(7).unwrap();
+    let p10 = pid(10);
+    let p2 = pid(2);
+    let p7 = pid(7);
     sel.set_locals(vec![(p2, 1), (p7, 2), (p10, 0)]);
     sel.local_address(p10).unwrap();
     sel.local_address(p2).unwrap();
@@ -1294,9 +1338,9 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
             Instruction::LocalAddress(2),
         ]
     );
-    assert!(sel.local_address(PlaceId::new(99).unwrap()).is_err());
+    assert!(sel.local_address(pid(99)).is_err());
 
-    let callee = MachineId::new(2).unwrap();
+    let callee = mid(2);
     let empty_sig = CallSignature {
         parameters: vec![],
         result: None,
@@ -1329,7 +1373,7 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
     );
 
     // ReturnCleanup runs cleanup calls before moving the return value, leaving frame, and returning.
-    let ret_val = ValueId::new(5).unwrap();
+    let ret_val = vid(5);
     let u64_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let mut sel_cleanup = selector();
@@ -1362,7 +1406,7 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
         CallSignature, CallingPolicy, evaluate_call_plan, terminal_layout::StructuralLayouts,
     };
     use legalized_operations::LegalizedScalarSuccessor;
-    use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ScalarType, StructuralTypeId};
+    use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ScalarType};
     use target_vocabulary::{CallSiteOwner, NativeCallOrigin, ValueBinding};
     use terminal_psi::{
         ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
@@ -1370,8 +1414,8 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
     };
 
     let make_array_storage = |scalar: ScalarType, len: u64| {
-        let leaf_id = StructuralTypeId::new(1).unwrap();
-        let arr_id = StructuralTypeId::new(2).unwrap();
+        let leaf_id = tid(1);
+        let arr_id = tid(2);
         let rows = [
             StructuralTypeDeclaration {
                 declaration_identity: TerminalIdentityIndex(1),
@@ -1413,8 +1457,8 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             .unwrap()
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let place = PlaceId::new(1).unwrap();
+    let v = |n| vid(n);
+    let place = pid(1);
 
     // Test 1-, 2-, 4-, and 8-byte signed and unsigned arrays with fixed-index
     // establish, runtime-index store, and fixed-index readback.
@@ -1574,17 +1618,12 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
         .is_err()
     );
     assert!(
-        bad.read_local_scalar_array(
-            PlaceId::new(99).unwrap(),
-            &[StructuralPathSegment::FixedIndex(0)],
-            &[],
-            v(6),
-        )
-        .is_err()
+        bad.read_local_scalar_array(pid(99), &[StructuralPathSegment::FixedIndex(0)], &[], v(6),)
+            .is_err()
     );
 
     // Edge cleanup calls execute before parallel block-parameter copies and jump.
-    let callee = MachineId::new(2).unwrap();
+    let callee = mid(2);
     let empty_sig = CallSignature {
         parameters: vec![],
         result: None,
@@ -1629,22 +1668,22 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             Instruction::Call(Label::Function(callee)),
             Instruction::Mov(Fixed(FIRST_STAGING), Value(v(1))),
             Instruction::Mov(Value(v(2)), Fixed(FIRST_STAGING)),
-            Instruction::Jump(Label::Block(MachineId::new(1).unwrap(), target_block)),
+            Instruction::Jump(Label::Block(mid(1), target_block)),
         ]
     );
 }
 
 #[test]
 fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
         StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f = |n: u64| StructuralFieldId::new(n).unwrap();
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let i16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 16).unwrap());
@@ -1653,7 +1692,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     // Build a mixed-width packed record: (u8 @0, i16 @2, i32 @4, u64 @8, bool @16, erased).
-    let rec_id = StructuralTypeId::new(1).unwrap();
+    let rec_id = tid(1);
     let field_decl = |id: u32, relevance: BindingRelevance, field_type: StructuralFieldType| {
         StructuralFieldDeclaration {
             declaration_identity: TerminalIdentityIndex(id),
@@ -1951,9 +1990,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
 #[test]
 fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
-    use semantic_vocabulary::{
-        BlockId, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
-    };
+    use semantic_vocabulary::{BlockId, ScalarType, StructuralCaseId, StructuralFieldId};
     use terminal_psi::{
         BindingRelevance, StructuralAccess, StructuralArgument, StructuralCaseDeclaration,
         StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
@@ -1961,8 +1998,8 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f = |n: u64| StructuralFieldId::new(n).unwrap();
     let c = |n: u64| StructuralCaseId::new(n).unwrap();
     let b = |n: u64| BlockId::new(n).unwrap();
@@ -1983,9 +2020,9 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         field_type,
         storage: None,
     };
-    let inner_id = StructuralTypeId::new(1).unwrap();
-    let sum_id = StructuralTypeId::new(2).unwrap();
-    let outer_id = StructuralTypeId::new(3).unwrap();
+    let inner_id = tid(1);
+    let sum_id = tid(2);
+    let outer_id = tid(3);
     let rows = vec![
         StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex(1),
@@ -2615,8 +2652,8 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     use semantic_vocabulary::ScalarType;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let u8_closed = ClosedScalarType::try_from(ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
     ))
@@ -2813,7 +2850,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
 
 #[test]
 fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         ArrayExtent, BindingRelevance, StructuralAccess, StructuralArgument,
         StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
@@ -2821,20 +2858,20 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
         TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f = |n: u64| StructuralFieldId::new(n).unwrap();
     let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let i32_closed = ClosedScalarType::try_from(i32_scalar).unwrap();
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
 
-    let elem_id = StructuralTypeId::new(1).unwrap();
-    let arr_id = StructuralTypeId::new(2).unwrap();
-    let mut_view_id = StructuralTypeId::new(3).unwrap();
-    let shared_view_id = StructuralTypeId::new(4).unwrap();
-    let rec_id = StructuralTypeId::new(5).unwrap();
-    let struct_arr_id = StructuralTypeId::new(6).unwrap();
+    let elem_id = tid(1);
+    let arr_id = tid(2);
+    let mut_view_id = tid(3);
+    let shared_view_id = tid(4);
+    let rec_id = tid(5);
+    let struct_arr_id = tid(6);
 
     let decl =
         |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
@@ -3079,7 +3116,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
 
 #[test]
 fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         ArrayExtent, BindingRelevance, ByteSequenceCarrier, ElementViewRegion, StructuralAccess,
         StructuralArgument, StructuralFieldDeclaration, StructuralFieldType,
@@ -3087,8 +3124,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f = |n: u64| StructuralFieldId::new(n).unwrap();
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
@@ -3098,15 +3135,15 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let u16_closed = ClosedScalarType::try_from(u16_scalar).unwrap();
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
 
-    let u8_ty = StructuralTypeId::new(1).unwrap();
-    let u16_ty = StructuralTypeId::new(2).unwrap();
-    let arr_u16_ty = StructuralTypeId::new(3).unwrap();
-    let view_u16_shared = StructuralTypeId::new(4).unwrap();
-    let view_u16_mut = StructuralTypeId::new(5).unwrap();
-    let view_u8_shared = StructuralTypeId::new(6).unwrap();
-    let rec_ty = StructuralTypeId::new(7).unwrap();
-    let rec_arr_ty = StructuralTypeId::new(8).unwrap();
-    let ref_rec_arr_ty = StructuralTypeId::new(9).unwrap();
+    let u8_ty = tid(1);
+    let u16_ty = tid(2);
+    let arr_u16_ty = tid(3);
+    let view_u16_shared = tid(4);
+    let view_u16_mut = tid(5);
+    let view_u8_shared = tid(6);
+    let rec_ty = tid(7);
+    let rec_arr_ty = tid(8);
+    let ref_rec_arr_ty = tid(9);
 
     let field_decl = |id: u32, field_type: StructuralFieldType| StructuralFieldDeclaration {
         declaration_identity: TerminalIdentityIndex(id),
@@ -3196,7 +3233,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
 
     // 1. EstablishElementView(WholeCollection) on FixedArray[u16; 4] + EstablishElementView(WholeRepresentation) to u8 view.
     let mut sel = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -3311,7 +3348,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     collect_record_fields(&resolver, p(2), rec_ty, &mut rec_fields).unwrap();
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
     let mut sel_proj = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -3449,8 +3486,8 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     );
 
     // 3. Structural ElementView (@[Rec]) accessed through a borrowed param pointer + FixedIndex(1).Field(11).
-    let view_rec_shared = StructuralTypeId::new(10).unwrap();
-    let view_rec_mut = StructuralTypeId::new(11).unwrap();
+    let view_rec_shared = tid(10);
+    let view_rec_mut = tid(11);
     drop(sel);
     drop(sel_proj);
     drop(resolver);
@@ -3478,7 +3515,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     collect_record_fields(&view_resolver, p(2), rec_ty, &mut rec_fields_param).unwrap();
     rec_fields_param.sort_unstable_by_key(|&(key, _)| key);
     let mut sel_param = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(view_resolver),
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -3632,19 +3669,19 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
 
 #[test]
 fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
         StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let p = |id: u64| PlaceId::new(id).unwrap();
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let p = |id: u64| pid(id);
+    let v = |id: u64| vid(id);
     let f = |id: u64| StructuralFieldId::new(id).unwrap();
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
-    let rec_ty = StructuralTypeId::new(1).unwrap();
+    let rec_ty = tid(1);
     let rows = vec![StructuralTypeDeclaration {
         declaration_identity: TerminalIdentityIndex(1),
         quotient_carrier: None,
@@ -3702,7 +3739,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
 
     let mut sel = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(resolver),
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -3963,7 +4000,7 @@ fn alpha_owned_passing_and_packed_byte_loads_execute_on_alpha_vm() {
     assert!(alpha_result_passing(Some(&forged)).is_err());
 
     // Execute load_packed_bytes_to for every byte width 0..=8 from a word containing 0x8877665544332211.
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let v = |id: u64| vid(id);
     for width in 0u32..=8 {
         let mut sel = selector();
         sel.code.extend([
@@ -3992,7 +4029,7 @@ fn alpha_owned_passing_and_packed_byte_loads_execute_on_alpha_vm() {
 fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
     use runtime_abi::ScalarStorageCodec;
 
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let v = |id: u64| vid(id);
     let cases: &[(ScalarStorageCodec, u64, u64)] = &[
         (
             ScalarStorageCodec::Integer {
@@ -4108,7 +4145,7 @@ fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
 
 #[test]
 fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
-    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use semantic_vocabulary::{ScalarType, StructuralFieldId};
     use terminal_psi::{
         BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralArgument,
         StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
@@ -4116,8 +4153,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         TerminalIdentityIndex,
     };
 
-    let p = |id: u64| PlaceId::new(id).unwrap();
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let p = |id: u64| pid(id);
+    let v = |id: u64| vid(id);
     let f = |id: u64| StructuralFieldId::new(id).unwrap();
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let u8_closed = ClosedScalarType::try_from(u8_scalar).unwrap();
@@ -4136,10 +4173,10 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         scalar_restriction: None,
         requires: vec![],
     };
-    let bounded_ty = StructuralTypeId::new(1).unwrap();
-    let shared_view_ty = StructuralTypeId::new(2).unwrap();
-    let mut_view_ty = StructuralTypeId::new(3).unwrap();
-    let holder_ty = StructuralTypeId::new(4).unwrap();
+    let bounded_ty = tid(1);
+    let shared_view_ty = tid(2);
+    let mut_view_ty = tid(3);
+    let holder_ty = tid(4);
     let rows = vec![
         make_ty(
             bounded_ty,
@@ -4188,7 +4225,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     let holder_words = (resolver.shape(holder_ty).unwrap().byte_size as usize).div_ceil(8);
     // p(1) = Holder (owned), p(2) = source literal view, p(3) = second literal view.
     let mut sel = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(resolver),
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -4349,10 +4386,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
 #[test]
 fn indirect_dispatch_stub_routes_and_traps_on_alpha_vm() {
     use super::super::{Tape, indirect_dispatch_code};
-    let targets: Vec<MachineId> = [2u64, 5, 7, 11, 13, 19, 23]
-        .into_iter()
-        .map(|raw| MachineId::new(raw).unwrap())
-        .collect();
+    let targets: Vec<MachineId> = [2u64, 5, 7, 11, 13, 19, 23].into_iter().map(mid).collect();
     let run_target = |query: u64| -> Result<u64, String> {
         let mut tape = Tape::default();
         let mut code = vec![
@@ -4389,18 +4423,16 @@ fn indirect_dispatch_stub_routes_and_traps_on_alpha_vm() {
 
 #[test]
 fn atomics_and_storage_location_execute_on_alpha_vm() {
-    use semantic_vocabulary::{
-        AtomicCellType, ClosedIntegerType, ClosedScalarType, ScalarType, StructuralTypeId,
-    };
+    use semantic_vocabulary::{AtomicCellType, ClosedIntegerType, ClosedScalarType, ScalarType};
     use terminal_psi::{
         AtomicAccessEvent, AtomicReadModifyWrite, MemoryOrdering, StorageLocationQuery,
         StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralTypeDeclaration,
         StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
-    let ty = |n: u64| StructuralTypeId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
+    let ty = |n: u64| tid(n);
     let u64_closed = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let i32_closed = ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap();
     let u64_scalar = ClosedScalarType::Integer(u64_closed);
@@ -4447,7 +4479,7 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
         NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
 
     let mut sel = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         descriptors: &[],
         known_constants: &[],
         resolver: Some(resolver),
@@ -4666,18 +4698,18 @@ fn raw_borrows_execute_on_alpha_vm() {
         TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let u32_closed = ClosedScalarType::try_from(u32_scalar).unwrap();
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-    let u32_ty = StructuralTypeId::new(1).unwrap();
-    let u64_ty = StructuralTypeId::new(2).unwrap();
-    let shared_u32_ref = StructuralTypeId::new(3).unwrap();
-    let mut_u32_ref = StructuralTypeId::new(4).unwrap();
-    let shared_u32_slice = StructuralTypeId::new(5).unwrap();
-    let mut_u32_slice = StructuralTypeId::new(6).unwrap();
+    let u32_ty = tid(1);
+    let u64_ty = tid(2);
+    let shared_u32_ref = tid(3);
+    let mut_u32_ref = tid(4);
+    let shared_u32_slice = tid(5);
+    let mut_u32_slice = tid(6);
 
     let decl =
         |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
@@ -4800,9 +4832,9 @@ fn raw_borrows_execute_on_alpha_vm() {
 
     // 3. Structural record BorrowAt (@Record) + UpgradeMutability (@Record -> @mutable Record)
     // verifies that upgrading a local structural Reference copies its stored referent pointer.
-    let rec_ty = StructuralTypeId::new(7).unwrap();
-    let shared_rec_ref = StructuralTypeId::new(8).unwrap();
-    let mut_rec_ref = StructuralTypeId::new(9).unwrap();
+    let rec_ty = tid(7);
+    let shared_rec_ref = tid(8);
+    let mut_rec_ref = tid(9);
     let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
     let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
     let mut rec_rows = rows;
@@ -4906,8 +4938,8 @@ fn activation_claims_execute_on_alpha_vm() {
         StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let c = |n| StructuralCaseId::new(n).unwrap();
     let f = |n| StructuralFieldId::new(n).unwrap();
     let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
@@ -4917,8 +4949,8 @@ fn activation_claims_execute_on_alpha_vm() {
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
     let i64_closed = ClosedScalarType::try_from(i64_scalar).unwrap();
 
-    let claim_ty = StructuralTypeId::new(1).unwrap();
-    let result_ty = StructuralTypeId::new(2).unwrap();
+    let claim_ty = tid(1);
+    let result_ty = tid(2);
     let established_case = c(10);
     let rejected_case = c(11);
 
@@ -5245,8 +5277,8 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f = |n| StructuralFieldId::new(n).unwrap();
     let d = |n| StructuralDomainId::new(n).unwrap();
 
@@ -5260,18 +5292,18 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
     let i64_closed = ClosedScalarType::try_from(i64_scalar).unwrap();
 
-    let u8_ty = StructuralTypeId::new(1).unwrap();
-    let i8_ty = StructuralTypeId::new(2).unwrap();
-    let u32_ty = StructuralTypeId::new(3).unwrap();
-    let bytes8_ty = StructuralTypeId::new(4).unwrap();
-    let ref_u8_shared = StructuralTypeId::new(5).unwrap();
-    let ref_i8_shared = StructuralTypeId::new(6).unwrap();
-    let ref_u32_shared = StructuralTypeId::new(7).unwrap();
-    let ref_u32_mut = StructuralTypeId::new(8).unwrap();
-    let rec_ty = StructuralTypeId::new(9).unwrap();
-    let ref_rec_shared = StructuralTypeId::new(10).unwrap();
-    let ref_rec_mut = StructuralTypeId::new(11).unwrap();
-    let owner_ty = StructuralTypeId::new(12).unwrap();
+    let u8_ty = tid(1);
+    let i8_ty = tid(2);
+    let u32_ty = tid(3);
+    let bytes8_ty = tid(4);
+    let ref_u8_shared = tid(5);
+    let ref_i8_shared = tid(6);
+    let ref_u32_shared = tid(7);
+    let ref_u32_mut = tid(8);
+    let rec_ty = tid(9);
+    let ref_rec_shared = tid(10);
+    let ref_rec_mut = tid(11);
+    let owner_ty = tid(12);
 
     let decl =
         |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
@@ -5660,21 +5692,25 @@ fn storage_and_access_references_execute_on_alpha_vm() {
 #[test]
 fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
-    use semantic_vocabulary::{
-        IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, StructuralTypeId,
-    };
+    use semantic_vocabulary::{IeeeFloatComparisonOperation as Rel, IeeeFloatFormat};
     use terminal_psi::FloatResultPolicy;
 
-    let v = |n| ValueId::new(n).unwrap();
-    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| vid(n);
+    let p = |n| pid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let u64_closed = ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
     ))
     .unwrap();
-    let class_ty = StructuralTypeId::new(1).unwrap();
+    let class_ty = tid(1);
 
+    let one_byte_case = || ConventionalSumCaseLayout {
+        fields: vec![PackedFieldLayout {
+            shape: ValueShape::integer(1, 1),
+            byte_offset: 4,
+        }],
+    };
     let class_layout = ConventionalSumLayout {
         shape: ValueShape::integer(8, 4),
         tag_byte_offset: 0,
@@ -5684,30 +5720,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         payload_byte_offset: 4,
         cases: vec![
             ConventionalSumCaseLayout { fields: vec![] },
-            ConventionalSumCaseLayout {
-                fields: vec![PackedFieldLayout {
-                    shape: ValueShape::integer(1, 1),
-                    byte_offset: 4,
-                }],
-            },
-            ConventionalSumCaseLayout {
-                fields: vec![PackedFieldLayout {
-                    shape: ValueShape::integer(1, 1),
-                    byte_offset: 4,
-                }],
-            },
-            ConventionalSumCaseLayout {
-                fields: vec![PackedFieldLayout {
-                    shape: ValueShape::integer(1, 1),
-                    byte_offset: 4,
-                }],
-            },
-            ConventionalSumCaseLayout {
-                fields: vec![PackedFieldLayout {
-                    shape: ValueShape::integer(1, 1),
-                    byte_offset: 4,
-                }],
-            },
+            one_byte_case(),
+            one_byte_case(),
+            one_byte_case(),
+            one_byte_case(),
         ],
         discriminant: SumDiscriminantEncoding::Tagged,
     };
@@ -5737,6 +5753,14 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         Rel::Greater,
         Rel::GreaterOrEqual,
     ];
+    let cmp_expected = |rel, lt: bool, eq: bool, gt: bool| match rel {
+        Rel::Equal => eq,
+        Rel::NotEqual => !eq,
+        Rel::Less => lt,
+        Rel::LessOrEqual => lt || eq,
+        Rel::Greater => gt,
+        Rel::GreaterOrEqual => gt || eq,
+    };
     for rel in rels {
         let mut sel = selector();
         sel.set_value_types(vec![
@@ -5748,20 +5772,12 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
             .unwrap();
         for &a in f32_samples {
             for &b in f32_samples {
-                let expected = u64::from(match rel {
-                    Rel::Equal => a == b,
-                    Rel::NotEqual => a != b,
-                    Rel::Less => a < b,
-                    Rel::LessOrEqual => a <= b,
-                    Rel::Greater => a > b,
-                    Rel::GreaterOrEqual => a >= b,
-                });
+                let expected = u64::from(cmp_expected(rel, a < b, a == b, a > b));
                 // Dirty upper 32 bits on `a` to verify Binary32 masking.
                 let a_bits = (0xDEAD_BEEFu64 << 32) | u64::from(a.to_bits());
-                let b_bits = u64::from(b.to_bits());
                 let actual = eval_selected_with_locals(
                     &sel.code,
-                    &[(v(1), a_bits), (v(2), b_bits), (v(3), 9)],
+                    &[(v(1), a_bits), (v(2), u64::from(b.to_bits())), (v(3), 9)],
                     v(3),
                     1,
                 )
@@ -5798,14 +5814,7 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
             .unwrap();
         for &a in f64_samples {
             for &b in f64_samples {
-                let expected = u64::from(match rel {
-                    Rel::Equal => a == b,
-                    Rel::NotEqual => a != b,
-                    Rel::Less => a < b,
-                    Rel::LessOrEqual => a <= b,
-                    Rel::Greater => a > b,
-                    Rel::GreaterOrEqual => a >= b,
-                });
+                let expected = u64::from(cmp_expected(rel, a < b, a == b, a > b));
                 let actual = eval_selected_with_locals(
                     &sel.code,
                     &[(v(1), a.to_bits()), (v(2), b.to_bits()), (v(3), 9)],
@@ -5819,74 +5828,56 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     }
 
     // 2. IeeeFloatClassify across all 5 classes + sign bit for Binary32 and Binary64.
-    let f32_classify_cases: &[(u64, u64)] = &[
-        (u64::from(0x7fc0_0001u32), 0), // +qNaN -> tag 0, no sign
-        ((0xFFFF_FFFFu64 << 32) | u64::from(0xffc0_0001u32), 0), // -qNaN -> tag 0, no sign
-        (u64::from(f32::INFINITY.to_bits()), 1), // +Inf -> tag 1, sign 0
-        (u64::from(f32::NEG_INFINITY.to_bits()), 1 | (1 << 32)), // -Inf -> tag 1, sign 1
-        (u64::from(1.5f32.to_bits()), 2), // +Normal -> tag 2, sign 0
-        (u64::from((-f32::MIN_POSITIVE).to_bits()), 2 | (1 << 32)), // -min_normal -> tag 2, sign 1
-        (u64::from(1u32), 3),           // +Subnormal -> tag 3, sign 0
-        (u64::from(0x807f_ffffu32), 3 | (1 << 32)), // -max_subnormal -> tag 3, sign 1
-        (u64::from(0.0f32.to_bits()), 4), // +0.0 -> tag 4, sign 0
-        (u64::from((-0.0f32).to_bits()), 4 | (1 << 32)), // -0.0 -> tag 4, sign 1
-    ];
-    {
+    let check_classify = |format, ty, cases: &[(u64, u64)], label: &str| {
         let mut csel = selector();
         csel.set_locals(vec![(p(1), 0)]);
-        csel.set_value_types(vec![(v(1), f32_closed)]);
-        csel.ieee_float_classify(
-            p(1),
-            class_ty,
-            IeeeFloatFormat::Binary32,
-            v(1),
-            &class_layout,
-        )
-        .unwrap();
+        csel.set_value_types(vec![(v(1), ty)]);
+        csel.ieee_float_classify(p(1), class_ty, format, v(1), &class_layout)
+            .unwrap();
         csel.load_place_u64(p(1), 0, Value(v(2))).unwrap();
-        for &(bits, expected) in f32_classify_cases {
+        for &(bits, expected) in cases {
             assert_eq!(
                 eval_selected_with_locals(&csel.code, &[(v(1), bits), (v(2), 99)], v(2), 2)
                     .unwrap(),
                 expected,
-                "f32 classify mismatch for bits={bits:#x}"
+                "{label} classify mismatch for bits={bits:#x}"
             );
         }
-    }
-    let f64_classify_cases: &[(u64, u64)] = &[
-        (0x7ff8_0000_0000_0001, 0),
-        (0xfff8_0000_0000_0001, 0),
-        (f64::INFINITY.to_bits(), 1),
-        (f64::NEG_INFINITY.to_bits(), 1 | (1 << 32)),
-        (1.5f64.to_bits(), 2),
-        ((-f64::MIN_POSITIVE).to_bits(), 2 | (1 << 32)),
-        (1u64, 3),
-        (0x800f_ffff_ffff_ffffu64, 3 | (1 << 32)),
-        (0.0f64.to_bits(), 4),
-        ((-0.0f64).to_bits(), 4 | (1 << 32)),
-    ];
-    {
-        let mut csel = selector();
-        csel.set_locals(vec![(p(1), 0)]);
-        csel.set_value_types(vec![(v(1), f64_closed)]);
-        csel.ieee_float_classify(
-            p(1),
-            class_ty,
-            IeeeFloatFormat::Binary64,
-            v(1),
-            &class_layout,
-        )
-        .unwrap();
-        csel.load_place_u64(p(1), 0, Value(v(2))).unwrap();
-        for &(bits, expected) in f64_classify_cases {
-            assert_eq!(
-                eval_selected_with_locals(&csel.code, &[(v(1), bits), (v(2), 99)], v(2), 2)
-                    .unwrap(),
-                expected,
-                "f64 classify mismatch for bits={bits:#x}"
-            );
-        }
-    }
+    };
+    check_classify(
+        IeeeFloatFormat::Binary32,
+        f32_closed,
+        &[
+            (u64::from(0x7fc0_0001u32), 0), // +qNaN -> tag 0, no sign
+            ((0xFFFF_FFFFu64 << 32) | u64::from(0xffc0_0001u32), 0), // -qNaN -> tag 0, no sign
+            (u64::from(f32::INFINITY.to_bits()), 1), // +Inf -> tag 1, sign 0
+            (u64::from(f32::NEG_INFINITY.to_bits()), 1 | (1 << 32)), // -Inf -> tag 1, sign 1
+            (u64::from(1.5f32.to_bits()), 2), // +Normal -> tag 2, sign 0
+            (u64::from((-f32::MIN_POSITIVE).to_bits()), 2 | (1 << 32)), // -min_normal -> tag 2, sign 1
+            (u64::from(1u32), 3), // +Subnormal -> tag 3, sign 0
+            (u64::from(0x807f_ffffu32), 3 | (1 << 32)), // -max_subnormal -> tag 3, sign 1
+            (u64::from(0.0f32.to_bits()), 4), // +0.0 -> tag 4, sign 0
+            (u64::from((-0.0f32).to_bits()), 4 | (1 << 32)), // -0.0 -> tag 4, sign 1
+        ],
+        "f32",
+    );
+    check_classify(
+        IeeeFloatFormat::Binary64,
+        f64_closed,
+        &[
+            (0x7ff8_0000_0000_0001, 0),
+            (0xfff8_0000_0000_0001, 0),
+            (f64::INFINITY.to_bits(), 1),
+            (f64::NEG_INFINITY.to_bits(), 1 | (1 << 32)),
+            (1.5f64.to_bits(), 2),
+            ((-f64::MIN_POSITIVE).to_bits(), 2 | (1 << 32)),
+            (1u64, 3),
+            (0x800f_ffff_ffff_ffffu64, 3 | (1 << 32)),
+            (0.0f64.to_bits(), 4),
+            ((-0.0f64).to_bits(), 4 | (1 << 32)),
+        ],
+        "f64",
+    );
 
     // 3. FloatResultPolicy: Trapping and Saturating for Binary32 and Binary64.
     let trap_policy = FloatResultPolicy::Trapping { raw_result: v(1) };
@@ -5899,48 +5890,21 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         tsel.set_value_types(vec![(v(1), f32_closed), (v(3), f32_closed)]);
         tsel.float_result_policy(v(3), IeeeFloatFormat::Binary32, trap_policy)
             .unwrap();
+        let eval_trap =
+            |bits| eval_selected_with_locals(&tsel.code, &[(v(1), bits), (v(3), 0)], v(3), 1);
         // Finite f32 (with dirty upper bits) passes through masked.
         assert_eq!(
-            eval_selected_with_locals(
-                &tsel.code,
-                &[
-                    (v(1), (0xCAFEu64 << 32) | u64::from((-f32::MAX).to_bits())),
-                    (v(3), 0)
-                ],
-                v(3),
-                1
-            )
-            .unwrap(),
+            eval_trap((0xCAFEu64 << 32) | u64::from((-f32::MAX).to_bits())).unwrap(),
             u64::from((-f32::MAX).to_bits())
         );
         // +Inf, -Inf, and NaN trap.
-        assert!(
-            eval_selected_with_locals(
-                &tsel.code,
-                &[(v(1), u64::from(f32::INFINITY.to_bits())), (v(3), 0)],
-                v(3),
-                1
-            )
-            .is_err()
-        );
-        assert!(
-            eval_selected_with_locals(
-                &tsel.code,
-                &[(v(1), u64::from(f32::NEG_INFINITY.to_bits())), (v(3), 0)],
-                v(3),
-                1
-            )
-            .is_err()
-        );
-        assert!(
-            eval_selected_with_locals(
-                &tsel.code,
-                &[(v(1), u64::from(0x7fc0_0001u32)), (v(3), 0)],
-                v(3),
-                1
-            )
-            .is_err()
-        );
+        for bad_bits in [
+            u64::from(f32::INFINITY.to_bits()),
+            u64::from(f32::NEG_INFINITY.to_bits()),
+            u64::from(0x7fc0_0001u32),
+        ] {
+            assert!(eval_trap(bad_bits).is_err());
+        }
     }
     {
         let mut ssel = selector();
@@ -5952,47 +5916,24 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         ssel.float_result_policy(v(3), IeeeFloatFormat::Binary64, sat_policy)
             .unwrap();
         // eligible = 1: +/-Inf saturate to +/-f64::MAX; NaN & finite stay unchanged.
-        assert_eq!(
-            eval_selected_with_locals(
-                &ssel.code,
-                &[(v(1), f64::INFINITY.to_bits()), (v(2), 1), (v(3), 0)],
-                v(3),
-                1
-            )
-            .unwrap(),
-            f64::MAX.to_bits()
-        );
-        assert_eq!(
-            eval_selected_with_locals(
-                &ssel.code,
-                &[(v(1), f64::NEG_INFINITY.to_bits()), (v(2), 1), (v(3), 0)],
-                v(3),
-                1
-            )
-            .unwrap(),
-            (-f64::MAX).to_bits()
-        );
-        assert_eq!(
-            eval_selected_with_locals(
-                &ssel.code,
-                &[(v(1), 0x7ff8_0000_0000_0001), (v(2), 1), (v(3), 0)],
-                v(3),
-                1
-            )
-            .unwrap(),
-            0x7ff8_0000_0000_0001
-        );
         // eligible = 0: +/-Inf stay unchanged.
-        assert_eq!(
-            eval_selected_with_locals(
-                &ssel.code,
-                &[(v(1), f64::INFINITY.to_bits()), (v(2), 0), (v(3), 0)],
-                v(3),
-                1
-            )
-            .unwrap(),
-            f64::INFINITY.to_bits()
-        );
+        for (bits, eligible, expected) in [
+            (f64::INFINITY.to_bits(), 1, f64::MAX.to_bits()),
+            (f64::NEG_INFINITY.to_bits(), 1, (-f64::MAX).to_bits()),
+            (0x7ff8_0000_0000_0001, 1, 0x7ff8_0000_0000_0001),
+            (f64::INFINITY.to_bits(), 0, f64::INFINITY.to_bits()),
+        ] {
+            assert_eq!(
+                eval_selected_with_locals(
+                    &ssel.code,
+                    &[(v(1), bits), (v(2), eligible), (v(3), 0)],
+                    v(3),
+                    1
+                )
+                .unwrap(),
+                expected
+            );
+        }
     }
 
     // 4. Fail-closed validation checks.
@@ -6036,7 +5977,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let u64_closed = ClosedScalarType::try_from(ScalarType::Integer(
@@ -6109,6 +6050,21 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         Op::IsNormal,
         Op::IsSubnormal,
     ];
+    let predicate_expected = |op, x_is_nan, x_is_inf, x_is_fin, x_is_norm, x_is_sub| {
+        if op == Op::IsNan {
+            x_is_nan
+        } else if op == Op::IsInfinite {
+            x_is_inf
+        } else if op == Op::IsFinite {
+            x_is_fin
+        } else if op == Op::IsNormal {
+            x_is_norm
+        } else if op == Op::IsSubnormal {
+            x_is_sub
+        } else {
+            panic!("unexpected predicate op {op:?}")
+        }
+    };
     for op in predicates {
         let mut s32 = selector();
         s32.set_value_types(vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)]);
@@ -6116,31 +6072,14 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             .unwrap();
         for &(raw, bits) in f32_samples {
             let x = f32::from_bits(bits);
-            let expected = match op {
-                Op::IsNan => x.is_nan(),
-                Op::IsInfinite => x.is_infinite(),
-                Op::IsFinite => x.is_finite(),
-                Op::IsNormal => x.is_normal(),
-                Op::IsSubnormal => x.is_subnormal(),
-                Op::DirectedBinary { .. }
-                | Op::DirectedSquareRoot { .. }
-                | Op::DirectedFusedMultiplyAdd { .. }
-                | Op::Add
-                | Op::Subtract
-                | Op::Multiply
-                | Op::Divide
-                | Op::Minimum
-                | Op::Maximum
-                | Op::Negate
-                | Op::SquareRoot
-                | Op::ConvertFormat
-                | Op::FromInteger(_)
-                | Op::TruncateToInteger { .. }
-                | Op::MultiplyThenAdd
-                | Op::FusedMultiplyAdd
-                | Op::Classify
-                | Op::Compare(_) => unreachable!(),
-            };
+            let expected = predicate_expected(
+                op,
+                x.is_nan(),
+                x.is_infinite(),
+                x.is_finite(),
+                x.is_normal(),
+                x.is_subnormal(),
+            );
             assert_eq!(
                 eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 99)], v(2), 1).unwrap(),
                 u64::from(expected),
@@ -6154,31 +6093,14 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             .unwrap();
         for &bits in f64_samples {
             let x = f64::from_bits(bits);
-            let expected = match op {
-                Op::IsNan => x.is_nan(),
-                Op::IsInfinite => x.is_infinite(),
-                Op::IsFinite => x.is_finite(),
-                Op::IsNormal => x.is_normal(),
-                Op::IsSubnormal => x.is_subnormal(),
-                Op::DirectedBinary { .. }
-                | Op::DirectedSquareRoot { .. }
-                | Op::DirectedFusedMultiplyAdd { .. }
-                | Op::Add
-                | Op::Subtract
-                | Op::Multiply
-                | Op::Divide
-                | Op::Minimum
-                | Op::Maximum
-                | Op::Negate
-                | Op::SquareRoot
-                | Op::ConvertFormat
-                | Op::FromInteger(_)
-                | Op::TruncateToInteger { .. }
-                | Op::MultiplyThenAdd
-                | Op::FusedMultiplyAdd
-                | Op::Classify
-                | Op::Compare(_) => unreachable!(),
-            };
+            let expected = predicate_expected(
+                op,
+                x.is_nan(),
+                x.is_infinite(),
+                x.is_finite(),
+                x.is_normal(),
+                x.is_subnormal(),
+            );
             assert_eq!(
                 eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 99)], v(2), 1).unwrap(),
                 u64::from(expected),
@@ -6434,7 +6356,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         IeeeFloatToIntegerDomain as Domain, NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let carrier_closed = |carrier: Carrier| {
@@ -6627,14 +6549,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
             ]);
             s.nearest_ieee_float_arithmetic(v(2), real(format, Op::FromInteger(carrier)), &[v(1)])
                 .unwrap();
-            if carrier.is_signed() {
-                let vals = match carrier {
-                    Carrier::I8 => i8_vals,
-                    Carrier::I16 => i16_vals,
-                    Carrier::I32 => i32_vals,
-                    Carrier::I64 => i64_vals,
-                    Carrier::U32 | Carrier::U8 | Carrier::U16 | Carrier::U64 => unreachable!(),
-                };
+            let check_signed = |vals: &[i64]| {
                 for &x in vals {
                     let expected = match format {
                         IeeeFloatFormat::Binary32 => u64::from((x as f32).to_bits()),
@@ -6647,14 +6562,8 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                         "FromInteger({carrier:?}) -> {format:?} mismatch for {x}"
                     );
                 }
-            } else {
-                let vals = match carrier {
-                    Carrier::U8 => u8_vals,
-                    Carrier::U16 => u16_vals,
-                    Carrier::U32 => u32_vals,
-                    Carrier::U64 => u64_vals,
-                    Carrier::I32 | Carrier::I64 | Carrier::I8 | Carrier::I16 => unreachable!(),
-                };
+            };
+            let check_unsigned = |vals: &[u64]| {
                 for &x in vals {
                     let expected = match format {
                         IeeeFloatFormat::Binary32 => u64::from((x as f32).to_bits()),
@@ -6667,6 +6576,16 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                         "FromInteger({carrier:?}) -> {format:?} mismatch for {x}"
                     );
                 }
+            };
+            match carrier {
+                Carrier::I8 => check_signed(i8_vals),
+                Carrier::I16 => check_signed(i16_vals),
+                Carrier::I32 => check_signed(i32_vals),
+                Carrier::I64 => check_signed(i64_vals),
+                Carrier::U8 => check_unsigned(u8_vals),
+                Carrier::U16 => check_unsigned(u16_vals),
+                Carrier::U32 => check_unsigned(u32_vals),
+                Carrier::U64 => check_unsigned(u64_vals),
             }
         }
     }
@@ -6906,7 +6825,7 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
         IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let real = |format, operation| NearestIeeeFloatArithmeticRealization {
@@ -7099,7 +7018,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         IeeeFloatArithmeticOperation as Op, NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let real = |format, operation| NearestIeeeFloatArithmeticRealization {
@@ -7176,6 +7095,27 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         0xfff0_0000_0000_0001u64,
     ];
 
+    let assert_f32 = |actual: u64, expected: f32, ctx: &str| {
+        if expected.is_nan() {
+            assert!(
+                actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
+                "f32 {ctx} expected NaN, got {actual:#x}"
+            );
+        } else {
+            assert_eq!(actual, u64::from(expected.to_bits()), "f32 {ctx} mismatch");
+        }
+    };
+    let assert_f64 = |actual: u64, expected: f64, ctx: &str| {
+        if expected.is_nan() {
+            assert!(
+                f64::from_bits(actual).is_nan(),
+                "f64 {ctx} expected NaN, got {actual:#x}"
+            );
+        } else {
+            assert_eq!(actual, expected.to_bits(), "f64 {ctx} mismatch");
+        }
+    };
+
     // 1. Multiply & Divide matrices for f32 and f64.
     for op in [Op::Multiply, Op::Divide] {
         let mut s32 = selector();
@@ -7195,21 +7135,13 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
                     1,
                 )
                 .unwrap();
-                let l = f32::from_bits(l_bits);
-                let r = f32::from_bits(r_bits);
+                let (l, r) = (f32::from_bits(l_bits), f32::from_bits(r_bits));
                 let expected = if op == Op::Multiply { l * r } else { l / r };
-                if expected.is_nan() {
-                    assert!(
-                        actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
-                        "f32 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
-                    );
-                } else {
-                    assert_eq!(
-                        actual,
-                        u64::from(expected.to_bits()),
-                        "f32 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
-                    );
-                }
+                assert_f32(
+                    actual,
+                    expected,
+                    &format!("{op:?} ({l_bits:#x}, {r_bits:#x})"),
+                );
             }
         }
 
@@ -7230,21 +7162,13 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
                     1,
                 )
                 .unwrap();
-                let l = f64::from_bits(l_bits);
-                let r = f64::from_bits(r_bits);
+                let (l, r) = (f64::from_bits(l_bits), f64::from_bits(r_bits));
                 let expected = if op == Op::Multiply { l * r } else { l / r };
-                if expected.is_nan() {
-                    assert!(
-                        f64::from_bits(actual).is_nan(),
-                        "f64 {op:?} expected NaN for ({l_bits:#x}, {r_bits:#x}), got {actual:#x}"
-                    );
-                } else {
-                    assert_eq!(
-                        actual,
-                        expected.to_bits(),
-                        "f64 {op:?} mismatch for ({l_bits:#x}, {r_bits:#x})"
-                    );
-                }
+                assert_f64(
+                    actual,
+                    expected,
+                    &format!("{op:?} ({l_bits:#x}, {r_bits:#x})"),
+                );
             }
         }
     }
@@ -7272,19 +7196,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         for &(raw, bits) in f32_samples.iter().chain(sqrt_f32_extra.iter()) {
             let actual =
                 eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 0)], v(2), 1).unwrap();
-            let expected = f32::from_bits(bits).sqrt();
-            if expected.is_nan() {
-                assert!(
-                    actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
-                    "f32 sqrt expected NaN for {bits:#x}, got {actual:#x}"
-                );
-            } else {
-                assert_eq!(
-                    actual,
-                    u64::from(expected.to_bits()),
-                    "f32 sqrt mismatch for {bits:#x}"
-                );
-            }
+            assert_f32(
+                actual,
+                f32::from_bits(bits).sqrt(),
+                &format!("sqrt {bits:#x}"),
+            );
         }
     }
 
@@ -7310,19 +7226,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         for &bits in f64_samples.iter().chain(sqrt_f64_extra.iter()) {
             let actual =
                 eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 0)], v(2), 1).unwrap();
-            let expected = f64::from_bits(bits).sqrt();
-            if expected.is_nan() {
-                assert!(
-                    f64::from_bits(actual).is_nan(),
-                    "f64 sqrt expected NaN for {bits:#x}, got {actual:#x}"
-                );
-            } else {
-                assert_eq!(
-                    actual,
-                    expected.to_bits(),
-                    "f64 sqrt mismatch for {bits:#x}"
-                );
-            }
+            assert_f64(
+                actual,
+                f64::from_bits(bits).sqrt(),
+                &format!("sqrt {bits:#x}"),
+            );
         }
     }
 
@@ -7366,15 +7274,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
             )
             .unwrap();
             let expected = (f32::from_bits(a) * f32::from_bits(b)) + f32::from_bits(c);
-            if expected.is_nan() {
-                assert!(actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan());
-            } else {
-                assert_eq!(
-                    actual,
-                    u64::from(expected.to_bits()),
-                    "f32 MultiplyThenAdd mismatch for ({a:#x}, {b:#x}, {c:#x})"
-                );
-            }
+            assert_f32(
+                actual,
+                expected,
+                &format!("MultiplyThenAdd ({a:#x}, {b:#x}, {c:#x})"),
+            );
         }
     }
     {
@@ -7483,7 +7387,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         IeeeFloatRoundingDirection as Dir, NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let real = |format, operation| NearestIeeeFloatArithmeticRealization {
@@ -7524,6 +7428,19 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         eval_selected_with_locals(&s.code, &[(v(1), a), (v(2), 0)], v(2), 1).unwrap()
     };
 
+    let check_bin = |format, cases: &[(BinOp, Dir, u64, u64, u64)]| {
+        for &(op, dir, a, b, expected) in cases {
+            assert_eq!(run_bin(format, op, dir, a, b), expected);
+        }
+    };
+    let check_sqrt = |format, cases: &[(Dir, u64, u64)]| {
+        for &(dir, a, expected) in cases {
+            assert_eq!(run_sqrt(format, dir, a), expected);
+        }
+    };
+    let f32_fmt = IeeeFloatFormat::Binary32;
+    let f64_fmt = IeeeFloatFormat::Binary64;
+
     // --- Binary32 ---
     let f32_p0 = u64::from(0.0f32.to_bits());
     let f32_n0 = u64::from((-0.0f32).to_bits());
@@ -7553,519 +7470,266 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         (Dir::TowardPositive, f32_p0),
         (Dir::TowardNegative, f32_n0),
     ] {
-        assert_eq!(
-            run_bin(IeeeFloatFormat::Binary32, BinOp::Add, dir, f32_p0, f32_p0),
-            f32_p0
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Add,
-                dir,
-                f32_n0_dirty,
-                f32_n0_dirty
-            ),
-            f32_n0
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Add,
-                dir,
-                f32_p0,
-                f32_n0_dirty
-            ),
-            cancel_zero
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Subtract,
-                dir,
-                f32_p0,
-                f32_p0
-            ),
-            cancel_zero
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Add,
-                dir,
-                f32_one,
-                f32_neg_one
-            ),
-            cancel_zero
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Subtract,
-                dir,
-                f32_one,
-                f32_one
-            ),
-            cancel_zero
-        );
-        // True infinity inputs always produce Infinity regardless of rounding mode.
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Add,
-                dir,
-                f32_pinf,
-                f32_one
-            ),
-            f32_pinf
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Divide,
-                dir,
-                f32_one,
-                f32_p0
-            ),
-            f32_pinf
-        );
-        assert_eq!(
-            run_bin(
-                IeeeFloatFormat::Binary32,
-                BinOp::Divide,
-                dir,
-                f32_neg_one,
-                f32_p0
-            ),
-            f32_ninf
+        check_bin(
+            f32_fmt,
+            &[
+                (BinOp::Add, dir, f32_p0, f32_p0, f32_p0),
+                (BinOp::Add, dir, f32_n0_dirty, f32_n0_dirty, f32_n0),
+                (BinOp::Add, dir, f32_p0, f32_n0_dirty, cancel_zero),
+                (BinOp::Subtract, dir, f32_p0, f32_p0, cancel_zero),
+                (BinOp::Add, dir, f32_one, f32_neg_one, cancel_zero),
+                (BinOp::Subtract, dir, f32_one, f32_one, cancel_zero),
+                // True infinity inputs always produce Infinity regardless of rounding mode.
+                (BinOp::Add, dir, f32_pinf, f32_one, f32_pinf),
+                (BinOp::Divide, dir, f32_one, f32_p0, f32_pinf),
+                (BinOp::Divide, dir, f32_neg_one, f32_p0, f32_ninf),
+            ],
         );
         // sqrt(-0.0) = -0.0 in every rounding mode.
-        assert_eq!(
-            run_sqrt(IeeeFloatFormat::Binary32, dir, f32_n0_dirty),
-            f32_n0
-        );
+        assert_eq!(run_sqrt(f32_fmt, dir, f32_n0_dirty), f32_n0);
     }
 
-    // Tiny perturbations around +1.0, -1.0, and min_normal.
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one_up
+    // Tiny perturbations, subnormal underflow/carry, overflow, and 1/3 / -1/3.
+    check_bin(
+        f32_fmt,
+        &[
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f32_one,
+                f32_tiny,
+                f32_one_up,
+            ),
+            (BinOp::Add, Dir::TowardZero, f32_one, f32_tiny, f32_one),
+            (BinOp::Add, Dir::TowardNegative, f32_one, f32_tiny, f32_one),
+            (
+                BinOp::Subtract,
+                Dir::TowardPositive,
+                f32_one,
+                f32_tiny,
+                f32_one,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardZero,
+                f32_one,
+                f32_tiny,
+                f32_one_dn,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardNegative,
+                f32_one,
+                f32_tiny,
+                f32_one_dn,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one_up,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardZero,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one_up,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardNegative,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardPositive,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardZero,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardNegative,
+                f32_neg_one,
+                f32_tiny,
+                f32_neg_one_dn,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f32_min_sub,
+                f32_half,
+                f32_min_sub,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardZero,
+                f32_min_sub,
+                f32_half,
+                f32_p0,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardNegative,
+                f32_min_sub,
+                f32_half,
+                f32_p0,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardNegative,
+                f32_neg_min_sub,
+                f32_half,
+                f32_neg_min_sub,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f32_neg_min_sub,
+                f32_half,
+                f32_n0,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardZero,
+                f32_neg_min_sub,
+                f32_half,
+                f32_n0,
+            ),
+            (BinOp::Add, Dir::TowardPositive, f32_max, f32_max, f32_pinf),
+            (BinOp::Add, Dir::TowardZero, f32_max, f32_max, f32_max),
+            (BinOp::Add, Dir::TowardNegative, f32_max, f32_max, f32_max),
+            (
+                BinOp::Add,
+                Dir::TowardNegative,
+                f32_neg_max,
+                f32_neg_max,
+                f32_ninf,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f32_neg_max,
+                f32_neg_max,
+                f32_neg_max,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardZero,
+                f32_neg_max,
+                f32_neg_max,
+                f32_neg_max,
+            ),
+            (BinOp::Add, Dir::TowardPositive, f32_max, f32_one, f32_pinf),
+            (BinOp::Multiply, Dir::TowardZero, f32_max, f32_two, f32_max),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f32_max,
+                f32_two,
+                f32_pinf,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f32_neg_max,
+                f32_two,
+                f32_neg_max,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardNegative,
+                f32_neg_max,
+                f32_two,
+                f32_ninf,
+            ),
+            (BinOp::Divide, Dir::TowardZero, f32_max, f32_half, f32_max),
+            (
+                BinOp::Divide,
+                Dir::TowardPositive,
+                f32_max,
+                f32_half,
+                f32_pinf,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f32_max_sub,
+                f32_one_up,
+                f32_min_norm,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardZero,
+                f32_max_sub,
+                f32_one_up,
+                f32_max_sub,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardZero,
+                f32_one,
+                f32_three,
+                0x3eaa_aaaa,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardNegative,
+                f32_one,
+                f32_three,
+                0x3eaa_aaaa,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardPositive,
+                f32_one,
+                f32_three,
+                0x3eaa_aaab,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardZero,
+                f32_neg_one,
+                f32_three,
+                0xbeaa_aaaa,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardPositive,
+                f32_neg_one,
+                f32_three,
+                0xbeaa_aaaa,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardNegative,
+                f32_neg_one,
+                f32_three,
+                0xbeaa_aaab,
+            ),
+        ],
     );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardZero,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one
-    );
-
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardPositive,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardZero,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one_dn
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardNegative,
-            f32_one,
-            f32_tiny
-        ),
-        f32_one_dn
-    );
-
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one_up
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardZero,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one_up
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one
-    );
-
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardPositive,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardZero,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Subtract,
-            Dir::TowardNegative,
-            f32_neg_one,
-            f32_tiny
-        ),
-        f32_neg_one_dn
-    );
-
-    // Subnormal underflow (`min_sub * 0.5`) across directed rounding modes.
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f32_min_sub,
-            f32_half
-        ),
-        f32_min_sub
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardZero,
-            f32_min_sub,
-            f32_half
-        ),
-        f32_p0
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardNegative,
-            f32_min_sub,
-            f32_half
-        ),
-        f32_p0
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardNegative,
-            f32_neg_min_sub,
-            f32_half
-        ),
-        f32_neg_min_sub
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f32_neg_min_sub,
-            f32_half
-        ),
-        f32_n0
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardZero,
-            f32_neg_min_sub,
-            f32_half
-        ),
-        f32_n0
-    );
-
-    // Finite overflow: `MAX + MAX`, `-MAX + -MAX`, `MAX * 2.0`, `-MAX * 2.0`, `MAX / 0.5`.
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f32_max,
-            f32_max
-        ),
-        f32_pinf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardZero,
-            f32_max,
-            f32_max
-        ),
-        f32_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f32_max,
-            f32_max
-        ),
-        f32_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f32_neg_max,
-            f32_neg_max
-        ),
-        f32_ninf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f32_neg_max,
-            f32_neg_max
-        ),
-        f32_neg_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardZero,
-            f32_neg_max,
-            f32_neg_max
-        ),
-        f32_neg_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f32_max,
-            f32_one
-        ),
-        f32_pinf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardZero,
-            f32_max,
-            f32_two
-        ),
-        f32_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f32_max,
-            f32_two
-        ),
-        f32_pinf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f32_neg_max,
-            f32_two
-        ),
-        f32_neg_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardNegative,
-            f32_neg_max,
-            f32_two
-        ),
-        f32_ninf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardZero,
-            f32_max,
-            f32_half
-        ),
-        f32_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardPositive,
-            f32_max,
-            f32_half
-        ),
-        f32_pinf
-    );
-
-    // Subnormal `max_sub * 1.0000001` carries cleanly into `min_norm` under TowardPositive!
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f32_max_sub,
-            f32_one_up
-        ),
-        f32_min_norm
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Multiply,
-            Dir::TowardZero,
-            f32_max_sub,
-            f32_one_up
-        ),
-        f32_max_sub
-    );
-
-    // Directed Divide: `1.0 / 3.0` and `-1.0 / 3.0` in f32 (`0x3eaa_aaaa < 1/3 < 0x3eaa_aaab`).
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardZero,
-            f32_one,
-            f32_three
-        ),
-        0x3eaa_aaaa
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardNegative,
-            f32_one,
-            f32_three
-        ),
-        0x3eaa_aaaa
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardPositive,
-            f32_one,
-            f32_three
-        ),
-        0x3eaa_aaab
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardZero,
-            f32_neg_one,
-            f32_three
-        ),
-        0xbeaa_aaaa
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardPositive,
-            f32_neg_one,
-            f32_three
-        ),
-        0xbeaa_aaaa
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary32,
-            BinOp::Divide,
-            Dir::TowardNegative,
-            f32_neg_one,
-            f32_three
-        ),
-        0xbeaa_aaab
-    );
-
-    // Directed SquareRoot: `sqrt(2.0f32)` (`0x3fb5_04f3 < sqrt(2) < 0x3fb5_04f4`) and exact `sqrt(4.0f32) == 2.0f32`.
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardZero, f32_two),
-        0x3fb5_04f3
-    );
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardNegative, f32_two),
-        0x3fb5_04f3
-    );
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardPositive, f32_two),
-        0x3fb5_04f4
+    check_sqrt(
+        f32_fmt,
+        &[
+            (Dir::TowardZero, f32_two, 0x3fb5_04f3),
+            (Dir::TowardNegative, f32_two, 0x3fb5_04f3),
+            (Dir::TowardPositive, f32_two, 0x3fb5_04f4),
+        ],
     );
     for dir in Dir::ALL {
-        assert_eq!(
-            run_sqrt(IeeeFloatFormat::Binary32, dir, u64::from(4.0f32.to_bits())),
-            f32_two
-        );
+        assert_eq!(run_sqrt(f32_fmt, dir, u64::from(4.0f32.to_bits())), f32_two);
     }
 
     // --- Binary64 ---
@@ -8086,176 +7750,106 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
     let f64_two = 2.0f64.to_bits();
     let f64_three = 3.0f64.to_bits();
 
-    // Add/Sub cancellation, tiny perturbation, overflow.
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f64_one,
-            f64_neg_one
-        ),
-        f64_n0
+    check_bin(
+        f64_fmt,
+        &[
+            (
+                BinOp::Add,
+                Dir::TowardNegative,
+                f64_one,
+                f64_neg_one,
+                f64_n0,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f64_one,
+                f64_neg_one,
+                f64_p0,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f64_one,
+                f64_tiny,
+                f64_one_up,
+            ),
+            (
+                BinOp::Subtract,
+                Dir::TowardNegative,
+                f64_one,
+                f64_tiny,
+                f64_one_dn,
+            ),
+            (BinOp::Add, Dir::TowardZero, f64_max, f64_max, f64_max),
+            (BinOp::Add, Dir::TowardPositive, f64_max, f64_max, f64_pinf),
+            (
+                BinOp::Add,
+                Dir::TowardPositive,
+                f64_neg_max,
+                f64_neg_max,
+                f64_neg_max,
+            ),
+            (
+                BinOp::Add,
+                Dir::TowardNegative,
+                f64_neg_max,
+                f64_neg_max,
+                f64_ninf,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardPositive,
+                f64_min_sub,
+                f64_half,
+                f64_min_sub,
+            ),
+            (
+                BinOp::Multiply,
+                Dir::TowardNegative,
+                f64_neg_min_sub,
+                f64_half,
+                f64_neg_min_sub,
+            ),
+            (BinOp::Multiply, Dir::TowardZero, f64_max, f64_two, f64_max),
+            (
+                BinOp::Divide,
+                Dir::TowardZero,
+                f64_one,
+                f64_three,
+                0x3fd5_5555_5555_5555,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardPositive,
+                f64_one,
+                f64_three,
+                0x3fd5_5555_5555_5556,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardNegative,
+                f64_neg_one,
+                f64_three,
+                0xbfd5_5555_5555_5556,
+            ),
+            (
+                BinOp::Divide,
+                Dir::TowardPositive,
+                f64_neg_one,
+                f64_three,
+                0xbfd5_5555_5555_5555,
+            ),
+        ],
     );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f64_one,
-            f64_neg_one
-        ),
-        f64_p0
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f64_one,
-            f64_tiny
-        ),
-        f64_one_up
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Subtract,
-            Dir::TowardNegative,
-            f64_one,
-            f64_tiny
-        ),
-        f64_one_dn
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardZero,
-            f64_max,
-            f64_max
-        ),
-        f64_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f64_max,
-            f64_max
-        ),
-        f64_pinf
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardPositive,
-            f64_neg_max,
-            f64_neg_max
-        ),
-        f64_neg_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Add,
-            Dir::TowardNegative,
-            f64_neg_max,
-            f64_neg_max
-        ),
-        f64_ninf
-    );
-
-    // Multiply & Divide underflow/overflow & `1.0 / 3.0` (`0x3fd5_5555_5555_5555 < 1/3 < 0x3fd5_5555_5555_5556`).
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Multiply,
-            Dir::TowardPositive,
-            f64_min_sub,
-            f64_half
-        ),
-        f64_min_sub
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Multiply,
-            Dir::TowardNegative,
-            f64_neg_min_sub,
-            f64_half
-        ),
-        f64_neg_min_sub
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Multiply,
-            Dir::TowardZero,
-            f64_max,
-            f64_two
-        ),
-        f64_max
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Divide,
-            Dir::TowardZero,
-            f64_one,
-            f64_three
-        ),
-        0x3fd5_5555_5555_5555
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Divide,
-            Dir::TowardPositive,
-            f64_one,
-            f64_three
-        ),
-        0x3fd5_5555_5555_5556
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Divide,
-            Dir::TowardNegative,
-            f64_neg_one,
-            f64_three
-        ),
-        0xbfd5_5555_5555_5556
-    );
-    assert_eq!(
-        run_bin(
-            IeeeFloatFormat::Binary64,
-            BinOp::Divide,
-            Dir::TowardPositive,
-            f64_neg_one,
-            f64_three
-        ),
-        0xbfd5_5555_5555_5555
-    );
-
-    // Directed SquareRoot in f64: `sqrt(2.0f64)` lies strictly between `0x3ff6_a09e_667f_3bcc` and `0x3ff6_a09e_667f_3bcd`.
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardZero, f64_two),
-        0x3ff6_a09e_667f_3bcc
-    );
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardNegative, f64_two),
-        0x3ff6_a09e_667f_3bcc
-    );
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardPositive, f64_two),
-        0x3ff6_a09e_667f_3bcd
-    );
-    assert_eq!(
-        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardNegative, f64_n0),
-        f64_n0
+    check_sqrt(
+        f64_fmt,
+        &[
+            (Dir::TowardZero, f64_two, 0x3ff6_a09e_667f_3bcc),
+            (Dir::TowardNegative, f64_two, 0x3ff6_a09e_667f_3bcc),
+            (Dir::TowardPositive, f64_two, 0x3ff6_a09e_667f_3bcd),
+            (Dir::TowardNegative, f64_n0, f64_n0),
+        ],
     );
 
     // Fail-closed arity/type checks.
@@ -8269,7 +7863,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         bad.nearest_ieee_float_arithmetic(
             v(3),
             real(
-                IeeeFloatFormat::Binary64,
+                f64_fmt,
                 Op::DirectedBinary {
                     operation: BinOp::Add,
                     rounding: Dir::TowardNegative
@@ -8283,7 +7877,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
         bad.nearest_ieee_float_arithmetic(
             v(3),
             real(
-                IeeeFloatFormat::Binary64,
+                f64_fmt,
                 Op::DirectedSquareRoot {
                     rounding: Dir::TowardPositive
                 }
@@ -8302,7 +7896,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         NearestIeeeFloatArithmeticRealization,
     };
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let real = |format, operation| NearestIeeeFloatArithmeticRealization {
@@ -8542,6 +8136,12 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         .unwrap()
     };
 
+    let check_dfma = |format, cases: &[(Dir, u64, u64, u64, u64)]| {
+        for &(dir, a, b, c, expected) in cases {
+            assert_eq!(run_dfma(format, dir, a, b, c), expected);
+        }
+    };
+
     // f32 directed FMA:
     let f32_p0 = 0u64;
     let f32_n0 = u64::from((-0.0f32).to_bits());
@@ -8550,102 +8150,26 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     let f32_max = u64::from(f32::MAX.to_bits());
     let f32_two = u64::from(2.0f32.to_bits());
     let f32_pinf = u64::from(f32::INFINITY.to_bits());
-    // `min_sub * min_sub + min_sub` -> exact = 2^-149 + 2^-298
-    assert_eq!(
-        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardPositive, 1, 1, 1),
-        2
-    );
-    assert_eq!(
-        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardZero, 1, 1, 1),
-        1
-    );
-    assert_eq!(
-        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardNegative, 1, 1, 1),
-        1
-    );
-    // `(-min_sub) * min_sub + (+0.0)` -> exact = -2^-298
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardNegative,
-            0x8000_0001,
-            1,
-            f32_p0
-        ),
-        0x8000_0001
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardZero,
-            0x8000_0001,
-            1,
-            f32_p0
-        ),
-        f32_n0
-    );
-    // Exact cancellation `1.0 * (-1.0) + 1.0` -> -0.0 under TowardNegative, +0.0 otherwise
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardNegative,
-            f32_one,
-            f32_neg_one,
-            f32_one
-        ),
-        f32_n0
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardPositive,
-            f32_one,
-            f32_neg_one,
-            f32_one
-        ),
-        f32_p0
-    );
-    // `0.0 * 1.0 + (-0.0)` -> -0.0 under TowardNegative, +0.0 otherwise
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardNegative,
-            f32_p0,
-            f32_one,
-            f32_n0
-        ),
-        f32_n0
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardPositive,
-            f32_p0,
-            f32_one,
-            f32_n0
-        ),
-        f32_p0
-    );
-    // Overflow `f32::MAX * 2.0 + 1.0` -> MAX under TowardZero/Negative, +Inf under TowardPositive
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardZero,
-            f32_max,
-            f32_two,
-            f32_one
-        ),
-        f32_max
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary32,
-            Dir::TowardPositive,
-            f32_max,
-            f32_two,
-            f32_one
-        ),
-        f32_pinf
+    check_dfma(
+        IeeeFloatFormat::Binary32,
+        &[
+            // `min_sub * min_sub + min_sub` -> exact = 2^-149 + 2^-298
+            (Dir::TowardPositive, 1, 1, 1, 2),
+            (Dir::TowardZero, 1, 1, 1, 1),
+            (Dir::TowardNegative, 1, 1, 1, 1),
+            // `(-min_sub) * min_sub + (+0.0)` -> exact = -2^-298
+            (Dir::TowardNegative, 0x8000_0001, 1, f32_p0, 0x8000_0001),
+            (Dir::TowardZero, 0x8000_0001, 1, f32_p0, f32_n0),
+            // Exact cancellation `1.0 * (-1.0) + 1.0` -> -0.0 under TowardNegative, +0.0 otherwise
+            (Dir::TowardNegative, f32_one, f32_neg_one, f32_one, f32_n0),
+            (Dir::TowardPositive, f32_one, f32_neg_one, f32_one, f32_p0),
+            // `0.0 * 1.0 + (-0.0)` -> -0.0 under TowardNegative, +0.0 otherwise
+            (Dir::TowardNegative, f32_p0, f32_one, f32_n0, f32_n0),
+            (Dir::TowardPositive, f32_p0, f32_one, f32_n0, f32_p0),
+            // Overflow `f32::MAX * 2.0 + 1.0` -> MAX under TowardZero/Negative, +Inf under TowardPositive
+            (Dir::TowardZero, f32_max, f32_two, f32_one, f32_max),
+            (Dir::TowardPositive, f32_max, f32_two, f32_one, f32_pinf),
+        ],
     );
 
     // f64 directed FMA:
@@ -8656,63 +8180,23 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     let f64_max = f64::MAX.to_bits();
     let f64_two = 2.0f64.to_bits();
     let f64_pinf = f64::INFINITY.to_bits();
-    assert_eq!(
-        run_dfma(IeeeFloatFormat::Binary64, Dir::TowardPositive, 1, 1, 1),
-        2
-    );
-    assert_eq!(
-        run_dfma(IeeeFloatFormat::Binary64, Dir::TowardZero, 1, 1, 1),
-        1
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary64,
-            Dir::TowardNegative,
-            0x8000_0000_0000_0001,
-            1,
-            f64_p0
-        ),
-        0x8000_0000_0000_0001
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary64,
-            Dir::TowardNegative,
-            f64_one,
-            f64_neg_one,
-            f64_one
-        ),
-        f64_n0
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary64,
-            Dir::TowardPositive,
-            f64_one,
-            f64_neg_one,
-            f64_one
-        ),
-        f64_p0
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary64,
-            Dir::TowardZero,
-            f64_max,
-            f64_two,
-            f64_one
-        ),
-        f64_max
-    );
-    assert_eq!(
-        run_dfma(
-            IeeeFloatFormat::Binary64,
-            Dir::TowardPositive,
-            f64_max,
-            f64_two,
-            f64_one
-        ),
-        f64_pinf
+    check_dfma(
+        IeeeFloatFormat::Binary64,
+        &[
+            (Dir::TowardPositive, 1, 1, 1, 2),
+            (Dir::TowardZero, 1, 1, 1, 1),
+            (
+                Dir::TowardNegative,
+                0x8000_0000_0000_0001,
+                1,
+                f64_p0,
+                0x8000_0000_0000_0001,
+            ),
+            (Dir::TowardNegative, f64_one, f64_neg_one, f64_one, f64_n0),
+            (Dir::TowardPositive, f64_one, f64_neg_one, f64_one, f64_p0),
+            (Dir::TowardZero, f64_max, f64_two, f64_one, f64_max),
+            (Dir::TowardPositive, f64_max, f64_two, f64_one, f64_pinf),
+        ],
     );
     // Rescued overflow `f64::MAX * 2.0 + (-f64::MAX)` = f64::MAX in all directed modes!
     for dir in Dir::ALL {
@@ -8763,7 +8247,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
 fn scalar_representation_view_handles_float_bitcasts() {
     use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType, IeeeFloatFormat};
 
-    let v = |n| ValueId::new(n).unwrap();
+    let v = |n| vid(n);
     let f32_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
     let f64_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let u32_ty =
@@ -8818,13 +8302,11 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
         SumDiscriminantEncoding,
     };
     use optimization_core::AcceptedObligationFactIdentity;
-    use semantic_vocabulary::{
-        BlockId, ClosedIntegerType, ClosedScalarType, ObligationId, PlaceId,
-    };
+    use semantic_vocabulary::{BlockId, ClosedIntegerType, ClosedScalarType, ObligationId};
     use target_vocabulary::{LegalizedRuntimeIndexOperand, TargetCasePointerSlot};
 
-    let p = |n| PlaceId::new(n).unwrap();
-    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| pid(n);
+    let v = |n| vid(n);
     let b = |n| BlockId::new(n).unwrap();
     let u64_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -9027,10 +8509,10 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         TerminalIdentityIndex,
     };
 
-    let p = |id: u64| PlaceId::new(id).unwrap();
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let p = |id: u64| pid(id);
+    let v = |id: u64| vid(id);
     let f = |id: u64| StructuralFieldId::new(id).unwrap();
-    let t = |id: u64| StructuralTypeId::new(id).unwrap();
+    let t = |id: u64| tid(id);
     let u64_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let i16_ty =
@@ -9155,7 +8637,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     //   p(4) @ word 6: 16-byte displaced Token output from Swap
     //   p(5) @ word 8: 16-byte taken Token output from Take
     let mut sel = Selector {
-        machine: MachineId::new(1).unwrap(),
+        machine: mid(1),
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -9433,7 +8915,7 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
     use target_vocabulary::NativeCallOrigin;
     use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
 
-    let callee = MachineId::new(9).unwrap();
+    let callee = mid(9);
     let empty_sig = CallSignature {
         parameters: vec![],
         result: None,
@@ -9478,6 +8960,7 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
 
 #[test]
 fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm() {
+    let v = |n: u64| vid(n);
     use legalized_operations::{
         LegalizedExactIntegerOperator as Op, LegalizedSaturatingOperator as SatOp,
         LegalizedScalarComparison as Cmp,
@@ -9497,7 +8980,6 @@ fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm(
     let u64_closed =
         ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(u64_ty)).unwrap();
 
-    let v = |n: u64| ValueId::new(n).unwrap();
     let run_wide_with_inputs = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>,
                                 wide_vals: &[(ValueId, usize)],
                                 types: &[(ValueId, ClosedScalarType)],
@@ -9769,8 +9251,8 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -9925,7 +9407,7 @@ fn runtime_helpers_deduplicate_and_preserve_allocatable_registers() {
     use legalized_operations::LegalizedExactIntegerOperator as Operator;
     use semantic_vocabulary::{BlockId, IntegerType};
 
-    let v = |raw: u64| ValueId::new(raw).unwrap();
+    let v = |raw: u64| vid(raw);
     let mut sel = selector();
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     // Emit ten repeated bitwise XORs and unsigned 64-bit divisions; each helper
@@ -9971,9 +9453,7 @@ fn runtime_helpers_deduplicate_and_preserve_allocatable_registers() {
             );
         }
     }
-    let fn_call = [Instruction::Call(Label::Function(
-        MachineId::new(1).unwrap(),
-    ))];
+    let fn_call = [Instruction::Call(Label::Function(mid(1)))];
     let fn_block = super::operands::block(block_id, Vec::new(), &fn_call);
     assert_eq!(fn_block.instructions.len(), 1);
     assert!(fn_block.instructions[0].call);
@@ -9990,7 +9470,7 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
     use super::integer::BitwiseOp;
     use semantic_vocabulary::{ClosedIntegerType, IntegerSign, IntegerType};
 
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let v = |id: u64| vid(id);
     let u64_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let i64_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
     let u8_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
@@ -10168,7 +9648,7 @@ fn wide_128_bit_saturating_arithmetic_executes_signed_and_unsigned() {
     use legalized_operations::LegalizedSaturatingOperator as SatOp;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
-    let v = |id: u64| ValueId::new(id).unwrap();
+    let v = |id: u64| vid(id);
     let u128_int = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
     let i128_int = IntegerType::new(IntegerSign::Signed, 128).unwrap();
     let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
@@ -10295,8 +9775,8 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -10426,8 +9906,8 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -10554,8 +10034,8 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerUnaryOperation as UnOp;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -10674,8 +10154,8 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -10811,8 +10291,8 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -10942,8 +10422,8 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -11100,8 +10580,8 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -11323,8 +10803,8 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedIntegerTernaryOperation as TernOp;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
+    let v = |n: u64| vid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -11453,8 +10933,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     };
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -11464,74 +10943,22 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     let run_bin = |op: BinOp, a: &[u8], b: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
         sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
-        for (idx, chunk) in a.chunks(8).enumerate() {
-            let mut bytes = [0u8; 8];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            sel.local_address(p(1)).unwrap();
-            sel.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
-                Instruction::Store(SCRATCH, RIGHT_SCRATCH),
-            ]);
-        }
-        for (idx, chunk) in b.chunks(8).enumerate() {
-            let mut bytes = [0u8; 8];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            sel.local_address(p(2)).unwrap();
-            sel.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
-                Instruction::Store(SCRATCH, RIGHT_SCRATCH),
-            ]);
-        }
+        write_packed_bytes(&mut sel, p(1), a);
+        write_packed_bytes(&mut sel, p(2), b);
         sel.packed_float_binary(p(3), op, &arg(p(1)), &arg(p(2)))
             .unwrap();
-        let word_count = out_len / 8;
-        let mut out = vec![0u8; out_len];
-        for w in 0..word_count {
-            let mut code = sel.code.clone();
-            code.extend([
-                Instruction::LocalAddress(16 + w),
-                Instruction::Load(Value(v(90)), SCRATCH),
-            ]);
-            let val = eval_selected_with_locals(&code, &[], v(90), 24).unwrap();
-            out[w * 8..(w + 1) * 8].copy_from_slice(&val.to_le_bytes());
-        }
-        out
+        read_packed_bytes(&sel, 16, out_len, 24)
     };
 
     let run_tern = |op: TernOp, a: &[u8], b: &[u8], c: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
         sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16), (p(4), 24)]);
         for (place, data) in [(p(1), a), (p(2), b), (p(3), c)] {
-            for (idx, chunk) in data.chunks(8).enumerate() {
-                let mut bytes = [0u8; 8];
-                bytes[..chunk.len()].copy_from_slice(chunk);
-                sel.local_address(place).unwrap();
-                sel.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
-                    Instruction::Store(SCRATCH, RIGHT_SCRATCH),
-                ]);
-            }
+            write_packed_bytes(&mut sel, place, data);
         }
         sel.packed_float_ternary(p(4), op, &arg(p(1)), &arg(p(2)), &arg(p(3)))
             .unwrap();
-        let word_count = out_len / 8;
-        let mut out = vec![0u8; out_len];
-        for w in 0..word_count {
-            let mut code = sel.code.clone();
-            code.extend([
-                Instruction::LocalAddress(24 + w),
-                Instruction::Load(Value(v(90)), SCRATCH),
-            ]);
-            let val = eval_selected_with_locals(&code, &[], v(90), 32).unwrap();
-            out[w * 8..(w + 1) * 8].copy_from_slice(&val.to_le_bytes());
-        }
-        out
+        read_packed_bytes(&sel, 24, out_len, 32)
     };
 
     let pack_f32 = |vals: &[f32]| -> Vec<u8> {
@@ -11815,8 +11242,7 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     use semantic_vocabulary::PackedFloatUnaryOperation as UnOp;
     use terminal_psi::{StructuralAccess, StructuralArgument};
 
-    let p = |n: u64| PlaceId::new(n).unwrap();
-    let v = |n: u64| ValueId::new(n).unwrap();
+    let p = |n: u64| pid(n);
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
@@ -11826,31 +11252,9 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     let run_un = |op: UnOp, src: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
         sel.set_locals(vec![(p(1), 0), (p(2), 8)]);
-        for (idx, chunk) in src.chunks(8).enumerate() {
-            let mut bytes = [0u8; 8];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            sel.local_address(p(1)).unwrap();
-            sel.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
-                Instruction::Store(SCRATCH, RIGHT_SCRATCH),
-            ]);
-        }
+        write_packed_bytes(&mut sel, p(1), src);
         sel.packed_float_unary(p(2), op, &arg(p(1))).unwrap();
-        let word_count = out_len.div_ceil(8);
-        let mut out = vec![0u8; word_count * 8];
-        for w in 0..word_count {
-            let mut code = sel.code.clone();
-            code.extend([
-                Instruction::LocalAddress(8 + w),
-                Instruction::Load(Value(v(90)), SCRATCH),
-            ]);
-            let val = eval_selected_with_locals(&code, &[], v(90), 16).unwrap();
-            out[w * 8..(w + 1) * 8].copy_from_slice(&val.to_le_bytes());
-        }
-        out.truncate(out_len);
-        out
+        read_packed_bytes(&sel, 8, out_len, 16)
     };
 
     let pack_f32 = |vals: &[f32]| -> Vec<u8> {
