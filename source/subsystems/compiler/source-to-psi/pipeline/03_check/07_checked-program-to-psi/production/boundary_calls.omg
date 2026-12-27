@@ -521,12 +521,36 @@ public machine is_process_exit_call(
     }
 }
 
+// A terminal call has no destination, but its declaration still needs
+// the exact structural result and its checked empty-domain predicate.
+machine empty_result(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    program: @|ir|::LoweredProgram,
+    ty: u32,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> |calling|::BoundaryCallResultWire {
+    let missing: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { .. };
+    transition |storage|::declare(resolved, typed, program, ty, false, map, input) {
+        |storage|::Declaration::Ready { id } if id != 0 && id <= input.structural_type_count && id <= input.structural_types.length && |codec|::has_empty_domain(input, id) ->
+            |calling|::BoundaryCallResultWire {
+                tag: |tags|::CALL_RESULT_STRUCTURAL,
+                structural_type: id,
+                multiplicity: input.structural_types[id - 1].multiplicity,
+                ..
+            },
+        _ -> missing
+    }
+}
+
 public machine declare_process_exit(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     caller_may_block: bool8,
+    map: @mutable |storage|::TypeMap,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
@@ -558,7 +582,6 @@ public machine declare_process_exit(
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
             let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
-            let outcome: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. };
             transition {
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
                 old != 0 -> old,
@@ -568,7 +591,11 @@ public machine declare_process_exit(
                 _ -> {
                     input.boundary_param_order[order] = |calling|::PARAMETER_KIND_SCALAR;
                     input.boundary_param_order_count = order + 1;
-                    declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, structural, may_block, catalog, input)
+                    let outcome: |calling|::BoundaryCallResultWire = empty_result(resolved, typed, program, inst.type_id as u32, map, input);
+                    transition outcome.tag == |tags|::CALL_RESULT_STRUCTURAL {
+                        true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, structural, may_block, catalog, input),
+                        false -> 0
+                    }
                 }
             }
         }
@@ -670,26 +697,14 @@ public machine emit(
             };
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
-            // The declaration keeps the empty result's proof even though
-            // the call has no continuation and allocates no result place.
             let empty: bool8 = |storage|::is_uninhabited(typed, program, sig_ret);
-            let declared_result: u64 = match empty {
-                false -> shape.storage,
-                true ->
-                    match |storage|::declare(resolved, typed, program, sig_ret, false, map, input) {
-                        |storage|::Declaration::Ready { id } -> id,
-                        _ -> 0
-                    }
-            };
             let outcome: |calling|::BoundaryCallResultWire = match {
-                declared_result != 0 && declared_result <= input.structural_type_count && declared_result <= input.structural_types.length ->
+                empty -> empty_result(resolved, typed, program, sig_ret, map, input),
+                shape.storage != 0 ->
                     |calling|::BoundaryCallResultWire {
                         tag: |tags|::CALL_RESULT_STRUCTURAL,
-                        structural_type: declared_result,
-                        multiplicity: match empty {
-                            true -> input.structural_types[declared_result - 1].multiplicity,
-                            false -> shape.multiplicity
-                        },
+                        structural_type: shape.storage,
+                        multiplicity: shape.multiplicity,
                         ..
                     },
                 (inst.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
@@ -698,7 +713,7 @@ public machine emit(
             };
             let core_borrow: bool8 = core_memory_returns_reference(lookup_core_memory_execution(@resolved.primitives, row.symbol));
             transition {
-                (empty || shape.storage != 0) && outcome.tag != |tags|::CALL_RESULT_STRUCTURAL -> |args|::Emitted { .. },
+                empty && outcome.tag != |tags|::CALL_RESULT_STRUCTURAL -> |args|::Emitted { .. },
                 row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
                     |args|::Emitted { .. },
                 selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },

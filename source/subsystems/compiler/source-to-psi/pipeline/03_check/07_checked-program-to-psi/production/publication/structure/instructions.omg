@@ -1295,6 +1295,7 @@ machine emit_process_exit_call(
                         program,
                         inst_slot,
                         state.caller_may_block,
+                        @mutable arenas.storage_types,
                         @mutable workspace.boundaries,
                         @mutable workspace.input
                     );

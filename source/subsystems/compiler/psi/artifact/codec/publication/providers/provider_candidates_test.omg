@@ -693,6 +693,26 @@ public machine test_process_exit_links_to_its_checked_requirement(
     row.source.requirement = member;
     bufs.input.boundary_machines[1] = row;
     bufs.input.boundary_machine_count = 2;
+    bufs.input.machine_service_ids[0] = 1;
+    bufs.input.machine_service_id_count = 1;
+    bufs.input.machines[0].service_reach_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32u16) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42,
+        ..
+    };
+    bufs.input.op_count = 1;
+    bufs.input.blocks.rows[0].op_count = 1;
+    bufs.input.external_exits[0] = |canon|::PublishedExternalExit {
+        block_slot: 0,
+        edge_id: 1,
+        boundary_id: 2,
+        kind: |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1
+    };
+    bufs.input.external_exit_count = 1;
     check(!publish(bufs));
     check(|canon|::push_empty_domain(@mutable bufs.input, slot + 1));
     check(publish(bufs));
@@ -701,6 +721,8 @@ public machine test_process_exit_links_to_its_checked_requirement(
     bufs.input.boundary_machines[1].result.tag = |tags|::CALL_RESULT_STRUCTURAL;
     check(publish(bufs));
     check(bufs.scratch.boundary_sources[0].execution.id == 5);
+    bufs.input.external_exits[0].boundary_id = 5;
+    check(publish(bufs));
     bufs.input.boundary_machines[0].source.execution.id = 2;
     check(!publish(bufs));
     bufs.input.boundary_machines[0].source.execution.id = 3;

@@ -326,9 +326,16 @@ machine validate_external_exits(
                             let be_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
                             let no_ext_conflict: bool8 = be_idx >= input.block_ext_count || (input.block_exts[be_idx].term_kind == 0u8 && !input.block_exts[be_idx].has_cleanup_override);
                             let sp0: u64 = bm.first_scalar_param;
+                            // The terminator carries no result place. A declared
+                            // result must prove that normal return is impossible.
+                            let no_return: bool8 = match bm.result.tag {
+                                |decl_tags|::CALL_RESULT_STRUCTURAL -> |canon|::has_empty_domain(input, bm.result.structural_type),
+                                |decl_tags|::CALL_RESULT_UNIT -> !bm.source.present,
+                                _ -> false
+                            };
                             transition no_ext_conflict && bm.role == |acall|::BOUNDARY_ROLE_CALLABLE && bm.completion == |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT
-                                    && bm.result.tag == |decl_tags|::CALL_RESULT_UNIT && bm.scalar_param_count == 1u64 && bm.struct_param_count == 0u64
-                                    && bm.param_order_count == 1u64 && sp0 < input.boundary_scalar_param_count && sp0 < |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
+                                    && no_return && bm.scalar_param_count == 1u64 && bm.struct_param_count == 0u64 && bm.param_order_count == 1u64
+                                    && sp0 < input.boundary_scalar_param_count && sp0 < |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
                                 false -> false,
                                 true -> {
                                     let first_param: |places|::ScalarTypeWire = input.boundary_scalar_params[sp0];
