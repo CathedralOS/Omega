@@ -1437,6 +1437,26 @@ public machine test_admit_scalar_float_and_refusals(
     require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
 }
 
+machine expected_float_operand_type(
+    sub_op: u8
+) -> u8 {
+    let outcome: u8 = match {
+        sub_op <= |abstract_ir|::FLOAT_OP_CMP_GE_F64 ->
+            match (sub_op & 1u8) != 0u8 {
+                true -> |abstract_ir|::SCALAR_TYPE_F64,
+                false -> |abstract_ir|::SCALAR_TYPE_F32
+            },
+        sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F64 -> |abstract_ir|::SCALAR_TYPE_I32,
+        sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F64 -> |abstract_ir|::SCALAR_TYPE_I64,
+        sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_F32_TO_F64 ->
+            |abstract_ir|::SCALAR_TYPE_F32,
+        sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_F64_TO_F32 ->
+            |abstract_ir|::SCALAR_TYPE_F64,
+        _ -> |abstract_ir|::SCALAR_TYPE_INVALID
+    };
+    outcome
+}
+
 machine verify_scalar_float_sub_op_twins(
     bufs: @mutable AdmitTestBufs,
     sub_op: u8
@@ -1450,6 +1470,11 @@ machine verify_scalar_float_sub_op_twins(
         false -> {},
         true -> {
             let expected_result: u8 = |abstract_ir|::float_op_result_type(sub_op);
+            let expected_operand: u8 = expected_float_operand_type(sub_op);
+            let wrong_operand: u8 = match expected_operand == |abstract_ir|::SCALAR_TYPE_F64 {
+                true -> |abstract_ir|::SCALAR_TYPE_F32,
+                false -> |abstract_ir|::SCALAR_TYPE_F64
+            };
             let is_binary: bool8 = |abstract_ir|::float_op_is_binary(sub_op);
             let wrong_result: u8 = match expected_result == |abstract_ir|::SCALAR_TYPE_F64 {
                 true -> |abstract_ir|::SCALAR_TYPE_F32,
@@ -1464,7 +1489,10 @@ machine verify_scalar_float_sub_op_twins(
                 false -> 2u64
             };
 
-            // Positive twin: canonical catalog entry admits expected result and arity.
+            bufs.ad_ops[0].result_scalar_type = expected_operand;
+            bufs.ad_ops[1].result_scalar_type = expected_operand;
+
+            // Positive twin: canonical catalog entry admits matching operand types, result type, and arity.
             bufs.ad_fns[0].result_scalar_type = expected_result;
             bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
@@ -1497,13 +1525,30 @@ machine verify_scalar_float_sub_op_twins(
             bufs.ad_ops[2].right_value_id = right_id;
             require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
+            // Negative twin 4: mismatched left defining-op scalar type fails closed.
+            bufs.ad_fns[0].result_scalar_type = expected_result;
+            bufs.ad_ops[2].result_scalar_type = expected_result;
+            bufs.ad_ops[0].result_scalar_type = wrong_operand;
+            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+            // Negative twin 5 (binary): mismatched right defining-op scalar type fails closed.
+            bufs.ad_ops[0].result_scalar_type = expected_operand;
+            match is_binary {
+                true -> {
+                    bufs.ad_ops[1].result_scalar_type = wrong_operand;
+                    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+                    bufs.ad_ops[1].result_scalar_type = expected_operand;
+                },
+                false -> {}
+            };
+
             verify_scalar_float_sub_op_twins(bufs, sub_op + 1u8);
         }
     };
 }
 
 // Every `FLOAT_OP_*` sub-opcode (0..29) resolves through `backend_numeric_intrinsics`
-// with exact result type and arity, and refuses mismatched result types or arities.
+// with exact operand types, result type, and arity, and refuses mismatches.
 public machine test_admit_scalar_float_catalog_twins(
     bufs: @mutable AdmitTestBufs
 )
@@ -1518,7 +1563,7 @@ public machine test_admit_scalar_float_catalog_twins(
     bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 1u64,
@@ -1527,11 +1572,248 @@ public machine test_admit_scalar_float_catalog_twins(
     bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         has_immediate: true,
         immediate_magnitude: 2u64,
         ..
     };
     verify_scalar_float_sub_op_twins(bufs, 0u8);
+}
+
+// Cross-block float operand checking admits matching prior defs and untracked params,
+// and refuses cross-block type mismatches and conflicting duplicate defining ops.
+public machine test_admit_scalar_float_cross_block_and_conflict_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.block_count = 2u64;
+    bufs.input_program.operation_count = 3u64;
+    bufs.ad_fns[0].blocks_len = 2u64;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_blks[0].operations_start = 0u32;
+    bufs.ad_blks[0].operations_len = 2u32;
+    bufs.ad_blks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.ad_blks[0].true_target_block = 2u64;
+    bufs.ad_blks[0].terminator_value_id = 0u32;
+    bufs.ad_blks[1] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 2u32,
+        operations_len: 1u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 3u32,
+        ..
+    };
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 1u64,
+        ..
+    };
+    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 2u64,
+        ..
+    };
+    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F64 as u64,
+        ..
+    };
+    // Positive twin 1: matching cross-block F64 operands admit.
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+
+    // Positive twin 2: untracked parameter value id (99) is soundly permitted.
+    bufs.ad_ops[2].left_value_id = 99u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+
+    // Negative twin 1: cross-block F32 operand feeding ADD_F64 fails closed.
+    bufs.ad_ops[2].left_value_id = 1u64;
+    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 2: conflicting duplicate defining ops for value id 1 fail closed.
+    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_ops[1].result_value_id = 1u64;
+    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_ops[2].right_value_id = 99u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+// `resolve_declaration` rejects invalid custody boundary/execution kinds, and
+// bitwise / NOT ops require integer (or bool for NOT) results and valid operands.
+public machine test_admit_custody_kinds_and_bitwise_not_twins(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 3u64;
+    bufs.ad_blks[0].operations_len = 3u32;
+    bufs.ad_blks[0].terminator_value_id = 3u32;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 3u64,
+        ..
+    };
+    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        ..
+    };
+    // Positive twin 1: valid register-register BIT_AND on U64.
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+
+    // Positive twin 2: valid register-immediate BIT_AND on U64 (AArch64 logical imm form).
+    bufs.ad_ops[2].right_value_id = 0u64;
+    bufs.ad_ops[2].has_immediate = true;
+    bufs.ad_ops[2].immediate_magnitude = 255u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+
+    // Negative twin 1: both immediate and right_value_id fails closed.
+    bufs.ad_ops[2].right_value_id = 2u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 2: non-integer BIT_AND result fails closed.
+    bufs.ad_ops[2].has_immediate = false;
+    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 3: BIT_AND missing left_value_id fails closed.
+    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[2].left_value_id = 0u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 4: ADMIT_OP_NOT missing left_value_id fails closed.
+    bufs.ad_ops[2].operation_kind = |abstract_ir|::ADMIT_OP_NOT;
+    bufs.ad_ops[2].right_value_id = 0u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Positive twin 3: ADMIT_OP_NOT with valid left_value_id admits.
+    bufs.ad_ops[2].left_value_id = 1u64;
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+
+    // Negative twins 5 & 6: invalid custody boundary_kind and execution_kind fail closed.
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
+            custody_package_id: 0u32,
+            trait_has_package: false,
+            trait_package_id: 0u32,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: 99u64,
+            execution_kind: |target_supply|::EXECUTION_KIND_PROVIDER,
+            semantic_declaration_hash: 111u64,
+            machine_identity_hash: 222u64,
+            callable_identity_hash: 333u64
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            has_owner_filter: false,
+            binding_kind: |call_plans|::BINDING_IMPORT,
+            entry_control: |call_plans|::CTRL_CALL_RETURN,
+            syscall_immediate: 0u32,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 501u64,
+            settled_abi_1: 0u64,
+            settled_target_1: 0u64,
+            settled_owner_1: 0u64,
+            settled_app_1: 0u64,
+            policy_instance_count: 0u64,
+            policy_declaring_app_0: 0u64
+        }
+    };
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
+            custody_package_id: 0u32,
+            trait_has_package: false,
+            trait_package_id: 0u32,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: |target_supply|::BOUNDARY_KIND_MACHINE,
+            execution_kind: 19u64,
+            semantic_declaration_hash: 111u64,
+            machine_identity_hash: 222u64,
+            callable_identity_hash: 333u64
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            has_owner_filter: false,
+            binding_kind: |call_plans|::BINDING_IMPORT,
+            entry_control: |call_plans|::CTRL_CALL_RETURN,
+            syscall_immediate: 0u32,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 501u64,
+            settled_abi_1: 0u64,
+            settled_target_1: 0u64,
+            settled_owner_1: 0u64,
+            settled_app_1: 0u64,
+            policy_instance_count: 0u64,
+            policy_declaring_app_0: 0u64
+        }
+    };
+    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
 }

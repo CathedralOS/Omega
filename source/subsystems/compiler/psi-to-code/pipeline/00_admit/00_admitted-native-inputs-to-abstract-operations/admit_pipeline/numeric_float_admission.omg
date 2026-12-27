@@ -181,10 +181,14 @@ machine scalar_type_to_desc(
     outcome
 }
 
-public machine admit_scalar_float_op(
+public machine admit_scalar_float_op_with_operands(
     sub_op_raw: u64,
     result_scalar_type: u8,
-    has_right: bool8
+    has_right: bool8,
+    has_left_type: bool8,
+    left_scalar_type: u8,
+    has_right_type: bool8,
+    right_scalar_type: u8
 ) -> bool8 {
     let outcome: bool8 = match sub_op_raw < (|abstract_ir|::FLOAT_OP_COUNT as u64) {
         false -> false,
@@ -200,13 +204,23 @@ public machine admit_scalar_float_op(
                         true -> false,
                         false -> {
                             let resolved: |ni_cat|::OptRealization = |ni_cat|::catalog_realization(spec.identity, false, 0u8);
-                            match !resolved.some {
+                            let left_opt: OptScalarDesc = match has_left_type {
+                                true -> scalar_type_to_desc(left_scalar_type),
+                                false -> OptScalarDesc { some: true, value: spec.params[0] }
+                            };
+                            let right_opt: OptScalarDesc = match has_right && has_right_type {
+                                true -> scalar_type_to_desc(right_scalar_type),
+                                false -> OptScalarDesc { some: true, value: spec.params[1] }
+                            };
+                            match !resolved.some || !left_opt.some || !right_opt.some {
                                 true -> false,
-                                false ->
+                                false -> {
+                                    let checked_params: [|sc|::ScalarTypeDesc; 2] = [left_opt.value, right_opt.value];
                                     match spec.param_count == 2u64 {
-                                        true -> |ni_cat|::realization_signature_matches(resolved.value, @spec.params[..2u64], result_opt.value),
-                                        false -> |ni_cat|::realization_signature_matches(resolved.value, @spec.params[..1u64], result_opt.value)
+                                        true -> |ni_cat|::realization_signature_matches(resolved.value, @checked_params[..2u64], result_opt.value),
+                                        false -> |ni_cat|::realization_signature_matches(resolved.value, @checked_params[..1u64], result_opt.value)
                                     }
+                                }
                             }
                         }
                     }
@@ -215,4 +229,12 @@ public machine admit_scalar_float_op(
         }
     };
     outcome
+}
+
+public machine admit_scalar_float_op(
+    sub_op_raw: u64,
+    result_scalar_type: u8,
+    has_right: bool8
+) -> bool8 {
+    admit_scalar_float_op_with_operands(sub_op_raw, result_scalar_type, has_right, false, 0u8, false, 0u8)
 }
