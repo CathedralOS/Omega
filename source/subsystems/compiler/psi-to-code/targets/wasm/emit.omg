@@ -3139,16 +3139,16 @@ public machine validate_function_wasm_ops(
                     },
                     |atomics|::OP_CALL -> {
                         let callee_idx: u64 = instruction.imm_u32 as u64;
-                        transition callee_idx >= fn_count {
+                        match callee_idx >= fn_count {
                             true -> mismatch(checker_state),
                             false -> {
                                 let callee_ft: |module_codec|::WasmFuncTypeSpan = func_types[callee_idx];
                                 let p_start: u64 = callee_ft.param_start;
                                 let p_count: u64 = callee_ft.param_count;
-                                transition p_start > val_type_pool.length {
+                                match p_start > val_type_pool.length {
                                     true -> mismatch(checker_state),
                                     false -> {
-                                        transition p_count > val_type_pool.length - p_start {
+                                        match p_count > val_type_pool.length - p_start {
                                             true -> mismatch(checker_state),
                                             false -> {
                                                 let after_params: |validator|::StackCheckerState = pop_call_params_reverse(
