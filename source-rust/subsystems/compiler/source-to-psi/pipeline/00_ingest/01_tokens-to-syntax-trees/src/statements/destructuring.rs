@@ -448,7 +448,9 @@ mod tests {
         let mut trees = SyntaxTrees::new(source_id);
         let mut parse = |source: &str| {
             let tokens = Lexer::new(source).tokenize().unwrap();
-            let input = Input::new(source_id, &tokens, &mut trees);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(source_id, &tokens, &structure, &mut trees);
             let before = trees.expressions.expression_count();
             let Some((statements, _)) = parse_data_pattern_let(&mut trees, input).unwrap() else {
                 assert_eq!(trees.expressions.expression_count(), before);
@@ -507,7 +509,9 @@ mod tests {
             .unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (first, duplicate) = named_rows(&mut syntax, input).unwrap();
         let Err(error) = named_rows(&mut syntax, duplicate) else {
             panic!("a repeated binding must reject the pattern");
@@ -538,7 +542,9 @@ mod tests {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let source_id = SourceId::default();
             let mut trees = SyntaxTrees::new(source_id);
-            let input = Input::new(source_id, &tokens, &mut trees);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(source_id, &tokens, &structure, &mut trees);
             assert_eq!(names_pattern_head(input), expected, "{source}");
         }
     }
@@ -582,7 +588,9 @@ mod tests {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let source_id = SourceId::default();
             let mut trees = SyntaxTrees::new(source_id);
-            let input = Input::new(source_id, &tokens, &mut trees);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(source_id, &tokens, &structure, &mut trees);
             assert_eq!(opens_proof_output_binding(input), expected, "{source}");
         }
     }

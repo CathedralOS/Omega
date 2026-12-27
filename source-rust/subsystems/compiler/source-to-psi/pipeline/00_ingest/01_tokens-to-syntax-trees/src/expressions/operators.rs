@@ -648,7 +648,7 @@ fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
     };
     match token.kind {
         tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-            crate::token_input::delimiters::starts_parenthesized_call(rest.compact_kinds())
+            crate::token_input::delimiters::starts_parenthesized_call(rest)
         }
         tokens::TokenKind::NumericLiteral(_)
         | tokens::TokenKind::StringLiteral

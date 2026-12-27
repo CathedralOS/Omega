@@ -116,15 +116,19 @@ enum ExtentResult {
 /// Only a closed chain of nullary, unconditional returns can be folded here.
 /// Keep each callee in the normal worklist for body and provider checking.
 fn extent_result(
-    syntax: &SyntaxTrees,
-    dense: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     providers: &[ExplicitProviderBinding],
     mut expression: ExpressionHandle,
+    stack: &mut Vec<ExpressionHandle>,
 ) -> Option<ExtentResult> {
-    let mut stack = Vec::new();
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index: dense,
+        resolved,
+        typed,
+        index,
+    } = inputs;
+    stack.clear();
     loop {
         let Some(call) = syntax.expressions.call_if_present(expression) else {
             return Some(ExtentResult::Value(expression));
@@ -270,35 +274,32 @@ pub(super) fn prepare_called_extents(
     providers: &[ExplicitProviderBinding],
     prepared: &mut PreparedSideTable,
 ) {
+    let mut stack = Vec::new();
+    let inputs = IndexedPreparationInputs {
+        syntax,
+        dense_index: dense,
+        resolved,
+        typed,
+        index,
+    };
     for &expression in &index.fixed_array_extent_calls {
         let Some(slot) = dense.expression_slot(expression) else {
             continue;
         };
-        let result =
-            match extent_result(syntax, dense, resolved, typed, index, providers, expression) {
-                Some(ExtentResult::Value(result)) => result,
-                Some(ExtentResult::UnboundProvider) => {
-                    prepared.unbound_extent_slots.push(slot);
-                    continue;
-                }
-                None => continue,
-            };
-        if let Some(value) = evaluate_const_expression(
-            IndexedPreparationInputs {
-                syntax,
-                dense_index: dense,
-                resolved,
-                typed,
-                index,
-            },
-            prepared,
-            result,
-            false,
-            0,
-        ) && matches!(
-            prepared.const_value(value),
-            Some(PreparedConstValue::Uint(_))
-        ) {
+        let result = match extent_result(inputs, providers, expression, &mut stack) {
+            Some(ExtentResult::Value(result)) => result,
+            Some(ExtentResult::UnboundProvider) => {
+                prepared.unbound_extent_slots.push(slot);
+                continue;
+            }
+            None => continue,
+        };
+        if let Some(value) = evaluate_const_expression(inputs, prepared, result, false, 0)
+            && matches!(
+                prepared.const_value(value),
+                Some(PreparedConstValue::Uint(_))
+            )
+        {
             prepared.record_expression_const(slot, value);
         }
     }

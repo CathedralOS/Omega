@@ -160,7 +160,7 @@ fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
     if after_name.at_name_like() {
         return true;
     }
-    let Some(closing) = closing_parenthesis(after_name.compact_kinds()) else {
+    let Some(closing) = closing_parenthesis(after_name) else {
         return false;
     };
     // An ordinary entry(...) call is a statement unless a signature or body follows.

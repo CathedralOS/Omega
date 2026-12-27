@@ -355,6 +355,67 @@ pub fn type_resolved_member_types(
     })
 }
 
+/// Append-only rows grouped in registration order. A nested declaration
+/// can interleave owners. One link per row avoids allocating a list for
+/// each owner, and the indices stay valid across backfills.
+#[derive(Clone, Copy, Debug)]
+struct RowChain {
+    first: u32,
+    last: u32,
+    count: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RowGroups<Key: arena::FnvKey> {
+    groups: FlatFnvMap<Key, RowChain>,
+    next: Vec<u32>,
+}
+
+impl<Key: arena::FnvKey> RowGroups<Key> {
+    fn append(&mut self, key: Key) {
+        let row = u32::try_from(self.next.len()).expect("declaration index fits u32");
+        assert_ne!(row, u32::MAX, "declaration index exhausted");
+        self.next.push(u32::MAX);
+        if let Some(chain) = self.groups.get_mut(key) {
+            self.next[chain.last as usize] = row;
+            chain.last = row;
+            chain.count += 1;
+        } else {
+            self.groups.insert(
+                key,
+                RowChain {
+                    first: row,
+                    last: row,
+                    count: 1,
+                },
+            );
+        }
+    }
+
+    fn indices(&self, key: Key) -> impl Iterator<Item = usize> + Clone + '_ {
+        let mut row = self.groups.get(key).map_or(u32::MAX, |chain| chain.first);
+        std::iter::from_fn(move || {
+            let index = row as usize;
+            row = *self.next.get(index)?;
+            Some(index)
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct PublicDomains {
+    sources: RowGroups<usize>,
+    symbols: Vec<SymbolId>,
+}
+
+impl PublicDomains {
+    fn symbols_in(&self, source: usize) -> impl Iterator<Item = SymbolId> + '_ {
+        self.sources
+            .indices(source)
+            .map(|index| self.symbols[index])
+    }
+}
+
 fn new_typer<'input>(
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
@@ -364,7 +425,7 @@ fn new_typer<'input>(
     // Index the frozen roots before registration. Forward references can be
     // queried while lowering declarations, including in member-only queries.
     // Keep the first root for shared scope symbols, just like a source-order scan.
-    let mut domains_by_source = FlatFnvMap::<usize, Vec<SymbolId>>::new();
+    let mut domains_by_source = PublicDomains::default();
     let mut constant_slots = 0;
     let mut all_domain_items = Vec::new();
     let mut type_alias_items = Vec::new();
@@ -388,11 +449,8 @@ fn new_typer<'input>(
                 && domain.is_public
             {
                 let source = domain.name.source_span().source_id.0;
-                if let Some(domains) = domains_by_source.get_mut(source) {
-                    domains.push(symbol);
-                } else {
-                    domains_by_source.insert(source, vec![symbol]);
-                }
+                domains_by_source.sources.append(source);
+                domains_by_source.symbols.push(symbol);
             }
             let index = symbol.zero_based_index();
             if matches!(ast.items.item(handle), Item::Const(_)) {
@@ -425,11 +483,7 @@ fn new_typer<'input>(
     // Only a fresh declaration pass needs to defer implementation checks.
     // Appended Build bodies already have the installed conformances.
     typer.pending_data_implementations = Some(Vec::new());
-    let mut frozen_domains_by_source = FlatFnvMap::with_capacity(domains_by_source.len());
-    for (source, domains) in domains_by_source.iter() {
-        frozen_domains_by_source.insert(*source, std::sync::Arc::from(domains.as_slice()));
-    }
-    typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(frozen_domains_by_source));
+    typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
     typer.all_domain_items = DeclarationSlice::from_owned(all_domain_items);
     typer.type_alias_items = DeclarationSlice::from_owned(type_alias_items);
     typer.const_values_by_symbol.resize(constant_slots, None);
@@ -485,6 +539,7 @@ fn empty_typer<'input>(
         conformance_owners: DeclarationSlice::default(),
         attached_methods: DeclarationTable::default(),
         active_machine_states: Vec::new(),
+        signature_parameters: Vec::new(),
         local_bindings: Vec::new(),
         domain_visits: std::cell::RefCell::new(arena::EpochMarks::new(0)),
         custody_work: Default::default(),
@@ -610,18 +665,14 @@ impl AffineLinearExpr {
 
     pub(super) fn normalize(&mut self) {
         self.terms.sort_unstable_by_key(|&(var, _)| var);
-        let mut merged: Vec<(u64, i128)> = Vec::with_capacity(self.terms.len());
-        for &(var, coeff) in &self.terms {
-            if let Some(last) = merged.last_mut()
-                && last.0 == var
-            {
-                last.1 = last.1.saturating_add(coeff);
-            } else {
-                merged.push((var, coeff));
+        self.terms.dedup_by(|later, earlier| {
+            if later.0 != earlier.0 {
+                return false;
             }
-        }
-        merged.retain(|&(_, coeff)| coeff != 0);
-        self.terms = merged;
+            earlier.1 = earlier.1.saturating_add(later.1);
+            true
+        });
+        self.terms.retain(|&(_, coefficient)| coefficient != 0);
         // Reduce by GCD to keep coefficients small under repeated elimination.
         let mut divisor = self.constant.unsigned_abs();
         for &(_, coeff) in &self.terms {
@@ -778,17 +829,12 @@ struct AttachedMethodEntry {
 #[derive(Debug, Default, Clone)]
 struct AttachedMethods {
     entries: Vec<AttachedMethodEntry>,
-    by_owner: FlatFnvMap<u32, Vec<usize>>,
+    by_owner: RowGroups<u32>,
 }
 
 impl AttachedMethods {
     fn push(&mut self, entry: AttachedMethodEntry) {
-        let index = self.entries.len();
-        if let Some(indices) = self.by_owner.get_mut(entry.owner_symbol) {
-            indices.push(index);
-        } else {
-            self.by_owner.insert(entry.owner_symbol, vec![index]);
-        }
+        self.by_owner.append(entry.owner_symbol);
         self.entries.push(entry);
     }
 
@@ -798,10 +844,9 @@ impl AttachedMethods {
         owner_symbol: u32,
         method_name: &str,
     ) -> Option<&AttachedMethodEntry> {
-        let indices = self.by_owner.get(owner_symbol)?;
-        indices
-            .iter()
-            .map(|&index| &self.entries[index])
+        self.by_owner
+            .indices(owner_symbol)
+            .map(|index| &self.entries[index])
             .find(|entry| entry.method_name.as_ref() == method_name)
     }
 }
@@ -1017,7 +1062,7 @@ struct SideTableTyper<'input> {
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
     deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
-    domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, std::sync::Arc<[SymbolId]>>>,
+    domains_by_source: DeclarationTable<'input, PublicDomains>,
     all_domain_items: DeclarationSlice<'input, ItemHandle>,
     type_alias_items: DeclarationSlice<'input, ItemHandle>,
     ast: &'input SyntaxTrees,
@@ -1078,6 +1123,7 @@ struct SideTableTyper<'input> {
     conformance_owners: DeclarationSlice<'input, u32>,
     attached_methods: DeclarationTable<'input, AttachedMethods>,
     active_machine_states: Vec<(&'input str, TypeId)>,
+    signature_parameters: Vec<TypeId>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
     domain_visits: std::cell::RefCell<arena::EpochMarks>,
     custody_work: std::cell::RefCell<arena::Arena<(ExpressionHandle, bool)>>,

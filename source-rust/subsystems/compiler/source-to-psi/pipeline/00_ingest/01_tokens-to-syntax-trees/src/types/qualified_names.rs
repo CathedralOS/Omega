@@ -80,8 +80,10 @@ fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
         let source: Arc<str> = format!(" {authored} :: /* gap */ <u8>").into();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let mut trees = SyntaxTrees::new(SourceId(17));
-        let file = crate::FileContext::default();
-        let mut input = Input::new(SourceId(17), &tokens, &mut trees);
+        let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let mut input = Input::new(SourceId(17), &tokens, &structure, &mut trees);
         input.file = Some(&file);
         let (name, rest) = super::references::parse_static_name(input).unwrap();
         assert!(rest.at_expression_arguments());
@@ -95,11 +97,10 @@ fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
         }
         file.qualifiers
             .close_declaration(location.span, location.span, None);
-        let uses = file
-            .qualifiers
-            .take_occurrences(&trees, &Default::default());
+        file.qualifiers.finalize(&trees, &Default::default());
+        let uses = file.qualifiers.occurrences("wire").collect::<Vec<_>>();
         if authored.starts_with('|') {
-            let [("wire", usage)] = uses.as_slice() else {
+            let [usage] = uses.as_slice() else {
                 panic!("expected one file qualifier in {authored}");
             };
             assert_eq!(usage.offset, location.span.start);
@@ -121,18 +122,15 @@ fn incomplete_static_names_leave_no_file_qualifier() {
         let tokens = Lexer::new(source).tokenize().unwrap();
         let source_id = SourceId(17);
         let mut trees = SyntaxTrees::new(source_id);
-        let file = crate::FileContext::default();
-        let mut input = Input::new(source_id, &tokens, &mut trees);
+        let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let mut input = Input::new(source_id, &tokens, &structure, &mut trees);
         input.file = Some(&file);
         assert!(super::references::parse_static_name(input).is_err());
         let span = source_text::Span::new(0, source.len());
         file.qualifiers.close_declaration(span, span, None);
-        assert!(
-            file.qualifiers
-                .take_occurrences(&trees, &Default::default())
-                .is_empty(),
-            "{source}"
-        );
+        assert!(!file.qualifiers.has_uses(), "{source}");
     }
 }
 

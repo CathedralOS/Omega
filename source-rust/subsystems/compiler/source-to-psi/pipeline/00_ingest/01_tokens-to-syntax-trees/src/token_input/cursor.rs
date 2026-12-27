@@ -49,7 +49,7 @@ pub(crate) struct Input<'tokens, 'source> {
     start: u32, // Always points at a non-trivia token, or equals `end` when empty.
     end: u32, // Exclusive upper bound in `stream`; tightened by `slice_before` to bound sub-parses without reallocating.
     stream: &'tokens TokenStream<'source>,
-    ends: Option<&'tokens [u32]>, // Present for trivia-free Stage 01 streams: 1-load `ends[i]` with zero `skip_trivia_compact` loops.
+    structure: &'tokens tokens::TokenStructure,
     pub(crate) file: Option<&'tokens crate::FileContext<'tokens>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
     source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
     depth: u16,      // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
@@ -65,31 +65,37 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn new(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
+        structure: &'tokens tokens::TokenStructure,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {
-        Self::with_shared_source(source_id, stream, None, None, syntax_trees)
+        Self::with_shared_source(
+            source_id,
+            stream,
+            stream.shared_source(),
+            structure,
+            syntax_trees,
+        )
     }
 
     pub(crate) fn with_shared_source(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
-        shared_source: Option<Arc<str>>,
-        ends: Option<&'tokens [u32]>,
+        shared_source: Arc<str>,
+        structure: &'tokens tokens::TokenStructure,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {
-        let retained = shared_source.unwrap_or_else(|| stream.shared_source());
-        let source_owner = syntax_trees.text.retain(retained);
-        Self::with_source_owner(source_id, stream, ends, source_owner)
+        let source_owner = syntax_trees.text.retain(shared_source);
+        Self::with_source_owner(source_id, stream, structure, source_owner)
     }
 
     pub(crate) fn with_source_owner(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
-        ends: Option<&'tokens [u32]>,
+        structure: &'tokens tokens::TokenStructure,
         source_owner: Handle<syntax_trees::RetainedSource>,
     ) -> Self {
         let end = stream.len() as u32;
-        let start = if ends.is_some() {
+        let start = if structure.compacted() {
             0
         } else {
             skip_trivia_compact(stream.kinds_raw(), 0, end)
@@ -99,7 +105,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             start,
             end,
             stream,
-            ends,
+            structure,
             file: None,
             source_owner,
             depth: 0,
@@ -110,7 +116,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     fn skip_trivia(&self, index: u32, end: u32) -> u32 {
-        if self.ends.is_some() {
+        if self.structure.compacted() {
             index
         } else {
             skip_trivia_compact(self.stream.kinds_raw(), index, end)
@@ -120,13 +126,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     fn token_byte_range(&self, token_index: usize) -> (usize, usize) {
         let starts = self.stream.starts();
-        match self.ends {
-            Some(ends) => (starts[token_index] as usize, ends[token_index] as usize),
-            None => {
-                let pair = &starts[token_index..token_index + 2];
-                (pair[0] as usize, pair[1] as usize)
-            }
-        }
+        (
+            starts[token_index] as usize,
+            self.structure.token_end(starts, token_index),
+        )
     }
 
     #[inline(always)]
@@ -143,14 +146,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     pub(crate) fn is_contiguous_at(&self, offset: usize) -> bool {
-        let Some(ends) = self.ends else {
+        if !self.structure.compacted() {
             return true;
-        };
+        }
         let token_index = self.start as usize + offset;
         if token_index + 1 >= self.end as usize {
             return false;
         }
-        ends[token_index] == self.stream.starts()[token_index + 1]
+        self.structure.token_end(self.stream.starts(), token_index)
+            == self.stream.starts()[token_index + 1] as usize
     }
 
     #[inline(always)]
@@ -179,6 +183,18 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn len(&self) -> usize {
         (self.end - self.start) as usize
+    }
+
+    #[inline(always)]
+    pub(crate) fn structural_events(
+        self,
+        skip: usize,
+    ) -> impl Iterator<Item = (usize, u8, bool)> + 'tokens {
+        let start = self.start as usize;
+        let kinds = self.stream.kinds_raw();
+        self.structure
+            .events(start + skip, self.end as usize)
+            .map(move |(position, opens)| (position - start, kinds[position], opens))
     }
 
     #[inline(always)]
@@ -310,11 +326,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         debug_assert!(end >= self.start && end <= self.end);
         let starts = self.stream.starts();
         let byte_start = starts[self.start as usize] as usize;
-        let byte_end = if let Some(ends) = self.ends {
+        let byte_end = if self.structure.compacted() {
             if end == self.start {
                 byte_start
             } else {
-                ends[end as usize - 1] as usize
+                self.structure.token_end(starts, end as usize - 1)
             }
         } else {
             starts[end as usize] as usize
@@ -338,7 +354,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn iter_tokens(&self) -> TokenIter<'tokens, 'source> {
         TokenIter {
             stream: self.stream,
-            ends: self.ends,
+            structure: self.structure,
             index: self.start,
             end: self.end,
         }
@@ -352,7 +368,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     // The cursor starts on a grammar token. Trivia may separate every later pair.
     #[inline]
     fn peek_semantic_index(&self, lookahead_offset: usize) -> Option<u32> {
-        if self.ends.is_some() {
+        if self.structure.compacted() {
             let token_index = self.start.checked_add(lookahead_offset as u32)?;
             return (token_index < self.end).then_some(token_index);
         }
@@ -494,13 +510,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             rest.start >= self.start && rest.start <= self.end,
             "the remaining parser cursor must descend from the starting cursor"
         );
-        if let Some(ends) = self.ends {
+        if self.structure.compacted() {
             assert!(
                 self.start < rest.start,
                 "a consumed source span requires one semantic token"
             );
             let span_start = self.stream.starts()[self.start as usize] as usize;
-            let span_end = ends[rest.start as usize - 1] as usize;
+            let span_end = self
+                .structure
+                .token_end(self.stream.starts(), rest.start as usize - 1);
             return SourceSpan::new(self.source_id, Span::new(span_start, span_end));
         }
         let kinds = self.stream.kinds_raw();
@@ -639,9 +657,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn leading_paren_group_has_top_level_comma(&self) -> bool {
-        crate::token_input::delimiters::leading_paren_group_has_top_level_comma(
-            self.compact_kinds(),
-        )
+        crate::token_input::delimiters::leading_paren_group_has_top_level_comma(*self)
     }
 
     #[cold]
@@ -898,7 +914,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// caller asks this first and parses only a list whose end has the
     /// expected follower.
     pub(crate) fn after_static_argument_list(&self) -> Option<Self> {
-        let closing = closing_angle(self.compact_kinds(), BraceRole::OperandGroup)?;
+        let closing = closing_angle(*self, BraceRole::OperandGroup)?;
         Some(self.after_raw_prefix(closing + 1))
     }
 
@@ -1031,11 +1047,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     fn qualifier_tokens_contiguous(&self, start: usize) -> bool {
-        if let Some(ends) = self.ends {
+        if self.structure.compacted() {
             let starts = self.stream.starts();
-            ends[start] == starts[start + 1]
-                && ends[start + 1] == starts[start + 2]
-                && ends[start + 2] == starts[start + 3]
+            self.structure.token_end(starts, start) as u32 == starts[start + 1]
+                && self.structure.token_end(starts, start + 1) as u32 == starts[start + 2]
+                && self.structure.token_end(starts, start + 2) as u32 == starts[start + 3]
         } else {
             // Raw token streams keep trivia tokens in `kinds`, so checking
             // adjacent indices already proves no trivia sits between them.
@@ -1081,7 +1097,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
         let (alias_start, alias_end) = self.token_byte_range(start + 1);
         let (decl_start, decl_end) = self.token_byte_range(start + 4);
-        let alias = &self.stream.source_text()[alias_start..alias_end];
+        let alias = Span::new(alias_start, alias_end);
         let name = self.file_qualified_name_until(after_decl, alias, decl_end - decl_start);
         Some((name, after_decl))
     }
@@ -1114,22 +1130,22 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((alias, rest.take_path_separator()?))
     }
 
-    /// Keep the alias borrowed until the caller has accepted the complete path.
+    /// Keep the alias span until the caller has accepted the complete path.
     #[inline(always)]
     pub(crate) fn take_optional_file_qualifier(
         self,
-    ) -> ParseResult<'tokens, 'source, Option<&'tokens str>> {
+    ) -> ParseResult<'tokens, 'source, Option<Span>> {
         if !self.at_punctuation(PunctuationKind::Pipe) {
             return Ok((None, self));
         }
         let (alias, declaration) = self.file_qualified_declaration()?;
-        Ok((Some(self.token_spelling(alias.start as usize)), declaration))
+        Ok((Some(self.token_span(alias.start as usize)), declaration))
     }
 
     pub(crate) fn file_qualified_name_until(
         self,
         rest: Self,
-        alias: &'tokens str,
+        alias: Span,
         path_length: usize,
     ) -> Identifier {
         let name = self.path_name_until(rest, "|".len() + alias.len() + "|::".len() + path_length);
@@ -1146,7 +1162,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     ) -> Result<(Identifier, Identifier, Self), ParseError> {
         let (alias_start, declaration_start) = self.file_qualified_declaration()?;
         let (declaration, rest) = declaration_start.take_identifier()?;
-        let alias = self.token_spelling(alias_start.start as usize);
+        let alias = self.token_span(alias_start.start as usize);
         let head =
             self.file_qualified_name_until(rest, alias, declaration.source_span().span.len());
         Ok((head, declaration, rest))
@@ -1437,7 +1453,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
 pub(crate) struct TokenIter<'tokens, 'source> {
     stream: &'tokens TokenStream<'source>,
-    ends: Option<&'tokens [u32]>,
+    structure: &'tokens tokens::TokenStructure,
     index: u32,
     end: u32,
 }
@@ -1449,14 +1465,11 @@ impl Iterator for TokenIter<'_, '_> {
     fn next(&mut self) -> Option<Self::Item> {
         if self.index < self.end {
             let token_index = self.index as usize;
-            let span = if let Some(ends) = self.ends {
-                Span::new(
-                    self.stream.starts()[token_index] as usize,
-                    ends[token_index] as usize,
-                )
-            } else {
-                self.stream.span(token_index)
-            };
+            let starts = self.stream.starts();
+            let span = Span::new(
+                starts[token_index] as usize,
+                self.structure.token_end(starts, token_index),
+            );
             let token = TokenView {
                 index: self.index,
                 kind: self.stream.kind(token_index),

@@ -60,7 +60,7 @@ impl AngleTile {
             .slots
             .get_or_insert_with(|| self.links.insert_many(std::iter::repeat_n(0, ANGLE_SLOTS)));
         let links = self.links.span_mut_or_empty(span);
-        let closing = scan_angles(kinds, BraceRole::BodyBoundary, links)?;
+        let closing = scan_angles(input, BraceRole::BodyBoundary, links)?;
         links[0] = closing as u32;
         self.covered = closing.min(links.len());
         Some(closing)
@@ -70,24 +70,21 @@ impl AngleTile {
 /// Find the raw offset of the closing angle without parsing or rewinding.
 /// A group can contain comparisons, shifts and array semicolons. A brace
 /// groups a static argument but ends a declaration prefix outside operands.
-pub(crate) fn closing_angle(kinds: &[u8], braces: BraceRole) -> Option<usize> {
-    scan_angles(kinds, braces, &mut [])
+pub(crate) fn closing_angle(input: Input<'_, '_>, braces: BraceRole) -> Option<usize> {
+    scan_angles(input, braces, &mut [])
 }
 
 #[inline]
-fn scan_angles(kinds: &[u8], braces: BraceRole, links: &mut [u32]) -> Option<usize> {
+fn scan_angles(input: Input<'_, '_>, braces: BraceRole, links: &mut [u32]) -> Option<usize> {
     const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
-    let [LESS, body @ ..] = kinds else {
+    let [LESS, ..] = input.compact_kinds() else {
         return None;
     };
     let mut group_depth = 0usize;
     let mut parent = 0u32;
     let mut unindexed_depth = 0usize;
-    for (index, &code) in body.iter().enumerate() {
-        let offset = index + 1;
-        if matches!(code, LEFT_PAREN | LEFT_BRACKET)
-            || (code == LEFT_BRACE && matches!(braces, BraceRole::OperandGroup))
-        {
+    for (offset, code, opens) in input.structural_events(1) {
+        if opens && (code != LEFT_BRACE || matches!(braces, BraceRole::OperandGroup)) {
             group_depth += 1;
         } else if matches!(code, RIGHT_PAREN | RIGHT_BRACKET)
             || (code == RIGHT_BRACE && matches!(braces, BraceRole::OperandGroup))
@@ -117,52 +114,51 @@ fn scan_angles(kinds: &[u8], braces: BraceRole, links: &mut [u32]) -> Option<usi
     None
 }
 
-/// Returns a raw token offset from the input cursor, counting intervening trivia.
+/// Returns a raw offset including intervening trivia. The caller selects a structural separator.
 pub(crate) fn find_top_level_punctuation(
     input: Input<'_, '_>,
     delimiter: PunctuationKind,
 ) -> Option<usize> {
-    scan_top_level(input.compact_kinds(), delimiter, ScanScope::Input)
+    scan_top_level(input, delimiter, ScanScope::Input)
 }
 
 /// Return the raw index of the closing parenthesis of the leading group.
-pub(crate) fn closing_parenthesis(kinds: &[u8]) -> Option<usize> {
-    let [LEFT_PAREN, body @ ..] = kinds else {
+pub(crate) fn closing_parenthesis(input: Input<'_, '_>) -> Option<usize> {
+    let [LEFT_PAREN, ..] = input.compact_kinds() else {
         return None;
     };
-    scan_top_level(body, PunctuationKind::RightParen, ScanScope::LeadingGroup)
-        .map(|offset| offset + 1)
+    scan_top_level(input, PunctuationKind::RightParen, ScanScope::LeadingGroup)
 }
 
 /// A contextual word followed by a single argument list can be the callee
 /// itself. An acknowledged parenthesized callee needs a second opening paren.
-pub(crate) fn starts_parenthesized_call(kinds: &[u8]) -> bool {
-    let Some(closing) = closing_parenthesis(kinds) else {
+pub(crate) fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {
+    let Some(closing) = closing_parenthesis(input) else {
         return false;
     };
-    kinds[closing + 1..]
-        .iter()
-        .copied()
-        .find(|&code| !CompactTokenKind(code).is_trivia())
+    input
+        .after_raw_prefix(closing + 1)
+        .first_compact_kind()
+        .map(|kind| kind.0)
         == Some(LEFT_PAREN)
 }
 
 /// Only the first group can be a tuple. A comma in a later call such as
 /// `ready(a, b)` belongs to the expression being parsed.
-pub(crate) fn leading_paren_group_has_top_level_comma(kinds: &[u8]) -> bool {
-    let [LEFT_PAREN, body @ ..] = kinds else {
+pub(crate) fn leading_paren_group_has_top_level_comma(input: Input<'_, '_>) -> bool {
+    let [LEFT_PAREN, ..] = input.compact_kinds() else {
         return false;
     };
-    scan_top_level(body, PunctuationKind::Comma, ScanScope::LeadingGroup).is_some()
+    scan_top_level(input, PunctuationKind::Comma, ScanScope::LeadingGroup).is_some()
 }
 
 /// A fixed array has a top-level semicolon before the leading bracket
 /// closes. An unmatched closer ends this probe even on incomplete input.
-pub(crate) fn starts_fixed_array_type(kinds: &[u8]) -> bool {
-    let [LEFT_BRACKET, body @ ..] = kinds else {
+pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
+    let [LEFT_BRACKET, ..] = input.compact_kinds() else {
         return false;
     };
-    scan_top_level(body, PunctuationKind::Semicolon, ScanScope::LeadingGroup).is_some()
+    scan_top_level(input, PunctuationKind::Semicolon, ScanScope::LeadingGroup).is_some()
 }
 
 enum ScanScope {
@@ -170,13 +166,22 @@ enum ScanScope {
     LeadingGroup, // Stop at the first unmatched closer, even on incomplete input.
 }
 
-fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) -> Option<usize> {
+fn scan_top_level(
+    input: Input<'_, '_>,
+    delimiter: PunctuationKind,
+    scope: ScanScope,
+) -> Option<usize> {
     let target = CompactTokenKind::encode_punctuation(delimiter);
+    assert!(
+        tokens::TokenStructure::indexes_code(target),
+        "delimiter {delimiter:?} is not indexed by TokenStructure"
+    );
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    for (offset, &code) in kinds.iter().enumerate() {
-        // Bitwise OR collapses the three zero-checks into one branch on every token.
+    let skip = usize::from(matches!(scope, ScanScope::LeadingGroup));
+    for (offset, code, opens) in input.structural_events(skip) {
+        // Bitwise OR collapses the three zero-checks into one branch at a structural event.
         if code == target && (paren_depth | bracket_depth | brace_depth) == 0 {
             return Some(offset);
         }
@@ -187,7 +192,7 @@ fn scan_top_level(kinds: &[u8], delimiter: PunctuationKind, scope: ScanScope) ->
             _ => None,
         };
         if let Some(depth) = depth {
-            if matches!(code, LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE) {
+            if opens {
                 *depth += 1;
             } else if *depth == 0 && matches!(scope, ScanScope::LeadingGroup) {
                 return None;
@@ -219,14 +224,16 @@ mod tests {
         ] {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let mut trees = SyntaxTrees::new(SourceId(1));
-            let input = Input::new(SourceId(1), &tokens, &mut trees);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(SourceId(1), &tokens, &structure, &mut trees);
             tile.reset();
             for (offset, &code) in tokens.kinds_raw().iter().enumerate() {
                 if code == LESS {
                     let rest = input.after_raw_prefix(offset);
                     assert_eq!(
                         tile.closing(rest),
-                        closing_angle(rest.compact_kinds(), BraceRole::BodyBoundary)
+                        closing_angle(rest, BraceRole::BodyBoundary)
                     );
                 }
             }
@@ -238,19 +245,30 @@ mod tests {
         let tokens = Lexer::new("<Outer<{ left > right; }>> next")
             .tokenize()
             .unwrap();
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(SourceId(1), &tokens, &structure, &mut syntax);
         let kinds = tokens.kinds_raw();
         let closing = kinds.len() - 3;
-        assert_eq!(closing_angle(kinds, BraceRole::OperandGroup), Some(closing));
+        assert_eq!(closing_angle(input, BraceRole::OperandGroup), Some(closing));
         assert_eq!(
-            closing_angle(&kinds[..closing], BraceRole::OperandGroup),
+            closing_angle(
+                input.slice_before(input.restarted_from(closing)),
+                BraceRole::OperandGroup
+            ),
             None
         );
-        assert_eq!(closing_angle(kinds, BraceRole::BodyBoundary), None);
+        assert_eq!(closing_angle(input, BraceRole::BodyBoundary), None);
 
         for source in ["<Item; Next>", "<Item)>", "<Item]>", "<Item}>", "Item>"] {
             let tokens = Lexer::new(source).tokenize().unwrap();
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(SourceId(1), &tokens, &structure, &mut syntax);
             for braces in [BraceRole::OperandGroup, BraceRole::BodyBoundary] {
-                assert_eq!(closing_angle(tokens.kinds_raw(), braces), None, "{source}");
+                assert_eq!(closing_angle(input, braces), None, "{source}");
             }
         }
     }
@@ -260,7 +278,9 @@ mod tests {
         let tokens = Lexer::new(" f(a, [b; c]);").tokenize().unwrap();
         let source = SourceId(7);
         let mut syntax = SyntaxTrees::new(source);
-        let input = Input::new(source, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source, &tokens, &structure, &mut syntax);
         let semicolon = PunctuationKind::Semicolon;
         assert_eq!(find_top_level_punctuation(input, semicolon), Some(12));
         assert_eq!(
@@ -300,7 +320,9 @@ mod tests {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let source_id = SourceId(7);
             let mut syntax = SyntaxTrees::new(source_id);
-            let input = Input::new(source_id, &tokens, &mut syntax);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(source_id, &tokens, &structure, &mut syntax);
             assert_eq!(
                 input.leading_paren_group_has_top_level_comma(),
                 expected,
@@ -314,7 +336,9 @@ mod tests {
         let tokens = Lexer::new(" f(a,b)").tokenize().unwrap();
         let source = SourceId(7);
         let mut syntax = SyntaxTrees::new(source);
-        let input = Input::new(source, &tokens, &mut syntax).restarted_after_first();
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source, &tokens, &structure, &mut syntax).restarted_after_first();
         let comma = input.restarted_from(2);
         assert!(input.leading_paren_group_has_top_level_comma());
         assert!(
@@ -344,17 +368,25 @@ mod tests {
             ("([next)] )(args)", false),
         ] {
             let tokens = Lexer::new(source).tokenize().unwrap();
-            assert_eq!(
-                starts_parenthesized_call(tokens.kinds_raw()),
-                expected,
-                "{source}"
-            );
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(SourceId(1), &tokens, &structure, &mut syntax);
+            assert_eq!(starts_parenthesized_call(input), expected, "{source}");
         }
         let tokens = Lexer::new("(next) /* gap */ (args)").tokenize().unwrap();
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(SourceId(1), &tokens, &structure, &mut syntax);
         let kinds = tokens.kinds_raw();
         let second = kinds.iter().rposition(|&code| code == LEFT_PAREN).unwrap();
-        assert!(!starts_parenthesized_call(&kinds[..second]));
-        assert!(starts_parenthesized_call(&kinds[..=second]));
+        assert!(!starts_parenthesized_call(
+            input.slice_before(input.restarted_from(second))
+        ));
+        assert!(starts_parenthesized_call(
+            input.slice_before(input.restarted_from(second + 1))
+        ));
     }
 
     #[test]
@@ -362,7 +394,9 @@ mod tests {
         let tokens = Lexer::new(" ]{);};").tokenize().unwrap();
         let source = SourceId(7);
         let mut syntax = SyntaxTrees::new(source);
-        let input = Input::new(source, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source, &tokens, &structure, &mut syntax);
         assert_eq!(
             find_top_level_punctuation(input, PunctuationKind::Semicolon),
             Some(5)

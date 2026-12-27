@@ -10,9 +10,7 @@
 //! components."
 
 use crate::token_input::cursor::{Input, ParseResult};
-use crate::token_input::delimiters::{
-    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
-};
+use crate::token_input::delimiters::{LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{MatchFieldAction, TableMatchField};
@@ -36,45 +34,37 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
     const ARROW: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Arrow);
     const IF: u8 = CompactTokenKind::encode_keyword(KeywordKind::If);
 
-    let [LEFT_PAREN, body @ ..] = input.compact_kinds() else {
+    let [LEFT_PAREN, ..] = input.compact_kinds() else {
         return false;
     };
-    enum GroupContents {
-        Empty,
-        OnlyRest,
-        Grouped,
-        Separated,
-    }
-
-    let mut contents = GroupContents::Empty;
-    // Track nested delimiter depth so commas inside `([a, b])` stay grouped
-    // instead of turning the outer parentheses into a positional pattern.
     let mut depth = 0usize;
-    let mut remaining = body
-        .iter()
-        .copied()
-        .filter(|&code| !CompactTokenKind(code).is_trivia());
-    for code in remaining.by_ref() {
-        match code {
-            RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE if depth == 0 => break,
-            COMMA if depth == 0 => contents = GroupContents::Separated,
-            REST if matches!(contents, GroupContents::Empty) => contents = GroupContents::OnlyRest,
-            _ => {
-                if !matches!(contents, GroupContents::Separated) {
-                    contents = GroupContents::Grouped;
-                }
-                if matches!(code, LEFT_PAREN | LEFT_BRACKET | LEFT_BRACE) {
-                    depth += 1;
-                } else if matches!(code, RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE) {
-                    depth -= 1;
-                }
+    let mut separated = false;
+    let mut close = input.len();
+    for (offset, code, opens) in input.structural_events(1) {
+        if opens {
+            depth += 1;
+        } else if matches!(code, RIGHT_PAREN | RIGHT_BRACKET | RIGHT_BRACE) {
+            if depth == 0 {
+                close = offset;
+                break;
             }
+            depth -= 1;
+        } else if code == COMMA && depth == 0 {
+            separated = true;
         }
     }
-    !matches!(contents, GroupContents::Grouped)
-        && remaining
-            .next()
-            .is_none_or(|code| matches!(code, ARROW | COMMA | RIGHT_PAREN | IF))
+    let group = input
+        .slice_before(input.restarted_from(close))
+        .restarted_after_first();
+    let positional = separated
+        || group.is_empty()
+        || (group.first_compact_kind() == Some(CompactTokenKind(REST))
+            && group.restarted_after_first().is_empty());
+    positional
+        && input
+            .restarted_from(close.saturating_add(1))
+            .first_compact_kind()
+            .is_none_or(|kind| matches!(kind.0, ARROW | COMMA | RIGHT_PAREN | IF))
 }
 
 /// The components between `(` and `)`. Each is a binding name or `_`, and a
@@ -195,7 +185,9 @@ mod tests {
         let tokens = Lexer::new("(item,)(item,item)(item,)").tokenize().unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (first, duplicate) = parse_positional_pattern(&mut syntax, input).unwrap();
         let Err(error) = parse_positional_pattern(&mut syntax, duplicate) else {
             panic!("a repeated binding must reject the pattern");
@@ -225,7 +217,9 @@ mod tests {
         let tokens = Lexer::new(&source).tokenize().unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (pattern, rest) = parse_positional_pattern(&mut syntax, input).unwrap();
         assert!(pattern.has_rest);
         let rows = syntax.expressions.match_fields(pattern.rows);
@@ -253,14 +247,18 @@ mod tests {
             let tokens = Lexer::new(source).tokenize().unwrap();
             let source_id = SourceId(7);
             let mut syntax = SyntaxTrees::new(source_id);
-            let input = Input::new(source_id, &tokens, &mut syntax);
+            let mut structure = tokens::TokenStructure::default();
+            structure.index_lossless(&tokens);
+            let input = Input::new(source_id, &tokens, &structure, &mut syntax);
             assert_eq!(starts_positional_arm(input), expected, "{source}");
         }
 
         let tokens = Lexer::new("(a,b)+c").tokenize().unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         assert!(!starts_positional_arm(input));
         assert!(starts_positional_arm(
             input.slice_before(input.restarted_from(5))

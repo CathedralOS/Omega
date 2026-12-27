@@ -21,6 +21,15 @@ owns the shared keyword and punctuation definitions. Ordinary tokens borrow the
 source; quoted literals use the token stream's byte buffer. Whitespace and
 comments retain exact spans, including LF after a line comment.
 
+The batch driver passes the lexer's [structural index](../../../representations/tokens/structural.rs)
+to the parser. During non-trivia compaction, Stage 00 records each significant
+token's exact exclusive byte end directly from the 64-byte start bitmasks so
+the parser recovers spans in one load even across long strings or comments.
+After lexical fixups, SIMD classifies each group of 64 significant tokens into
+structural event and opener bitmasks. A delimiter inside a string cannot
+contribute a bit. The worker clears and recycles the columns when it returns
+the token stream.
+
 Behavior tests live under `tests/`. They check exact source coverage, token
 boundaries, accepted and refused spellings, decoded bytes, and batch order.
 The source-loading test lives with the source-compilation coordinator. The

@@ -16,10 +16,12 @@
 
 // Provenance: the 1-byte kind codec and keyword/punctuation tables live in `lexemes/`;
 // buffer-recycling, escape-isolation, and boundary-rollback tests live in `tests/storage.rs`.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 pub use compact::CompactTokenKind;
 pub use source_text::Span;
+pub use structural::{StructuralEvents, TokenStructure};
 pub use token::Token;
 pub use token_kind::{
     CommentKind, FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericBase,
@@ -505,5 +507,7 @@ impl PartialEq for TokenStream<'_> {
 impl Eq for TokenStream<'_> {}
 
 mod lexemes;
+#[allow(unsafe_code)]
+mod structural;
 
 pub use lexemes::{compact, kinds as token_kind, token};

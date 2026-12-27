@@ -12,7 +12,9 @@ fn nested_negation_keeps_the_float_literal_and_its_format() {
     let tokens = Lexer::new("-(-1.25e+1f32)").tokenize().unwrap();
     let source = source_text::SourceId::default();
     let mut parsed = SyntaxTrees::new(source);
-    let input = crate::token_input::cursor::Input::new(source, &tokens, &mut parsed);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = crate::token_input::cursor::Input::new(source, &tokens, &structure, &mut parsed);
     let (handle, rest) = parse_expression_handle(&mut parsed, input).unwrap();
     assert!(rest.is_empty());
     let ExpressionNode::Float(spelling) = parsed.expressions.expression(handle) else {
@@ -38,9 +40,12 @@ fn nested_aggregates_and_grouped_unary_prefixes_use_the_default_stack() {
         .expect("tokenize nested values");
     let mut parsed = syntax_trees::SyntaxTrees::new(source_text::SourceId::default());
 
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
     let input = crate::token_input::cursor::Input::new(
         source_text::SourceId::default(),
         &tokens,
+        &structure,
         &mut parsed,
     );
     let (_, rest) = parse_expression_handle(&mut parsed, input)
@@ -76,7 +81,9 @@ fn parse_expression(source: &str) -> (SyntaxTrees, ExpressionHandle) {
     let tokens = Lexer::new(source).tokenize().expect("tokenize expression");
     let mut parsed = SyntaxTrees::new(source_id);
 
-    let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = crate::token_input::cursor::Input::new(source_id, &tokens, &structure, &mut parsed);
     let (expression, rest) = parse_expression_handle(&mut parsed, input).expect("parse expression");
     assert!(
         rest.is_empty(),
@@ -304,9 +311,12 @@ fn two_greater_tokens_shift_only_when_they_touch() {
     for (source, second_greater) in [("a > > b", 4), ("a >/**/> b", 7)] {
         let tokens = Lexer::new(source).tokenize().expect("tokenize expression");
         let mut parsed = SyntaxTrees::new(source_text::SourceId::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
         let input = crate::token_input::cursor::Input::new(
             source_text::SourceId::default(),
             &tokens,
+            &structure,
             &mut parsed,
         );
         let error = parse_expression_handle(&mut parsed, input)
@@ -710,7 +720,9 @@ fn cursor_depth_limit_preserves_context_and_refuses_at_the_token_or_source_end()
     let tokens = Lexer::new(" item ").tokenize().unwrap();
     let source_id = SourceId(7);
     let mut parsed = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut parsed)
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut parsed)
         .with_constant_position(true)
         .with_depth(MAX_NESTING_DEPTH - 1);
     let deepest = input.deepen().unwrap();
@@ -785,7 +797,14 @@ fn nested_types_parse_and_diagnose_depth_on_a_small_thread_stack() {
                     .expect("tokenize nested type");
                 let source_id = source_text::SourceId::default();
                 let mut parsed = SyntaxTrees::new(source_id);
-                let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
+                let mut structure = tokens::TokenStructure::default();
+                structure.index_lossless(&tokens);
+                let input = crate::token_input::cursor::Input::new(
+                    source_id,
+                    &tokens,
+                    &structure,
+                    &mut parsed,
+                );
                 let (_, rest) =
                     crate::types::references::parse_type_reference_handle(&mut parsed, input)
                         .unwrap_or_else(|error| panic!("shape {shape} failed: {error:?}"));
@@ -816,7 +835,14 @@ fn nested_types_parse_and_diagnose_depth_on_a_small_thread_stack() {
                 let tokens = Lexer::new(&source).tokenize().expect("tokenize deep type");
                 let source_id = source_text::SourceId::default();
                 let mut parsed = SyntaxTrees::new(source_id);
-                let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
+                let mut structure = tokens::TokenStructure::default();
+                structure.index_lossless(&tokens);
+                let input = crate::token_input::cursor::Input::new(
+                    source_id,
+                    &tokens,
+                    &structure,
+                    &mut parsed,
+                );
                 match crate::types::references::parse_type_reference_handle(&mut parsed, input) {
                     Ok(_) => panic!("over-deep type must be rejected"),
                     Err(error) => error.message,
@@ -1034,7 +1060,9 @@ fn suspended_calls_indexes_and_structs_keep_their_own_payloads_after_an_error() 
     let tokens = Lexer::new(&malformed).tokenize().unwrap();
     let source_id = source_text::SourceId::default();
     let mut trees = SyntaxTrees::new(source_id);
-    let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = crate::token_input::cursor::Input::new(source_id, &tokens, &structure, &mut trees);
     assert!(parse_expression_handle(&mut trees, input).is_err());
 
     let (parsed, mut current) = parse_expression(source);

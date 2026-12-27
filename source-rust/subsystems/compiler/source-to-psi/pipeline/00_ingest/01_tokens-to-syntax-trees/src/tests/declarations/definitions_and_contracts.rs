@@ -1861,7 +1861,9 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
 
         let source_id = source_text::SourceId::default();
         let mut trees = SyntaxTrees::new_with_generation(source_id, 7);
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let established = trees.expressions.insert(ExpressionNode::Boolean(true));
         trees.roots.constant_extent_probes.push((established, true));
         let roots = trees.roots.clone();

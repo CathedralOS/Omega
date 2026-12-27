@@ -530,7 +530,6 @@ mod tests {
         ];
         let mut token_scratch = TokenScratch::default();
         let mut non_trivia_scratch = source_lexer::NonTriviaBitmaskScratch::default();
-        let mut ends = Vec::new();
         for pad in [0usize, 1, 31, 62, 63, 64, 65] {
             let prefix = " ".repeat(pad);
             for case in cases {
@@ -545,24 +544,20 @@ mod tests {
                 );
                 whole_tokens.recycle(&mut token_scratch);
 
-                let index = source_lexer::index_unit_non_trivia_bitmask_reusing(
+                let mut index = source_lexer::index_unit_non_trivia_bitmask_reusing(
                     &source,
                     &mut non_trivia_scratch,
                 )
                 .unwrap();
                 let non_trivia_tokens =
-                    source_lexer::materialize_non_trivia_stream_with_ends_reusing(
-                        &index,
-                        &mut token_scratch,
-                        &mut ends,
-                    );
+                    source_lexer::structural_tokens(&mut index, &mut token_scratch);
                 let mut non_trivia_trees = SyntaxTrees::new(SourceId(1));
-                let non_trivia_res = crate::parse_non_trivia_with_shared_source(
+                let non_trivia_res = crate::parse_structural_tokens(
                     &mut non_trivia_trees,
                     SourceId(1),
                     Arc::clone(&source),
                     &non_trivia_tokens,
-                    &ends,
+                    index.structure(),
                 );
                 non_trivia_tokens.recycle(&mut token_scratch);
                 index.recycle(&mut non_trivia_scratch);

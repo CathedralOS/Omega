@@ -128,7 +128,9 @@ fn exact_requirement_application_reserves_no_binding_on_duplicate() {
         .unwrap();
     let source_id = source_text::SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     assert!(parse_satisfies_traits(&mut trees, input).is_err());
     let (single, _) = input
         .split_at_top_level_punctuation(
@@ -624,7 +626,9 @@ fn named_implementation_lookahead_stays_within_the_fact_cursor() {
         let tokens = Lexer::new(source).tokenize().expect("tokenize prefix");
         let source_id = source_text::SourceId::default();
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         assert_eq!(named_implementation_prefix(input), expected, "{source}");
         if expected {
             let clause = input.after_raw_prefix(input.len() - 1);

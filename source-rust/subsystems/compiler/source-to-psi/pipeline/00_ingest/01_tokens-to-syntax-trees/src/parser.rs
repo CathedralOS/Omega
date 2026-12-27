@@ -34,7 +34,7 @@ use std::sync::Arc;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{Item, Machine};
 use syntax_trees::{ParsedRootItems, SyntaxTrees};
-use tokens::{TokenScratch, TokenStream};
+use tokens::{TokenScratch, TokenStream, TokenStructure};
 
 mod parallel_ingest;
 pub use parallel_ingest::{
@@ -46,7 +46,6 @@ pub use parallel_ingest::{
 // Each file reuses parser storage. A nested grammar entry takes an empty
 // stack while its caller holds the active one, except for pending machines
 // where each nested body owns a suffix of the same stack.
-#[derive(Default)]
 pub(crate) struct FileContext<'tokens> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>, // Tracks file-qualified paths, packed instructions, and build/root operands for import finalization.
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
@@ -59,7 +58,7 @@ pub fn parse_into(
     source_id: SourceId,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(syntax_trees, source_id, None, tokens, None)
+    parse_with_shared_source(syntax_trees, source_id, tokens.shared_source(), tokens)
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] with an explicit shared source handle for batch file compilation.
@@ -69,24 +68,23 @@ pub fn parse_with_shared_source(
     shared_source: Arc<str>,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(syntax_trees, source_id, Some(shared_source), tokens, None)
+    with_lossless_structure(tokens, |structure| {
+        parse_structural_tokens(syntax_trees, source_id, shared_source, tokens, structure)
+    })
 }
 
-/// Parses a trivia-free [`TokenStream`] whose exact token end offsets are supplied in `ends`.
-pub fn parse_non_trivia_with_shared_source(
-    syntax_trees: &mut SyntaxTrees,
-    source_id: SourceId,
-    shared_source: Arc<str>,
+fn with_lossless_structure<Output>(
     tokens: &TokenStream<'_>,
-    ends: &[u32],
-) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(
-        syntax_trees,
-        source_id,
-        Some(shared_source),
-        tokens,
-        Some(ends),
-    )
+    parse: impl FnOnce(&TokenStructure) -> Output,
+) -> Output {
+    thread_local! {
+        static STRUCTURE: std::cell::Cell<TokenStructure> = std::cell::Cell::new(TokenStructure::default());
+    }
+    let mut structure = STRUCTURE.take();
+    structure.index_lossless(tokens);
+    let result = parse(&structure);
+    STRUCTURE.set(structure);
+    result
 }
 
 // Keep the primary parser in place. Only a grammar crossing that re-enters
@@ -113,37 +111,48 @@ fn with_parser<Parser: Default + 'static, Output>(
     })
 }
 
-type ReusableParserScratch = (Vec<ExpressionHandle>, Vec<Machine>);
-
-thread_local! {
-    static THREAD_PARSER_SCRATCH: std::cell::Cell<ReusableParserScratch> =
-        const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+#[derive(Default)]
+struct ParserScratch {
+    subjects: Vec<ExpressionHandle>,
+    machines: Vec<Machine>,
+    qualifiers: token_input::file_qualifiers::QualifierScratch,
 }
 
-fn take_thread_scratch() -> ReusableParserScratch {
+thread_local! {
+    static THREAD_PARSER_SCRATCH: std::cell::Cell<ParserScratch> =
+        std::cell::Cell::new(ParserScratch::default());
+}
+
+fn take_thread_scratch() -> ParserScratch {
     THREAD_PARSER_SCRATCH.with(std::cell::Cell::take)
 }
 
-fn return_thread_scratch(mut scratch: ReusableParserScratch) {
-    scratch.0.clear();
-    scratch.1.clear();
+fn return_thread_scratch(scratch: ParserScratch) {
     THREAD_PARSER_SCRATCH.set(scratch);
 }
 
 impl<'tokens> FileContext<'tokens> {
-    fn from_scratch(scratch: ReusableParserScratch) -> Self {
+    fn from_scratch(source: &'tokens str, scratch: ParserScratch) -> Self {
         Self {
-            qualifiers: Default::default(),
-            transition_subjects: std::cell::Cell::new(scratch.0),
-            pending_machines: std::cell::RefCell::new(scratch.1),
+            qualifiers: token_input::file_qualifiers::FileQualifiers::new(
+                source,
+                scratch.qualifiers,
+            ),
+            transition_subjects: std::cell::Cell::new(scratch.subjects),
+            pending_machines: std::cell::RefCell::new(scratch.machines),
         }
     }
 
-    fn take_scratch(&self) -> ReusableParserScratch {
-        (
-            self.transition_subjects.take(),
-            self.pending_machines.take(),
-        )
+    fn take_scratch(&self) -> ParserScratch {
+        let mut subjects = self.transition_subjects.take();
+        let mut machines = self.pending_machines.take();
+        subjects.clear();
+        machines.clear();
+        ParserScratch {
+            subjects,
+            machines,
+            qualifiers: self.qualifiers.recycle(),
+        }
     }
 }
 
@@ -174,9 +183,9 @@ where
             return Err(ParallelIngestError::Producer(error));
         }
     } {
-        let parse_result = {
-            let file = FileContext::from_scratch(parser_scratch);
-            let mut input = Input::with_source_owner(source_id, &chunk, None, source_owner);
+        let file = FileContext::from_scratch(chunk.source_text(), parser_scratch);
+        let parse_result = with_lossless_structure(&chunk, |structure| {
+            let mut input = Input::with_source_owner(source_id, &chunk, structure, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
             if result.is_ok() {
@@ -189,9 +198,9 @@ where
                     &file.qualifiers,
                 );
             }
-            parser_scratch = file.take_scratch();
             result
-        };
+        });
+        parser_scratch = file.take_scratch();
         chunk.recycle(scratch);
         if let Err(error) = parse_result {
             return_thread_scratch(parser_scratch);
@@ -210,18 +219,19 @@ where
     Ok(roots)
 }
 
-fn parse_stream_items(
+/// Parse one lexer stream using its exact byte and structural masks.
+pub fn parse_structural_tokens(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
-    shared_source: Option<Arc<str>>,
+    shared_source: Arc<str>,
     tokens: &TokenStream<'_>,
-    ends: Option<&[u32]>,
+    structure: &TokenStructure,
 ) -> Result<ParsedRootItems, ParseError> {
     syntax_trees.reserve_for_source_bytes(tokens.source_text().len());
-    let file = FileContext::from_scratch(take_thread_scratch());
+    let file = FileContext::from_scratch(tokens.source_text(), take_thread_scratch());
     let result = {
         let mut input =
-            Input::with_shared_source(source_id, tokens, shared_source, ends, syntax_trees);
+            Input::with_shared_source(source_id, tokens, shared_source, structure, syntax_trees);
         input.file = Some(&file);
         parse_input_items(syntax_trees, input, &file, tokens.source_text())
     };

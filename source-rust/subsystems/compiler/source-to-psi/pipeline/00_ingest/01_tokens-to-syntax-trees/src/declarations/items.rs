@@ -88,7 +88,7 @@ pub(crate) fn named_implementation_prefix(input: Input<'_, '_>) -> bool {
     if !rest.at_punctuation(PunctuationKind::Less) {
         return rest.at_contextual("satisfies");
     }
-    let Some(closing) = closing_angle(rest.compact_kinds(), BraceRole::BodyBoundary) else {
+    let Some(closing) = closing_angle(rest, BraceRole::BodyBoundary) else {
         return false;
     };
     rest.after_raw_prefix(closing + 1)

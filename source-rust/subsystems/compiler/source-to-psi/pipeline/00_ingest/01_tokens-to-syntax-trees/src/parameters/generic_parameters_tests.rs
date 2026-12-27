@@ -28,7 +28,9 @@ fn parse_parameters(
     let source_id = SourceId(7);
     let mut trees = SyntaxTrees::new(source_id);
 
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (parameters, rest) = parse_generic_parameters(&mut trees, input, syntax)?;
     assert!(rest.is_empty());
     Ok((trees, parameters))

@@ -232,7 +232,7 @@ fn accepts_generic_type_operand_delimiter(rest: Input<'_, '_>, allow_body_delimi
 }
 
 pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
-    crate::token_input::delimiters::starts_fixed_array_type(input.compact_kinds())
+    crate::token_input::delimiters::starts_fixed_array_type(input)
 }
 
 pub(crate) fn starts_lifetime_reference_type(input: Input<'_, '_>) -> bool {

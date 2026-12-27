@@ -186,49 +186,34 @@ pub(crate) fn check_file_aliases(
     if roots.import_range.len() <= 1 {
         return Ok(());
     }
-    let aliases = roots.items[roots.import_range.clone()]
-        .iter()
-        .filter_map(|root| {
-            if let syntax_trees::item::Item::Use(UseItem { alias, .. }) = trees.root_item(*root) {
-                Some((alias.as_str(trees), alias))
-            } else {
-                None
-            }
-        });
-    // The import range can include unrelated declarations. Count only aliases
-    // and keep the single-pass path for files in strict spelling order.
-    let mut previous = "";
-    let mut increasing = true;
-    let mut alias_count = 0;
-    for (name, _) in aliases.clone() {
-        increasing &= previous < name;
-        previous = name;
-        alias_count += 1;
+    // File roots can include other declarations between imports. Keep only
+    // handles in scratch so the next file can reuse it with a new text owner.
+    thread_local! {
+        static ALIASES: std::cell::RefCell<Vec<syntax_trees::item::ItemHandle>> =
+            const { std::cell::RefCell::new(Vec::new()) };
     }
-    if increasing {
-        return Ok(());
-    }
-
-    // Sixteen entries cover nine in ten unordered files in the compiler
-    // and library sample. Only larger sets need a separate allocation.
-    let missing = Identifier::default();
-    let mut inline = [("", &missing); 16];
-    let mut overflow;
-    let ordered = if alias_count <= inline.len() {
-        for (slot, alias) in inline.iter_mut().zip(aliases) {
-            *slot = alias;
+    ALIASES.with_borrow_mut(|ordered| {
+        ordered.clear();
+        ordered.extend(roots.items[roots.import_range.clone()].iter().copied()
+            .filter(|&root| matches!(trees.root_item(root), syntax_trees::item::Item::Use(_))));
+        let alias = |root| {
+            let syntax_trees::item::Item::Use(import) = trees.root_item(root) else {
+                unreachable!("only import handles enter the alias sort")
+            };
+            &import.alias
+        };
+        let key = |&root: &syntax_trees::item::ItemHandle| {
+            let identifier = alias(root);
+            (identifier.as_str(trees), identifier.source_span().span.start)
+        };
+        if !ordered.is_sorted_by_key(key) {
+            ordered.sort_unstable_by_key(key);
         }
-        &mut inline[..alias_count]
-    } else {
-        overflow = Vec::with_capacity(alias_count);
-        overflow.extend(aliases);
-        overflow.as_mut_slice()
-    };
-    ordered.sort_unstable_by_key(|&(name, alias)| (name, alias.source_span().span.start));
-    for pair in ordered.windows(2) {
-        let (first_name, first_alias) = pair[0];
-        let (second_name, second_alias) = pair[1];
-        if first_name == second_name {
+        for pair in ordered.windows(2) {
+            let first_alias = alias(pair[0]);
+            let second_alias = alias(pair[1]);
+            let first_name = first_alias.as_str(trees);
+            if first_name == second_alias.as_str(trees) {
             let original_import_position =
                 source_text::SourcePosition::of(source, first_alias.source_span().span.start);
             return Err(ParseError::with_kind(
@@ -242,6 +227,7 @@ pub(crate) fn check_file_aliases(
         }
     }
     Ok(())
+    })
 }
 
 /// A root binding names a Product declaration without asking Build to check that
@@ -257,22 +243,15 @@ pub(crate) fn mark_product_operand_imports(
     if roots.import_range.is_empty() || !qualifiers.has_uses() {
         return;
     }
-    let occurrences = qualifiers.take_occurrences(trees, roots);
-    if occurrences.is_empty() {
-        return;
-    }
+    qualifiers.finalize(trees, roots);
     for handle in &roots.items[roots.import_range.clone()] {
         let Item::Use(UseItem { alias, .. }) = trees.root_item(*handle) else {
             continue;
         };
         let name = alias.as_str(trees);
-        let first = occurrences.partition_point(|(alias, _)| *alias < name);
-        let rest = &occurrences[first..];
-        let count = rest.partition_point(|(alias, _)| *alias == name);
-        if count != 0 {
-            let span = trees
-                .items
-                .insert_file_qualifiers(rest[..count].iter().map(|&(_, usage)| usage));
+        let occurrences = qualifiers.occurrences(name);
+        if occurrences.len() != 0 {
+            let span = trees.items.insert_file_qualifiers(occurrences);
             trees.items.set_import_qualifiers(*handle, span);
         }
     }

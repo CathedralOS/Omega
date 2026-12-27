@@ -304,7 +304,9 @@ mod tests {
         let source_id = SourceId::default();
         let tokens = Lexer::new("items[other.key]").tokenize().unwrap();
         let mut trees = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let (target, rest) = parse_expression_handle(&mut trees, input).unwrap();
         assert!(rest.is_empty());
         let read = copy_compound_assignment_target(&mut trees, target);

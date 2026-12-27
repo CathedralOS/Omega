@@ -10,7 +10,9 @@ fn long_evidence_lane_shares_path_storage() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let before = syntax
         .expressions
         .append_identifier_path_member(Identifier::generated("before"));
@@ -43,7 +45,9 @@ fn evidence_terms_require_a_complete_argument_lane() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let ((terms, closing), rest) = finish_argument_lanes(&mut syntax, input).unwrap();
         assert!(rest.is_empty());
         assert_eq!(terms.start().is_valid(), !expected.is_empty());
@@ -63,7 +67,9 @@ fn evidence_terms_require_a_complete_argument_lane() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let before = syntax
             .expressions
             .append_identifier_path_member(Identifier::generated("before"));
@@ -99,7 +105,9 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (expression, rest) =
             crate::expressions::parse::parse_expression_handle(&mut syntax, input).unwrap();
         assert!(rest.is_empty(), "{source}");
@@ -153,7 +161,9 @@ fn static_call_keeps_boolean_values_distinct_from_names() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
         .unwrap()
         .expect("static call");
@@ -183,7 +193,9 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
         .unwrap()
         .expect("explicit call arguments");
@@ -217,7 +229,9 @@ fn nested_lifetime_only_lists_leave_the_next_operand_to_the_parent() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
             .unwrap()
             .expect("static call");
@@ -252,7 +266,9 @@ fn final_static_operand_follows_its_siblings_without_absorbing_nested_arguments(
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
             .unwrap()
             .expect("static call");
@@ -284,7 +300,9 @@ fn single_static_arguments_preserve_lifetimes_and_nested_owners() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
             .unwrap()
             .expect("one static operand");
@@ -324,7 +342,9 @@ fn standalone_static_integers_need_no_expression_or_type_rows() {
             .tokenize()
             .unwrap();
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax)
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax)
             .deepen()
             .unwrap();
         let initial_type_count = syntax.type_references.type_reference_count();
@@ -499,8 +519,10 @@ fn rejected_static_path_does_not_record_a_file_use() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let file = crate::FileContext::default();
-    let mut input = Input::new(source_id, &tokens, &mut syntax);
+    let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let mut input = Input::new(source_id, &tokens, &structure, &mut syntax);
     input.file = Some(&file);
     let mut published = 0;
     let result = crate::token_input::cursor::parse_path_handle_span(input, |member| {
@@ -514,11 +536,7 @@ fn rejected_static_path_does_not_record_a_file_use() {
             .unwrap()
             .is_none()
     );
-    assert!(
-        file.qualifiers
-            .take_occurrences(&syntax, &Default::default())
-            .is_empty()
-    );
+    assert!(!file.qualifiers.has_uses());
 }
 
 #[test]
@@ -533,16 +551,14 @@ fn field_names_commit_only_complete_qualifiers_and_leave_member_calls_intact() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let file = crate::FileContext::default();
-        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let mut input = Input::new(source_id, &tokens, &structure, &mut syntax);
         input.file = Some(&file);
         assert!(input.take_field_name(FieldSite::Member).is_err());
         assert!(input.take_field_name(FieldSite::Literal).is_err());
-        assert!(
-            file.qualifiers
-                .take_occurrences(&syntax, &Default::default())
-                .is_empty()
-        );
+        assert!(!file.qualifiers.has_uses());
     }
 
     let tokens = crate::frontend_fixture::Lexer::new("encode::<Entry>")
@@ -550,7 +566,9 @@ fn field_names_commit_only_complete_qualifiers_and_leave_member_calls_intact() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let (qualifier, member, rest) = input.take_field_name(FieldSite::Member).unwrap();
     assert!(qualifier.is_none());
     assert_eq!(member.as_str(&syntax), "encode");
@@ -572,19 +590,17 @@ fn application_lookahead_leaves_qualified_names_to_the_parser() {
             .unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let file = crate::FileContext::default();
-        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let mut input = Input::new(source_id, &tokens, &structure, &mut syntax);
         input.file = Some(&file);
         assert_eq!(
             input.after_uninvoked_application().is_some(),
             selected,
             "{source}"
         );
-        assert!(
-            file.qualifiers
-                .take_occurrences(&syntax, &Default::default())
-                .is_empty()
-        );
+        assert!(!file.qualifiers.has_uses());
     }
 }
 
@@ -869,7 +885,9 @@ fn uninvoked_symbols_still_validate_lifetime_order() {
         .unwrap();
     let source_id = source_text::SourceId(7);
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     assert!(try_parse_static_symbol_application(&mut syntax, input).is_err());
 }
 
@@ -880,7 +898,9 @@ fn uninvoked_arguments_need_a_live_name_after_rewind() {
         .tokenize()
         .unwrap();
     let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let checkpoint = syntax.append_checkpoint();
     let (name, rest) =
         crate::expressions::parse::parse_expression_handle(&mut syntax, input).unwrap();
@@ -925,7 +945,9 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
 
         let mut syntax = SyntaxTrees::new(source_text::SourceId(7));
         let prefix = syntax.expressions.insert(ExpressionNode::Boolean(true));
-        let input = Input::new(source_text::SourceId(7), &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_text::SourceId(7), &tokens, &structure, &mut syntax);
         let initial_type_count = syntax.type_references.type_reference_count();
         assert!(
             try_parse_static_machine_arguments(&mut syntax, input)

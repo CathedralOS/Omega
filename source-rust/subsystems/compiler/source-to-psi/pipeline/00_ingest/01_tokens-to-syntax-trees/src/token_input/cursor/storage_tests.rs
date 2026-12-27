@@ -8,7 +8,9 @@ fn reference_access_stops_at_the_cursor_end() {
     let tokens = crate::frontend_fixture::lex_retained(Arc::from("mutable write")).unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-    let start = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let start = Input::new(source_id, &tokens, &structure, &mut syntax);
     let second = start.restarted_after_first();
     let prefix = start.slice_before(second);
 
@@ -34,7 +36,9 @@ fn qualified_head_span_trims_only_the_outer_trivia() {
             .unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let (head, declaration, rest) = input.take_file_qualified_head().unwrap();
     assert!(rest.is_empty());
     assert_eq!(head.as_str(&syntax), "|wire|::item");
@@ -53,7 +57,9 @@ fn qualified_head_span_trims_only_the_outer_trivia() {
 fn unadvanced_cursor_has_no_consumed_span() {
     let tokens = crate::frontend_fixture::lex_retained(Arc::from("item")).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(7));
-    let input = Input::new(SourceId(7), &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(SourceId(7), &tokens, &structure, &mut syntax);
     input.source_span_until(input);
 }
 
@@ -62,7 +68,9 @@ fn unadvanced_cursor_has_no_consumed_span() {
 fn trivia_before_the_next_token_has_no_consumed_span() {
     let tokens = crate::frontend_fixture::lex_retained(Arc::from(" /*x*/ item")).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(7));
-    let input = Input::new(SourceId(7), &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(SourceId(7), &tokens, &structure, &mut syntax);
     let before_trivia = Input { start: 0, ..input };
     before_trivia.source_span_until(input);
 }
@@ -72,7 +80,9 @@ fn escaping_text_and_literal_bytes_outlive_token_storage() {
     let source: Arc<str> = Arc::from(r#"name 1.5 "\xff""#);
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
     let mut syntax = syntax_trees::SyntaxTrees::new(SourceId(77));
-    let input = Input::new(SourceId(77), &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(SourceId(77), &tokens, &structure, &mut syntax);
     let (name, rest) = input.take_identifier().unwrap();
     let (float_literal, rest) = rest.take_float_text().unwrap();
     let decoded_pointer = tokens.literal_bytes(tokens.len() - 1).unwrap().as_ptr();
@@ -93,7 +103,9 @@ fn string_text_borrows_decoded_bytes_and_only_text_requires_utf8() {
     let tokens = crate::frontend_fixture::lex_retained(source).unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut syntax);
     let (text, rest) = input.take_string().unwrap();
     assert_eq!(text, "é");
     assert_eq!(text.as_ptr(), tokens.literal_slice(0).unwrap().as_ptr());

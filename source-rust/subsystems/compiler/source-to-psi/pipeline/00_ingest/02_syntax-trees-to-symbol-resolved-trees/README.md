@@ -6,6 +6,11 @@ Stage 02 binds quotient relations, satisfied traits, test groups, field owners a
 
 Domain policy aliases bind to conformance symbols alongside other static arguments. Stage 04 keys closed plans by these symbols.
 
+[File imports](src/side_table/declarations.rs) reuse path components and both
+candidate spellings throughout resolution. Build files in the same package
+share a run of module IDs. The resolver assigns scopes in source order before
+grouping the IDs.
+
 Each generated entry state has a scope for parameters, locals and contracts.
 Only an authored state introduces a callable name. A helper named `entry`
 therefore resolves through the usual lexical lookup.
