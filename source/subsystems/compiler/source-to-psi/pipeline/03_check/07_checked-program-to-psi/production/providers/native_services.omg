@@ -90,7 +90,7 @@ machine publish(
                                 !begin(resolved, owner, boundary.source.package_key, input, text, roster) -> false,
                                 !members(resolved, typed, owner, applications, @bindings[index..], service_id, input, text, roster, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) ->
                                     false,
-                                !seal(input, @text[..], roster, service_id, @bindings[index..]) -> false,
+                                !seal(input, @text[..], roster, id, service_id, @bindings[index..]) -> false,
                                 _ -> publish(resolved, typed, applications, bindings, input, text, roster, index + 1)
                             }
                         }
@@ -347,20 +347,10 @@ machine retain(
             false -> false,
             true -> {
                 let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
-                let method_row: |surface|::Method = |surface|::Method {
-                    boundary: slot + 1,
-                    requirement: row.requirement,
-                    first: row.first_parameter,
-                    count: row.parameter_count,
-                    result: row.result,
-                    may_block: row.may_block,
-                    may_suspend: row.may_suspend,
-                    terminates_guarantee: row.terminates_guarantee
-                };
                 transition {
                     call.symbol != member -> true,
                     call.receiver != 0 || call.member_arguments != |types|::TYPE_NONE || input.boundary_machines[slot].source.present -> false,
-                    _ -> |surface|::retain_native_source(input, text, spans, method_row)
+                    _ -> |surface|::retain_native_source(input, text, spans, row, slot + 1)
                 }
             }
         }
@@ -371,6 +361,7 @@ machine seal(
     input: @mutable |codec|::CanonicalPublishInput,
     text: @[u8],
     roster: @mutable Roster,
+    boundary: u64,
     service_id: u64,
     bindings: @[|native|::Published]
 ) -> bool8 {
@@ -384,23 +375,15 @@ machine seal(
         text,
         @mutable encoder
     );
-    let slot: u64 = service_id -| 1;
-    transition {
-        !result.ok || service_id == 0 || slot >= input.services.length || input.services[slot].id != service_id || input.services[slot].parent_count != 0 ->
-            false,
-        _ -> {
-            let owner: @[u8] = |service|::text(text, roster.receiver.owner);
-            let start: u64 = |codec|::push_name_bytes(input, owner);
-            transition slot < input.services.length && !input.exhausted {
-                false -> false,
-                true -> {
-                    input.services[slot].name_start = start;
-                    input.services[slot].name_len = owner.length;
-                    commit(input, result.digest, service_id, bindings, 0)
-                }
-            }
-        }
-    }
+    result.ok && |surface|::publish_native(
+        input,
+        boundary,
+        service_id,
+        |service|::text(text, roster.receiver.owner),
+        text,
+        spans,
+        |dyn|::as_slice::<|service|::Method>(@roster.methods)
+    ) && commit(input, result.digest, service_id, bindings, 0)
 
     machine commit(
         input: @mutable |codec|::CanonicalPublishInput,

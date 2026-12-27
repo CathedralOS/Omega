@@ -615,9 +615,17 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
         require_ok(|declarations|::set_next_member(resolved, 2, 0));
         console_input(input);
+        let owner: @[u8] = "console.omg::Console";
+        let start: u64 = |codec|::push_name_bytes(input, owner);
+        input.boundary_machines[0].owner_start = start;
+        input.boundary_machines[0].owner_len = owner.length;
         input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
         require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
         require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
+        require_ok(input.interfaces.schema_count == 1 && input.interfaces.provider_count == 0);
+        require_ok(input.interfaces.schemas[0].declaration.start == start && input.interfaces.schemas[0].declaration.len == owner.length);
+        require_ok(input.interfaces.schemas[0].application.start == input.services[0].name_start && input.interfaces.schemas[0].application.len == input.services[0].name_len);
+        require_ok(input.interfaces.schemas[0].surface.len > 0);
         require_ok(input.services[0].name_len > 0 && input.boundary_machines[0].name_len == input.services[0].name_len +| 12);
     }
 
