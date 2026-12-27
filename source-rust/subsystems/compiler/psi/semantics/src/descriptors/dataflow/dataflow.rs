@@ -10,8 +10,8 @@
 //     views, fixed arrays, and captured return rosters into live or incoming targets.
 //   - `case_flow/`: tracks known sum/mixed tags, value-equality copy classes, and symbolic
 //     zero-initialized subtrees (`ZeroedSubtree`) without exploding fixed arrays.
-//   - `location_map.rs`: copy-on-write map from `DescriptorLocation` to abstract values,
-//     splitting whole-place slots from projected subpaths.
+//   - `location_map.rs`: dense location and value IDs for persistent snapshots,
+//     ordered by root and projection even when branches discover different paths.
 //   - `module_summaries.rs` & `summary_interface.rs`: cross-machine summary publication,
 //     SCC fixed-point iteration, and boundary serialization.
 //   - `dispatch.rs`, `provider.rs`, `input_contents.rs`: public-dispatch realization joins,

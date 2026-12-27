@@ -40,9 +40,7 @@ pub(crate) use zeroed::ZeroedSubtree;
 
 /// Compact set of active sum cases for one subject. Most case facts name a
 /// single variant, so storing singletons inline and sharing multi-variant sets
-/// as a sorted, deduplicated `Arc<[StructuralCaseId]>` avoids heap-cloning a
-/// `BTreeSet` for every neighbor on a page whenever `LocationMap` copies a page
-/// on write.
+/// as a sorted, deduplicated `Arc<[StructuralCaseId]>` keeps copies cheap during case transport.
 #[derive(Clone, Debug, Eq)]
 pub(super) enum CaseSet {
     Single(StructuralCaseId),
