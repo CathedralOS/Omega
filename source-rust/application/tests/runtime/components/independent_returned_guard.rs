@@ -350,21 +350,23 @@ fn returned_guards_publish_their_destructor_and_its_called_body() {
         .types
         .structural_types
         .iter()
-        .find_map(|ty| ty.nominal_cleanup.as_ref())
+        .find_map(|structural_type| structural_type.nominal_cleanup.as_ref())
         .unwrap();
     let unlock = module.machine(destructor.cleanup_machine.unwrap()).unwrap();
     assert!(unlock.module_invocations().any(|call| {
-        module.machine(call.inputs.callee).is_some_and(|helper| {
-            helper.operations().any(|op| {
-                matches!(
-                    op.kind,
-                    terminal_psi::OperationKind::AtomicAccess {
-                        event: terminal_psi::AtomicAccessEvent::Store { .. },
-                        ..
-                    }
-                )
+        module
+            .machine(call.inputs.callee)
+            .is_some_and(|cleanup_helper| {
+                cleanup_helper.operations().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::AtomicAccess {
+                            event: terminal_psi::AtomicAccessEvent::Store { .. },
+                            ..
+                        }
+                    )
+                })
             })
-        })
     }));
 }
 

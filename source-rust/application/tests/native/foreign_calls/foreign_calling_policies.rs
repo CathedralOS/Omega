@@ -194,11 +194,11 @@ public machine entry_start() {
                 machine
                     .declaration
                     .as_ref()
-                    .and_then(|decl| {
+                    .and_then(|declaration| {
                         artifact
                             .semantic_module()
                             .identities
-                            .text(decl.machine.identity())
+                            .text(declaration.machine.identity())
                     })
                     .is_some_and(|name| name.contains(spec.wrapper))
             })
@@ -321,26 +321,30 @@ struct RawBoundarySignature {
     callback_demand_count: usize,
 }
 
-fn bt_case(variant: &str, payload: Vec<(Box<str>, BuildTimeValue)>) -> BuildTimeValue {
+fn build_time_case(variant: &str, payload: Vec<(Box<str>, BuildTimeValue)>) -> BuildTimeValue {
     BuildTimeValue::Case {
         variant: variant.into(),
         payload,
     }
 }
 
-fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
+fn encode_raw_signature(signature: &RawBoundarySignature) -> BuildTimeValue {
     let mut shapes = Vec::with_capacity(256);
-    for i in 0..256 {
-        let s = sig.shapes.get(i).copied().unwrap_or(BoundaryValueShape {
-            class: BoundaryValueClass::Integer,
-            byte_size: 0,
-            alignment: 0,
-        });
-        let class = match s.class {
-            BoundaryValueClass::Integer => bt_case("Integer", vec![]),
-            BoundaryValueClass::Float => bt_case("Float", vec![]),
-            BoundaryValueClass::Reference => bt_case("Reference", vec![]),
-            BoundaryValueClass::FixedArray { element, length } => bt_case(
+    for shape_index in 0..256 {
+        let shape = signature
+            .shapes
+            .get(shape_index)
+            .copied()
+            .unwrap_or(BoundaryValueShape {
+                class: BoundaryValueClass::Integer,
+                byte_size: 0,
+                alignment: 0,
+            });
+        let class = match shape.class {
+            BoundaryValueClass::Integer => build_time_case("Integer", vec![]),
+            BoundaryValueClass::Float => build_time_case("Float", vec![]),
+            BoundaryValueClass::Reference => build_time_case("Reference", vec![]),
+            BoundaryValueClass::FixedArray { element, length } => build_time_case(
                 "FixedArray",
                 vec![
                     ("element".into(), BuildTimeValue::Int(i64::from(element))),
@@ -350,7 +354,7 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             BoundaryValueClass::Record {
                 first_field,
                 field_count,
-            } => bt_case(
+            } => build_time_case(
                 "Record",
                 vec![
                     (
@@ -370,54 +374,74 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
                 ("class".into(), class),
                 (
                     "byte_size".into(),
-                    BuildTimeValue::Int(i64::from(s.byte_size)),
+                    BuildTimeValue::Int(i64::from(shape.byte_size)),
                 ),
                 (
                     "alignment".into(),
-                    BuildTimeValue::Int(i64::from(s.alignment)),
+                    BuildTimeValue::Int(i64::from(shape.alignment)),
                 ),
             ],
         });
     }
     let mut fields = Vec::with_capacity(256);
-    for i in 0..256 {
-        let f = sig.fields.get(i).copied().unwrap_or(BoundaryValueField {
-            shape: 0,
-            byte_offset: 0,
-        });
+    for field_index in 0..256 {
+        let field = signature
+            .fields
+            .get(field_index)
+            .copied()
+            .unwrap_or(BoundaryValueField {
+                shape: 0,
+                byte_offset: 0,
+            });
         fields.push(BuildTimeValue::Struct {
             type_name: "ValueField".into(),
             fields: vec![
-                ("shape".into(), BuildTimeValue::Int(i64::from(f.shape))),
+                ("shape".into(), BuildTimeValue::Int(i64::from(field.shape))),
                 (
                     "byte_offset".into(),
-                    BuildTimeValue::Int(i64::from(f.byte_offset)),
+                    BuildTimeValue::Int(i64::from(field.byte_offset)),
                 ),
             ],
         });
     }
     let mut parameters = Vec::with_capacity(32);
     let mut native_parameters = Vec::with_capacity(32);
-    for i in 0..32 {
-        let root = sig.parameters.get(i).copied().unwrap_or(0);
-        parameters.push(BuildTimeValue::Int(i64::from(root)));
+    for parameter_index in 0..32 {
+        let root_shape_index = signature
+            .parameters
+            .get(parameter_index)
+            .copied()
+            .unwrap_or(0);
+        parameters.push(BuildTimeValue::Int(i64::from(root_shape_index)));
         native_parameters.push(BuildTimeValue::Struct {
             type_name: "NativeParameterIdentity".into(),
             fields: vec![
-                ("identity".into(), BuildTimeValue::Int((i + 1) as i64)),
-                ("native_ordinal".into(), BuildTimeValue::Int(i as i64)),
+                (
+                    "identity".into(),
+                    BuildTimeValue::Int((parameter_index + 1) as i64),
+                ),
+                (
+                    "native_ordinal".into(),
+                    BuildTimeValue::Int(parameter_index as i64),
+                ),
                 (
                     "origin".into(),
-                    bt_case(
+                    build_time_case(
                         "SemanticFormal",
-                        vec![("formal_ordinal".into(), BuildTimeValue::Int(i as i64))],
+                        vec![(
+                            "formal_ordinal".into(),
+                            BuildTimeValue::Int(parameter_index as i64),
+                        )],
                     ),
                 ),
                 (
                     "shape".into(),
-                    bt_case(
+                    build_time_case(
                         "Semantic",
-                        vec![("root".into(), BuildTimeValue::Int(i64::from(root)))],
+                        vec![(
+                            "root".into(),
+                            BuildTimeValue::Int(i64::from(root_shape_index)),
+                        )],
                     ),
                 ),
             ],
@@ -438,7 +462,7 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             fields: vec![
                 (
                     "destination".into(),
-                    bt_case(
+                    build_time_case(
                         "Parameter",
                         vec![("parameter".into(), BuildTimeValue::Int(0))],
                     ),
@@ -447,26 +471,26 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             ],
         })
         .collect();
-    let native_count = sig
+    let native_count = signature
         .native_parameter_count_override
-        .unwrap_or(sig.parameters.len());
+        .unwrap_or(signature.parameters.len());
     BuildTimeValue::Struct {
         type_name: "BoundarySignature".into(),
         fields: vec![
             ("shapes".into(), BuildTimeValue::Array(shapes)),
             (
                 "shape_count".into(),
-                BuildTimeValue::Int(sig.shapes.len() as i64),
+                BuildTimeValue::Int(signature.shapes.len() as i64),
             ),
             ("fields".into(), BuildTimeValue::Array(fields)),
             (
                 "field_count".into(),
-                BuildTimeValue::Int(sig.fields.len() as i64),
+                BuildTimeValue::Int(signature.fields.len() as i64),
             ),
             ("parameters".into(), BuildTimeValue::Array(parameters)),
             (
                 "parameter_count".into(),
-                BuildTimeValue::Int(sig.parameters.len() as i64),
+                BuildTimeValue::Int(signature.parameters.len() as i64),
             ),
             (
                 "native_parameters".into(),
@@ -482,7 +506,7 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             ),
             (
                 "callback_binder_count".into(),
-                BuildTimeValue::Int(sig.callback_binder_count as i64),
+                BuildTimeValue::Int(signature.callback_binder_count as i64),
             ),
             (
                 "callback_demands".into(),
@@ -490,15 +514,15 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             ),
             (
                 "callback_demand_count".into(),
-                BuildTimeValue::Int(sig.callback_demand_count as i64),
+                BuildTimeValue::Int(signature.callback_demand_count as i64),
             ),
             (
                 "has_result".into(),
-                BuildTimeValue::Bool(sig.result.is_some()),
+                BuildTimeValue::Bool(signature.result.is_some()),
             ),
             (
                 "result".into(),
-                BuildTimeValue::Int(i64::from(sig.result.unwrap_or(0))),
+                BuildTimeValue::Int(i64::from(signature.result.unwrap_or(0))),
             ),
         ],
     }
@@ -587,7 +611,7 @@ fn decode_value_shape(value: &BuildTimeValue) -> Result<ValueShape, String> {
             members: bt_u64(bt_field(payload, "members")?)? as u8,
         },
         "SystemVAggregate" => {
-            let eb = |name| -> Result<SystemVEightbyteClass, String> {
+            let decode_eightbyte_class = |name| -> Result<SystemVEightbyteClass, String> {
                 match bt_case_parts(bt_field(payload, name)?)?.0 {
                     "Integer" => Ok(SystemVEightbyteClass::Integer),
                     "Sse" => Ok(SystemVEightbyteClass::Sse),
@@ -595,8 +619,8 @@ fn decode_value_shape(value: &BuildTimeValue) -> Result<ValueShape, String> {
                 }
             };
             ValueClass::SystemVAggregate {
-                first: eb("first")?,
-                second: eb("second")?,
+                first: decode_eightbyte_class("first")?,
+                second: decode_eightbyte_class("second")?,
             }
         }
         other => return Err(format!("unknown AbiValueClass `{other}`")),
@@ -698,10 +722,10 @@ fn decode_plan_result(
         "Accepted" => {
             let plan = bt_struct(bt_field(payload, "plan")?)?;
             let call = bt_struct(bt_field(plan, "call")?)?;
-            let param_count = bt_u64(bt_field(call, "parameter_count")?)? as usize;
-            let param_items = bt_array(bt_field(call, "parameters")?)?;
-            let mut parameters = Vec::with_capacity(param_count);
-            for item in param_items.iter().take(param_count) {
+            let parameter_count = bt_u64(bt_field(call, "parameter_count")?)? as usize;
+            let parameter_items = bt_array(bt_field(call, "parameters")?)?;
+            let mut parameters = Vec::with_capacity(parameter_count);
+            for item in parameter_items.iter().take(parameter_count) {
                 parameters.push(decode_placement(item)?);
             }
             let has_result = bt_bool(bt_field(call, "has_result")?)?;
@@ -873,10 +897,10 @@ struct SplitMix64(u64);
 impl SplitMix64 {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        let mut mixed_value = self.0;
+        mixed_value = (mixed_value ^ (mixed_value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed_value = (mixed_value ^ (mixed_value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed_value ^ (mixed_value >> 31)
     }
 
     fn unit(&mut self) -> f64 {
@@ -946,7 +970,7 @@ fn generated_signatures(seed: u64, count: usize) -> Vec<GeneratedSignature> {
         .collect()
 }
 
-fn raw_signature_from_generated(sig: &GeneratedSignature) -> RawBoundarySignature {
+fn raw_signature_from_generated(signature: &GeneratedSignature) -> RawBoundarySignature {
     let mut raw = RawBoundarySignature::default();
     let mut push_value = |value: &GeneratedValue| -> u16 {
         if !value.record {
@@ -965,7 +989,7 @@ fn raw_signature_from_generated(sig: &GeneratedSignature) -> RawBoundarySignatur
         }
         let mut field_indices = Vec::with_capacity(value.leaves.len());
         for &(offset, size, is_float) in &value.leaves {
-            let shape_idx = raw.shapes.len() as u16;
+            let shape_index = raw.shapes.len() as u16;
             raw.shapes.push(BoundaryValueShape {
                 class: if is_float {
                     BoundaryValueClass::Float
@@ -975,16 +999,16 @@ fn raw_signature_from_generated(sig: &GeneratedSignature) -> RawBoundarySignatur
                 byte_size: size,
                 alignment: size,
             });
-            field_indices.push((shape_idx, offset));
+            field_indices.push((shape_index, offset));
         }
-        let first_field = raw.fields.len() as u16;
+        let first_field_index = raw.fields.len() as u16;
         for (shape, byte_offset) in field_indices {
             raw.fields.push(BoundaryValueField { shape, byte_offset });
         }
         let root = raw.shapes.len() as u16;
         raw.shapes.push(BoundaryValueShape {
             class: BoundaryValueClass::Record {
-                first_field,
+                first_field: first_field_index,
                 field_count: value.leaves.len() as u16,
             },
             byte_size: value.byte_size,
@@ -992,11 +1016,11 @@ fn raw_signature_from_generated(sig: &GeneratedSignature) -> RawBoundarySignatur
         });
         root
     };
-    for param in &sig.parameters {
-        let root = push_value(param);
+    for parameter in &signature.parameters {
+        let root = push_value(parameter);
         raw.parameters.push(root);
     }
-    raw.result = sig.result.as_ref().map(&mut push_value);
+    raw.result = signature.result.as_ref().map(&mut push_value);
     raw
 }
 
@@ -1246,7 +1270,7 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
     let sysv_spec = HOSTED_TARGETS
         .iter()
         .copied()
-        .find(|s| s.name == "linux_x86_64")
+        .find(|target| target.name == "linux_x86_64")
         .unwrap();
     let result = compiled
         .session(sysv_spec)
@@ -1466,16 +1490,20 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
     let has_clang = Command::new(&clang)
         .arg("--version")
         .output()
-        .is_ok_and(|o| o.status.success());
+        .is_ok_and(|version_output| version_output.status.success());
 
     // First verify 100% agreement with target primitives on all 1440 x 5 = 7200 evaluations.
     for spec in HOSTED_TARGETS {
         let session = compiled.session(spec).unwrap();
         let mut accepted = 0usize;
         let mut rejected = 0usize;
-        for (k, sig) in signatures.iter().enumerate() {
-            let raw = raw_signature_from_generated(sig);
-            assert_policy_matches_reference(&session, &format!("full#{k}"), &raw);
+        for (signature_index, signature) in signatures.iter().enumerate() {
+            let raw = raw_signature_from_generated(signature);
+            assert_policy_matches_reference(
+                &session,
+                &format!("full#{k}", k = signature_index),
+                &raw,
+            );
             if reference_plan(spec.policy, &raw).is_some() {
                 accepted += 1;
             } else {
@@ -1494,53 +1522,95 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
     // If clang is available, also verify clang accepts compiling the C source for all 5 targets
     // (including windows_arm64 / aarch64-pc-windows-msvc).
     if has_clang {
-        let mut c = String::new();
-        for (k, sig) in signatures.iter().enumerate() {
-            for (i, value) in sig.parameters.iter().chain(&sig.result).enumerate() {
-                writeln!(c, "typedef {} T{k}_{i};", value.c_type()).unwrap();
+        let mut c_source = String::new();
+        for (signature_index, signature) in signatures.iter().enumerate() {
+            for (value_index, value) in signature
+                .parameters
+                .iter()
+                .chain(&signature.result)
+                .enumerate()
+            {
+                writeln!(
+                    c_source,
+                    "typedef {} T{k}_{i};",
+                    value.c_type(),
+                    k = signature_index,
+                    i = value_index
+                )
+                .unwrap();
             }
-            let n = sig.parameters.len();
-            let mut params = Vec::with_capacity(n);
-            let mut args = Vec::with_capacity(n);
-            for i in 0..n {
-                writeln!(c, "extern T{k}_{i} g{k}_{i};").unwrap();
-                params.push(format!("T{k}_{i}"));
-                args.push(format!("g{k}_{i}"));
+            let parameter_count = signature.parameters.len();
+            let mut parameter_types = Vec::with_capacity(parameter_count);
+            let mut argument_names = Vec::with_capacity(parameter_count);
+            for parameter_index in 0..parameter_count {
+                writeln!(
+                    c_source,
+                    "extern T{k}_{i} g{k}_{i};",
+                    k = signature_index,
+                    i = parameter_index
+                )
+                .unwrap();
+                parameter_types.push(format!(
+                    "T{k}_{i}",
+                    k = signature_index,
+                    i = parameter_index
+                ));
+                argument_names.push(format!(
+                    "g{k}_{i}",
+                    k = signature_index,
+                    i = parameter_index
+                ));
             }
-            let (ret, assign) = if sig.result.is_some() {
-                writeln!(c, "extern T{k}_{n} r{k};").unwrap();
-                (format!("T{k}_{n}"), format!("r{k} = "))
+            let (return_type, result_assignment) = if signature.result.is_some() {
+                writeln!(
+                    c_source,
+                    "extern T{k}_{n} r{k};",
+                    k = signature_index,
+                    n = parameter_count
+                )
+                .unwrap();
+                (
+                    format!("T{k}_{n}", k = signature_index, n = parameter_count),
+                    format!("r{k} = ", k = signature_index),
+                )
             } else {
                 ("void".to_string(), String::new())
             };
             writeln!(
-                c,
+                c_source,
                 "extern {ret} f{k}({});\nvoid c{k}(void) {{ {assign}f{k}({}); }}",
-                params.join(", "),
-                args.join(", ")
+                parameter_types.join(", "),
+                argument_names.join(", "),
+                ret = return_type,
+                k = signature_index,
+                assign = result_assignment,
             )
             .unwrap();
         }
-        let dir = std::env::temp_dir().join(format!("omega-policy-clang-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("signatures.c");
-        std::fs::write(&src, c).unwrap();
+        let clang_directory =
+            std::env::temp_dir().join(format!("omega-policy-clang-{}", std::process::id()));
+        std::fs::create_dir_all(&clang_directory).unwrap();
+        let source_path = clang_directory.join("signatures.c");
+        std::fs::write(&source_path, c_source).unwrap();
         let mut mir_bytes = BTreeMap::new();
         for spec in HOSTED_TARGETS {
-            let out = dir.join(format!("{}.mir", spec.name));
+            let machine_ir_path = clang_directory.join(format!("{}.mir", spec.name));
             let status = Command::new(&clang)
                 .arg(format!("--target={}", spec.clang_triple))
                 .args(["-O0", "-ffreestanding", "-fno-stack-protector", "-S"])
                 .args(["-mllvm", "-stop-after=finalize-isel"])
-                .arg(&src)
+                .arg(&source_path)
                 .arg("-o")
-                .arg(&out)
+                .arg(&machine_ir_path)
                 .status()
                 .expect("run clang");
             assert!(status.success(), "clang failed for {}", spec.name);
-            mir_bytes.insert(spec.name, std::fs::metadata(&out).unwrap().len());
+            mir_bytes.insert(
+                spec.name,
+                std::fs::metadata(&machine_ir_path).unwrap().len(),
+            );
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&clang_directory);
         println!("clang MIR verified for all 5 hosted targets: {mir_bytes:?}");
     }
 }

@@ -1521,12 +1521,14 @@ machine main() reaches none {
     let forward = module
         .machines
         .iter()
-        .find(|m| m.contract.parameter_order.len() == 2)
+        .find(|machine| machine.contract.parameter_order.len() == 2)
         .unwrap();
     let read = module
         .machines
         .iter()
-        .find(|m| m.contract.parameter_order.len() == 1 && !m.contract.ensures.is_empty())
+        .find(|machine| {
+            machine.contract.parameter_order.len() == 1 && !machine.contract.ensures.is_empty()
+        })
         .unwrap();
     assert_eq!(forward.contract.ensures.len(), 1);
     assert_eq!(
@@ -1932,8 +1934,9 @@ crashes? Trap {{
     // exceeds `wrap`'s parameter-only `crash_dependencies[Abort]` and must be refused.
     let abort_wrapper_id = forwarded_wrappers
         .iter()
-        .find(|m| {
-            m.crash_routes
+        .find(|machine| {
+            machine
+                .crash_routes
                 .iter()
                 .any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort)
         })
@@ -1943,7 +1946,7 @@ crashes? Trap {{
     tampered
         .machines
         .iter_mut()
-        .find(|m| m.id == abort_wrapper_id)
+        .find(|machine| machine.id == abort_wrapper_id)
         .unwrap()
         .closed_reach_application
         .as_mut()
@@ -1961,7 +1964,7 @@ crashes? Trap {{
     let owner = dropped_dep
         .machines
         .iter_mut()
-        .find(|m| m.id == forwarded_wrappers[0].id)
+        .find(|machine| machine.id == forwarded_wrappers[0].id)
         .unwrap();
     let owner_contract = owner.contract.clone();
     let application = owner.closed_reach_application.as_mut().unwrap();

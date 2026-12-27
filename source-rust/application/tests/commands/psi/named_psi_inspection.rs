@@ -295,9 +295,9 @@ machine checked_step(value: i32) -> i32 crashes? Trap {
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
 
     // 5. Revision-1 domain tag rejects.
-    let mut v1 = genuine;
-    v1[OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
-    std::fs::write(&profile_path, v1).unwrap();
+    let mut revision_one_profile_bytes = genuine;
+    revision_one_profile_bytes[OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
+    std::fs::write(&profile_path, revision_one_profile_bytes).unwrap();
     let rejected = run_profile("--verify-observation-profile");
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
 }

@@ -1156,64 +1156,67 @@ fn all_six_hosted_targets_psi_and_native_determinism() {
 
     // Build all 6 targets twice from saved .psi into two fresh build dirs and
     // verify byte-for-byte SHA-256 determinism on every single target binary.
-    let out_dir_1 = consumer.path().join("out_1");
-    let out_dir_2 = consumer.path().join("out_2");
-    let mut build_args_1 = vec![
+    let first_build_directory = consumer.path().join("out_1");
+    let second_build_directory = consumer.path().join("out_2");
+    let mut first_build_arguments = vec![
         "--trusted-artifact",
         &manifest_a,
         "--build-dir",
-        out_dir_1.to_str().unwrap(),
+        first_build_directory.to_str().unwrap(),
     ];
-    let mut build_args_2 = vec![
+    let mut second_build_arguments = vec![
         "--trusted-artifact",
         &manifest_a,
         "--build-dir",
-        out_dir_2.to_str().unwrap(),
+        second_build_directory.to_str().unwrap(),
     ];
     for target_name in all_targets {
-        build_args_1.extend(["--target", target_name]);
-        build_args_2.extend(["--target", target_name]);
+        first_build_arguments.extend(["--target", target_name]);
+        second_build_arguments.extend(["--target", target_name]);
     }
-    build_args_1.push("all6.psi");
-    build_args_2.push("all6.psi");
+    first_build_arguments.push("all6.psi");
+    second_build_arguments.push("all6.psi");
 
-    let built_1 = project::omega(consumer.path(), &build_args_1);
+    let first_build = project::omega(consumer.path(), &first_build_arguments);
     assert!(
-        built_1.status.success(),
+        first_build.status.success(),
         "6-target build 1 failed: {}",
-        String::from_utf8_lossy(&built_1.stderr)
+        String::from_utf8_lossy(&first_build.stderr)
     );
-    let built_2 = project::omega(consumer.path(), &build_args_2);
+    let second_build = project::omega(consumer.path(), &second_build_arguments);
     assert!(
-        built_2.status.success(),
+        second_build.status.success(),
         "6-target build 2 failed: {}",
-        String::from_utf8_lossy(&built_2.stderr)
+        String::from_utf8_lossy(&second_build.stderr)
     );
 
-    let exes_1: Vec<PathBuf> = String::from_utf8_lossy(&built_1.stdout)
+    let first_executable_paths: Vec<PathBuf> = String::from_utf8_lossy(&first_build.stdout)
         .lines()
         .filter_map(|line| line.strip_prefix("executable "))
         .map(PathBuf::from)
         .collect();
-    let exes_2: Vec<PathBuf> = String::from_utf8_lossy(&built_2.stdout)
+    let second_executable_paths: Vec<PathBuf> = String::from_utf8_lossy(&second_build.stdout)
         .lines()
         .filter_map(|line| line.strip_prefix("executable "))
         .map(PathBuf::from)
         .collect();
-    assert_eq!(exes_1.len(), all_targets.len());
-    assert_eq!(exes_2.len(), all_targets.len());
+    assert_eq!(first_executable_paths.len(), all_targets.len());
+    assert_eq!(second_executable_paths.len(), all_targets.len());
 
-    for (exe_1, exe_2) in exes_1.iter().zip(exes_2.iter()) {
-        let bin_1 = fs::read(exe_1).unwrap();
-        let bin_2 = fs::read(exe_2).unwrap();
+    for (first_executable_path, second_executable_path) in first_executable_paths
+        .iter()
+        .zip(second_executable_paths.iter())
+    {
+        let first_executable_bytes = fs::read(first_executable_path).unwrap();
+        let second_executable_bytes = fs::read(second_executable_path).unwrap();
         assert_eq!(
-            sha256_hex(&bin_1),
-            sha256_hex(&bin_2),
+            sha256_hex(&first_executable_bytes),
+            sha256_hex(&second_executable_bytes),
             "6-target native executable non-determinism for {} vs {} (first diff={:?})",
-            exe_1.display(),
-            exe_2.display(),
-            first_diff_offset(&bin_1, &bin_2)
+            first_executable_path.display(),
+            second_executable_path.display(),
+            first_diff_offset(&first_executable_bytes, &second_executable_bytes)
         );
-        assert_eq!(bin_1, bin_2);
+        assert_eq!(first_executable_bytes, second_executable_bytes);
     }
 }

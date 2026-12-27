@@ -472,7 +472,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     fs::create_dir_all(&report_scratch).unwrap();
 
     // 0. Initial clean build into warm_build_dir + warm_cache_dir vs fresh cold build.
-    let expected_v0 = format_expected_stdout(
+    let expected_initial_output = format_expected_stdout(
         0x1111 + 0x0001,
         0x2222 + (0x2222 + 0x0010),
         (0x0003 << 8) + 0x0005,
@@ -486,7 +486,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v0,
+        &expected_initial_output,
         None,
     );
     assert!(
@@ -503,7 +503,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v0,
+        &expected_initial_output,
         None,
     );
     assert_eq!(
@@ -517,21 +517,21 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         "public machine leaf_value() -> u32 reaches none {\n    0x1119u32\n}\n",
     )
     .unwrap();
-    let expected_v1a = format_expected_stdout(
+    let expected_dependency_leaf_output = format_expected_stdout(
         0x1119 + 0x0001,
         0x2222 + (0x2222 + 0x0010),
         (0x0003 << 8) + 0x0005,
         (0x1119 + 0x0001) + 0x0100,
         0x0000_0001,
     );
-    let step_1a = assert_warm_matches_cold(
+    let dependency_leaf_rebuild = assert_warm_matches_cold(
         "01a-dep-leaf",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v1a,
+        &expected_dependency_leaf_output,
         Some(&unchanged.stdout),
     );
 
@@ -541,22 +541,22 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         "public machine root_leaf_value() -> u32 reaches none {\n    0x0007u32\n}\n",
     )
     .unwrap();
-    let expected_v1b = format_expected_stdout(
+    let expected_root_leaf_output = format_expected_stdout(
         0x1119 + 0x0007,
         0x2222 + (0x2222 + 0x0010),
         (0x0003 << 8) + 0x0005,
         (0x1119 + 0x0007) + 0x0100,
         0x0000_0001,
     );
-    let step_1b = assert_warm_matches_cold(
+    let root_leaf_rebuild = assert_warm_matches_cold(
         "01b-root-leaf",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v1b,
-        Some(&step_1a.stdout),
+        &expected_root_leaf_output,
+        Some(&dependency_leaf_rebuild.stdout),
     );
 
     // 2. Mutate a `const` value in dependency package.
@@ -565,22 +565,22 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         "public const BASE_CONST: u32 = 0x2299u32;\n",
     )
     .unwrap();
-    let expected_v2 = format_expected_stdout(
+    let expected_dependency_constant_output = format_expected_stdout(
         0x1119 + 0x0007,
         0x2299 + (0x2299 + 0x0010),
         (0x0003 << 8) + 0x0005,
         (0x1119 + 0x0007) + 0x0100,
         0x0000_0001,
     );
-    let step_2 = assert_warm_matches_cold(
+    let dependency_constant_rebuild = assert_warm_matches_cold(
         "02-const-value",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v2,
-        Some(&step_1b.stdout),
+        &expected_dependency_constant_output,
+        Some(&root_leaf_rebuild.stdout),
     );
 
     // 3. Mutate a `data` struct layout (add `u8` + `u64`, reorder `first`/`second`).
@@ -605,22 +605,22 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
 "#;
     fs::write(root.join("dep/layout.omg"), dep_layout_v2).unwrap();
     fs::write(root.join("main.omg"), render_main_omg(true, false)).unwrap();
-    let expected_v3 = format_expected_stdout(
+    let expected_packet_layout_output = format_expected_stdout(
         0x1119 + 0x0007,
         0x2299 + (0x2299 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x1119 + 0x0007) + 0x0100,
         0x0000_0001,
     );
-    let step_3 = assert_warm_matches_cold(
+    let packet_layout_rebuild = assert_warm_matches_cold(
         "03-data-layout",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v3,
-        Some(&step_2.stdout),
+        &expected_packet_layout_output,
+        Some(&dependency_constant_rebuild.stdout),
     );
 
     // 4. Mutate a `trait` signature (new arity + parameter types) and conformance.
@@ -631,119 +631,119 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     fs::write(root.join("dep/traits.omg"), dep_traits_v2).unwrap();
     fs::write(root.join("dep/main.omg"), render_dep_main_omg(true)).unwrap();
     fs::write(root.join("main.omg"), render_main_omg(true, true)).unwrap();
-    let expected_v4 = format_expected_stdout(
+    let expected_trait_signature_output = format_expected_stdout(
         0x1119 + 0x0007,
         0x2299 + (0x2299 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x1119 + 0x0007) + 0x0040 + 0x0200,
         0x0000_0001,
     );
-    let step_4 = assert_warm_matches_cold(
+    let trait_signature_rebuild = assert_warm_matches_cold(
         "04-trait-signature",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v4,
-        Some(&step_3.stdout),
+        &expected_trait_signature_output,
+        Some(&packet_layout_rebuild.stdout),
     );
 
     // 5a. Switch `build.omg` profile via `--profile alt`.
-    let expected_v5a = format_expected_stdout(
+    let expected_alternate_profile_output = format_expected_stdout(
         0x1119 + 0x0007,
         0x2299 + (0x2299 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x1119 + 0x0007) + 0x0040 + 0x0200,
         0x0000_00a1,
     );
-    let step_5a = assert_warm_matches_cold(
+    let explicit_profile_build = assert_warm_matches_cold(
         "05a-profile-flag",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &["--profile", "alt"],
-        &expected_v5a,
-        Some(&step_4.stdout),
+        &expected_alternate_profile_output,
+        Some(&trait_signature_rebuild.stdout),
     );
 
     // 5b. Mutate `build.omg` itself so the default profile now binds `entry_alt`,
     // then rebuild without `--profile`.
     fs::write(root.join("build.omg"), render_build_omg(host_target, true)).unwrap();
-    let step_5b = assert_warm_matches_cold(
+    let default_profile_build = assert_warm_matches_cold(
         "05b-build-omg-edit",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v5a,
+        &expected_alternate_profile_output,
         None,
     );
     assert_eq!(
-        step_5a.binary_bytes, step_5b.binary_bytes,
+        explicit_profile_build.binary_bytes, default_profile_build.binary_bytes,
         "mutating default build.omg to match --profile alt must yield identical binary"
     );
 
     // 6a. Same-size, timestamp-preserving (`mtime`-restored) byte edit in `dep/leaf.omg`.
     write_same_size_preserving_mtime(&root.join("dep/leaf.omg"), "0x1119u32", "0x7777u32");
-    let expected_v6a = format_expected_stdout(
+    let expected_timestamp_preserving_dependency_leaf_output = format_expected_stdout(
         0x7777 + 0x0007,
         0x2299 + (0x2299 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x7777 + 0x0007) + 0x0040 + 0x0200,
         0x0000_00a1,
     );
-    let step_6a = assert_warm_matches_cold(
+    let timestamp_preserving_dependency_leaf_rebuild = assert_warm_matches_cold(
         "06a-same-size-mtime-dep-leaf",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v6a,
-        Some(&step_5b.stdout),
+        &expected_timestamp_preserving_dependency_leaf_output,
+        Some(&default_profile_build.stdout),
     );
 
     // 6b. Same-size, timestamp-preserving (`mtime`-restored) byte edit in root `leaf.omg`.
     write_same_size_preserving_mtime(&root.join("leaf.omg"), "0x0007u32", "0x0055u32");
-    let expected_v6b = format_expected_stdout(
+    let expected_timestamp_preserving_root_leaf_output = format_expected_stdout(
         0x7777 + 0x0055,
         0x2299 + (0x2299 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x7777 + 0x0055) + 0x0040 + 0x0200,
         0x0000_00a1,
     );
-    let step_6b = assert_warm_matches_cold(
+    let timestamp_preserving_root_leaf_rebuild = assert_warm_matches_cold(
         "06b-same-size-mtime-root-leaf",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v6b,
-        Some(&step_6a.stdout),
+        &expected_timestamp_preserving_root_leaf_output,
+        Some(&timestamp_preserving_dependency_leaf_rebuild.stdout),
     );
 
     // 6c. Same-size, timestamp-preserving (`mtime`-restored) byte edit in `dep/constants.omg`.
     write_same_size_preserving_mtime(&root.join("dep/constants.omg"), "0x2299u32", "0x8888u32");
-    let expected_v6c = format_expected_stdout(
+    let expected_timestamp_preserving_constant_output = format_expected_stdout(
         0x7777 + 0x0055,
         0x8888 + (0x8888 + 0x0010),
         ((0x0005 << 8) + 0x0003) + 0x4000,
         (0x7777 + 0x0055) + 0x0040 + 0x0200,
         0x0000_00a1,
     );
-    let _step_6c = assert_warm_matches_cold(
+    let _timestamp_preserving_constant_rebuild = assert_warm_matches_cold(
         "06c-same-size-mtime-dep-const",
         root,
         &warm_build_dir,
         &warm_cache_dir,
         &report_scratch,
         &[],
-        &expected_v6c,
-        Some(&step_6b.stdout),
+        &expected_timestamp_preserving_constant_output,
+        Some(&timestamp_preserving_root_leaf_rebuild.stdout),
     );
 }
 
@@ -882,7 +882,7 @@ public machine forwarded_value() -> u32 reaches none {
     fs::create_dir_all(&report_scratch).unwrap();
 
     // A: Initial 3-package build (root -> mid -> leaf_pkg).
-    let v1 = assert_warm_matches_cold(
+    let initial_build = assert_warm_matches_cold(
         "transitive-v1",
         root,
         &warm_build_dir,
@@ -892,7 +892,7 @@ public machine forwarded_value() -> u32 reaches none {
         "12340011\n",
         None,
     );
-    let psi_warm_v1 = emit_psi_bytes(
+    let initial_warm_psi = emit_psi_bytes(
         root,
         &warm_cache_dir,
         &warm_scratch.path().join("warm-v1.psi"),
@@ -904,7 +904,7 @@ public machine forwarded_value() -> u32 reaches none {
         "0x1234_0001u32",
         "0x5678_0002u32",
     );
-    let v2 = assert_warm_matches_cold(
+    let edited_leaf_build = assert_warm_matches_cold(
         "transitive-v2-mtime-preserved",
         root,
         &warm_build_dir,
@@ -912,9 +912,9 @@ public machine forwarded_value() -> u32 reaches none {
         &report_scratch,
         &[],
         "56780012\n",
-        Some(&v1.stdout),
+        Some(&initial_build.stdout),
     );
-    let psi_warm_v2 = emit_psi_bytes(
+    let edited_warm_psi = emit_psi_bytes(
         root,
         &warm_cache_dir,
         &warm_scratch.path().join("warm-v2.psi"),
@@ -922,17 +922,17 @@ public machine forwarded_value() -> u32 reaches none {
     let psi_cold_scratch = TemporaryDirectory::create("inc-cache-psi-cold-v2", false).unwrap();
     let psi_cold_cache = psi_cold_scratch.path().join("cache");
     fs::create_dir_all(&psi_cold_cache).unwrap();
-    let psi_cold_v2 = emit_psi_bytes(
+    let edited_cold_psi = emit_psi_bytes(
         root,
         &psi_cold_cache,
         &psi_cold_scratch.path().join("cold-v2.psi"),
     );
     assert_ne!(
-        psi_warm_v1, psi_warm_v2,
+        initial_warm_psi, edited_warm_psi,
         "same-size mtime-preserving grandchild edit must change emitted .psi bytes"
     );
     assert_eq!(
-        psi_warm_v2, psi_cold_v2,
+        edited_warm_psi, edited_cold_psi,
         "warm cached --emit-psi bytes must match fresh cold --emit-psi bytes"
     );
 
@@ -942,7 +942,7 @@ public machine forwarded_value() -> u32 reaches none {
         "0x5678_0002u32",
         "0x1234_0001u32",
     );
-    let v1_reverted = assert_warm_matches_cold(
+    let restored_leaf_build = assert_warm_matches_cold(
         "transitive-v1-reverted",
         root,
         &warm_build_dir,
@@ -950,10 +950,10 @@ public machine forwarded_value() -> u32 reaches none {
         &report_scratch,
         &[],
         "12340011\n",
-        Some(&v2.stdout),
+        Some(&edited_leaf_build.stdout),
     );
     assert_eq!(
-        v1.binary_bytes, v1_reverted.binary_bytes,
+        initial_build.binary_bytes, restored_leaf_build.binary_bytes,
         "reverting leaf_pkg to v1 must reproduce the exact initial v1 executable bytes"
     );
 }

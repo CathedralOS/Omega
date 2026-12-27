@@ -1968,13 +1968,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
-    check_pe32_plus_efi_image(&exe);
+    let firmware_image = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    check_pe32_plus_efi_image(&firmware_image);
 
     // Follow every direct `CALL rel32` (`0xe8`) in the PE32+ image to confirm
     // the full-context `iretq` (`48 CF`), `sysretq` (`48 0F 07`), and `swapgs`
     // (`0F 01 F8`) bodies remain reachable rather than being dead-stripped.
-    let called_bodies: Vec<&[u8]> = exe
+    let called_bodies: Vec<&[u8]> = firmware_image
         .windows(5)
         .enumerate()
         .filter_map(|(offset, call)| {
@@ -1983,7 +1983,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
             }
             let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
             let start = (offset + 5).checked_add_signed(displacement as isize)?;
-            exe.get(start..)
+            firmware_image.get(start..)
         })
         .collect();
     assert!(
@@ -1991,7 +1991,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
             body.get(..1024)
                 .unwrap_or(body)
                 .windows(2)
-                .any(|w| w == [0x48, 0xcf])
+                .any(|instruction_bytes| instruction_bytes == [0x48, 0xcf])
         }),
         "expected a direct CALL target emitting full-context `iretq` (`48 CF`)"
     );
@@ -2000,12 +2000,14 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
             body.get(..1024)
                 .unwrap_or(body)
                 .windows(3)
-                .any(|w| w == [0x48, 0x0f, 0x07])
+                .any(|instruction_bytes| instruction_bytes == [0x48, 0x0f, 0x07])
         }),
         "expected a direct CALL target emitting full-context `sysretq` (`48 0F 07`)"
     );
     assert!(
-        exe.windows(3).any(|w| w == [0x0f, 0x01, 0xf8]),
+        firmware_image
+            .windows(3)
+            .any(|instruction_bytes| instruction_bytes == [0x0f, 0x01, 0xf8]),
         "expected emitted PE32+ image to retain exact-control `swapgs` (`0F 01 F8`) in `syscall_entry_stub`"
     );
 }

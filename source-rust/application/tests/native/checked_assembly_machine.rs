@@ -1113,7 +1113,7 @@ reaches |assembly|::MachineControl
     );
 
     // 1. Emit canonical Terminal Psi and confirm the hardware-entry exit constraint survives round-trip.
-    let psi_out = project::omega(
+    let psi_emission = project::omega(
         scratch.path(),
         &[
             "--target",
@@ -1124,17 +1124,17 @@ reaches |assembly|::MachineControl
         ],
     );
     assert!(
-        psi_out.status.success(),
+        psi_emission.status.success(),
         "emit-psi failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_out.stdout),
-        String::from_utf8_lossy(&psi_out.stderr),
+        String::from_utf8_lossy(&psi_emission.stdout),
+        String::from_utf8_lossy(&psi_emission.stderr),
     );
     let psi_bytes = std::fs::read(scratch.path().join("stub.psi")).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
     assert!(
-        artifact.view().module().machines.iter().any(|m| {
-            m.blocks.iter().any(|b| {
-                b.assembly_exit
+        artifact.view().module().machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.assembly_exit
                     == Some(AssemblyExitConstraint::HardwareEntryExit(
                         AssemblyHardwareEntry::Syscall,
                     ))
@@ -1144,7 +1144,7 @@ reaches |assembly|::MachineControl
     );
 
     // 2. Build the native x86-64 PE32+ image through all 15 native stages (zero-prologue validation + independent preservation replay).
-    let build_out = project::omega(
+    let native_build = project::omega(
         scratch.path(),
         &[
             "build",
@@ -1156,21 +1156,23 @@ reaches |assembly|::MachineControl
         ],
     );
     assert!(
-        build_out.status.success(),
+        native_build.status.success(),
         "uefi_x86_64 native build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build_out.stdout),
-        String::from_utf8_lossy(&build_out.stderr),
+        String::from_utf8_lossy(&native_build.stdout),
+        String::from_utf8_lossy(&native_build.stderr),
     );
     let image = std::fs::read(scratch.path().join("out/omega-program.exe")).unwrap();
     // Emitted machine code must contain `swapgs; swapgs` (`0f 01 f8 0f 01 f8`) and `sysretq` (`48 0f 07`).
     assert!(
         image
             .windows(6)
-            .any(|w| w == [0x0f, 0x01, 0xf8, 0x0f, 0x01, 0xf8]),
+            .any(|instruction_bytes| instruction_bytes == [0x0f, 0x01, 0xf8, 0x0f, 0x01, 0xf8]),
         "native x86-64 image must contain paired `swapgs` bytes"
     );
     assert!(
-        image.windows(3).any(|w| w == [0x48, 0x0f, 0x07]),
+        image
+            .windows(3)
+            .any(|instruction_bytes| instruction_bytes == [0x48, 0x0f, 0x07]),
         "native x86-64 image must contain `sysretq` (`48 0f 07`) bytes"
     );
 
@@ -1182,15 +1184,15 @@ reaches |assembly|::MachineControl
             ("main.omg", &main.replace("swapgs;\n    swapgs;", "swapgs;")),
         ],
     );
-    let bad_out = project::omega(
+    let missing_swapgs_check = project::omega(
         bad_scratch.path(),
         &["--check", "--target", "uefi_x86_64", "build.omg"],
     );
     assert!(
-        !bad_out.status.success(),
+        !missing_swapgs_check.status.success(),
         "SYSCALL entry forgetting exit swapgs must refuse:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&bad_out.stdout),
-        String::from_utf8_lossy(&bad_out.stderr),
+        String::from_utf8_lossy(&missing_swapgs_check.stdout),
+        String::from_utf8_lossy(&missing_swapgs_check.stderr),
     );
 }
 
@@ -1210,7 +1212,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl {
 public machine main() {}
 "#;
     let scratch = stage_source(positive);
-    let psi_out = project::omega(
+    let psi_emission = project::omega(
         scratch.path(),
         &[
             "--emit-psi",
@@ -1221,19 +1223,19 @@ public machine main() {}
         ],
     );
     assert!(
-        psi_out.status.success(),
+        psi_emission.status.success(),
         "emit-psi for int 48 failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_out.stdout),
-        String::from_utf8_lossy(&psi_out.stderr),
+        String::from_utf8_lossy(&psi_emission.stdout),
+        String::from_utf8_lossy(&psi_emission.stderr),
     );
     let psi_bytes = std::fs::read(scratch.path().join("int48.psi")).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
     assert!(
-        artifact.view().module().machines.iter().any(|m| {
-            m.blocks.iter().any(|b| {
-                b.operations.iter().any(|op| {
+        artifact.view().module().machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
                     matches!(
-                        op.kind,
+                        operation.kind,
                         OperationKind::RegisterAccess {
                             event: RegisterAccessEvent::SoftwareInterrupt { vector: 48 },
                             ..
@@ -1246,35 +1248,35 @@ public machine main() {}
     );
 
     // Negative 1: missing InterruptControl reach must refuse.
-    let no_ic = positive.replace(
+    let without_interrupt_control = positive.replace(
         "|assembly|::MachineControl + |assembly|::InterruptControl",
         "|assembly|::MachineControl",
     );
-    let (status, report) = check_x86_source(&no_ic);
+    let (status, report) = check_x86_source(&without_interrupt_control);
     assert!(
         !status.status.success(),
         "missing InterruptControl must refuse:\n{report}"
     );
 
     // Negative 2: missing MachineControl reach must refuse.
-    let no_mc = positive.replace(
+    let without_machine_control = positive.replace(
         "|assembly|::MachineControl + |assembly|::InterruptControl",
         "|assembly|::InterruptControl",
     );
-    let (status, report) = check_x86_source(&no_mc);
+    let (status, report) = check_x86_source(&without_machine_control);
     assert!(
         !status.status.success(),
         "missing MachineControl must refuse:\n{report}"
     );
 
     // Negative 3: out-of-range vector 256 must refuse.
-    let oob = positive.replace("int 48", "int 256");
-    let (status, report) = check_x86_source(&oob);
+    let out_of_range_vector = positive.replace("int 48", "int 256");
+    let (status, report) = check_x86_source(&out_of_range_vector);
     assert!(!status.status.success(), "int 256 must refuse:\n{report}");
 
     // Negative 4: non-constant variable vector must refuse.
-    let runtime_vec = positive.replace("int 48", "int v");
-    let (status, report) = check_x86_source(&runtime_vec);
+    let runtime_vector = positive.replace("int 48", "int v");
+    let (status, report) = check_x86_source(&runtime_vector);
     assert!(
         !status.status.success(),
         "non-constant int v must refuse:\n{report}"
@@ -1344,7 +1346,7 @@ public machine main() reaches none crashes? Trap {
 }
 "#;
     let scratch = stage_source(positive);
-    let psi_out = project::omega(
+    let psi_emission = project::omega(
         scratch.path(),
         &[
             "--emit-psi",
@@ -1355,68 +1357,68 @@ public machine main() reaches none crashes? Trap {
         ],
     );
     assert!(
-        psi_out.status.success(),
+        psi_emission.status.success(),
         "emit-psi for 16/32-bit port I/O and rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_out.stdout),
-        String::from_utf8_lossy(&psi_out.stderr),
+        String::from_utf8_lossy(&psi_emission.stdout),
+        String::from_utf8_lossy(&psi_emission.stderr),
     );
     let psi_bytes = std::fs::read(scratch.path().join("port_tsc.psi")).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
-    let has_event = |pred: &dyn Fn(&RegisterAccessEvent) -> bool| {
-        artifact.view().module().machines.iter().any(|m| {
-            m.blocks.iter().any(|b| {
-                b.operations.iter().any(|op| {
+    let has_event = |matches_event: &dyn Fn(&RegisterAccessEvent) -> bool| {
+        artifact.view().module().machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
                     matches!(
-                        &op.kind,
-                        OperationKind::RegisterAccess { event, .. } if pred(event)
+                        &operation.kind,
+                        OperationKind::RegisterAccess { event, .. } if matches_event(event)
                     )
                 })
             })
         })
     };
-    assert!(has_event(&|e| matches!(
-        e,
+    assert!(has_event(&|event| matches!(
+        event,
         RegisterAccessEvent::PortRead16 { .. }
     )));
-    assert!(has_event(&|e| matches!(
-        e,
+    assert!(has_event(&|event| matches!(
+        event,
         RegisterAccessEvent::PortWrite16 { .. }
     )));
-    assert!(has_event(&|e| matches!(
-        e,
+    assert!(has_event(&|event| matches!(
+        event,
         RegisterAccessEvent::PortRead32 { .. }
     )));
-    assert!(has_event(&|e| matches!(
-        e,
+    assert!(has_event(&|event| matches!(
+        event,
         RegisterAccessEvent::PortWrite32 { .. }
     )));
-    assert!(has_event(&|e| matches!(
-        e,
+    assert!(has_event(&|event| matches!(
+        event,
         RegisterAccessEvent::TimeStampCounterRead
     )));
 
     // Build and execute native x86-64 binary verifying rdtsc returns monotonic non-zero ticks.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let out_dir = scratch.path().join("out");
-        let build_out = project::omega(
+        let output_directory = scratch.path().join("out");
+        let native_build = project::omega(
             scratch.path(),
             &[
                 "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
                 "main.omg",
             ],
         );
         assert!(
-            build_out.status.success(),
+            native_build.status.success(),
             "native build for rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&build_out.stdout),
-            String::from_utf8_lossy(&build_out.stderr),
+            String::from_utf8_lossy(&native_build.stdout),
+            String::from_utf8_lossy(&native_build.stderr),
         );
-        let exe = out_dir.join("omega-program");
-        let run = std::process::Command::new(&exe).output().unwrap();
+        let executable = output_directory.join("omega-program");
+        let run = std::process::Command::new(&executable).output().unwrap();
         assert!(
             run.status.success(),
             "native rdtsc binary failed: status={:?} stderr={}",

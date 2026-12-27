@@ -70,10 +70,10 @@ fn find_machine<'a>(
         matches.len(),
         matches
             .iter()
-            .filter_map(|m| m
+            .filter_map(|machine| machine
                 .declaration
                 .as_ref()
-                .and_then(|d| module.identities.text(d.callable)))
+                .and_then(|declaration| module.identities.text(declaration.callable)))
             .collect::<Vec<_>>()
     );
     matches[0]
@@ -325,35 +325,44 @@ machine main() crashes? Trap {{
     let apply_set_time = module
         .machines
         .iter()
-        .find(|m| {
-            m.closed_reach_application.as_ref().is_some_and(|app| {
-                app.forwarded_calls.is_empty()
-                    && app.calls.len() == 1
-                    && field_names(&portable_paths(&module, m))
-                        == Some(vec![(0, vec!["at".to_owned()])])
-            })
+        .find(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|application| {
+                    application.forwarded_calls.is_empty()
+                        && application.calls.len() == 1
+                        && field_names(&portable_paths(&module, machine))
+                            == Some(vec![(0, vec!["at".to_owned()])])
+                })
         })
         .expect("apply<set_time> must publish entry.at and retain its closed reach application");
     let apply_whole = module
         .machines
         .iter()
-        .find(|m| {
-            m.closed_reach_application.as_ref().is_some_and(|app| {
-                app.forwarded_calls.is_empty()
-                    && app.calls.len() == 1
-                    && field_names(&portable_paths(&module, m)) == Some(vec![(0, vec![])])
-            })
+        .find(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|application| {
+                    application.forwarded_calls.is_empty()
+                        && application.calls.len() == 1
+                        && field_names(&portable_paths(&module, machine)) == Some(vec![(0, vec![])])
+                })
         })
         .expect("apply<reset_entry> must publish the whole entry");
     let forward_set_time = module
         .machines
         .iter()
-        .find(|m| {
-            m.closed_reach_application.as_ref().is_some_and(|app| {
-                !app.forwarded_calls.is_empty()
-                    && field_names(&portable_paths(&module, m))
-                        == Some(vec![(0, vec!["at".to_owned()])])
-            })
+        .find(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|application| {
+                    !application.forwarded_calls.is_empty()
+                        && field_names(&portable_paths(&module, machine))
+                            == Some(vec![(0, vec!["at".to_owned()])])
+                })
         })
         .expect(
             "forward<set_time> must compose apply's write-frame dependency and publish entry.at",
@@ -403,7 +412,7 @@ machine main() crashes? Trap {{
     let owner = tampered
         .machines
         .iter_mut()
-        .find(|m| m.id == forward_set_time.id)
+        .find(|machine| machine.id == forward_set_time.id)
         .unwrap();
     let owner_contract = owner.contract.clone();
     let app = owner.closed_reach_application.as_mut().unwrap();

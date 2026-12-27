@@ -269,7 +269,7 @@ fn initial_build_directory_mappings_isolate_mixed_grants_across_build_and_run() 
 
     // Stage 1 forwards its initial Build directory grants to stage 2 while
     // supplying `{system}` for both stage 2 and the final Product.
-    let build_stage_1 = format!(
+    let directory_forwarding_build_source = format!(
         r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 use helper.omg;
@@ -291,7 +291,7 @@ machine build(plan: @mutable BuildPlan) {{
     plan.directories = Build::forward_readwrite(plan.directories, "/rw", "/rw");
 }"#;
     let helper_default = r#"public machine configure_directories(plan: @mutable BuildPlan) {}"#;
-    let configure_stage_2 = format!(
+    let directory_isolation_check_source = format!(
         r#"use main.omg as app;
 use {{system}}/filesystem/filesystem.omg as files;
 use {{system}}/filesystem/filesystem_host.omg as paths;
@@ -356,9 +356,9 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         target = target.target_name()
     );
     let main_src = "public machine main() {}";
-    fs::write(app.join("build.omg"), &build_stage_1).unwrap();
+    fs::write(app.join("build.omg"), &directory_forwarding_build_source).unwrap();
     fs::write(app.join("helper.omg"), helper_forward).unwrap();
-    fs::write(app.join("configure.omg"), &configure_stage_2).unwrap();
+    fs::write(app.join("configure.omg"), &directory_isolation_check_source).unwrap();
     fs::write(app.join("main.omg"), main_src).unwrap();
 
     let ro_arg = format!("{}::/ro", build_ro.display());

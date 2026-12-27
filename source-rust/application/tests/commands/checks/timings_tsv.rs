@@ -74,24 +74,33 @@ fn parse_timing_rows(stderr: &str) -> Vec<TimingRow> {
         let units_part = after_bracket
             .trim()
             .strip_prefix('(')
-            .and_then(|s| s.strip_suffix(')'))
-            .map(|s| s.split_once(", ").map_or(s, |(units, _rate)| units));
+            .and_then(|units_suffix| units_suffix.strip_suffix(')'))
+            .map(|units_and_rate| {
+                units_and_rate
+                    .split_once(", ")
+                    .map_or(units_and_rate, |(units, _rate)| units)
+            });
         let (input_units, input_kind, output_units, output_kind) = match units_part {
             None => (None, None, None, None),
             Some(units) => {
-                if let Some((lhs, rhs)) = units.split_once(" -> ") {
-                    let (in_u, in_k) = parse_unit_pair(lhs, line);
-                    let (out_u, out_k) = parse_unit_pair(rhs, line);
-                    (Some(in_u), Some(in_k), Some(out_u), Some(out_k))
-                } else if let Some(rhs) = units.strip_prefix("-> ") {
-                    let (out_u, out_k) = parse_unit_pair(rhs, line);
-                    (None, None, Some(out_u), Some(out_k))
-                } else if let Some(lhs) = units.strip_prefix("in ") {
-                    let (in_u, in_k) = parse_unit_pair(lhs, line);
-                    (Some(in_u), Some(in_k), None, None)
-                } else if let Some(rhs) = units.strip_prefix("out ") {
-                    let (out_u, out_k) = parse_unit_pair(rhs, line);
-                    (None, None, Some(out_u), Some(out_k))
+                if let Some((input_text, output_text)) = units.split_once(" -> ") {
+                    let (input_count, input_kind) = parse_unit_pair(input_text, line);
+                    let (output_count, output_kind) = parse_unit_pair(output_text, line);
+                    (
+                        Some(input_count),
+                        Some(input_kind),
+                        Some(output_count),
+                        Some(output_kind),
+                    )
+                } else if let Some(output_text) = units.strip_prefix("-> ") {
+                    let (output_count, output_kind) = parse_unit_pair(output_text, line);
+                    (None, None, Some(output_count), Some(output_kind))
+                } else if let Some(input_text) = units.strip_prefix("in ") {
+                    let (input_count, input_kind) = parse_unit_pair(input_text, line);
+                    (Some(input_count), Some(input_kind), None, None)
+                } else if let Some(output_text) = units.strip_prefix("out ") {
+                    let (output_count, output_kind) = parse_unit_pair(output_text, line);
+                    (None, None, Some(output_count), Some(output_kind))
                 } else {
                     (None, None, None, None)
                 }
@@ -476,51 +485,61 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     assert_nonzero_counts(check, "lowered_instructions", "checked_instructions");
     assert_eq!(lower.output_units, check.input_units);
 
-    let native_02 = find_row(
+    let abstract_lowering = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 02 lowering: BoundProgram -> AbstractOperations",
     );
-    let native_04 = find_row(
+    let target_lowering = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 03: AbstractOperations -> TargetOperations",
     );
-    let native_05 = find_row(
+    let instruction_selection = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 04: TargetOperations -> SelectedInstructions",
     );
-    let native_07 = find_row(
+    let frame_layout = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 06: OptimizedInstructions -> FramedBody",
     );
-    let native_11 = find_row(
+    let instruction_encoding = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 07: BoundBody -> EncodedBody",
     );
-    let native_12 = find_row(
+    let object_emission = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 08: EncodedBody -> BodyObjects",
     );
-    let native_15 = find_row(
+    let image_linking = find_row(
         &rows,
         "Product (linux_x86_64)",
         "Native 09: Objects -> ExecutableImage",
     );
 
-    assert_nonzero_counts(native_02, "psi_ops", "abstract_ops");
-    assert_nonzero_counts(native_04, "abstract_ops", "target_ops");
-    assert_nonzero_counts(native_05, "target_ops", "machine_instructions");
-    assert_nonzero_counts(native_07, "machine_instructions", "machine_instructions");
-    assert_nonzero_counts(native_11, "machine_instructions", "machine_instructions");
-    assert_nonzero_counts(native_12, "machine_instructions", "emitted_bytes");
-    assert_nonzero_counts(native_15, "objects", "emitted_bytes");
-    assert_eq!(native_04.output_units, native_05.input_units);
-    assert_eq!(native_11.output_units, native_12.input_units);
+    assert_nonzero_counts(abstract_lowering, "psi_ops", "abstract_ops");
+    assert_nonzero_counts(target_lowering, "abstract_ops", "target_ops");
+    assert_nonzero_counts(instruction_selection, "target_ops", "machine_instructions");
+    assert_nonzero_counts(frame_layout, "machine_instructions", "machine_instructions");
+    assert_nonzero_counts(
+        instruction_encoding,
+        "machine_instructions",
+        "machine_instructions",
+    );
+    assert_nonzero_counts(object_emission, "machine_instructions", "emitted_bytes");
+    assert_nonzero_counts(image_linking, "objects", "emitted_bytes");
+    assert_eq!(
+        target_lowering.output_units,
+        instruction_selection.input_units
+    );
+    assert_eq!(
+        instruction_encoding.output_units,
+        object_emission.input_units
+    );
 
     let human_stderr = String::from_utf8_lossy(&human_output.stderr);
     assert!(

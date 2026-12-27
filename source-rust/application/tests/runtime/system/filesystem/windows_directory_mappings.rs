@@ -508,7 +508,7 @@ fn a_preparing_build_cannot_read_a_product_only_run_directory_grant() {
         .join("source/library/system")
         .to_string_lossy()
         .replace('\\', "/");
-    let build_stage_1 = format!(
+    let directory_forwarding_build = format!(
         r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 machine build(plan: @mutable BuildPlan) {{
@@ -525,7 +525,7 @@ machine build(plan: @mutable BuildPlan) {{
 }}
 "#
     );
-    let configure_stage_2 = r#"use main.omg as app;
+    let grant_checking_build = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -590,13 +590,13 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     machine failed() crashes? Trap { crash Trap; }
 }
 "#;
-    let main_src = MIXED_MOUNTS_MAIN.replace(
+    let product_source = MIXED_MOUNTS_MAIN.replace(
         "cwd_path[1] = 99u16;  // 'c'\n    cwd_path[2] = 119u16; // 'w'\n    cwd_path[3] = 100u16; // 'd'",
         "cwd_path[1] = 98u16;  // 'b'\n    cwd_path[2] = 47u16;  // '/'\n    cwd_path[3] = 120u16; // 'x'",
     );
-    fs::write(package.join("main.omg"), main_src).unwrap();
-    fs::write(package.join("build.omg"), &build_stage_1).unwrap();
-    fs::write(package.join("configure.omg"), configure_stage_2).unwrap();
+    fs::write(package.join("main.omg"), product_source).unwrap();
+    fs::write(package.join("build.omg"), &directory_forwarding_build).unwrap();
+    fs::write(package.join("configure.omg"), grant_checking_build).unwrap();
 
     let invoke = || {
         Command::new(env!("CARGO_BIN_EXE_omega"))
@@ -626,7 +626,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     // The initial preparing Build itself also cannot forward the Product-only `/r` grant.
     fs::write(
         package.join("build.omg"),
-        build_stage_1.replace("\"/b\", \"/b\"", "\"/r\", \"/r\""),
+        directory_forwarding_build.replace("\"/b\", \"/b\"", "\"/r\", \"/r\""),
     )
     .unwrap();
     let refused = invoke();

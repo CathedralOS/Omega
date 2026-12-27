@@ -382,7 +382,7 @@ fn sandbox_standard_output_and_system_editor_guide() {
     .expect("withholding the diagnostic sink must fail before build_0.omg enters");
     let withheld_report = withheld
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -415,7 +415,7 @@ fn sandbox_standard_output_and_system_editor_guide() {
     .expect("omitting the interpreter provider must fail before build_0.omg enters");
     let missing_report = missing
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -1166,7 +1166,7 @@ machine build(plan: @mutable BuildPlan) {
     .expect("ungranted child must not see either concurrent view");
     let ungranted_report = ungranted
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -1280,7 +1280,7 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     .expect("withheld diagnostic sink must reject before entry");
     let withheld_report = withheld
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -1313,7 +1313,7 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
         .expect("unmapped boundary trait must reject before entry");
     let unbound_report = unbound
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -1336,12 +1336,12 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |program|::launch_program("/bin/tool", @args[..]);
     plan.product = BuildProduct::Package { name: "probe" };
 }"#;
-    let program_err = run(program_source, DiagnosticSinkGrant::Default, "out-program")
+    let program_diagnostics = run(program_source, DiagnosticSinkGrant::Default, "out-program")
         .err()
         .expect("missing ProgramLaunch ceiling must reject before entry");
-    let program_report = program_err
+    let program_report = program_diagnostics
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|diagnostic| diagnostic.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(

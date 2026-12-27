@@ -1284,8 +1284,8 @@ machine build(plan: @mutable BuildPlan) {
 
     // 20,000-byte binary payload spanning multiple 4 KiB read chunks + embedded NUL/CR/LF.
     let mut payload = Vec::with_capacity(20_000);
-    for i in 0..20_000usize {
-        payload.push(((i * 73 + 11) % 256) as u8);
+    for byte_index in 0..20_000usize {
+        payload.push(((byte_index * 73 + 11) % 256) as u8);
     }
 
     for target in all_targets() {
