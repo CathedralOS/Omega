@@ -3,22 +3,22 @@
 //! probability update and most-significant-byte normalization.
 use crate::{CodecError, Reader, Writer};
 
-pub(super) struct Interval {
+struct Interval<'model> {
     low: u32,
     high: u32,
-    probabilities: Box<[[u16; 256]]>,
+    probabilities: &'model mut [[u16; 256]],
 }
-impl Interval {
-    fn new() -> Self {
+impl<'model> Interval<'model> {
+    fn new(probabilities: &'model mut [[u16; 256]]) -> Self {
         Self {
             low: 0,
             high: u32::MAX,
-            probabilities: vec![[2048; 256]; 320].into_boxed_slice(),
+            probabilities,
         }
     }
     #[inline]
     fn split(&self, context: usize, node: usize) -> u32 {
-        if context == 302 {
+        if context == super::UNIFORM {
             return self.low + ((self.high - self.low) >> 1);
         }
         let probability = u64::from(self.probabilities[context][node]);
@@ -47,14 +47,14 @@ impl Interval {
     }
 }
 
-pub(super) struct Encoder {
-    interval: Interval,
+pub(super) struct Encoder<'model> {
+    interval: Interval<'model>,
     bytes: Writer,
 }
-impl Encoder {
-    pub(super) fn new() -> Self {
+impl<'model> Encoder<'model> {
+    pub(super) fn new(probabilities: &'model mut [[u16; 256]]) -> Self {
         Self {
-            interval: Interval::new(),
+            interval: Interval::new(probabilities),
             bytes: Writer::default(),
         }
     }
@@ -87,17 +87,20 @@ impl Encoder {
     }
 }
 
-pub(super) struct Decoder<'bytes> {
-    interval: Interval,
+pub(super) struct Decoder<'bytes, 'model> {
+    interval: Interval<'model>,
     bytes: Reader<'bytes>,
     code: u32,
 }
-impl<'bytes> Decoder<'bytes> {
-    pub(super) fn new(input: &'bytes [u8]) -> Result<Self, CodecError> {
+impl<'bytes, 'model> Decoder<'bytes, 'model> {
+    pub(super) fn new(
+        input: &'bytes [u8],
+        probabilities: &'model mut [[u16; 256]],
+    ) -> Result<Self, CodecError> {
         let mut bytes = Reader::new(input);
         let code = u32::from_be_bytes(bytes.array()?);
         Ok(Self {
-            interval: Interval::new(),
+            interval: Interval::new(probabilities),
             bytes,
             code,
         })

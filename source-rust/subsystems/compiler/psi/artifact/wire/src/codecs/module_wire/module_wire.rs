@@ -81,25 +81,34 @@ macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
-            fn write(tables:&mut Tables<Writer>,module:&$model)->Result<(),CodecError>{
-                let $model $layout=module;
-                let _=$vocabulary;
-                $(<$codec as Field<_>>::write(&mut tables[columns::$table],$field)?;)*
-                tables[MACHINES].len("machines",$machines.len())?;
-                for machine in $machines { crate::machine_wire::write_machine_row(tables,machine)?; }
+            fn write(tables: &mut Tables<Writer>, module: &$model) -> Result<(), CodecError> {
+                let $model $layout = module;
+                let _ = $vocabulary;
+                $(<$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;)*
+                tables[MACHINES].len("machines", $machines.len())?;
+                for machine in $machines {
+                    crate::machine_wire::write_machine_row(tables, machine)?;
+                }
                 Ok(())
             }
-            fn read(tables:&mut Tables<Reader<'_>>,$vocabulary:VocabularyMarker)->Result<$model,CodecError>{
-                $(let $field=<$codec as Field<_>>::read(&mut tables[columns::$table])?;)*
-                let count=tables[MACHINES].count()? as usize;
-                let $machines=columns::rows(tables,MACHINES,count,crate::machine_wire::read_machine_row)?;
+
+            fn read(
+                tables: &mut Tables<Reader<'_>>,
+                $vocabulary: VocabularyMarker,
+            ) -> Result<$model, CodecError> {
+                $(let $field = <$codec as Field<_>>::read(&mut tables[columns::$table])?;)*
+                let count = tables[MACHINES].count()? as usize;
+                let $machines = columns::rows(
+                    tables, MACHINES, count, crate::machine_wire::read_machine_row,
+                )?;
                 Ok($model $layout)
             }
+
             fn write_declarations(writer: &mut Writer, module: &$model) -> Result<(), CodecError> {
                 let $model $layout = module;
-                let _=$machines;
-                Vocabulary::write(writer,$vocabulary)?;
-                $(<$codec as Field<_>>::write(writer,$field)?;)*
+                let _ = $machines;
+                Vocabulary::write(writer, $vocabulary)?;
+                $(<$codec as Field<_>>::write(writer, $field)?;)*
                 Ok(())
             }
         }

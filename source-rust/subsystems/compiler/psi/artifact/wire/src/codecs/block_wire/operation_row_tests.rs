@@ -67,3 +67,28 @@ fn operation_prefix_rejects_bad_fields_in_order() {
         CodecError::InvalidTag("OperationResult", 3)
     );
 }
+
+#[test]
+fn compact_rows_keep_optional_zero_and_full_width_ids() {
+    use crate::columns::{OPERATIONS, Tables};
+    use semantic_vocabulary::SuspensionCrossingId;
+    let mut operation = Operation::unsuspended(
+        OperationId::new(u64::MAX).unwrap(),
+        OperationResult::Unit,
+        OperationKind::PortWrite {
+            service: ServiceId::new(42).unwrap(),
+            port: 128,
+            value: 1,
+        },
+    );
+    operation.required_contract = ContractId::new(u64::MAX);
+    operation.suspension_crossing = SuspensionCrossingId::new(128);
+    for binding in [None, Some(0), Some(u32::MAX)] {
+        operation.static_reach_binding = binding;
+        let mut tables = Tables::default();
+        super::write_operation_row(&mut tables, &operation).unwrap();
+        let mut readers = tables.each_ref().map(|table| Reader::new(table.as_bytes()));
+        assert_eq!(super::read_operation_row(&mut readers).unwrap(), operation);
+        assert_eq!(readers[OPERATIONS].remaining(), 0);
+    }
+}

@@ -19,21 +19,29 @@ macro_rules! split_record {
         wire_record! { $marker: $model {
             $($before: $first,)* $children: $list, $($after: $last,)*
         }}
-        pub(crate) fn $write(tables:&mut crate::columns::Tables<Writer>,value:&$model)->Result<(), CodecError>{
-            let $model { $($before,)* $children, $($after,)* }=value;
-            let writer=&mut tables[crate::columns::$table];
-            $(<$first as Field<_>>::write(writer,$before)?;)*
-            writer.len(stringify!($children),$children.len())?;
-            $(<$last as Field<_>>::write(writer,$after)?;)*
-            for child in $children { $write_child(tables,child)?; }
+        pub(crate) fn $write(
+            tables: &mut crate::columns::Tables<Writer>,
+            value: &$model,
+        ) -> Result<(), CodecError> {
+            let $model { $($before,)* $children, $($after,)* } = value;
+            let writer = &mut tables[crate::columns::$table];
+            $(<$first as Field<_>>::write(writer, $before)?;)*
+            writer.len(stringify!($children), $children.len())?;
+            $(<$last as Field<_>>::write(writer, $after)?;)*
+            for child in $children {
+                $write_child(tables, child)?;
+            }
             Ok(())
         }
-        pub(crate) fn $read(tables:&mut crate::columns::Tables<Reader<'_>>)->Result<$model,CodecError>{
-            let reader=&mut tables[crate::columns::$table];
-            $(let $before=<$first as Field<_>>::read(reader)?;)*
-            let count=reader.count()? as usize;
-            $(let $after=<$last as Field<_>>::read(reader)?;)*
-            let $children=crate::columns::rows(tables,crate::columns::$next,count,$read_child)?;
+
+        pub(crate) fn $read(
+            tables: &mut crate::columns::Tables<Reader<'_>>,
+        ) -> Result<$model, CodecError> {
+            let reader = &mut tables[crate::columns::$table];
+            $(let $before = <$first as Field<_>>::read(reader)?;)*
+            let count = reader.count()? as usize;
+            $(let $after = <$last as Field<_>>::read(reader)?;)*
+            let $children = crate::columns::rows(tables, crate::columns::$next, count, $read_child)?;
             Ok($model { $($before,)* $children, $($after,)* })
         }
     };

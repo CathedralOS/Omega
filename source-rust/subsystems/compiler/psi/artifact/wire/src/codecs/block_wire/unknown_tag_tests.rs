@@ -131,3 +131,15 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
         Err(CodecError::UnexpectedEnd)
     ));
 }
+
+#[test]
+fn invalid_result_and_reserved_flag_bits_reject_before_payload() {
+    let (_, bytes, _) = module_with_one_operation();
+    for flags in (0..=u8::MAX).filter(|flags| *flags >= 32 || flags & 3 == 3) {
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[1] = flags);
+        assert_eq!(
+            decode_module(&changed),
+            Err(CodecError::InvalidTag("OperationFlags", flags))
+        );
+    }
+}

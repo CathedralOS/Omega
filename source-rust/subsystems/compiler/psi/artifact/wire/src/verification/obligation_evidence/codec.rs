@@ -3,7 +3,7 @@ use semantic_vocabulary::{MachineId, Proposition};
 use crate::CodecError;
 use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
 use crate::wire_fields::Field;
-use crate::wire_fields::wire::{bounded_count, decode_canonical};
+use crate::wire_fields::wire::bounded_count;
 
 use super::{
     DOMAIN, EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError,
@@ -82,56 +82,64 @@ fn encode_operation_evidence_into(
 /// The receiving owner must separately authorize that artifact and validate
 /// the seals against its exact module, execution sites and goals.
 pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
-    decode_canonical(
-        bytes,
-        |reader| {
-            if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
-                return Err(CodecError::InvalidMagic);
-            }
-            let marker = reader.u16()?;
-            if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
-                return Err(CodecError::UnsupportedFormatMarker(marker));
-            }
-            let marker = reader.u16()?;
-            let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
-                .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
-            let module = crate::TerminalPsiIdentity {
-                vocabulary_marker,
-                program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
-            };
-            let count = reader.count()? as usize;
-            let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
-            let rows = crate::packed::read(reader, &mut account)?;
-            let reader = &mut Reader::new(&rows);
-            // Each row has two u64 identities and a 32-byte fingerprint, before
-            // any goal, hypotheses or proof evidence bytes. Bound allocation by
-            // that minimum, just as the shared term-table decoder does.
-            if count > reader.remaining() / (8 + 8 + 32) {
-                return Err(CodecError::UnexpectedEnd);
-            }
-            let mut seals = Vec::with_capacity(count);
-            for _ in 0..count {
-                seals.push(ObligationEvidenceSeal {
-                    machine: reader.id("operation evidence machine")?,
-                    obligation: reader.id("operation evidence obligation")?,
-                    goal: decode_proposition(reader)?,
-                    assumptions: read_operation_evidence_hypotheses(reader)?,
-                    axioms: read_operation_evidence_hypotheses(reader)?,
-                    proof_evidence: ProofEvidence::read(reader)?,
-                    fingerprint: reader.array()?,
-                });
-            }
-            if reader.remaining() != 0 {
-                return Err(CodecError::TrailingBytes(reader.remaining()));
-            }
-            let evidence = EvidenceSeals {
-                module,
-                seals: EvidenceSealList::new(seals),
-            };
-            Ok(evidence)
-        },
-        encode_operation_evidence,
-    )
+    let reader = &mut Reader::new(bytes);
+    if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
+        return Err(CodecError::InvalidMagic);
+    }
+    let marker = reader.u16()?;
+    if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
+        return Err(CodecError::UnsupportedFormatMarker(marker));
+    }
+    let marker = reader.u16()?;
+    let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
+        .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
+    let module = crate::TerminalPsiIdentity {
+        vocabulary_marker,
+        program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
+    };
+    let count = reader.count()? as usize;
+    let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
+    let rows = crate::packed::read(reader, &mut account)?;
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    let reader = &mut Reader::new(&rows);
+    // Each row has two u64 identities and a 32-byte fingerprint, before
+    // any goal, hypotheses or proof evidence bytes. Bound allocation by
+    // that minimum, just as the shared term-table decoder does.
+    if count > reader.remaining() / (8 + 8 + 32) {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    let mut seals = Vec::new();
+    let mut canonical = Writer::default();
+    for _ in 0..count {
+        let start = rows.len() - reader.remaining();
+        let seal = ObligationEvidenceSeal {
+            machine: reader.id("operation evidence machine")?,
+            obligation: reader.id("operation evidence obligation")?,
+            goal: decode_proposition(reader)?,
+            assumptions: read_operation_evidence_hypotheses(reader)?,
+            axioms: read_operation_evidence_hypotheses(reader)?,
+            proof_evidence: ProofEvidence::read(reader)?,
+            fingerprint: reader.array()?,
+        };
+        // The page spelling has already been checked. Verify the logical
+        // row and its fingerprint without packing the entire table again.
+        canonical.clear();
+        encode_and_verify_seal(&mut canonical, &seal)?;
+        if canonical.as_bytes() != &rows[start..rows.len() - reader.remaining()] {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        seals.push(seal);
+    }
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    let evidence = EvidenceSeals {
+        module,
+        seals: EvidenceSealList::new(seals),
+    };
+    Ok(evidence)
 }
 
 fn read_operation_evidence_hypotheses(

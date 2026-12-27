@@ -3,6 +3,11 @@
 //! depend only on the input, including when several workers encode a table.
 use crate::{CodecError, LoadAccount, Reader, Writer};
 
+const INLINE: usize = 128;
+const LITERAL_EXCESS: usize = 272;
+const COPY_EXCESS: usize = 275;
+const DISTANCE: usize = 278;
+const UNIFORM: usize = 302;
 const PAGE: usize = 1 << 20;
 const MAX_COPY: usize = 256;
 mod interval;
@@ -38,37 +43,53 @@ fn size(reader: &mut Reader<'_>) -> Result<usize, CodecError> {
 
 pub(crate) fn write(writer: &mut Writer, bytes: &[u8]) -> Result<(), CodecError> {
     put(writer, bytes.len() as u64);
-    let mut pages = bytes.chunks(PAGE);
-    if bytes.len() <= 128 {
+    if bytes.len() <= INLINE {
         writer.bytes(bytes);
         return Ok(());
     }
-    if pages.len() <= 1 {
-        if let Some(page) = pages.next() {
-            encode_page(writer, page);
-        }
+    if bytes.len() <= PAGE {
+        encode_page(writer, bytes);
         return Ok(());
     }
+    ordered_pages(
+        bytes.chunks(PAGE).map(Ok),
+        |page| {
+            let mut buffer = Writer::default();
+            encode_page(&mut buffer, page);
+            Ok(buffer.finish())
+        },
+        |page| {
+            writer.bytes(&page);
+            Ok(())
+        },
+    )
+}
+
+// Keep at most one batch of independent page buffers live. Joining in input
+// order also selects the same first malformed page on every host.
+fn ordered_pages<Input: Send>(
+    mut pages: impl ExactSizeIterator<Item = Result<Input, CodecError>>,
+    transform: impl Fn(Input) -> Result<Vec<u8>, CodecError> + Sync,
+    mut append: impl FnMut(Vec<u8>) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
     let workers = std::thread::available_parallelism()
         .map_err(|_| INVALID)?
         .get()
         .min(8);
+    let transform = &transform;
     std::thread::scope(|scope| {
         while pages.len() > 0 {
-            let mut batch = Vec::new();
+            let mut batch = Vec::with_capacity(workers);
             for page in pages.by_ref().take(workers) {
+                let page = page?;
                 batch.push(
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || {
-                            let mut buffer = Writer::default();
-                            encode_page(&mut buffer, page);
-                            buffer.finish()
-                        })
+                        .spawn_scoped(scope, move || transform(page))
                         .map_err(|_| INVALID)?,
                 );
             }
             for worker in batch {
-                writer.bytes(&worker.join().map_err(|_| INVALID)?);
+                append(worker.join().map_err(|_| INVALID)??)?;
             }
         }
         Ok(())
@@ -81,26 +102,39 @@ pub(crate) fn read(
 ) -> Result<Vec<u8>, CodecError> {
     let length = size(reader)?;
     account.charge_bytes("expand Psi table", length)?;
-    if length <= 128 {
+    if length <= INLINE {
         return Ok(reader.take(length)?.to_vec());
     }
-    let mut output = Vec::new();
-    while output.len() < length {
-        let start = output.len();
-        let count = (length - start).min(PAGE);
+    let mut pages = (0..length.div_ceil(PAGE)).map(|index| {
+        let count = (length - index * PAGE).min(PAGE);
         let packed = size(reader)?;
-        let bytes = reader.take(packed)?;
-        if packed < count.div_ceil(256) {
+        if packed < count.div_ceil(MAX_COPY) {
             return Err(INVALID);
         }
-        output.try_reserve(count).map_err(|_| INVALID)?;
-        decode_page(bytes, &mut output, start, count)?;
-        let mut canonical = Writer::default();
-        encode_page(&mut canonical, &output[start..]);
-        let mut check = Reader::new(canonical.as_bytes());
-        if size(&mut check)? != packed || check.take(packed)? != bytes {
-            return Err(INVALID);
-        }
+        Ok((reader.take(packed)?, count))
+    });
+    if length <= PAGE {
+        return checked_page(pages.next().ok_or(INVALID)??);
+    }
+    let mut output = Vec::new();
+    ordered_pages(pages, checked_page, |page| {
+        output.try_reserve(page.len()).map_err(|_| INVALID)?;
+        output.extend_from_slice(&page);
+        Ok(())
+    })?;
+    Ok(output)
+}
+
+fn checked_page((bytes, count): (&[u8], usize)) -> Result<Vec<u8>, CodecError> {
+    let mut output = Vec::with_capacity(count);
+    decode_page(bytes, &mut output, count)?;
+    // The dictionary match, literal boundary and final interval endpoint all
+    // have one spelling. Reject aliases without serializing the semantic IR.
+    let mut canonical = Writer::default();
+    encode_page(&mut canonical, &output);
+    let mut check = Reader::new(canonical.as_bytes());
+    if size(&mut check)? != bytes.len() || check.take(bytes.len())? != bytes {
+        return Err(INVALID);
     }
     Ok(output)
 }
@@ -141,7 +175,8 @@ fn encode_page(writer: &mut Writer, bytes: &[u8]) {
     let mut position = 0;
     let mut literal = 0;
     let mut recent = [1usize, 2, 3, 4];
-    let mut codes = Encoder::new();
+    let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
+    let mut codes = Encoder::new(&mut probabilities);
     let mut last = 0;
     while position + 8 <= bytes.len() {
         let keys = slots(word(bytes, position), bits);
@@ -226,8 +261,19 @@ fn encode_page(writer: &mut Writer, bytes: &[u8]) {
     writer.bytes(&codes);
 }
 
+// Once a long run has advanced more than 128 input bytes per emitted
+// byte, code the token at equal odds. Even a repeated maximum copy then
+// spends a byte on its token. The decoder excludes its four lookahead bytes.
+fn token_context(last: usize, position: usize, emitted: usize) -> usize {
+    if position / 128 > emitted {
+        UNIFORM
+    } else {
+        256 + last
+    }
+}
+
 fn sequence(
-    writer: &mut Encoder,
+    writer: &mut Encoder<'_>,
     last: &mut usize,
     bytes: &[u8],
     start: usize,
@@ -237,17 +283,10 @@ fn sequence(
 ) {
     let extra = length.saturating_sub(4);
     let token = ((literals.len().min(15) << 4) | extra.min(15)) as u8;
-    writer.byte(
-        if start / 128 > writer.emitted() {
-            302
-        } else {
-            256 + *last
-        },
-        token,
-    );
+    writer.byte(token_context(*last, start, writer.emitted()), token);
     *last = usize::from(token & 15);
     if literals.len() >= 15 {
-        writer.number(272, literals.len() - 15);
+        writer.number(LITERAL_EXCESS, literals.len() - 15);
     }
     for (index, &byte) in literals.iter().enumerate() {
         let previous = if start + index == 0 {
@@ -259,38 +298,32 @@ fn sequence(
     }
     if length > 0 {
         if extra >= 15 {
-            writer.number(275, extra - 15);
+            writer.number(COPY_EXCESS, extra - 15);
         }
-        writer.number(278 + 3 * (extra.min(7)), distance);
+        writer.number(DISTANCE + 3 * (extra.min(7)), distance);
     }
 }
 
-fn decode_page(
-    bytes: &[u8],
-    output: &mut Vec<u8>,
-    start: usize,
-    count: usize,
-) -> Result<(), CodecError> {
-    let mut reader = Decoder::new(bytes)?;
+fn decode_page(bytes: &[u8], output: &mut Vec<u8>, count: usize) -> Result<(), CodecError> {
+    let mut probabilities = vec![[2048; 256]; UNIFORM + 1];
+    let mut reader = Decoder::new(bytes, &mut probabilities)?;
     let mut recent = [1usize, 2, 3, 4];
     let mut remaining = count;
     let mut last = 0;
     while remaining > 0 {
-        let token = reader.byte(
-            if (count - remaining) / 128 > bytes.len() - 4 - reader.remaining() {
-                302
-            } else {
-                256 + last
-            },
-        )?;
+        let token = reader.byte(token_context(
+            last,
+            count - remaining,
+            bytes.len() - 4 - reader.remaining(),
+        ))?;
         last = usize::from(token & 15);
         let mut literals = usize::from(token >> 4);
         if literals == 15 {
-            literals += reader.number(272)?;
+            literals += reader.number(LITERAL_EXCESS)?;
         }
         remaining = remaining.checked_sub(literals).ok_or(INVALID)?;
         for _ in 0..literals {
-            let previous = if output.len() == start {
+            let previous = if output.is_empty() {
                 0
             } else {
                 output[output.len() - 1]
@@ -302,10 +335,10 @@ fn decode_page(
         }
         let mut length = 4 + last;
         if last == 15 {
-            length += reader.number(275)?;
+            length += reader.number(COPY_EXCESS)?;
         }
         remaining = remaining.checked_sub(length).ok_or(INVALID)?;
-        let offset = reader.number(278 + 3 * last.min(7))?;
+        let offset = reader.number(DISTANCE + 3 * last.min(7))?;
         let distance = if offset < 4 {
             recent[offset]
         } else {
@@ -313,7 +346,7 @@ fn decode_page(
         };
         recent[..=offset.min(3)].rotate_right(1);
         recent[0] = distance;
-        if distance > output.len() - start || length > MAX_COPY {
+        if distance > output.len() || length > MAX_COPY {
             return Err(INVALID);
         }
         let source = output.len() - distance;
