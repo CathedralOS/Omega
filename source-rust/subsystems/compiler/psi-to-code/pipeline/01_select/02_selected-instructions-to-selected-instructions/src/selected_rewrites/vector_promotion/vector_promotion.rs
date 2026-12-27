@@ -300,10 +300,35 @@ pub(crate) fn promote_and_simplify_functions(
         Ok(facts)
     };
     use worker_budget::prelude::*;
-    let facts = functions
-        .par_iter_mut()
-        .enumerate()
-        .map_init(contexts, run)
+    // Balance promotion by the register rows its scratch tables consume.
+    // Keep each worker's input and result slices contiguous and in plan order.
+    let ranges = optimization_core::function_ranges::instruction_ranges(
+        functions
+            .iter()
+            .map(|function| function.virtual_registers.len() + function.blocks.len()),
+        worker_budget::current_workers(),
+    );
+    let mut facts: Vec<_> = (0..functions.len())
+        .map(|_| PromotionFacts::default())
+        .collect();
+    let mut bodies = &mut functions[..];
+    let mut output = &mut facts[..];
+    let mut jobs = Vec::with_capacity(ranges.len());
+    for (range, _) in ranges {
+        let (batch, rest) = bodies.split_at_mut(range.len());
+        bodies = rest;
+        let (results, rest) = output.split_at_mut(range.len());
+        output = rest;
+        jobs.push((range, batch, results));
+    }
+    jobs.into_par_iter()
+        .map(|(range, batch, results)| {
+            let mut scratch = contexts();
+            for ((index, function), result) in range.zip(batch).zip(results) {
+                *result = run(&mut scratch, (index, function))?;
+            }
+            Ok(())
+        })
         .collect::<Result<Vec<_>, StructuralRewriteError>>()?;
     let mut ran_late_x86 = false;
     if let Some(contracts) = contracts
@@ -472,23 +497,15 @@ pub(crate) fn normalize_baseline_addressing(
             address_cse::AddressCseScratch::default(),
         )
     };
-    // The original plan remains the source of value ranges until all workers
-    // have finished. Clone only when a retained plan still owns the body.
+    // Mutate disjoint rows directly. The roster detaches only shared storage
+    // when a validator has retained the original selection.
     let plan = std::sync::Arc::make_mut(&mut program.plan);
-    let needs_comparison = !contracts.all_selected_value_ranges().is_empty();
-    let mut functions = if needs_comparison {
-        (0..plan.functions.len())
-            .into_par_iter()
-            .map(|index| plan.functions[index].clone())
-            .collect_vec()
-    } else {
-        plan.functions.take_functions()
-    };
-    let changes = functions.par_iter_mut().map_init(scratch, |workspace, function| {
+    let functions: Vec<_> = plan.functions.iter_mut().collect();
+    let changes = functions.into_par_iter().map_init(scratch, |workspace, function| {
         let (if_convert_scratch, cfg_cleanup_scratch, baseline, mem_remap, address_fold_scratch, address_cse_scratch) = workspace;
         let mut any_changed = false;
         if is_checked_assembly_function(Some(&contracts), function.machine) {
-            return false;
+            return None;
         }
         let proved_value_ranges =
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
@@ -510,7 +527,9 @@ pub(crate) fn normalize_baseline_addressing(
             changed = true;
         }
         mem_remap.clear();
-        baseline.refresh_definitions(function);
+        if changed {
+            baseline.refresh_definitions(function);
+        }
         if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
             address_fold_scratch,
             function,
@@ -646,12 +665,12 @@ pub(crate) fn normalize_baseline_addressing(
             renumber_function(function);
             any_changed = true;
         }
-        any_changed
+        (any_changed && proved_value_ranges.and_then(crate::aegraph::EntryRanges::selected).is_some()).then_some(function.machine)
     }).collect_vec();
-    if !needs_comparison {
-        plan.functions = functions.into();
-    } else if changes.into_iter().any(|changed| changed) {
-        *plan = crate::rewritten_plan(plan, functions);
+    let mut changed: Vec<_> = changes.into_iter().flatten().collect();
+    if !changed.is_empty() {
+        changed.sort_unstable();
+        plan.contracts = std::sync::Arc::new(contracts.without_selected_value_ranges_for(&changed));
     }
     Ok(())
 }

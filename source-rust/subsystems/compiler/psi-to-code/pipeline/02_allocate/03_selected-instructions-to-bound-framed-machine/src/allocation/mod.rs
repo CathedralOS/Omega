@@ -149,12 +149,89 @@ pub use preservation::{
 
 pub use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 
-/// Free tables nothing reads any more before running `work`, so single-core
-/// peak memory stays bounded.
-pub(crate) fn while_releasing<Output>(
-    release: impl FnOnce(),
-    work: impl FnOnce() -> Output,
+/// Claim contiguous groups of functions while reusing one scratch arena per
+/// worker. Reserve half a 512 KiB L2 for hot rows and leave room for inputs
+/// and output. Large functions get a tile of their own. Their row counts
+/// vary widely, so an equal number of functions per worker is a poor split.
+pub(crate) fn map_function_tiles<Scratch, Output: Send>(
+    count: usize,
+    bytes: impl Fn(usize) -> usize,
+    initialize: impl Fn() -> Scratch + Sync,
+    run: impl Fn(&mut Scratch, usize) -> Output + Sync,
+) -> impl Iterator<Item = Output> {
+    use worker_budget::prelude::*;
+
+    const TILE_BYTES: usize = 256 * 1024;
+    let mut results: Vec<Option<Output>> = (0..count).map(|_| None).collect();
+    let mut remaining = results.as_mut_slice();
+    let mut tiles = Vec::new();
+    let mut start = 0;
+    let mut size = 0usize;
+    for index in 0..count {
+        let next = bytes(index);
+        if start < index && size.saturating_add(next) > TILE_BYTES {
+            let (rows, rest) = remaining.split_at_mut(index - start);
+            tiles.push((start, rows));
+            remaining = rest;
+            start = index;
+            size = 0;
+        }
+        size = size.saturating_add(next);
+    }
+    if !remaining.is_empty() {
+        tiles.push((start, remaining));
+    }
+    let workers = tiles.len().min(worker_budget::current_workers());
+    let queue = std::sync::Mutex::new(tiles.into_iter());
+    (0..workers).into_par_iter().for_each(|_| {
+        let mut scratch = initialize();
+        loop {
+            let next = queue.lock().expect("function tile queue").next();
+            let Some((start, rows)) = next else { break };
+            for (offset, result) in rows.iter_mut().enumerate() {
+                *result = Some(run(&mut scratch, start + offset));
+            }
+        }
+    });
+    results
+        .into_iter()
+        .map(|result| result.expect("every function has one output"))
+}
+
+#[test]
+fn allocation_tiles_preserve_order_across_oversized_functions() {
+    let sizes = [0, 128, 512 * 1024, 1, 0, 256 * 1024, 10];
+    let budget = worker_budget::ExecutionBudget::with_workers(3).unwrap();
+    let rows = budget.run(|| {
+        map_function_tiles(
+            sizes.len(),
+            |index| sizes[index],
+            || 0usize,
+            |visited, index| {
+                *visited += 1;
+                (index, *visited)
+            },
+        )
+        .collect::<Vec<_>>()
+    });
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(position, &(index, _))| position == index)
+    );
+    assert_eq!(rows.len(), sizes.len());
+    assert_eq!(rows[1].1, rows[0].1 + 1);
+    assert_eq!(
+        map_function_tiles(0, |_| unreachable!(), || (), |_, _| ()).count(),
+        0
+    );
+}
+
+/// Release the predecessor alongside independent work. On one worker the
+/// budget runs the release first, keeping peak memory bounded.
+pub(crate) fn while_releasing<Output: Send>(
+    release: impl FnOnce() + Send,
+    work: impl FnOnce() -> Output + Send,
 ) -> Output {
-    release();
-    work()
+    worker_budget::join(release, work).1
 }

@@ -267,21 +267,24 @@ pub(super) fn compute_function_bitmask_with_scratch(
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let domains = context.domains;
     scratch.viable_masks.clear();
-    scratch
-        .viable_masks
-        .extend(domains.iter().map(|domain| domain.candidates_mask));
     scratch.domain_metrics.clear();
-    scratch
-        .domain_metrics
-        .extend(
-            domains
-                .iter()
-                .enumerate()
-                .map(|(domain_index, domain)| DomainPlacementMetrics {
-                    degree: scratch.conflicts.degree(domain_index) as u32,
-                    viable_count: domain.candidates_mask.count_ones(),
-                }),
-        );
+    scratch.viable_masks.reserve(domains.len());
+    scratch.domain_metrics.reserve(domains.len());
+    let mut compact = domains.len() <= u16::MAX as usize;
+    let mut previous = None;
+    for (index, domain) in domains.iter().enumerate() {
+        let degree = scratch.conflicts.degree(index);
+        let leader = domain.leader();
+        compact &= previous.is_none_or(|prior| prior < leader)
+            && domain.first_point.0 < (1 << 23)
+            && degree <= usize::from(u16::MAX);
+        previous = Some(leader);
+        scratch.viable_masks.push(domain.candidates_mask);
+        scratch.domain_metrics.push(DomainPlacementMetrics {
+            degree: degree as u32,
+            viable_count: domain.candidates_mask.count_ones(),
+        });
+    }
     scratch.active.clear();
     scratch.active.resize(domains.len(), true);
     scratch.homes.clear();
@@ -305,18 +308,7 @@ pub(super) fn compute_function_bitmask_with_scratch(
         homes: &mut scratch.homes,
         assigned_partner_mask: &mut scratch.assigned_partner_mask,
     };
-    if domains.len() <= u16::MAX as usize
-        && domains
-            .windows(2)
-            .all(|pair| pair[0].leader() < pair[1].leader())
-        && domains
-            .iter()
-            .all(|domain| domain.first_point.0 < (1 << 23))
-        && state
-            .metrics
-            .iter()
-            .all(|metrics| metrics.degree <= u32::from(u16::MAX))
-    {
+    if compact {
         let mut inline = [0u64; 32];
         let keys = scratch
             .static_keys_u64
@@ -366,13 +358,10 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let domains = context.domains;
     let mut unplaced = recolor::Unplaced::new(pressure);
-    let mut colorable_remaining = state
-        .metrics
-        .iter()
-        .filter(|metrics| metrics.viable_count > 0)
-        .count();
+    let mut colorable_remaining = 0usize;
     unassigned.reset_from_fn(domains.len(), |domain_index| {
         let metrics = state.metrics[domain_index];
+        colorable_remaining += usize::from(metrics.viable_count > 0);
         K::pack(
             metrics.viable_count,
             metrics.degree as usize,

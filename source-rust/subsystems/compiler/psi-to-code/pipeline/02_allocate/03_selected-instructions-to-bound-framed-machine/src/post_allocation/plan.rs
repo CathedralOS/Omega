@@ -241,101 +241,26 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     Ok(())
 }
 
-/// Reusable O(1) generation-stamped lookup table mapping `VirtualRegisterId` to
-/// the first matching assignment index across all functions in `lower_functions`.
+/// Index assignments directly in input order. A new generation hides every
+/// previous function's homes, including when the next function has none.
 #[derive(Default)]
 struct HomeLookupScratch {
-    slots: selected_instructions::scratch::StampMap<u32>,
+    slots: selected_instructions::scratch::StampMap<VirtualRegisterHome>,
 }
 
 impl HomeLookupScratch {
-    fn prepare<'homes>(
-        &mut self,
-        homes: &'homes FunctionRegisterHomes,
-    ) -> PreparedHomes<'homes, '_> {
-        let assignments = if homes
-            .assignments
-            .is_sorted_by_key(|home| home.virtual_register)
-        {
-            PreparedAssignments::Borrowed(&homes.assignments)
-        } else {
-            let mut sorted = homes.assignments.iter().collect::<Vec<_>>();
-            sorted.sort_by_key(|home| home.virtual_register);
-            PreparedAssignments::Sorted(sorted)
-        };
-        let dense_slots = if !homes.assignments.is_empty() {
-            self.slots.clear();
-            self.slots.prepare_len(homes.assignments.len());
-            match &assignments {
-                PreparedAssignments::Borrowed(slice) => {
-                    for (home_index, home) in slice.iter().enumerate() {
-                        self.slots
-                            .get_or_insert_with(home.virtual_register.0, || home_index as u32);
-                    }
-                }
-                PreparedAssignments::Sorted(vec) => {
-                    for (home_index, home) in vec.iter().enumerate() {
-                        self.slots
-                            .get_or_insert_with(home.virtual_register.0, || home_index as u32);
-                    }
-                }
-            }
-            Some(&self.slots)
-        } else {
-            None
-        };
-        PreparedHomes {
-            assignments,
-            dense_slots,
-        }
-    }
-}
-
-enum PreparedAssignments<'homes> {
-    Borrowed(&'homes [VirtualRegisterHome]), // Already sorted by `virtual_register`.
-    Sorted(Vec<&'homes VirtualRegisterHome>), // Stable-sorted index when upstream order wasn't monotonic.
-}
-
-// Stable-sorted view over a function's home assignments paired with an optional
-// generation-stamped O(1) index so lookups avoid `partition_point` on sparse gaps.
-struct PreparedHomes<'homes, 'scratch> {
-    assignments: PreparedAssignments<'homes>,
-    dense_slots: Option<&'scratch selected_instructions::scratch::StampMap<u32>>,
-}
-
-impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
-    #[cfg(test)]
-    fn borrowed_slice(assignments: &'homes [VirtualRegisterHome]) -> Self {
-        Self {
-            assignments: PreparedAssignments::Borrowed(assignments),
-            dense_slots: None,
+    fn prepare(&mut self, assignments: &[VirtualRegisterHome]) {
+        self.slots.clear();
+        self.slots.prepare_len(assignments.len());
+        for &home in assignments {
+            self.slots
+                .get_or_insert_with(home.virtual_register.0, || home);
         }
     }
 
     #[inline]
-    fn get(&self, register: VirtualRegisterId) -> Option<&'homes VirtualRegisterHome> {
-        if let Some(slots) = self.dense_slots {
-            let home_index = *slots.get(register.0)? as usize;
-            return match &self.assignments {
-                PreparedAssignments::Borrowed(slice) => slice.get(home_index),
-                PreparedAssignments::Sorted(vec) => vec.get(home_index).copied(),
-            };
-        }
-        match &self.assignments {
-            PreparedAssignments::Borrowed(assignments) => {
-                let index = assignments.partition_point(|home| home.virtual_register < register);
-                assignments
-                    .get(index)
-                    .filter(|home| home.virtual_register == register)
-            }
-            PreparedAssignments::Sorted(assignments) => {
-                let index = assignments.partition_point(|home| home.virtual_register < register);
-                assignments
-                    .get(index)
-                    .copied()
-                    .filter(|home| home.virtual_register == register)
-            }
-        }
+    fn get(&self, register: VirtualRegisterId) -> Option<&VirtualRegisterHome> {
+        self.slots.get(register.0)
     }
 }
 
@@ -525,7 +450,7 @@ impl LoweringContext<'_> {
             .effects
             .prepare_function(function_index)
             .map_err(effect_error)?;
-        let prepared_homes = home_lookup.prepare(homes);
+        home_lookup.prepare(&homes.assignments);
         rows.begin_function(
             function.machine,
             &function.local_storage_slots,
@@ -540,7 +465,7 @@ impl LoweringContext<'_> {
                             function_index,
                             instruction,
                             alternatives,
-                            &prepared_homes,
+                            home_lookup,
                             self.views,
                             rows,
                             unions,
@@ -565,7 +490,7 @@ fn append_instruction(
     function_index: usize,
     selected: &SelectedInstruction,
     alternatives: &[Arc<MachineAlternative>],
-    homes: &PreparedHomes<'_, '_>,
+    homes: &HomeLookupScratch,
     views: InstructionLoweringViews<'_>,
     rows: &mut MachineRowsBuilder,
     unions: &mut UnitListUnions,
@@ -821,6 +746,26 @@ mod tests {
     }
 
     #[test]
+    fn home_lookup_resets_between_functions_and_accepts_unordered_registers() {
+        let mut lookup = super::HomeLookupScratch::default();
+        let home = |register, view| super::VirtualRegisterHome {
+            virtual_register: super::VirtualRegisterId(register),
+            class: super::RegisterClassId(1),
+            view: RegisterViewId(view),
+        };
+        let first = home(70000, 2);
+        let second = home(1, 3);
+        lookup.prepare(&[first, second]);
+        assert_eq!(lookup.get(first.virtual_register), Some(&first));
+        assert_eq!(lookup.get(second.virtual_register), Some(&second));
+        lookup.prepare(&[home(1, 4)]);
+        assert_eq!(lookup.get(first.virtual_register), None);
+        assert_eq!(lookup.get(second.virtual_register), Some(&home(1, 4)));
+        lookup.prepare(&[]);
+        assert_eq!(lookup.get(second.virtual_register), None);
+    }
+
+    #[test]
     fn unit_unions_are_sorted_and_a_lone_contributor_keeps_its_order() {
         use register_model::RegisterUnitId;
         let list =
@@ -882,7 +827,7 @@ mod tests {
                 3,
                 &selected,
                 &effects.alternatives,
-                &super::PreparedHomes::borrowed_slice(&[]),
+                &super::HomeLookupScratch::default(),
                 super::InstructionLoweringViews {
                     physical: physical(),
                     view_info: &[],

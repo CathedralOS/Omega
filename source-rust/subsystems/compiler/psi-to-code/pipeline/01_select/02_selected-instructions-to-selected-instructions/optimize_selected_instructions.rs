@@ -18,7 +18,7 @@
 // We allow at most one executable catalog phase per invocation and leave
 // compatible runtime recovery to register allocation. Specialized recovery
 // requires its own staging. Whenever a rewrite mutates a function
-// body, `rewritten_plan_with_inlined_callees` invalidates that machine's
+// body, the rewrite invalidates that machine's
 // `VirtualRegisterId`-keyed `selected_value_ranges` while leaving untouched
 // machines' ranges intact so stale register IDs can never be misread downstream.
 
@@ -346,26 +346,8 @@ impl RewrittenProgram<'_> {
     }
 }
 
-/// Rebuilding the function list detaches even untouched bodies. Register and
-/// block IDs belong to the machine's contents, not its allocation address.
-/// Compare against the immediately preceding plan so a later rewrite cannot
-/// resurrect facts that an earlier rewrite invalidated.
-fn rewritten_plan(
-    input: &selected_instructions::SelectedInstructionPlan,
-    functions: Vec<selected_instructions::SelectedFunction>,
-) -> selected_instructions::SelectedInstructionPlan {
-    rewritten_plan_with_inlined_callees(input, functions, Vec::new())
-}
-
-fn rewritten_plan_with_inlined_callees(
-    input: &selected_instructions::SelectedInstructionPlan,
-    functions: Vec<selected_instructions::SelectedFunction>,
-    inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
-) -> selected_instructions::SelectedInstructionPlan {
-    rewritten_plan_with_call_rewrites(input, functions, inlined_callees, Vec::new())
-        .expect("plan without specialized clones cannot fail contract update")
-}
-
+/// Compare independent test rewrites with their immediately preceding plan.
+#[cfg(test)]
 fn rewritten_plan_with_call_rewrites(
     input: &selected_instructions::SelectedInstructionPlan,
     functions: Vec<selected_instructions::SelectedFunction>,

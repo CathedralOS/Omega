@@ -232,11 +232,17 @@ pub fn verify_post_allocation_invariants(
             assigned,
         )
     };
-    let mut scratch = (SelectedInvariantScratch::new(), StampMap::new());
-    for index in 0..selected.functions.len() {
-        verify(&mut scratch, index)?;
-    }
-    Ok(())
+    crate::allocation::map_function_tiles(
+        selected.functions.len(),
+        |index| {
+            let function = &selected.functions[index];
+            function.virtual_registers.len() * size_of::<register_homes::VirtualRegisterHome>()
+                + function.blocks.len() * size_of::<usize>()
+        },
+        || (SelectedInvariantScratch::new(), StampMap::new()),
+        verify,
+    )
+    .collect()
 }
 
 /// Verifies physical register home completeness and non-overlap for one function
@@ -347,56 +353,165 @@ fn verify_function_register_homes_with_scratch(
     Ok(())
 }
 
-/// Shared reloads in one rewritten function all see the same address
-/// definitions. Collect them once on the first shared slot, then follow
-/// copies and edge bindings independently for each slot.
+/// Address definitions, pointer transfers and control-flow edges are fixed
+/// for the lifetime of a rewritten function. Each victim supplies its own
+/// boundaries and starts with an empty reachability set.
 pub(crate) struct SpillReloadVerifier<'function> {
     function: &'function SelectedFunction,
-    addresses: std::cell::OnceCell<Vec<(FrameStorageSlotId, VirtualRegisterId)>>,
+    addresses: Option<SpillAddresses>,
+    predecessors: Option<(Vec<u32>, Vec<u32>)>,
+    visited: StampSet,
+    worklist: Vec<usize>,
+    boundaries: StampSet,
+    block_boundaries: StampSet,
+}
+
+#[derive(Default)]
+struct SpillAddresses {
+    roots: Vec<(LocalStorageSlotId, VirtualRegisterId)>,
+    transfers: Option<AddressTransfers>,
+    reached: StampSet,
+    pending: Vec<VirtualRegisterId>,
+}
+
+#[derive(Default)]
+struct AddressTransfers {
+    first: StampMap<usize>,
+    edges: Vec<(VirtualRegisterId, Option<usize>)>,
+}
+
+impl AddressTransfers {
+    fn add(&mut self, source: VirtualRegisterId, destination: VirtualRegisterId) {
+        let previous = self.first.insert(source.0, self.edges.len());
+        self.edges.push((destination, previous));
+    }
+
+    fn collect(function: &SelectedFunction) -> Self {
+        use register_model::RegisterOperandAccess;
+        use selected_instructions::SelectedInstructionKind;
+        let mut transfers = Self::default();
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::AddressOffset { .. }
+                        | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                ) {
+                    for source in &instruction.operands {
+                        if source.access != RegisterOperandAccess::Def {
+                            for destination in &instruction.operands {
+                                if destination.access != RegisterOperandAccess::Use {
+                                    transfers
+                                        .add(source.virtual_register, destination.virtual_register);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        transfers.add(argument, parameter);
+                    }
+                }
+                if let Some(case) = &successor.structural_case {
+                    for payload in &case.payloads {
+                        if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                        {
+                            transfers.add(argument, parameter);
+                        }
+                    }
+                }
+            }
+        }
+        transfers
+    }
+}
+
+impl SpillAddresses {
+    fn collect(function: &SelectedFunction) -> Self {
+        let mut addresses = Self::default();
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let selected_instructions::SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } = instruction.kind
+                {
+                    for operand in &instruction.operands {
+                        if operand.access != register_model::RegisterOperandAccess::Use {
+                            addresses.roots.push((slot, operand.virtual_register));
+                        }
+                    }
+                }
+            }
+        }
+        addresses.roots.sort_unstable();
+        addresses
+    }
+
+    fn follow(
+        &mut self,
+        function: &SelectedFunction,
+        slot: LocalStorageSlotId,
+    ) -> Option<&StampSet> {
+        self.reached.clear();
+        self.pending.clear();
+        let start = self
+            .roots
+            .partition_point(|&(candidate, _)| candidate < slot);
+        for &(candidate, register) in &self.roots[start..] {
+            if candidate != slot {
+                break;
+            }
+            if self.reached.insert(register.0) {
+                self.pending.push(register);
+            }
+        }
+        if self.pending.is_empty() {
+            return None;
+        }
+        let transfers = self
+            .transfers
+            .get_or_insert_with(|| AddressTransfers::collect(function));
+        while let Some(register) = self.pending.pop() {
+            let mut edge = transfers.first.get(register.0).copied();
+            while let Some(index) = edge {
+                let (destination, next) = transfers.edges[index];
+                if self.reached.insert(destination.0) {
+                    self.pending.push(destination);
+                }
+                edge = next;
+            }
+        }
+        Some(&self.reached)
+    }
 }
 
 impl<'function> SpillReloadVerifier<'function> {
     pub(crate) fn new(function: &'function SelectedFunction) -> Self {
         Self {
             function,
-            addresses: std::cell::OnceCell::new(),
+            addresses: None,
+            predecessors: None,
+            visited: StampSet::new(),
+            worklist: Vec::new(),
+            boundaries: StampSet::new(),
+            block_boundaries: StampSet::new(),
         }
-    }
-
-    fn address_registers(&self, target_frame: FrameStorageSlotId) -> Vec<VirtualRegisterId> {
-        let addresses = self.addresses.get_or_init(|| {
-            let mut addresses = Vec::new();
-            for block in &self.function.blocks {
-                for instruction in &block.instructions {
-                    if let selected_instructions::SelectedInstructionKind::FrameAddress {
-                        slot,
-                        ..
-                    } = instruction.kind
-                    {
-                        for operand in &instruction.operands {
-                            if operand.access != register_model::RegisterOperandAccess::Use {
-                                addresses.push((slot, operand.virtual_register));
-                            }
-                        }
-                    }
-                }
-            }
-            addresses
-        });
-        let mut address_registers = Vec::new();
-        for &(slot, register) in addresses {
-            if slot == target_frame && !address_registers.contains(&register) {
-                address_registers.push(register);
-            }
-        }
-        if !address_registers.is_empty() {
-            propagate_slot_addresses(self.function, &mut address_registers);
-        }
-        address_registers
     }
 
     pub(crate) fn verify(
-        &self,
+        &mut self,
         slot: LocalStorageSlotId,
         victim_boundaries: &[SelectedInstructionId],
         victim_block_start_boundaries: &[usize],
@@ -405,100 +520,163 @@ impl<'function> SpillReloadVerifier<'function> {
         if victim_reloads.is_empty() {
             return Ok(());
         }
-        let slot_address_registers = self.address_registers(FrameStorageSlotId::Local(slot));
-        verify_reloads(
-            self.function,
-            &slot_address_registers,
-            slot,
-            victim_boundaries,
-            victim_block_start_boundaries,
-            victim_reloads,
-        )
-    }
-}
+        let function = self.function;
+        let machine = function.machine;
+        let target_frame = FrameStorageSlotId::Local(slot);
+        let slot_address_registers = self
+            .addresses
+            .get_or_insert_with(|| SpillAddresses::collect(function))
+            .follow(function, slot);
+        self.boundaries.clear();
+        for boundary in victim_boundaries {
+            self.boundaries.insert(boundary.0);
+        }
+        self.block_boundaries.clear();
+        for &block in victim_block_start_boundaries {
+            if let Ok(index) = u32::try_from(block) {
+                self.block_boundaries.insert(index);
+            }
+        }
+        let block_count = function.blocks.len();
+        let visited = &mut self.visited;
+        visited.clear();
+        let worklist = &mut self.worklist;
+        worklist.clear();
 
-fn propagate_slot_addresses(
-    function: &SelectedFunction,
-    address_registers: &mut Vec<VirtualRegisterId>,
-) {
-    // Propagate through pure pointer copies, constant offsets, and edge bindings until fixed point.
-    loop {
-        let mut changed = false;
-        for block in function.blocks.iter() {
-            for inst in &block.instructions {
-                if !matches!(
-                    inst.kind,
-                    selected_instructions::SelectedInstructionKind::CopyI64
-                        | selected_instructions::SelectedInstructionKind::AddressOffset { .. }
-                        | selected_instructions::SelectedInstructionKind::WrappingAddI64Immediate { .. }
-                ) {
-                    continue;
-                }
-                let uses_address = inst.operands.iter().any(|operand| {
-                    operand.access != register_model::RegisterOperandAccess::Def
-                        && address_registers.contains(&operand.virtual_register)
-                });
-                if !uses_address {
-                    continue;
-                }
-                for operand in &inst.operands {
-                    if operand.access != register_model::RegisterOperandAccess::Use
-                        && !address_registers.contains(&operand.virtual_register)
-                    {
-                        address_registers.push(operand.virtual_register);
-                        changed = true;
+        for &(block_idx, reload_id) in victim_reloads {
+            let block = &function.blocks[block_idx];
+            let term = terminator_instruction(&block.terminator);
+
+            // Locate the reload instruction in `block` (body or terminator) and scan
+            // strictly preceding instructions in reverse order.
+            let mut found_reload = term.id == reload_id;
+            let mut safe_in_block = false;
+            let start_body_idx = if found_reload {
+                block.instructions.len()
+            } else if let Some(instruction_position) = function
+                .blocks
+                .instruction_index_in_block(block_idx, reload_id)
+            {
+                found_reload = true;
+                instruction_position
+            } else {
+                continue;
+            };
+
+            if found_reload {
+                for inst in block.instructions[..start_body_idx].iter().rev() {
+                    if self.boundaries.contains(inst.id.0) {
+                        safe_in_block = true;
+                        break;
+                    }
+                    if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
+                        return Err(PostAllocationInvariantError::ClobberedSpillReload {
+                            machine,
+                            slot,
+                            reload_instruction: reload_id,
+                            clobbering_store: inst.id,
+                        });
                     }
                 }
             }
-            for succ in terminator_successors(&block.terminator) {
-                for binding in &succ.bindings {
-                    if let selected_instructions::SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } = binding.transport
-                        && address_registers.contains(&argument)
-                        && !address_registers.contains(&parameter)
-                    {
-                        address_registers.push(parameter);
-                        changed = true;
+
+            if !safe_in_block && self.block_boundaries.contains(block_idx as u32) {
+                safe_in_block = true;
+            }
+
+            if safe_in_block {
+                continue;
+            }
+
+            // Reached the top of `block_idx` without hitting a victim boundary;
+            // walk CFG predecessors (visiting each block at most once) via flat CSR.
+            let (pred_offsets, pred_edges) = self.predecessors.get_or_insert_with(|| {
+                let mut offsets = vec![0u32; block_count + 1];
+                for src_block in function.blocks.iter() {
+                    for succ in terminator_successors(&src_block.terminator) {
+                        if let Some(dst_idx) = function.block_index(succ.block) {
+                            offsets[dst_idx + 1] += 1;
+                        }
                     }
                 }
-                if let Some(case) = &succ.structural_case {
-                    for payload in &case.payloads {
-                        if let selected_instructions::SelectedCasePayloadTransport::Registers {
-                            argument,
-                            parameter,
-                        } = payload.transport
-                            && address_registers.contains(&argument)
-                            && !address_registers.contains(&parameter)
-                        {
-                            address_registers.push(parameter);
-                            changed = true;
+                for block_index in 0..block_count {
+                    offsets[block_index + 1] += offsets[block_index];
+                }
+                let total_edges = offsets[block_count] as usize;
+                let mut cursors = offsets[..block_count].to_vec();
+                let mut edges = vec![0u32; total_edges];
+                for (src_idx, src_block) in function.blocks.iter().enumerate() {
+                    for succ in terminator_successors(&src_block.terminator) {
+                        if let Some(dst_idx) = function.block_index(succ.block) {
+                            let slot = cursors[dst_idx] as usize;
+                            edges[slot] = src_idx as u32;
+                            cursors[dst_idx] += 1;
+                        }
+                    }
+                }
+                (offsets, edges)
+            });
+
+            let start = pred_offsets[block_idx] as usize;
+            let end = pred_offsets[block_idx + 1] as usize;
+            for &pred_u32 in &pred_edges[start..end] {
+                let pred = pred_u32 as usize;
+                if visited.insert(pred_u32) {
+                    worklist.push(pred);
+                }
+            }
+
+            while let Some(pred_idx) = worklist.pop() {
+                let pred_block = &function.blocks[pred_idx];
+                let pred_term = terminator_instruction(&pred_block.terminator);
+                let mut hit_boundary = false;
+                for inst in std::iter::once(pred_term).chain(pred_block.instructions.iter().rev()) {
+                    if self.boundaries.contains(inst.id.0) {
+                        hit_boundary = true;
+                        break;
+                    }
+                    if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
+                        return Err(PostAllocationInvariantError::ClobberedSpillReload {
+                            machine,
+                            slot,
+                            reload_instruction: reload_id,
+                            clobbering_store: inst.id,
+                        });
+                    }
+                }
+                if !hit_boundary && !self.block_boundaries.contains(pred_idx as u32) {
+                    let pstart = pred_offsets[pred_idx] as usize;
+                    let pend = pred_offsets[pred_idx + 1] as usize;
+                    for &next_pred_u32 in &pred_edges[pstart..pend] {
+                        let next_pred = next_pred_u32 as usize;
+                        if visited.insert(next_pred_u32) {
+                            worklist.push(next_pred);
                         }
                     }
                 }
             }
         }
-        if !changed {
-            break;
-        }
+
+        Ok(())
     }
 }
 
 fn instruction_writes_frame_slot(
     inst: &selected_instructions::SelectedInstruction,
     target_frame: FrameStorageSlotId,
-    slot_address_registers: &[VirtualRegisterId],
+    slot_address_registers: Option<&StampSet>,
 ) -> bool {
     if inst.kind.writes_frame_slot() == Some(target_frame) {
         return true;
     }
-    !slot_address_registers.is_empty()
-        && inst.kind.may_write_memory()
+    let Some(slot_address_registers) = slot_address_registers else {
+        return false;
+    };
+    inst.kind.may_write_memory()
         && inst.kind.writes_frame_slot().is_none()
         && inst.operands.iter().any(|operand| {
             operand.access != register_model::RegisterOperandAccess::Def
-                && slot_address_registers.contains(&operand.virtual_register)
+                && slot_address_registers.contains(operand.virtual_register.0)
         })
 }
 
@@ -516,164 +694,6 @@ pub fn verify_spill_reload_not_clobbered(
     victim_reloads: &[(usize, SelectedInstructionId)],
 ) -> Result<(), PostAllocationInvariantError> {
     SpillReloadVerifier::new(function).verify(slot, victim_boundaries, &[], victim_reloads)
-}
-
-fn verify_reloads(
-    function: &SelectedFunction,
-    slot_address_registers: &[VirtualRegisterId],
-    slot: LocalStorageSlotId,
-    victim_boundaries: &[SelectedInstructionId],
-    victim_block_start_boundaries: &[usize],
-    victim_reloads: &[(usize, SelectedInstructionId)],
-) -> Result<(), PostAllocationInvariantError> {
-    let machine = function.machine;
-    let target_frame = FrameStorageSlotId::Local(slot);
-    let boundary_set = if victim_boundaries.len() > 8 {
-        let mut set = StampSet::new();
-        for &id in victim_boundaries {
-            set.insert(id.0);
-        }
-        Some(set)
-    } else {
-        None
-    };
-    let is_boundary = |id: SelectedInstructionId, set: &Option<StampSet>| -> bool {
-        match set {
-            Some(set) => set.contains(id.0),
-            None => victim_boundaries.contains(&id),
-        }
-    };
-    let is_block_start_boundary = |block_idx: usize| -> bool {
-        !victim_block_start_boundaries.is_empty()
-            && victim_block_start_boundaries.contains(&block_idx)
-    };
-
-    let mut predecessors: Option<(Vec<u32>, Vec<u32>)> = None;
-    let block_count = function.blocks.len();
-
-    // Lazily allocate visited-block tracking only if a reload escapes its basic block,
-    // then reuse it across all reloads of the same slot so total work stays linear.
-    let mut visited_block: Vec<bool> = Vec::new();
-    let mut worklist: Vec<usize> = Vec::new();
-
-    for &(block_idx, reload_id) in victim_reloads {
-        let block = &function.blocks[block_idx];
-        let term = terminator_instruction(&block.terminator);
-
-        // Locate the reload instruction in `block` (body or terminator) and scan
-        // strictly preceding instructions in reverse order.
-        let mut found_reload = term.id == reload_id;
-        let mut safe_in_block = false;
-        let start_body_idx = if found_reload {
-            block.instructions.len()
-        } else if let Some(instruction_position) = function
-            .blocks
-            .instruction_index_in_block(block_idx, reload_id)
-        {
-            found_reload = true;
-            instruction_position
-        } else {
-            continue;
-        };
-
-        if found_reload {
-            for inst in block.instructions[..start_body_idx].iter().rev() {
-                if is_boundary(inst.id, &boundary_set) {
-                    safe_in_block = true;
-                    break;
-                }
-                if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
-                    return Err(PostAllocationInvariantError::ClobberedSpillReload {
-                        machine,
-                        slot,
-                        reload_instruction: reload_id,
-                        clobbering_store: inst.id,
-                    });
-                }
-            }
-        }
-
-        if !safe_in_block && is_block_start_boundary(block_idx) {
-            safe_in_block = true;
-        }
-
-        if safe_in_block {
-            continue;
-        }
-
-        // Reached the top of `block_idx` without hitting a victim boundary;
-        // walk CFG predecessors (visiting each block at most once) via flat CSR.
-        let (pred_offsets, pred_edges) = predecessors.get_or_insert_with(|| {
-            visited_block.resize(block_count, false);
-            let mut offsets = vec![0u32; block_count + 1];
-            for src_block in function.blocks.iter() {
-                for succ in terminator_successors(&src_block.terminator) {
-                    if let Some(dst_idx) = function.block_index(succ.block) {
-                        offsets[dst_idx + 1] += 1;
-                    }
-                }
-            }
-            for block_index in 0..block_count {
-                offsets[block_index + 1] += offsets[block_index];
-            }
-            let total_edges = offsets[block_count] as usize;
-            let mut cursors = offsets[..block_count].to_vec();
-            let mut edges = vec![0u32; total_edges];
-            for (src_idx, src_block) in function.blocks.iter().enumerate() {
-                for succ in terminator_successors(&src_block.terminator) {
-                    if let Some(dst_idx) = function.block_index(succ.block) {
-                        let slot = cursors[dst_idx] as usize;
-                        edges[slot] = src_idx as u32;
-                        cursors[dst_idx] += 1;
-                    }
-                }
-            }
-            (offsets, edges)
-        });
-
-        let start = pred_offsets[block_idx] as usize;
-        let end = pred_offsets[block_idx + 1] as usize;
-        for &pred_u32 in &pred_edges[start..end] {
-            let pred = pred_u32 as usize;
-            if !visited_block[pred] {
-                visited_block[pred] = true;
-                worklist.push(pred);
-            }
-        }
-
-        while let Some(pred_idx) = worklist.pop() {
-            let pred_block = &function.blocks[pred_idx];
-            let pred_term = terminator_instruction(&pred_block.terminator);
-            let mut hit_boundary = false;
-            for inst in std::iter::once(pred_term).chain(pred_block.instructions.iter().rev()) {
-                if is_boundary(inst.id, &boundary_set) {
-                    hit_boundary = true;
-                    break;
-                }
-                if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
-                    return Err(PostAllocationInvariantError::ClobberedSpillReload {
-                        machine,
-                        slot,
-                        reload_instruction: reload_id,
-                        clobbering_store: inst.id,
-                    });
-                }
-            }
-            if !hit_boundary && !is_block_start_boundary(pred_idx) {
-                let pstart = pred_offsets[pred_idx] as usize;
-                let pend = pred_offsets[pred_idx + 1] as usize;
-                for &next_pred_u32 in &pred_edges[pstart..pend] {
-                    let next_pred = next_pred_u32 as usize;
-                    if !visited_block[next_pred] {
-                        visited_block[next_pred] = true;
-                        worklist.push(next_pred);
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// Verifies in O(S) for sorted layouts (O(S log S) fallback) that all local/spill
@@ -1646,14 +1666,21 @@ mod tests {
             }
         };
 
+        let clobbered = mk_fn(true);
+        let mut verifier = SpillReloadVerifier::new(&clobbered);
+        // The same predecessor is safe for the first victim and clobbered for the next.
+        assert_eq!(
+            verifier.verify(
+                spill_slot,
+                &[SelectedInstructionId(1)],
+                &[1],
+                &[(2, SelectedInstructionId(3))]
+            ),
+            Ok(())
+        );
         // Block 1 has a block-start boundary AND a later clobber (inst 1): MUST fail!
         assert_eq!(
-            SpillReloadVerifier::new(&mk_fn(true)).verify(
-                spill_slot,
-                &[],
-                &[1],
-                &[(2, SelectedInstructionId(3))],
-            ),
+            verifier.verify(spill_slot, &[], &[1], &[(2, SelectedInstructionId(3))],),
             Err(PostAllocationInvariantError::ClobberedSpillReload {
                 machine,
                 slot: spill_slot,

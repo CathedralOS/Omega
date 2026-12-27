@@ -402,9 +402,11 @@ fn tier4_native_fact_transport_view_extent() {
         .iter_mut()
         .find(|f| f.machine == fill.id)
         .unwrap();
-    let descriptor = &mut function.structural.as_mut().unwrap().parameters[0];
-    descriptor.target.place =
-        semantic_vocabulary::PlaceId::new(descriptor.semantic.place.get() + 1).unwrap();
+    let structural = function.structural.as_mut().unwrap();
+    let mut parameters = structural.parameters.to_vec();
+    parameters[0].target.place =
+        semantic_vocabulary::PlaceId::new(parameters[0].semantic.place.get() + 1).unwrap();
+    structural.parameters = parameters.into();
     let rejected = audit(&changed);
     assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
     assert!(rejected.denominators_conserved());
