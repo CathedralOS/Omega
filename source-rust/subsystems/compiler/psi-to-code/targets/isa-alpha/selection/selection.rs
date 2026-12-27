@@ -441,6 +441,17 @@ pub(crate) fn select_with_descriptors(
     let mut structural_param_moves: Vec<(PlaceId, ArgHome)> = Vec::new();
     let mut record_fields: Vec<(FieldKey, FieldLayout)> = Vec::new();
     let mut sum_cases: Vec<((PlaceId, StructuralCaseId), usize)> = Vec::new();
+    macro_rules! register_meta {
+        ($meta:expr, $access:expr) => {
+            register_local_structural_metadata(
+                $meta,
+                $access,
+                structural_geometry.as_ref(),
+                &mut record_fields,
+                &mut sum_cases,
+            )?
+        };
+    }
     let mut next_local_word = 0usize;
     if let Some(contract) = &function.structural {
         for parameter in &contract.parameters {
@@ -521,13 +532,7 @@ pub(crate) fn select_with_descriptors(
                     ));
                 }
             };
-            register_local_structural_metadata(
-                meta,
-                Some(parameter.target.access),
-                structural_geometry.as_ref(),
-                &mut record_fields,
-                &mut sum_cases,
-            )?;
+            register_meta!(meta, Some(parameter.target.access));
         }
     }
     for param in function.block_structural_parameters() {
@@ -600,13 +605,7 @@ pub(crate) fn select_with_descriptors(
                 meta
             }
         };
-        register_local_structural_metadata(
-            meta,
-            Some(param.access),
-            structural_geometry.as_ref(),
-            &mut record_fields,
-            &mut sum_cases,
-        )?;
+        register_meta!(meta, Some(param.access));
     }
     let mut max_call_descriptors = 0usize;
     let mut max_call_copy_words = 0usize;
@@ -692,13 +691,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::EstablishScalarArray {
                 result, storage, ..
@@ -788,13 +781,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::EstablishByteSequenceLiteral {
                 destination,
@@ -851,13 +838,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::ElementViewFixedArray { result, source, .. }
             | Operation::ElementViewSubslice { result, source, .. } => {
@@ -1176,13 +1157,7 @@ pub(crate) fn select_with_descriptors(
                 if is_scalar_reference_type(result.structural_type) {
                     meta.scalar_ref_descriptor = true;
                 }
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::CoreResidentProject {
                 result,
@@ -1316,13 +1291,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::SplitActivationClaim { result, layout, .. }
             | Operation::MergeActivationClaim { result, layout, .. }
@@ -1336,13 +1305,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::Call(call) => {
                 if let Some(result) = &call.structural_result {
@@ -1364,13 +1327,7 @@ pub(crate) fn select_with_descriptors(
                     if is_scalar_reference_type(result.structural_type) {
                         meta.scalar_ref_descriptor = true;
                     }
-                    register_local_structural_metadata(
-                        meta,
-                        None,
-                        structural_geometry.as_ref(),
-                        &mut record_fields,
-                        &mut sum_cases,
-                    )?;
+                    register_meta!(meta, None);
                 }
                 max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
                 max_call_copy_words = max_call_copy_words.max(count_call_copy_words(call)?);
@@ -1393,13 +1350,7 @@ pub(crate) fn select_with_descriptors(
                     result.structural_type,
                     byte_size,
                 )?;
-                register_local_structural_metadata(
-                    meta,
-                    None,
-                    structural_geometry.as_ref(),
-                    &mut record_fields,
-                    &mut sum_cases,
-                )?;
+                register_meta!(meta, None);
             }
             Operation::EstablishTrivialAffineLocal {
                 place,

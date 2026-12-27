@@ -108,6 +108,12 @@ impl Tape {
     }
 
     pub(crate) fn append(&mut self, instructions: &[Instruction]) -> Result<(), String> {
+        macro_rules! pair {
+            ($opcode:expr, $left:expr, $right:expr) => {
+                self.bytes
+                    .extend([$opcode, physical($left)?, physical($right)?])
+            };
+        }
         for &instruction in instructions {
             match instruction {
                 Instruction::Label(label) => {
@@ -132,37 +138,16 @@ impl Tape {
                     self.bytes.extend([0x01, physical(number)?]);
                     self.bytes.extend(bits.to_le_bytes());
                 }
-                Instruction::Mov(destination, source) => {
-                    self.bytes
-                        .extend([0x02, physical(destination)?, physical(source)?]);
-                }
-                Instruction::Add(left, right) => {
-                    self.bytes.extend([0x03, physical(left)?, physical(right)?])
-                }
-                Instruction::Sub(left, right) => {
-                    self.bytes.extend([0x04, physical(left)?, physical(right)?])
-                }
-                Instruction::Mul(left, right) => {
-                    self.bytes.extend([0x05, physical(left)?, physical(right)?])
-                }
-                Instruction::Div(left, right) => {
-                    self.bytes.extend([0x06, physical(left)?, physical(right)?])
-                }
-                Instruction::Mod(left, right) => {
-                    self.bytes.extend([0x07, physical(left)?, physical(right)?])
-                }
-                Instruction::LoadByte(left, right) => {
-                    self.bytes.extend([0x08, physical(left)?, physical(right)?])
-                }
-                Instruction::StoreByte(left, right) => {
-                    self.bytes.extend([0x09, physical(left)?, physical(right)?])
-                }
-                Instruction::Load(left, right) => {
-                    self.bytes.extend([0x0a, physical(left)?, physical(right)?])
-                }
-                Instruction::Store(left, right) => {
-                    self.bytes.extend([0x0b, physical(left)?, physical(right)?])
-                }
+                Instruction::Mov(left, right) => pair!(0x02, left, right),
+                Instruction::Add(left, right) => pair!(0x03, left, right),
+                Instruction::Sub(left, right) => pair!(0x04, left, right),
+                Instruction::Mul(left, right) => pair!(0x05, left, right),
+                Instruction::Div(left, right) => pair!(0x06, left, right),
+                Instruction::Mod(left, right) => pair!(0x07, left, right),
+                Instruction::LoadByte(left, right) => pair!(0x08, left, right),
+                Instruction::StoreByte(left, right) => pair!(0x09, left, right),
+                Instruction::Load(left, right) => pair!(0x0a, left, right),
+                Instruction::Store(left, right) => pair!(0x0b, left, right),
                 Instruction::Jump(label) => self.branch(&[0x0c], label),
                 Instruction::JumpZero(condition, label) => {
                     self.branch(&[0x0d, physical(condition)?], label)
@@ -436,6 +421,13 @@ impl Tape {
                 } else {
                     None
                 };
+                let mut set_disp = |reg: Register, val: Option<u64>| {
+                    if reg == SCRATCH_REG {
+                        last_r3_disp = val;
+                    } else if reg == ADDRESS_REG {
+                        last_r8_disp = val;
+                    }
+                };
                 if let Some(prev) = cached {
                     if disp == prev {
                         index = next;
@@ -443,21 +435,13 @@ impl Tape {
                     }
                     if disp == prev.wrapping_add(super::WORD_BYTES) {
                         out.push(Instruction::Add(initial_dst, super::STRIDE));
-                        if initial_dst == SCRATCH_REG {
-                            last_r3_disp = Some(disp);
-                        } else {
-                            last_r8_disp = Some(disp);
-                        }
+                        set_disp(initial_dst, Some(disp));
                         index = next;
                         continue;
                     }
                     if disp == prev.wrapping_sub(super::WORD_BYTES) {
                         out.push(Instruction::Sub(initial_dst, super::STRIDE));
-                        if initial_dst == SCRATCH_REG {
-                            last_r3_disp = Some(disp);
-                        } else {
-                            last_r8_disp = Some(disp);
-                        }
+                        set_disp(initial_dst, Some(disp));
                         index = next;
                         continue;
                     }
@@ -483,11 +467,7 @@ impl Tape {
                     out.push(Instruction::Imm(final_dst, disp));
                     out.push(Instruction::Add(final_dst, super::FRAME));
                 }
-                if final_dst == SCRATCH_REG {
-                    last_r3_disp = Some(disp);
-                } else if final_dst == ADDRESS_REG {
-                    last_r8_disp = Some(disp);
-                }
+                set_disp(final_dst, Some(disp));
                 index = next;
                 continue;
             }

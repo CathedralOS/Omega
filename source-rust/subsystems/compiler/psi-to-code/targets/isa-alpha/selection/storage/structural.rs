@@ -22,6 +22,13 @@ fn resolve_container_field(
     }
 }
 
+fn push_scratch_offset(code: &mut Vec<Instruction>, offset: u32) {
+    code.extend([
+        Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+    ]);
+}
+
 impl Selector<'_> {
     pub(super) fn raw_local_slot_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
@@ -188,10 +195,7 @@ impl Selector<'_> {
                         .ok_or("Alpha FixedIndex byte offset overflow")?;
                     if is_view {
                         if pending_static != 0 {
-                            self.code.extend([
-                                Instruction::Imm(RIGHT_SCRATCH, u64::from(pending_static)),
-                                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                            ]);
+                            push_scratch_offset(&mut self.code, pending_static);
                         }
                         self.code.push(Instruction::Load(SCRATCH, SCRATCH));
                         has_dynamic = true;
@@ -262,10 +266,7 @@ impl Selector<'_> {
                         return Err("Alpha RuntimeIndex stride mismatch".into());
                     }
                     if pending_static != 0 {
-                        self.code.extend([
-                            Instruction::Imm(RIGHT_SCRATCH, u64::from(pending_static)),
-                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                        ]);
+                        push_scratch_offset(&mut self.code, pending_static);
                         pending_static = 0;
                     }
                     if is_view {
@@ -307,10 +308,7 @@ impl Selector<'_> {
                         return Err(format!("Alpha Referent on non-reference type {ty:?}"));
                     };
                     if pending_static != 0 {
-                        self.code.extend([
-                            Instruction::Imm(RIGHT_SCRATCH, u64::from(pending_static)),
-                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                        ]);
+                        push_scratch_offset(&mut self.code, pending_static);
                         pending_static = 0;
                     }
                     self.code.push(Instruction::Load(SCRATCH, SCRATCH));
@@ -354,10 +352,7 @@ impl Selector<'_> {
             return Err("Alpha unused runtime index operand in projected path".into());
         }
         if pending_static != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(pending_static)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, pending_static);
         }
         if leaf_scalar.is_none()
             && let Some(ty) = current_type
@@ -470,10 +465,7 @@ impl Selector<'_> {
                 .ok_or("Alpha scalar array initializer element out of bounds")?;
             self.local_address(place)?;
             if offset != 0 {
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                ]);
+                push_scratch_offset(&mut self.code, offset);
             }
             self.store_value_le_bytes(element, width)?;
         }
@@ -496,10 +488,7 @@ impl Selector<'_> {
                     .element_offset(ordinal)
                     .ok_or("Alpha array fixed index out of bounds")?;
                 if offset != 0 {
-                    self.code.extend([
-                        Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
-                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    ]);
+                    push_scratch_offset(&mut self.code, offset);
                 }
                 Ok((offset, width))
             }
@@ -597,20 +586,22 @@ impl Selector<'_> {
         fields: &[RecordFieldInitializer],
     ) -> Result<(), String> {
         for init in fields {
-            if matches!(init.value, RecordFieldValue::Uninitialized) {
-                continue;
-            }
-            let layout = self
-                .field_layout(place, case, init.field)
-                .or_else(|error| {
-                    if case.is_some() {
-                        self.field_layout(place, None, init.field)
-                    } else {
-                        Err(error)
-                    }
-                })?;
+            let layout = match &init.value {
+                RecordFieldValue::Uninitialized => continue,
+                RecordFieldValue::Scalar { .. }
+                | RecordFieldValue::PendingScalar { .. }
+                | RecordFieldValue::Structural(_) => self
+                    .field_layout(place, case, init.field)
+                    .or_else(|error| {
+                        if case.is_some() {
+                            self.field_layout(place, None, init.field)
+                        } else {
+                            Err(error)
+                        }
+                    })?,
+            };
             match &init.value {
-                RecordFieldValue::Uninitialized => unreachable!(),
+                RecordFieldValue::Uninitialized => continue,
                 RecordFieldValue::Scalar { value, .. }
                 | RecordFieldValue::PendingScalar { value } => {
                     if layout.scalar_type.is_none() {
@@ -623,10 +614,7 @@ impl Selector<'_> {
                         .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
                     self.local_address(place)?;
                     if layout.offset != 0 {
-                        self.code.extend([
-                            Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.offset)),
-                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                        ]);
+                        push_scratch_offset(&mut self.code, layout.offset);
                     }
                     self.store_value_le_bytes(*value, width)?;
                 }
@@ -665,10 +653,7 @@ impl Selector<'_> {
         self.code.push(Instruction::Mov(TEMP2, SCRATCH));
         self.local_address(dst_place)?;
         if dst_offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(dst_offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, dst_offset);
         }
         self.code.push(Instruction::Mov(TEMP1, SCRATCH));
         self.emit_copy_ptr_bytes(byte_size);
@@ -696,10 +681,7 @@ impl Selector<'_> {
                 }
                 self.local_address(place)?;
                 if layout.tag_byte_offset != 0 {
-                    self.code.extend([
-                        Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.tag_byte_offset)),
-                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    ]);
+                    push_scratch_offset(&mut self.code, layout.tag_byte_offset);
                 }
                 self.code.push(Instruction::Imm(TEMP5, selector));
                 self.store_le_bytes(TEMP5, tag_width)?;
@@ -751,10 +733,7 @@ impl Selector<'_> {
                 self.emit_scale_runtime_index_into_scratch(index);
             }
             if slot.byte_offset != 0 {
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(slot.byte_offset)),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                ]);
+                push_scratch_offset(&mut self.code, slot.byte_offset);
             }
             self.code.push(Instruction::Load(SCRATCH, SCRATCH));
             leaf_index = end;
@@ -803,10 +782,7 @@ impl Selector<'_> {
         }
         self.emit_case_base_address(place, pointer_slots, indices)?;
         if tag_byte_offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_byte_offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, tag_byte_offset);
         }
         self.load_le_bytes_to(TEMP5, tag_byte_size, false)?;
         match discriminant {
@@ -927,10 +903,7 @@ impl Selector<'_> {
             .ok_or("Alpha sum tag offset overflow")?;
         self.emit_case_base_address(place, pointer_slots, indices)?;
         if tag_offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, tag_offset);
         }
         self.load_le_bytes_to(TEMP6, tag_width, false)?;
         let arm_labels: Vec<Label> = (0..branches.len()).map(|_| self.label()).collect();
@@ -978,10 +951,7 @@ impl Selector<'_> {
                     .map_err(|_| "Alpha case payload exceeds 16 bytes")?;
                 self.emit_case_base_address(place, pointer_slots, indices)?;
                 if payload.field_byte_offset != 0 {
-                    self.code.extend([
-                        Instruction::Imm(RIGHT_SCRATCH, u64::from(payload.field_byte_offset)),
-                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    ]);
+                    push_scratch_offset(&mut self.code, payload.field_byte_offset);
                 }
                 if width == 16 && self.is_wide_value(payload.destination) {
                     self.load_wide_from_scratch(payload.destination)?;
@@ -1022,10 +992,7 @@ impl Selector<'_> {
             .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
         self.local_address(place)?;
         if layout.offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, layout.offset);
         }
         self.load_le_bytes(destination, width, scalar_type)
     }
@@ -1049,10 +1016,7 @@ impl Selector<'_> {
             .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
         self.local_address(place)?;
         if layout.offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, layout.offset);
         }
         self.store_value_le_bytes(value, width)
     }
@@ -1119,10 +1083,7 @@ impl Selector<'_> {
             })
             .transpose()?;
         if resolved.offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
+            push_scratch_offset(&mut self.code, resolved.offset);
         }
         Ok(ProjectedPath {
             leaf_type: resolved.structural_type,
