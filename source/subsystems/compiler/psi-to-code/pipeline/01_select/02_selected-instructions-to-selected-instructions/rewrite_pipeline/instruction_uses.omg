@@ -68,7 +68,7 @@ public machine removable(
 machine removable_row(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
-    opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && (inst.destination_vreg as u64) < REGISTERS
+    opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.trapping_index == 0u16 && (inst.destination_vreg as u64) < REGISTERS
 }
 
 machine reset_used(
