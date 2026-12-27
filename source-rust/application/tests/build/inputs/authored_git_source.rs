@@ -42,6 +42,7 @@ fn build(project: &Path, remote: &Path, output: &Path, offline: bool) -> Output 
         .arg("build.omg")
         .current_dir(project)
         .env("OMEGA_GIT_TEST_REMOTE", remote)
+        .env("OMEGA_CACHE_DIR", project.parent().unwrap().join("cache"))
         .env("GIT_SSH_VARIANT", "simple")
         .env(
             "GIT_SSH_COMMAND",
@@ -178,4 +179,123 @@ machine build(plan: @mutable BuildPlan) suspends? {{
             && !reason.contains("not supported"),
         "{diagnostics}"
     );
+}
+
+#[test]
+fn sibling_git_selections_resolve_their_own_relative_dependencies_in_either_order() {
+    let Some(target) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let directory = project::stage("named-git-siblings", &[]);
+    let remote = directory.path().join("remote");
+    let app = directory.path().join("app");
+    project::write(
+        &remote,
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/workspace.omg;
+machine build(plan: @mutable BuildPlan) {
+    let shared: WorkspaceMembers = |workspace|::with_member(plan, WorkspaceMembers {}, "shared");
+    let east: WorkspaceMembers = |workspace|::with_member(plan, shared, "east");
+    let members: WorkspaceMembers = |workspace|::with_member(plan, east, "west");
+    plan.product = BuildProduct::Workspace { members: members };
+}"#,
+            ),
+            (
+                "shared/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "shared" }; }"#,
+            ),
+            (
+                "shared/answer.omg",
+                "public machine value() -> u64 { 37u64 }",
+            ),
+        ],
+    );
+    for name in ["east", "west"] {
+        let declaration = format!(
+            r#"use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path {{ location: "../shared" }}));
+    plan.product = BuildProduct::Package {{ name: "{name}" }};
+}}"#
+        );
+        project::write(
+            &remote.join(name),
+            &[
+                ("build.omg", &declaration),
+                (
+                    "answer.omg",
+                    "use {shared}/answer.omg as answer;\npublic machine value() -> u64 { |answer|::value() }",
+                ),
+            ],
+        );
+    }
+    git(&remote, &["init", "--quiet"]);
+    git(&remote, &["add", "."]);
+    git(&remote, &["commit", "--quiet", "-m", "publish workspace"]);
+    let pin = git(&remote, &["rev-parse", "HEAD"]);
+    let dependency = |name: &str| {
+        format!(
+            r#"    _ = Build::dependency(plan, |dependency|::from_source(Source::Git {{
+        repository: "ssh://git@pin.invalid/workspace.git", revision: "{pin}",
+        selection: PackageSelection::Named {{ package: "{name}" }}
+    }}));"#
+        )
+    };
+    let main = r#"use {east}/answer.omg as east;
+use {west}/answer.omg as west;
+machine main() crashes? Trap {
+    transition |east|::value() == 37u64 && |west|::value() == 37u64 { true -> passed(), false -> failed() }
+    machine passed() {}
+    machine failed() crashes? Trap { crash Trap; }
+}"#;
+
+    // Reorder the selections after disconnecting Git. Neither sibling may
+    // borrow the other sibling's selection when opening its dependency.
+    for (first, second, offline) in [
+        ("east", "west", false),
+        ("west", "east", true),
+        ("east", "missing", true),
+    ] {
+        if offline && remote.exists() {
+            fs::rename(&remote, directory.path().join("disconnected")).unwrap();
+        }
+        let manifest = format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "siblings" }};
+{}
+{}
+    Build::bind(plan, {}::ProgramEntry, |app|::main);
+}}"#,
+            dependency(first),
+            dependency(second),
+            target.target_name()
+        );
+        project::write(&app, &[("build.omg", &manifest), ("main.omg", main)]);
+        let destination = directory.path().join(second);
+        let output = build(&app, &remote, &destination, offline);
+        if second == "missing" {
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success());
+            assert!(
+                error.contains("workspace has no declared package `missing`"),
+                "{error}"
+            );
+            continue;
+        }
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            Command::new(destination.join("omega-program"))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
 }

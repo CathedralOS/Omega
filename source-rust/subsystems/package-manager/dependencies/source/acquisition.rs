@@ -84,6 +84,13 @@ impl<'operation> AcquisitionStorage<'operation> {
     }
 }
 
+// A workspace capture can be reused by multiple exact requests. Index the
+// first request through its source and own only the additional selections.
+enum RetainedRoot {
+    Source(u32),
+    Additional(Box<PackageRootSourceRequest>),
+}
+
 pub struct BuildSourceAcquisitions<'operation> {
     pub(super) storage: AcquisitionStorage<'operation>,
     pub(super) options: GitResolutionOptions<'operation>,
@@ -100,7 +107,7 @@ pub struct BuildSourceAcquisitions<'operation> {
     sources: Vec<AcquiredBuildSource>,
     by_lineage: Vec<u32>,
     local_trees: Vec<u32>, // Whole, link-free local trees in canonical root order.
-    source_indices_by_root: Vec<u32>,
+    retained_roots: Vec<RetainedRoot>,
     local_requests: Vec<(PathBuf, ExternalSourceContext, u32)>,
     pub(super) bundled: Option<super::bundled::BundledPackages>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
@@ -111,6 +118,12 @@ fn compare_root_request(
     right: &PackageRootSourceRequest,
 ) -> std::cmp::Ordering {
     use PackageRootSourceRequest::{Bundled, ExternalLocal, Git};
+    fn member(selection: &PackageSelection) -> Option<&crate::declarations::PackageName> {
+        match selection {
+            PackageSelection::Root => None,
+            PackageSelection::Named(name) => Some(name),
+        }
+    }
     match (left, right) {
         (Bundled { name: l }, Bundled { name: r }) => l.cmp(r),
         (Bundled { .. }, ExternalLocal { .. } | Git(_)) => std::cmp::Ordering::Less,
@@ -130,7 +143,8 @@ fn compare_root_request(
         (Git(left), Git(right)) => left
             .requested_locator()
             .cmp(right.requested_locator())
-            .then_with(|| left.requested_revision().cmp(right.requested_revision())),
+            .then_with(|| left.requested_revision().cmp(right.requested_revision()))
+            .then_with(|| member(left.selection()).cmp(&member(right.selection()))),
     }
 }
 
@@ -197,7 +211,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             local_requests: Vec::new(),
             by_lineage: Vec::new(),
             local_trees: Vec::new(),
-            source_indices_by_root: Vec::new(),
+            retained_roots: Vec::new(),
             sources: Vec::new(),
             bundled: None,
             workspaces: Vec::new(),
@@ -280,25 +294,11 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         frozen: Option<AcquiredBuildSource>,
     ) -> Result<BuildSourceAcquisition, String> {
         let pending_root = pending.request.root_request();
-        if pending_root != &self.root_request {
-            let sources = &self.sources;
-            let start = self.source_indices_by_root.partition_point(|&slot| {
-                compare_root_request(&sources[slot as usize].root_request, pending_root)
-                    == std::cmp::Ordering::Less
-            });
-            let found = self.source_indices_by_root[start..]
-                .iter()
-                .take_while(|&&slot| {
-                    compare_root_request(&sources[slot as usize].root_request, pending_root)
-                        == std::cmp::Ordering::Equal
-                })
-                .any(|&slot| &sources[slot as usize].root_request == pending_root);
-            if !found {
-                return Err(pending
-                    .request
-                    .fail("source acquisition policy belongs to another project request")
-                    .to_string());
-            }
+        if pending_root != &self.root_request && self.root_position(pending_root).is_err() {
+            return Err(pending
+                .request
+                .fail("source acquisition policy belongs to another project request")
+                .to_string());
         }
         if let Some(source) = self.locked_source
             && let Err(error) = admit_locked_source_request(source, &pending.request)
@@ -600,6 +600,28 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         self.locked_source.is_some()
     }
 
+    fn retained_request<'a>(&'a self, entry: &'a RetainedRoot) -> &'a PackageRootSourceRequest {
+        match entry {
+            RetainedRoot::Source(id) => &self.sources[*id as usize].root_request,
+            RetainedRoot::Additional(request) => request,
+        }
+    }
+
+    fn root_position(&self, request: &PackageRootSourceRequest) -> Result<usize, usize> {
+        let start = self.retained_roots.partition_point(|entry| {
+            compare_root_request(self.retained_request(entry), request).is_lt()
+        });
+        // Locator, revision and selection narrow the search. Policy still
+        // requires equality of the entire request, including the transport.
+        self.retained_roots[start..]
+            .iter()
+            .map(|entry| self.retained_request(entry))
+            .take_while(|candidate| compare_root_request(candidate, request).is_eq())
+            .position(|candidate| candidate == request)
+            .map(|offset| start + offset)
+            .ok_or(start)
+    }
+
     pub(super) fn retain_source(
         &mut self,
         acquired: AcquiredBuildSource,
@@ -612,6 +634,14 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                     || existing.capture != acquired.capture
                 {
                     return Err("source requests select conflicting immutable content".into());
+                }
+                if existing.root_request != acquired.root_request
+                    && let Err(position) = self.root_position(&acquired.root_request)
+                {
+                    self.retained_roots.insert(
+                        position,
+                        RetainedRoot::Additional(Box::new(acquired.root_request.clone())),
+                    );
                 }
                 return Ok(acquired);
             }
@@ -631,12 +661,10 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         }
         let id =
             u32::try_from(self.sources.len()).map_err(|_| "too many acquired Build sources")?;
-        let root_slot = self.source_indices_by_root.partition_point(|&slot| {
-            compare_root_request(
-                &self.sources[slot as usize].root_request,
-                &acquired.root_request,
-            ) == std::cmp::Ordering::Less
-        });
+        if let Err(position) = self.root_position(&acquired.root_request) {
+            self.retained_roots
+                .insert(position, RetainedRoot::Source(id));
+        }
         if matches!(acquired.lineage, SourceLineage::ExternalLocal(_))
             && acquired.capture.is_entire_tree_selection()
             && !acquired.capture.tree().has_symlinks()
@@ -654,7 +682,6 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         }
         self.sources.push(acquired);
         self.by_lineage.insert(insert_at, id);
-        self.source_indices_by_root.insert(root_slot, id);
         Ok(id)
     }
 
