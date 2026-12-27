@@ -178,7 +178,7 @@ fn scalar_arguments<'a>(
     for ((argument, &value), parameter) in scalars
         .iter()
         .zip(&invocation.scalar_arguments)
-        .zip(&abi.scalar_parameters)
+        .zip(abi.scalar_parameters.iter())
     {
         let LegalizedScalarArgument::Scalar { source, placement } = argument else {
             return None;
@@ -197,7 +197,7 @@ fn scalar_arguments<'a>(
     for ((argument, location), parameter) in structural
         .iter()
         .zip(&invocation.structural_arguments)
-        .zip(&abi.structural_parameters)
+        .zip(abi.structural_parameters.iter())
     {
         let LegalizedScalarArgument::Structural {
             semantic, target, ..

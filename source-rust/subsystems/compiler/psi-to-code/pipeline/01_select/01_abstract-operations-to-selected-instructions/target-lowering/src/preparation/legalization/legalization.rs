@@ -174,29 +174,66 @@ fn function_abis(
                 }),
             }
         } else { None };
-        let mut abi = legalized_operations::LegalizedFunctionAbi {
-            ordinary_entry,
-            assembly_return: function.assembly_return,
-            assembly_register_versions: function.assembly_register_versions.to_vec(),
-            assembly_hardware_entry: function.assembly_hardware_entry,
-            machine: function.machine,
-            call_plan: function.graph.call_plan.clone(),
-            entry_scalar_codecs: entry_scalar_codecs(function, types)?,
-            scalar_parameters: function.graph.scalar_parameters.to_vec(),
-            structural_parameters: function.graph.parameters.to_vec(),
-            scalar: function.scalar_abi.clone(),
-            mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
-        };
-        for value in abi.scalar_values_mut() {
-            value.scalar_type = types
-                .scalar(value.scalar_type)
+        let normalize_scalar = |scalar_type: semantic_vocabulary::ScalarType| {
+            types
+                .scalar(scalar_type)
                 .ok_or(LegalizationError::InstructionMetadata {
                     machine: Some(function.machine),
                     operation: None,
                     reason: "function ABI scalar is absent from the accepted closed types",
-                })?
-                .as_checking();
+                })
+                .map(|closed| closed.as_checking())
+        };
+        let mut scalar_parameters_changed = false;
+        for value in function.graph.scalar_parameters.iter() {
+            if normalize_scalar(value.scalar_type)? != value.scalar_type {
+                scalar_parameters_changed = true;
+            }
         }
+        let scalar_parameters = if scalar_parameters_changed {
+            function
+                .graph
+                .scalar_parameters
+                .iter()
+                .map(|value| {
+                    let mut normalized = value.clone();
+                    normalized.scalar_type = normalize_scalar(value.scalar_type)?;
+                    Ok(normalized)
+                })
+                .collect::<Result<Vec<_>, LegalizationError>>()?
+                .into()
+        } else {
+            std::sync::Arc::clone(&function.graph.scalar_parameters)
+        };
+        let mut scalar = function.scalar_abi.clone();
+        if let Some(abi) = &mut scalar {
+            for value in abi.parameters.iter_mut().chain(abi.result.iter_mut()) {
+                value.scalar_type = normalize_scalar(value.scalar_type)?;
+            }
+        }
+        let mut mixed_structural_scalar = function.mixed_structural_scalar_abi.clone();
+        if let Some(abi) = &mut mixed_structural_scalar {
+            for value in abi
+                .scalar_parameters
+                .iter_mut()
+                .chain(std::iter::once(&mut abi.result))
+            {
+                value.scalar_type = normalize_scalar(value.scalar_type)?;
+            }
+        }
+        let abi = legalized_operations::LegalizedFunctionAbi {
+            ordinary_entry,
+            assembly_return: function.assembly_return,
+            assembly_register_versions: std::sync::Arc::clone(&function.assembly_register_versions),
+            assembly_hardware_entry: function.assembly_hardware_entry,
+            machine: function.machine,
+            call_plan: function.graph.call_plan.clone(),
+            entry_scalar_codecs: entry_scalar_codecs(function, types)?.into(),
+            scalar_parameters,
+            structural_parameters: std::sync::Arc::clone(&function.graph.parameters),
+            scalar,
+            mixed_structural_scalar,
+        };
         Ok(abi)
     };
     let mut abis: Vec<_> = target

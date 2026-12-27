@@ -174,13 +174,13 @@ fn function_abi_finds_the_described_machine() {
     let abi = crate::LegalizedFunctionAbi {
         ordinary_entry: None,
         assembly_return: None,
-        assembly_register_versions: Vec::new(),
+        assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
         machine: function.machine,
         call_plan: function.call_plan.clone(),
-        entry_scalar_codecs: vec![Some(0); function.call_plan.parameters.len()],
-        scalar_parameters: Vec::new(),
-        structural_parameters: Vec::new(),
+        entry_scalar_codecs: vec![Some(0); function.call_plan.parameters.len()].into(),
+        scalar_parameters: std::sync::Arc::from([]),
+        structural_parameters: std::sync::Arc::from([]),
         scalar: None,
         mixed_structural_scalar: None,
     };

@@ -221,7 +221,7 @@ pub fn validate_entry_arguments(
         let [formal] = function.structural_parameters.as_ref() else {
             return Err(invalid());
         };
-        let [actual] = abi.structural_parameters.as_slice() else {
+        let [actual] = abi.structural_parameters.as_ref() else {
             return Err(invalid());
         };
         let [placement] = abi.call_plan.parameters.as_slice() else {

@@ -95,7 +95,7 @@ impl SelectedProgramContracts {
                 .call_plan
                 .parameters
                 .iter()
-                .zip(&abi.entry_scalar_codecs)
+                .zip(abi.entry_scalar_codecs.iter())
             {
                 let valid = if placement.shape.class
                     == calling_conventions::ValueClass::BorrowedScalarReference

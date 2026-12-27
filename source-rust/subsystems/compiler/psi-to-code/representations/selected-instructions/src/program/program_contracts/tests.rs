@@ -22,13 +22,13 @@ fn abi() -> LegalizedFunctionAbi {
     LegalizedFunctionAbi {
         ordinary_entry: None,
         assembly_return: None,
-        assembly_register_versions: Vec::new(),
+        assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
         machine: MachineId::new(1).unwrap(),
         call_plan: call_plan.clone(),
-        entry_scalar_codecs: vec![Some(0)],
-        scalar_parameters: scalar_parameters.clone(),
-        structural_parameters: Vec::new(),
+        entry_scalar_codecs: std::sync::Arc::from([Some(0)]),
+        scalar_parameters: scalar_parameters.clone().into(),
+        structural_parameters: std::sync::Arc::from([]),
         scalar: Some(ScalarFunctionAbi {
             call_plan,
             parameters: scalar_parameters,
@@ -162,13 +162,15 @@ fn publication_contracts_refuse_duplicate_and_unclosed_abi_rows() {
         "function ABI rows are unordered or repeated"
     );
     let mut unclosed = abi();
-    unclosed.scalar_parameters[0].scalar_type = ScalarType::Integer(IntegerType::parameterized(
+    let mut scalar_parameters = unclosed.scalar_parameters.to_vec();
+    scalar_parameters[0].scalar_type = ScalarType::Integer(IntegerType::parameterized(
         IntegerSign::Unsigned,
         WidthParameter {
             owner: unclosed.machine,
             value: ValueId::new(2).unwrap(),
         },
     ));
+    unclosed.scalar_parameters = Arc::from(scalar_parameters);
     assert_eq!(
         SelectedProgramContracts::new(
             Default::default(),
