@@ -415,12 +415,15 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     /// Conservative write ceiling for a callee whose narrow per-field frame is
-    /// unavailable (for example, a recursive helper state). When the callee has
-    /// no native-write reach (`RawMemoryWrite` / `BorrowMutabilityUpgrade`) and
-    /// none of its owned or writable parameters carry nested references, it can
-    /// only mutate the storage passed to its writable structural parameters; an
-    /// `AccessView` provider argument addresses external/resident memory rather
-    /// than ordinary Omega descriptor storage.
+    /// unavailable (for example, a recursive helper state). When the callee
+    /// stays in typed memory with no native-write reach (`RawMemoryWrite` /
+    /// `BorrowMutabilityUpgrade`) and none of its owned or writable parameters
+    /// carry nested references, it can only mutate storage passed to its
+    /// writable structural parameters or shared-borrowed parameters with inline
+    /// interior mutability (such as `AtomicCell`); an `AccessView` provider
+    /// argument addresses external/resident memory rather than ordinary Omega
+    /// descriptor storage. Shared borrows with unbounded interior mutation fail
+    /// closed.
     fn append_callee_parameter_write_ceiling(
         &self,
         machine: &DescriptorMachine,
@@ -429,11 +432,25 @@ impl<'a> DescriptorDataflow<'a> {
         callee: &DescriptorMachine,
         located: &mut Vec<StorageWriteTarget>,
     ) -> bool {
-        if !callee.private_storage.no_native_write_reach
+        if !callee.private_storage.typed_memory
+            || !callee.private_storage.no_native_write_reach
             || !call.native_address_arguments.is_empty()
         {
             return false;
         }
+        let mut append_actual_target = |position: usize| -> bool {
+            let Some(actual) = self.actual_slot(call, position, &[]) else {
+                return false;
+            };
+            if let Some(targets) = self.native_write_targets(machine, before, &actual) {
+                located.extend(targets);
+            } else if let Some(storage) = self.canonical_storage(machine, before, &actual, None) {
+                located.push(StorageWriteTarget::Storage(storage));
+            } else {
+                return false;
+            }
+            true
+        };
         for place in &callee.places {
             let DescriptorDefinition::Parameter {
                 position,
@@ -444,7 +461,17 @@ impl<'a> DescriptorDataflow<'a> {
                 continue;
             };
             match access {
-                StructuralAccess::SharedBorrow => continue,
+                StructuralAccess::SharedBorrow => {
+                    match crate::shared_mutation_indexed(&self.type_index, structural_type, &[]) {
+                        crate::SharedMutation::None => continue,
+                        crate::SharedMutation::Inline => {
+                            if !append_actual_target(position) {
+                                return false;
+                            }
+                        }
+                        crate::SharedMutation::Unbounded => return false,
+                    }
+                }
                 StructuralAccess::Owned => {
                     if !plain_owned_shape_indexed(&self.type_index, structural_type) {
                         return false;
@@ -457,16 +484,7 @@ impl<'a> DescriptorDataflow<'a> {
                     if !plain_owned_shape_indexed(&self.type_index, structural_type) {
                         return false;
                     }
-                    let Some(actual) = self.actual_slot(call, position, &[]) else {
-                        return false;
-                    };
-                    if let Some(targets) = self.native_write_targets(machine, before, &actual) {
-                        located.extend(targets);
-                    } else if let Some(storage) =
-                        self.canonical_storage(machine, before, &actual, None)
-                    {
-                        located.push(StorageWriteTarget::Storage(storage));
-                    } else {
+                    if !append_actual_target(position) {
                         return false;
                     }
                 }
