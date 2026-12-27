@@ -24,6 +24,8 @@ use binary/module_codec.omg;
 use core_module.omg;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/validator_binary.omg as validator;
+use binary/validator_body.omg as vbody;
+use binary/validator_sections.omg as vs;
 use components/component_binary.omg;
 use components/wit_kebab_and_render.omg as wit_render;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
@@ -2303,6 +2305,7 @@ machine decode_op_status(
     transition {
         raw_cursor == ops_cap + 1u64 -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
         raw_cursor == ops_cap + 2u64 -> WASM_COMPILE_ERR_UNRESOLVED_VALUE,
+        raw_cursor == ops_cap + 3u64 -> WASM_COMPILE_ERR_UNSUPPORTED_OPERATION,
         _ -> WASM_COMPILE_ERR_UNSUPPORTED_OPERATION
     }
 }
@@ -4377,13 +4380,405 @@ machine copy_bytes_bounded(
     }
 }
 
-// Public validator helper for core WebAssembly binaries using canonical
-// `{backend_wasm}/validator_binary.omg`.
+machine map_body_status_to_validate_status(
+    body_status: u8,
+    section_status: u8
+) -> u8 {
+    transition {
+        body_status == |vbody|::BODY_OK -> |validator|::VALIDATE_OK,
+        body_status == |vbody|::BODY_ERR_HEADER_OR_SECTION && section_status == |validator|::VALIDATE_OK -> |validator|::VALIDATE_ERR_BAD_SECTION_ID,
+        body_status == |vbody|::BODY_ERR_HEADER_OR_SECTION -> section_status,
+        body_status == |vbody|::BODY_ERR_EOF -> |validator|::VALIDATE_ERR_SECTION_TRUNCATED,
+        body_status == |vbody|::BODY_ERR_BAD_LEB128 -> |validator|::VALIDATE_ERR_BAD_LEB128,
+        body_status == |vbody|::BODY_ERR_BAD_VALTYPE -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_EXCESSIVE_LOCALS -> |validator|::VALIDATE_ERR_STACK_OVERFLOW,
+        body_status == |vbody|::BODY_ERR_STACK_UNDERFLOW -> |validator|::VALIDATE_ERR_STACK_UNDERFLOW,
+        body_status == |vbody|::BODY_ERR_STACK_OVERFLOW -> |validator|::VALIDATE_ERR_STACK_OVERFLOW,
+        body_status == |vbody|::BODY_ERR_TYPE_MISMATCH -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_EMPTY_CTRL -> |validator|::VALIDATE_ERR_EMPTY_CONTROL_STACK,
+        body_status == |vbody|::BODY_ERR_HEIGHT_MISMATCH -> |validator|::VALIDATE_ERR_STACK_HEIGHT_MISMATCH,
+        body_status == |vbody|::BODY_ERR_UNEXPECTED_ELSE -> |validator|::VALIDATE_ERR_UNEXPECTED_ELSE,
+        body_status == |vbody|::BODY_ERR_IF_WITHOUT_ELSE -> |validator|::VALIDATE_ERR_IF_WITHOUT_ELSE,
+        body_status == |vbody|::BODY_ERR_BAD_BRANCH_DEPTH -> |validator|::VALIDATE_ERR_BAD_BRANCH_DEPTH,
+        body_status == |vbody|::BODY_ERR_BR_TABLE_ARITY -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_BR_TABLE_COUNT -> |validator|::VALIDATE_ERR_STACK_OVERFLOW,
+        body_status == |vbody|::BODY_ERR_INDEX_OOB -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_BAD_TABLE_ELEM -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_RETURN_CALL_SIG -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_TYPED_SELECT_ARITY -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_IMMUTABLE_GLOBAL -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_NO_MEMORY -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_MEMARG_ALIGN -> |validator|::VALIDATE_ERR_MEMARG_ALIGN,
+        body_status == |vbody|::BODY_ERR_MEMARG_OFFSET32 -> |validator|::VALIDATE_ERR_MEMARG_OFFSET32,
+        body_status == |vbody|::BODY_ERR_NO_DATA_COUNT -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_BAD_SIMD_LANE -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_BAD_ATOMIC_FENCE -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_UNSUPPORTED_OP -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_UNCLOSED_BLOCK -> |validator|::VALIDATE_ERR_SECTION_TRUNCATED,
+        body_status == |vbody|::BODY_ERR_TRAILING_BYTES -> |validator|::VALIDATE_ERR_SECTION_TRUNCATED,
+        body_status == |vbody|::BODY_ERR_BAD_BLOCK_TYPE -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_CODE_COUNT_MISMATCH -> |validator|::VALIDATE_ERR_SECTION_TRUNCATED,
+        body_status == |vbody|::BODY_ERR_DATA_COUNT_MISMATCH -> |validator|::VALIDATE_ERR_SECTION_TRUNCATED,
+        body_status == |vbody|::BODY_ERR_MEMORY64_MISMATCH -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_IMPORT_COUNT_MISMATCH -> |validator|::VALIDATE_ERR_TYPE_MISMATCH,
+        body_status == |vbody|::BODY_ERR_SECTION_DECODE -> |validator|::VALIDATE_ERR_BAD_SECTION_ID,
+        body_status == |vbody|::BODY_ERR_BUFFER_FULL -> |validator|::VALIDATE_ERR_STACK_OVERFLOW,
+        _ -> |validator|::VALIDATE_ERR_TYPE_MISMATCH
+    }
+}
+
+data CoreModuleContractPeek [copy] {
+    expect_memory64: bool8;
+    imported_func_count: u64;
+}
+
+// Recover declared memory64 mode and imported function count from sections 1, 2,
+// and 5 when validating a standalone core module without an external contract.
+machine peek_core_module_contract(
+    wasm_bytes: @[u8],
+    byte_length: u64,
+    types: @mutable [|vs|::FuncTypeSpan],
+    val_type_pool: @mutable [u8],
+    imported_func_types: @mutable [u32],
+    globals: @mutable [|vs|::DecodedGlobal]
+) -> CoreModuleContractPeek
+    requires byte_length >= 8u64 && byte_length <= wasm_bytes.length
+{
+    peek_loop(wasm_bytes, 8u64, byte_length, byte_length - 8u64, |vs|::empty_module_section_state(), types, val_type_pool, imported_func_types, globals)
+
+    machine peek_loop(
+        bytes: @[u8],
+        current: u64,
+        end: u64,
+        budget: u64,
+        state: |vs|::ModuleSectionState,
+        fn_types: @mutable [|vs|::FuncTypeSpan],
+        vt_pool: @mutable [u8],
+        imp_fn_types: @mutable [u32],
+        globs: @mutable [|vs|::DecodedGlobal]
+    ) -> CoreModuleContractPeek
+        requires end <= bytes.length && current <= end
+        terminates by budget
+    {
+        let outcome: CoreModuleContractPeek = match current >= end || budget == 0u64 {
+            true ->
+                CoreModuleContractPeek {
+                    expect_memory64: state.memory_count > 0u64 && state.memory0_is_memory64,
+                    imported_func_count: state.imported_func_count
+                },
+            false -> {
+                let sec_id: u8 = bytes[current];
+                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current + 1u64);
+                match len_dec.status != |leb|::CODEC_OK || len_dec.next_cursor > end {
+                    true ->
+                        CoreModuleContractPeek {
+                            expect_memory64: state.memory_count > 0u64 && state.memory0_is_memory64,
+                            imported_func_count: state.imported_func_count
+                        },
+                    false -> {
+                        let p_start: u64 = len_dec.next_cursor;
+                        let p_len: u64 = len_dec.value as u64;
+                        let remaining: u64 = end - p_start;
+                        match p_len > remaining {
+                            true ->
+                                CoreModuleContractPeek {
+                                    expect_memory64: state.memory_count > 0u64 && state.memory0_is_memory64,
+                                    imported_func_count: state.imported_func_count
+                                },
+                            false -> {
+                                let p_end: u64 = end - (remaining - p_len);
+                                match p_end <= current {
+                                    true ->
+                                        CoreModuleContractPeek {
+                                            expect_memory64: state.memory_count > 0u64 && state.memory0_is_memory64,
+                                            imported_func_count: state.imported_func_count
+                                        },
+                                    false -> {
+                                        let next_state: |vs|::ModuleSectionState = match sec_id {
+                                            1u8 -> {
+                                                let decoded: |vs|::SectionDecodeResult = |vs|::decode_type_section(
+                                                    bytes,
+                                                    p_start,
+                                                    p_end,
+                                                    state,
+                                                    fn_types,
+                                                    vt_pool
+                                                );
+                                                match decoded.status == |vs|::SEC_OK {
+                                                    true -> decoded.state,
+                                                    false -> state
+                                                }
+                                            },
+                                            2u8 -> {
+                                                let decoded: |vs|::SectionDecodeResult = |vs|::decode_import_section(
+                                                    bytes,
+                                                    p_start,
+                                                    p_end,
+                                                    state,
+                                                    imp_fn_types,
+                                                    globs
+                                                );
+                                                match decoded.status == |vs|::SEC_OK {
+                                                    true -> decoded.state,
+                                                    false -> state
+                                                }
+                                            },
+                                            5u8 -> {
+                                                let decoded: |vs|::SectionDecodeResult = |vs|::decode_memory_section(bytes, p_start, p_end, state);
+                                                match decoded.status == |vs|::SEC_OK {
+                                                    true -> decoded.state,
+                                                    false -> state
+                                                }
+                                            },
+                                            _ -> state
+                                        };
+                                        match sec_id == 10u8 {
+                                            true ->
+                                                CoreModuleContractPeek {
+                                                    expect_memory64: next_state.memory_count > 0u64 && next_state.memory0_is_memory64,
+                                                    imported_func_count: next_state.imported_func_count
+                                                },
+                                            false -> peek_loop(bytes, p_end, end, budget - 1u64, next_state, fn_types, vt_pool, imp_fn_types, globs)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine scan_result_from_body_result(
+    scan: |validator|::SectionScanResult,
+    full: |vbody|::ModuleValidateResult
+) -> |validator|::SectionScanResult {
+    let outcome: |validator|::SectionScanResult = match full.status == |vbody|::BODY_OK {
+        true -> scan,
+        false ->
+            |validator|::SectionScanResult {
+                error_offset: full.error_offset,
+                section_count: scan.section_count,
+                type_section_offset: scan.type_section_offset,
+                code_section_offset: scan.code_section_offset,
+                seen_mask: scan.seen_mask,
+                status: map_body_status_to_validate_status(full.status, full.section_status)
+            }
+    };
+    outcome
+}
+
+// Public validator helper for core WebAssembly binaries running full section
+// and function-body bytecode validation via `{backend_wasm}/binary/validator_body.omg`.
 public machine validate_core_wasm_binary(
     wasm_bytes: @[u8],
     byte_length: u64
 ) -> |validator|::SectionScanResult {
-    |validator|::scan_wasm_sections(wasm_bytes, byte_length)
+    let scan: |validator|::SectionScanResult = |validator|::scan_wasm_sections(wasm_bytes, byte_length);
+    let outcome: |validator|::SectionScanResult = match scan.status != |validator|::VALIDATE_OK || byte_length > wasm_bytes.length || byte_length < 8u64 {
+        true -> scan,
+        false -> {
+            mutable types: [|vs|::FuncTypeSpan; 64];
+            mutable val_type_pool: [u8; 512];
+            mutable imported_func_types: [u32; 32];
+            mutable defined_func_types: [u32; 64];
+            mutable table_elem_types: [u8; 16];
+            mutable globals: [|vs|::DecodedGlobal; 32];
+            mutable export_spans: [|vs|::ExportNameSpan; 64];
+            mutable locals_scratch: [u8; 512];
+            mutable val_stack: [u8; 256];
+            mutable ctrl_stack: [|vbody|::BodyControlFrame; 64];
+            mutable br_table_scratch: [u32; 64];
+            let contract: CoreModuleContractPeek = peek_core_module_contract(
+                wasm_bytes,
+                byte_length,
+                @mutable types[..],
+                @mutable val_type_pool[..],
+                @mutable imported_func_types[..],
+                @mutable globals[..]
+            );
+            let full: |vbody|::ModuleValidateResult = |vbody|::validate_wasm_binary(
+                wasm_bytes,
+                byte_length,
+                contract.expect_memory64,
+                contract.imported_func_count,
+                @mutable types[..],
+                @mutable val_type_pool[..],
+                @mutable imported_func_types[..],
+                @mutable defined_func_types[..],
+                @mutable table_elem_types[..],
+                @mutable globals[..],
+                @mutable export_spans[..],
+                @mutable locals_scratch[..],
+                @mutable val_stack[..],
+                @mutable ctrl_stack[..],
+                @mutable br_table_scratch[..]
+            );
+            scan_result_from_body_result(scan, full)
+        }
+    };
+    outcome
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+// Validate a freshly encoded core module with dynamically sized buffers
+// matching the emitted function, type, local, stack, and control capacities.
+// `core_module.omg` emits 0 imports, 0 tables, 0 or 2 globals, and <= 4 exports.
+machine validate_emitted_core_wasm(
+    wasm_bytes: @[u8],
+    byte_length: u64,
+    expect_memory64: bool8,
+    type_cap: u64,
+    val_type_cap: u64,
+    locals_cap: u64,
+    val_stack_cap: u64,
+    ctrl_stack_cap: u64,
+    br_table_cap: u64
+) -> |validator|::SectionScanResult
+    reaches |vm|::OsPageMemory
+{
+    let scan: |validator|::SectionScanResult = |validator|::scan_wasm_sections(wasm_bytes, byte_length);
+    let outcome: |validator|::SectionScanResult = match scan.status != |validator|::VALIDATE_OK || byte_length > wasm_bytes.length || byte_length < 8u64 {
+        true -> scan,
+        false -> {
+            let safe_type_cap: u64 = max_u64(type_cap, 1u64);
+            let safe_val_type_cap: u64 = max_u64(val_type_cap, 64u64);
+            let safe_locals_cap: u64 = max_u64(locals_cap, 64u64);
+            let safe_val_stack_cap: u64 = max_u64(val_stack_cap, 256u64);
+            let safe_ctrl_stack_cap: u64 = max_u64(ctrl_stack_cap, 64u64);
+            let safe_br_table_cap: u64 = max_u64(br_table_cap, 64u64);
+            match |dyn|::allocate_zeroed::<|vs|::FuncTypeSpan>(safe_type_cap) {
+                |dyn|::CreateOutcome::Failed -> failed_scan_overflow(scan),
+                |dyn|::CreateOutcome::Ok { buffer as types_init } -> {
+                    mutable types_buf: |dyn|::DynamicBuffer<|vs|::FuncTypeSpan> = move types_init;
+                    match |dyn|::allocate_zeroed::<u8>(safe_val_type_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                            failed_scan_overflow(scan)
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as val_types_init } -> {
+                            mutable val_types_buf: |dyn|::DynamicBuffer<u8> = move val_types_init;
+                            match |dyn|::allocate_zeroed::<u32>(safe_type_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move val_types_buf);
+                                    |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                    failed_scan_overflow(scan)
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as def_funcs_init } -> {
+                                    mutable def_funcs_buf: |dyn|::DynamicBuffer<u32> = move def_funcs_init;
+                                    match |dyn|::allocate_zeroed::<u8>(safe_locals_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u32>(move def_funcs_buf);
+                                            |dyn|::release::<u8>(move val_types_buf);
+                                            |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                            failed_scan_overflow(scan)
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as locals_init } -> {
+                                            mutable locals_buf: |dyn|::DynamicBuffer<u8> = move locals_init;
+                                            match |dyn|::allocate_zeroed::<u8>(safe_val_stack_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u8>(move locals_buf);
+                                                    |dyn|::release::<u32>(move def_funcs_buf);
+                                                    |dyn|::release::<u8>(move val_types_buf);
+                                                    |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                                    failed_scan_overflow(scan)
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as val_stack_init } -> {
+                                                    mutable val_stack_buf: |dyn|::DynamicBuffer<u8> = move val_stack_init;
+                                                    match |dyn|::allocate_zeroed::<|vbody|::BodyControlFrame>(safe_ctrl_stack_cap) {
+                                                        |dyn|::CreateOutcome::Failed -> {
+                                                            |dyn|::release::<u8>(move val_stack_buf);
+                                                            |dyn|::release::<u8>(move locals_buf);
+                                                            |dyn|::release::<u32>(move def_funcs_buf);
+                                                            |dyn|::release::<u8>(move val_types_buf);
+                                                            |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                                            failed_scan_overflow(scan)
+                                                        },
+                                                        |dyn|::CreateOutcome::Ok { buffer as ctrl_stack_init } -> {
+                                                            mutable ctrl_stack_buf: |dyn|::DynamicBuffer<|vbody|::BodyControlFrame> = move ctrl_stack_init;
+                                                            match |dyn|::allocate_zeroed::<u32>(safe_br_table_cap) {
+                                                                |dyn|::CreateOutcome::Failed -> {
+                                                                    |dyn|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
+                                                                    |dyn|::release::<u8>(move val_stack_buf);
+                                                                    |dyn|::release::<u8>(move locals_buf);
+                                                                    |dyn|::release::<u32>(move def_funcs_buf);
+                                                                    |dyn|::release::<u8>(move val_types_buf);
+                                                                    |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                                                    failed_scan_overflow(scan)
+                                                                },
+                                                                |dyn|::CreateOutcome::Ok { buffer as br_table_init } -> {
+                                                                    mutable br_table_buf: |dyn|::DynamicBuffer<u32> = move br_table_init;
+                                                                    mutable imported_func_types: [u32; 1];
+                                                                    mutable table_elem_types: [u8; 1];
+                                                                    mutable globals: [|vs|::DecodedGlobal; 4];
+                                                                    mutable export_spans: [|vs|::ExportNameSpan; 4];
+                                                                    let full: |vbody|::ModuleValidateResult = |vbody|::validate_wasm_binary(
+                                                                        wasm_bytes,
+                                                                        byte_length,
+                                                                        expect_memory64,
+                                                                        0u64,
+                                                                        |dyn|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
+                                                                        |dyn|::as_mut_slice::<u8>(@mutable val_types_buf),
+                                                                        @mutable imported_func_types[..],
+                                                                        |dyn|::as_mut_slice::<u32>(@mutable def_funcs_buf),
+                                                                        @mutable table_elem_types[..],
+                                                                        @mutable globals[..],
+                                                                        @mutable export_spans[..],
+                                                                        |dyn|::as_mut_slice::<u8>(@mutable locals_buf),
+                                                                        |dyn|::as_mut_slice::<u8>(@mutable val_stack_buf),
+                                                                        |dyn|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
+                                                                        |dyn|::as_mut_slice::<u32>(@mutable br_table_buf)
+                                                                    );
+                                                                    |dyn|::release::<u32>(move br_table_buf);
+                                                                    |dyn|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
+                                                                    |dyn|::release::<u8>(move val_stack_buf);
+                                                                    |dyn|::release::<u8>(move locals_buf);
+                                                                    |dyn|::release::<u32>(move def_funcs_buf);
+                                                                    |dyn|::release::<u8>(move val_types_buf);
+                                                                    |dyn|::release::<|vs|::FuncTypeSpan>(move types_buf);
+                                                                    scan_result_from_body_result(scan, full)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine failed_scan_overflow(
+        scan: |validator|::SectionScanResult
+    ) -> |validator|::SectionScanResult {
+        |validator|::SectionScanResult {
+            error_offset: scan.error_offset,
+            section_count: scan.section_count,
+            type_section_offset: scan.type_section_offset,
+            code_section_offset: scan.code_section_offset,
+            seen_mask: scan.seen_mask,
+            status: |validator|::VALIDATE_ERR_STACK_OVERFLOW
+        }
+    }
 }
 
 // Public validator helper for zero-ambient-import WebAssembly Component binaries
@@ -6368,9 +6763,20 @@ machine emit_program_bound(
                                                         false -> failed_module(WASM_COMPILE_ERR_BINARY_ENCODE_FAILED, |validator|::VALIDATE_OK)
                                                     },
                                                 false -> {
-                                                    let scan_res: |validator|::SectionScanResult = |validator|::scan_wasm_sections(
+                                                    let is_mem64: bool8 = match workspace.memory {
+                                                        LinearMemory::Absent -> false,
+                                                        LinearMemory::Private { layout } -> layout.is_memory64
+                                                    };
+                                                    let scan_res: |validator|::SectionScanResult = validate_emitted_core_wasm(
                                                         @wasm_output[..],
-                                                        encode_res.next_cursor
+                                                        encode_res.next_cursor,
+                                                        is_mem64,
+                                                        emitted_count,
+                                                        val_type_pool.length,
+                                                        locals_pool.length,
+                                                        stack_vals.length,
+                                                        ctrl_frames.length,
+                                                        flow_pos.length
                                                     );
                                                     match scan_res.status != |validator|::VALIDATE_OK {
                                                         true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
