@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_declaration_encoding}/declarations/places.omg as types;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -35,7 +36,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -48,7 +50,8 @@ public machine test_selected_providers_survive_canonical_publication(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     |program|::add_schema(@mutable bufs.input);
     let linux: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
@@ -99,7 +102,8 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::unit_program(bufs);
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
     let text: @[u8] = "Entry::zuluEntry::alphau8bool";
@@ -224,16 +228,18 @@ machine verify(
     artifact: @[u8],
     fused: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
-    let bytes: @[u8] = @artifact[start..start + length];
+    let packed: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: |fixture|::TestCatalogSlices;
-    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(packed, @mutable ids[..], @mutable tables, @mutable slices);
+    let bytes: @[u8] = |catalog|::semantic(@tables);
     check(module.status == 0 && module.counts.provider_selection_count == 2);
     let first: |selected|::ProviderSelectionRow = tables.provider_selections[0];
     let second: |selected|::ProviderSelectionRow = tables.provider_selections[1];
@@ -267,7 +273,7 @@ machine verify(
     check(first.provider_package_offset < bytes.length && first.custody_package_offset < bytes.length);
     check(bytes[first.provider_package_offset] == 17 && bytes[first.custody_package_offset] == 17);
     match fused {
-        true -> checked_selection(bytes, @mutable tables, @mutable slices),
+        true -> checked_selection(@mutable tables, @mutable slices),
         false -> {}
     };
 }
@@ -288,11 +294,12 @@ machine target_matches(
 // lists requirements in the reverse of their method order. Give the checked
 // candidates sparse boundary IDs and their own module identity numbering.
 machine checked_selection(
-    bytes: @[u8],
     tables: @mutable |catalog|::ModuleCatalogTables,
     slices: @mutable |fixture|::TestCatalogSlices
 )
-    crashes? Trap {
+    crashes? Trap
+{
+    let bytes: @[u8] = |expanded|::semantic(@tables.expanded);
     let choice: |selected|::ProviderSelectionRow = tables.provider_selections[0];
     let surface: |selected|::ServiceSchemaRow = tables.service_schemas[0];
     mutable ids: [|prefix|::IdentitySlot; 4];
