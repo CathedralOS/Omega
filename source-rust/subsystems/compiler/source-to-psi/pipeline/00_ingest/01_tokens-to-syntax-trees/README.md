@@ -94,6 +94,11 @@ use spare stacks. On a refusal, the parser clears incomplete rows before the
 next entry. When inline parsing suspends, the expression loop reverses only
 the newly appended continuations and their corresponding payloads.
 
+The cursor bounds structural lookahead by token position. Delimiter and
+angle scans visit set bits in the lexer masks and keep the grammar's distinct
+rules for unmatched groups and comparison operators. Qualifier rows store
+alias spans from the current file and reuse the same vector after each file.
+
 Type lookahead records nested angle pairs in a 64 KiB window over raw token
 positions. Each opening first points to its parent, then to its closing token.
 The window resets between type parses. Parenthesized comparisons and shifts

@@ -426,7 +426,10 @@ fn build_package_product_and_core_service_visibility_stay_isolated() {
 
     index.mark_build_scope_source(build_pkg_a);
     index.mark_build_scope_source(build_pkg_b);
-    index.add_build_package_product_groups([(vec![build_pkg_a], vec![product_scope_a])]);
+    index.add_build_package_product_groups([(
+        [build_pkg_a].into_iter(),
+        [product_scope_a].into_iter(),
+    )]);
     index.add_core_service_module(core_auth_scope);
 
     let entry_name = index.names.intern("plugin_init");

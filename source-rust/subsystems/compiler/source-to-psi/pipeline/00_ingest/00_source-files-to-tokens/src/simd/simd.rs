@@ -182,32 +182,6 @@ pub(crate) struct FastSimdKinds {
     pub comment_line: u8,
 }
 
-#[inline(always)]
-pub(crate) fn next_boundary_offset_unchecked(
-    masks_ptr: *const u64,
-    mask_count: usize,
-    start: usize,
-    source_len: usize,
-) -> usize {
-    let mut chunk_idx = start >> 6;
-    let bit = start & 63;
-    // SAFETY: `start < source_len` implies `chunk_idx < mask_count`.
-    let after = unsafe { (*masks_ptr.add(chunk_idx) >> bit) >> 1 };
-    if after != 0 {
-        return (chunk_idx << 6) + bit + 1 + after.trailing_zeros() as usize;
-    }
-    chunk_idx += 1;
-    while chunk_idx < mask_count {
-        // SAFETY: Loop guard `chunk_idx < mask_count`.
-        let mask = unsafe { *masks_ptr.add(chunk_idx) };
-        if mask != 0 {
-            return ((chunk_idx << 6) + mask.trailing_zeros() as usize).min(source_len);
-        }
-        chunk_idx += 1;
-    }
-    source_len
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct NonTriviaInput<'a> {
     pub(crate) bytes: &'a [u8],
@@ -232,11 +206,44 @@ pub(crate) struct FastKindTables<'a> {
     pub(crate) fast_simd_kinds: FastSimdKinds,
 }
 
-/// Compacts only `non_trivia_masks` into `starts` (plus trailing `source_len` sentinel), writes
-/// exact exclusive token ends into `ends`, and writes `fast_count` 1-byte `CompactTokenKind`
-/// values into `kinds`, so trivia tokens are never compacted, classified, or emitted.
+/// Finds the next token-start byte strictly after `start` in `starts_masks` (`0..mask_count`),
+/// or `source_len` when no later boundary exists.
+///
+/// # Safety
+/// - `starts_masks_ptr` must be valid for `mask_count` `u64` reads.
+/// - `start / 64 < mask_count`.
 #[inline(always)]
-pub(crate) fn compact_and_fill_non_trivia_with_ends(
+pub(crate) unsafe fn next_boundary_offset_unchecked(
+    starts_masks_ptr: *const u64,
+    mask_count: usize,
+    start: usize,
+    source_len: usize,
+) -> usize {
+    let chunk = start >> 6;
+    let bit = start & 63;
+    // SAFETY: Caller guarantees `chunk < mask_count` and `starts_masks_ptr` is readable for `mask_count`.
+    unsafe {
+        let following = (*starts_masks_ptr.add(chunk) >> bit) >> 1;
+        if following != 0 {
+            return start + 1 + following.trailing_zeros() as usize;
+        }
+        let mut next_chunk = chunk + 1;
+        while next_chunk < mask_count {
+            let word = *starts_masks_ptr.add(next_chunk);
+            if word != 0 {
+                return ((next_chunk << 6) + word.trailing_zeros() as usize).min(source_len);
+            }
+            next_chunk += 1;
+        }
+    }
+    source_len
+}
+
+/// Compacts only `non_trivia_masks` into `starts` (plus trailing `source_len` sentinel) and
+/// exact exclusive token ends into `ends`, then writes `fast_count` 1-byte `CompactTokenKind`
+/// values into `kinds` so trivia tokens are never compacted, classified, or emitted.
+#[inline(always)]
+pub(crate) fn compact_and_fill_non_trivia(
     input: NonTriviaInput<'_>,
     starts: &mut Vec<u32>,
     ends: &mut Vec<u32>,
@@ -292,7 +299,7 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
     }
 
     let _ = (tables, resolve_fast, resolve_special);
-    compact_and_fill_non_trivia_with_ends_generic(
+    compact_and_fill_non_trivia_generic(
         input.bytes,
         input.starts_masks,
         input.non_trivia_masks,
@@ -304,7 +311,7 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
 }
 
 #[inline(always)]
-pub(crate) fn compact_and_fill_non_trivia_with_ends_generic(
+pub(crate) fn compact_and_fill_non_trivia_generic(
     bytes: &[u8],
     starts_masks: &[u64],
     non_trivia_masks: &[u64],
@@ -321,10 +328,11 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends_generic(
     let masks_ptr = starts_masks.as_ptr();
     let mask_count = starts_masks.len();
     for &start in starts.iter() {
-        ends.push(
+        // SAFETY: Every compacted token start lies within `source_len`, so `start / 64 < mask_count`.
+        let end = unsafe {
             next_boundary_offset_unchecked(masks_ptr, mask_count, start as usize, source_len)
-                as u32,
-        );
+        };
+        ends.push(end as u32);
     }
     starts.push(source_len as u32);
     kinds.clear();

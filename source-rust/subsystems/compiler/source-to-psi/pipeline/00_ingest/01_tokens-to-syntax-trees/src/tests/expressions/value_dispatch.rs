@@ -15,7 +15,9 @@ fn value_match_retains_subject_once_ordered_duplicate_arms_and_spans() {
         let tokens = Lexer::new(&source).tokenize().expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
 
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let (expression, rest) =
             parse_expression_handle(&mut trees, input).expect("ordered value match");
         assert!(rest.is_empty());
@@ -191,7 +193,9 @@ fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
     assert!(rest.at_punctuation(tokens::PunctuationKind::Semicolon));
     let table = &trees.expressions;
@@ -248,7 +252,9 @@ fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
         let tokens = Lexer::new(source).tokenize().unwrap();
         let source_id = SourceId::default();
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
         assert!(matches!(
             trees.expressions.expression(expression),
@@ -323,7 +329,9 @@ fn named_match_fields_publish_only_a_complete_span() {
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
     let mut parse = |source: &str| {
         let tokens = Lexer::new(source).tokenize().expect("pattern tokens");
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         parse_destructure_fields(&mut trees, input).map(|(pattern, _)| pattern.fields)
     };
     let previous = parse("{ prefix }").expect("previous pattern");
@@ -352,7 +360,9 @@ fn refused_proof_selector_suffix_leaves_the_next_span_contiguous() {
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
     let mut parse = |source: &str| {
         let tokens = Lexer::new(source).tokenize().expect("selector tokens");
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         parse_destructure_fields(&mut trees, input).map(|(fields, _)| fields.proof_selectors)
     };
     let first = parse("{; selected }").expect("first arm");
@@ -422,7 +432,9 @@ fn value_match_rejects_empty_dispatch_and_duplicate_bindings() {
         let tokens = Lexer::new(source).tokenize().expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(SourceId::default());
 
-        let input = Input::new(SourceId::default(), &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(SourceId::default(), &tokens, &structure, &mut trees);
         let error = parse_expression_handle(&mut trees, input)
             .err()
             .expect("empty dispatch or duplicate bindings reject");
@@ -557,7 +569,9 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
     assert!(rest.is_empty());
     let table = &trees.expressions;
@@ -614,7 +628,9 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
     assert!(rest.is_empty());
     let table = &trees.expressions;
@@ -894,7 +910,9 @@ fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
     assert!(rest.is_empty());
     let table = &trees.expressions;
@@ -1041,7 +1059,9 @@ fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
     let source_id = SourceId::default();
     let tokens = Lexer::new(source).tokenize().expect("tokens");
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).expect("tuple match");
     assert!(rest.is_empty());
     let table = &trees.expressions;
@@ -1079,7 +1099,9 @@ fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct(
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
     assert!(rest.is_empty());
     let table = &trees.expressions;
@@ -1238,7 +1260,9 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
         let source_id = SourceId::default();
         let tokens = Lexer::new(&source).tokenize().expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let error = parse_expression_handle(&mut trees, input)
             .err()
             .expect("invalid row");

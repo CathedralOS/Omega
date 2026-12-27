@@ -215,28 +215,20 @@ fn classify_special_wide_token(
     classify_multi_punct_or_comment_compact(source, bytes, start, end, end - start)
 }
 
-/// Materializes a trivia-free [`TokenStream`] containing only the non-trivia tokens marked in
-/// `index`, writing exact exclusive token ends into `ends`, reusing `scratch` and `ends`.
-pub fn materialize_non_trivia_stream_with_ends_reusing<'source>(
-    index: &NonTriviaBitmaskIndex<'source>,
+/// Compact only significant tokens and publish the corresponding structural
+/// masks and exact terminal byte offsets in the worker's reusable columns.
+pub fn structural_tokens<'source>(
+    index: &mut NonTriviaBitmaskIndex<'source>,
     scratch: &mut TokenScratch,
-    ends: &mut Vec<u32>,
 ) -> TokenStream<'source> {
     let source = index.source();
     let non_trivia_count = index.non_trivia_len();
     let mut tokens = TokenStream::with_scratch(source, non_trivia_count, scratch);
-    ends.clear();
-    if non_trivia_count == 0 {
-        tokens.build_with(|_kinds, starts, _decoded_entries, _decoded_bytes| {
-            starts.push(source.len() as u32);
-        });
-        return tokens;
-    }
     let bytes = source.as_bytes();
-    let starts_masks = index.starts_masks();
-    let non_trivia_masks = index.non_trivia_masks();
+    let (starts_masks, non_trivia_masks, structure) = index.parts_mut();
+    let ends = structure.begin_compacted();
     tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
-        let fast_count = simd::compact_and_fill_non_trivia_with_ends(
+        let fast_count = simd::compact_and_fill_non_trivia(
             simd::NonTriviaInput {
                 bytes,
                 starts_masks,
@@ -274,8 +266,12 @@ pub fn materialize_non_trivia_stream_with_ends_reusing<'source>(
                 )
             },
         );
-        for token_index in fast_count..non_trivia_count {
-            let start = starts[token_index] as usize;
+        for (token_index, &start) in starts[..non_trivia_count]
+            .iter()
+            .enumerate()
+            .skip(fast_count)
+        {
+            let start = start as usize;
             let end = ends[token_index] as usize;
             let width = end - start;
             let first = bytes[start];
@@ -300,6 +296,7 @@ pub fn materialize_non_trivia_stream_with_ends_reusing<'source>(
             kinds.push(code);
         }
     });
+    structure.index_kinds(tokens.kinds_raw());
     tokens
 }
 
@@ -1140,7 +1137,6 @@ mod tests {
         let mut nt_scratch = NonTriviaBitmaskScratch::default();
         let mut stream_scratch = TokenScratch::default();
         let mut scalar_scratch = TokenScratch::default();
-        let mut ends_buf = Vec::new();
         let cases = [
             "use process_list/platforms/darwin/bindings.omg as darwin_process_list;\n",
             "a / b; a /= b; a /% b; a /| b; a /! b; // comment\n/* block */ x + 1\n",
@@ -1156,7 +1152,6 @@ mod tests {
              input: &str,
              index: &NonTriviaBitmaskIndex<'_>,
              nt_stream: &TokenStream<'_>,
-             ends: &[u32],
              expected: &[(TokenKind, Span, Option<Vec<u8>>)]| {
                 let pop_starts: usize = index
                     .starts_masks()
@@ -1183,14 +1178,9 @@ mod tests {
                     expected.len(),
                     "{label}: non-trivia len mismatch for {input:?}"
                 );
-                assert_eq!(
-                    ends.len(),
-                    expected.len(),
-                    "{label}: ends len mismatch for {input:?}"
-                );
                 for (i, (exp_kind, exp_span, exp_lit)) in expected.iter().enumerate() {
                     let start = nt_stream.starts()[i] as usize;
-                    let end = ends[i] as usize;
+                    let end = index.structure().token_end(nt_stream.starts(), i);
                     assert_eq!(
                         nt_stream.kind(i),
                         *exp_kind,
@@ -1278,18 +1268,14 @@ mod tests {
                     .collect();
 
                 for &(tier_name, tier) in &tiers {
-                    let index = bitmask_index::index_unit_non_trivia_bitmask_with_scan(
+                    let mut index = bitmask_index::index_unit_non_trivia_bitmask_with_scan(
                         &input,
                         tier,
                         &mut nt_scratch,
                     )
                     .expect("valid input");
-                    let nt_stream = materialize_non_trivia_stream_with_ends_reusing(
-                        &index,
-                        &mut stream_scratch,
-                        &mut ends_buf,
-                    );
-                    assert_matches(tier_name, &input, &index, &nt_stream, &ends_buf, &expected);
+                    let nt_stream = structural_tokens(&mut index, &mut stream_scratch);
+                    assert_matches(tier_name, &input, &index, &nt_stream, &expected);
                     nt_stream.recycle(&mut stream_scratch);
 
                     // Also exercise the non-AVX-512 generic/AVX2 compaction path explicitly.
@@ -1298,28 +1284,31 @@ mod tests {
                         index.non_trivia_len(),
                         &mut stream_scratch,
                     );
-                    ends_buf.clear();
+                    let source = index.source();
+                    let non_trivia_len = index.non_trivia_len();
+                    let (starts_masks, non_trivia_masks, structure) = index.parts_mut();
+                    let ends = structure.begin_compacted();
                     generic_stream.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
-                        let source_bytes = index.source().as_bytes();
-                        let fast_count = simd::compact_and_fill_non_trivia_with_ends_generic(
+                        let source_bytes = source.as_bytes();
+                        let fast_count = simd::compact_and_fill_non_trivia_generic(
                             source_bytes,
-                            index.starts_masks(),
-                            index.non_trivia_masks(),
-                            index.non_trivia_len(),
+                            starts_masks,
+                            non_trivia_masks,
+                            non_trivia_len,
                             starts,
-                            &mut ends_buf,
+                            ends,
                             kinds,
                         );
-                        for token_index in fast_count..index.non_trivia_len() {
+                        for token_index in fast_count..non_trivia_len {
                             let start = starts[token_index] as usize;
-                            let end = ends_buf[token_index] as usize;
+                            let end = ends[token_index] as usize;
                             let width = end - start;
                             let first = source_bytes[start];
                             let code = if width == 1 {
                                 FAST_TOKEN_KIND_U8[first as usize]
                             } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
                                 classify_special_wide_token(
-                                    index.source(),
+                                    source,
                                     source_bytes,
                                     token_index,
                                     start,
@@ -1332,7 +1321,7 @@ mod tests {
                                 classify_ident_or_keyword_compact(source_bytes, start, width)
                             } else {
                                 classify_multi_punct_or_comment_compact(
-                                    index.source(),
+                                    source,
                                     source_bytes,
                                     start,
                                     end,
@@ -1343,20 +1332,83 @@ mod tests {
                         }
                     });
                     let generic_label = format!("{tier_name}+generic_compact");
-                    assert_matches(
-                        &generic_label,
-                        &input,
-                        &index,
-                        &generic_stream,
-                        &ends_buf,
-                        &expected,
-                    );
+                    assert_matches(&generic_label, &input, &index, &generic_stream, &expected);
                     generic_stream.recycle(&mut stream_scratch);
                     index.recycle(&mut nt_scratch);
                 }
 
                 sc_stream.recycle(&mut scalar_scratch);
             }
+        }
+    }
+
+    #[test]
+    fn structural_positions_match_raw_kinds_across_blocks_and_truncated_windows() {
+        let mut masks = NonTriviaBitmaskScratch::default();
+        let mut scratch = TokenScratch::default();
+        let wide = format!("\"{}\"", "[(<,)]".repeat(55));
+        let open_first = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        for padding in (0..=68).rev() {
+            let text = format!(
+                "{} ([{{ {wide} /*;]*/ >= <= -> && match || , ; < > }}]) // {{\n{}",
+                "name ".repeat(padding),
+                "inner(a[b], c) ".repeat(9)
+            );
+            let mut index = index_unit_non_trivia_bitmask_reusing(&text, &mut masks).unwrap();
+            let tokens = structural_tokens(&mut index, &mut scratch);
+            let kinds = tokens.kinds_raw();
+            let structure = index.structure();
+            for start in [0, 1, 63, 64, 65, kinds.len()] {
+                for length in [0, 1, 63, 64, 65, kinds.len()] {
+                    let end = (start + length).min(kinds.len());
+                    let expected = (start..end).filter_map(|position| {
+                        let code = kinds[position];
+                        let opens = (open_first..=open_first + 2).contains(&code);
+                        tokens::TokenStructure::indexes_code(code).then_some((position, opens))
+                    });
+                    assert!(
+                        structure.events(start, end).eq(expected),
+                        "padding {padding}, {start}..{end}"
+                    );
+                }
+            }
+            let quote = kinds
+                .iter()
+                .position(|&kind| kind == CompactTokenKind::STRING_LITERAL)
+                .unwrap();
+            let start = tokens.starts()[quote] as usize;
+            assert_eq!(
+                structure.token_end(tokens.starts(), quote),
+                start + wide.len()
+            );
+            tokens.recycle(&mut scratch);
+            index.recycle(&mut masks);
+        }
+    }
+
+    #[test]
+    fn scratch_reuse_clears_masks_after_an_error_and_an_empty_file() {
+        let mut masks = NonTriviaBitmaskScratch::default();
+        let mut scratch = TokenScratch::default();
+        let source = "(data); ".repeat(100);
+        let mut first = index_unit_non_trivia_bitmask_reusing(&source, &mut masks).unwrap();
+        let tokens = structural_tokens(&mut first, &mut scratch);
+        let starts_allocation = first.starts_masks().as_ptr();
+        let ends_allocation = first.structure().ends().as_ptr();
+        tokens.recycle(&mut scratch);
+        first.recycle(&mut masks);
+        assert!(index_unit_non_trivia_bitmask_reusing("\"", &mut masks).is_err());
+        for text in ["", " // ]", "a /* } */ b", "[]"] {
+            let mut index = index_unit_non_trivia_bitmask_reusing(text, &mut masks).unwrap();
+            let tokens = structural_tokens(&mut index, &mut scratch);
+            assert_eq!(index.starts_masks().as_ptr(), starts_allocation);
+            assert_eq!(index.structure().ends().as_ptr(), ends_allocation);
+            assert_eq!(
+                index.structure().events(0, tokens.len()).count(),
+                if text == "[]" { 2 } else { 0 }
+            );
+            tokens.recycle(&mut scratch);
+            index.recycle(&mut masks);
         }
     }
 }

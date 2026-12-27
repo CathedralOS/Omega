@@ -661,24 +661,24 @@ impl SideTableSymbolIndex {
         self.core_nat_module = Some(module_scope);
     }
 
-    pub(crate) fn add_build_package_product_groups(
+    /// Both columns are nonempty. Modules arrive sorted and unique within each package.
+    pub(crate) fn add_build_package_product_groups<Sources, Modules>(
         &mut self,
-        groups: impl IntoIterator<Item = (Vec<SourceId>, Vec<SymbolId>)>,
-    ) {
+        groups: impl IntoIterator<Item = (Sources, Modules)>,
+    ) where
+        Sources: ExactSizeIterator<Item = SourceId>,
+        Modules: ExactSizeIterator<Item = SymbolId>,
+    {
         let mut added = false;
-        for (build_sources, mut product_modules) in groups {
-            if build_sources.is_empty() || product_modules.is_empty() {
-                continue;
-            }
-            product_modules.sort_unstable_by_key(|scope| scope.raw());
-            product_modules.dedup();
+        for (build_sources, product_modules) in groups {
+            debug_assert!(build_sources.len() > 0 && product_modules.len() > 0);
             let group_index = u32::try_from(self.local.product_module_group_ranges.len())
                 .expect("product module group count fits in u32");
             let start = u32::try_from(self.local.product_module_group_items.len())
                 .expect("product module group items fit in u32");
             self.local
                 .product_module_group_items
-                .extend_from_slice(&product_modules);
+                .extend(product_modules);
             let end = u32::try_from(self.local.product_module_group_items.len())
                 .expect("product module group items fit in u32");
             self.local.product_module_group_ranges.push((start, end));

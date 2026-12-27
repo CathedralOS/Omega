@@ -31,11 +31,12 @@ order. Later phases visit only their own rows. Sibling helpers share a range
 of captured parameters. Contiguous machine symbols address the sorted records
 directly, while sparse and synthesized symbols use an open-addressed index.
 
-For each specialization, preparation collects the selected expressions and
-their slot bounds in reusable scratch. A reverse traversal in 128 KiB tiles
-folds children before parents and fills the four flat output columns together.
-Slots outside the selected branches retain their empty values. Calls and
-applied names occupy the consumed suffix of the scratch in source order.
+For each specialization, preparation collects the selected expressions, dense
+slots, and borrowed syntax nodes in reusable scratch, while scattering the
+active coercion suffix into a tightly bounded flat table. A reverse traversal
+in 128 KiB tiles folds children before parents and fills the four flat output
+columns together. Slots outside the selected branches retain their empty values.
+Calls and applied names occupy the consumed suffix of the scratch in source order.
 Closing just those sites preserves specialization IDs and refusal order.
 The tile size bounds a sweep, while scratch capacity follows the largest body.
 

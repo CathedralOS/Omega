@@ -21,6 +21,7 @@ pub struct BitmaskTokenScratch {
 pub struct NonTriviaBitmaskScratch {
     starts_masks: Vec<u64>,
     non_trivia_masks: Vec<u64>,
+    structure: tokens::TokenStructure,
 }
 
 /// Stage 00 dual-mask token index over a single Omega source unit (`2 bits/byte`:
@@ -31,11 +32,25 @@ pub struct NonTriviaBitmaskIndex<'source> {
     source: &'source str,
     starts_masks: Vec<u64>,
     non_trivia_masks: Vec<u64>,
+    pub(crate) structure: tokens::TokenStructure,
     token_count: usize,
     non_trivia_count: usize,
 }
 
 impl<'source> NonTriviaBitmaskIndex<'source> {
+    /// Structural columns for the stream emitted by the lexer.
+    pub fn structure(&self) -> &tokens::TokenStructure {
+        &self.structure
+    }
+
+    pub(crate) fn parts_mut(&mut self) -> (&[u64], &[u64], &mut tokens::TokenStructure) {
+        (
+            &self.starts_masks,
+            &self.non_trivia_masks,
+            &mut self.structure,
+        )
+    }
+
     /// Returns the indexed source slice.
     #[inline(always)]
     pub fn source(&self) -> &'source str {
@@ -78,13 +93,15 @@ impl<'source> NonTriviaBitmaskIndex<'source> {
         (self.starts_masks.len() + self.non_trivia_masks.len()) * std::mem::size_of::<u64>()
     }
 
-    /// Returns both backing `Vec<u64>` allocations to `scratch` for reuse across calls.
+    /// Returns backing allocations to `scratch` for reuse across calls.
     #[inline(always)]
     pub fn recycle(mut self, scratch: &mut NonTriviaBitmaskScratch) {
         self.starts_masks.clear();
         self.non_trivia_masks.clear();
+        self.structure.clear();
         scratch.starts_masks = self.starts_masks;
         scratch.non_trivia_masks = self.non_trivia_masks;
+        scratch.structure = self.structure;
     }
 }
 
@@ -378,14 +395,16 @@ pub(super) fn index_unit_non_trivia_bitmask_with_scan<'source>(
     scan: NonTriviaScan,
     scratch: &mut NonTriviaBitmaskScratch,
 ) -> Result<NonTriviaBitmaskIndex<'source>, LexError> {
-    // Keep both allocations in scratch until every slot has been written.
-    // A lexical error leaves two empty vectors ready for the next source.
+    // Keep all allocations in scratch until every slot has been written.
+    // A lexical error leaves empty vectors ready for the next source.
     let NonTriviaBitmaskScratch {
         starts_masks,
         non_trivia_masks,
+        structure,
     } = scratch;
     starts_masks.clear();
     non_trivia_masks.clear();
+    structure.clear();
     let chunk_count = source.len().div_ceil(64);
     starts_masks.reserve(chunk_count);
     non_trivia_masks.reserve(chunk_count);
@@ -424,6 +443,7 @@ pub(super) fn index_unit_non_trivia_bitmask_with_scan<'source>(
         source,
         starts_masks: std::mem::take(starts_masks),
         non_trivia_masks: std::mem::take(non_trivia_masks),
+        structure: std::mem::take(structure),
         token_count,
         non_trivia_count,
     })

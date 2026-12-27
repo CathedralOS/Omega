@@ -221,7 +221,7 @@ pub struct BuildTypeDeclarations {
     data_field_by_name: std::sync::Arc<[(u32, NameSpan, NamedField)]>,
     data_variant_by_name: std::sync::Arc<[(u32, NameSpan, usize)]>,
     root_by_symbol: std::sync::Arc<[ItemHandle]>,
-    domains_by_source: FlatFnvMap<usize, std::sync::Arc<[SymbolId]>>,
+    domains_by_source: PublicDomains,
     all_domain_items: std::sync::Arc<[ItemHandle]>,
     type_alias_items: std::sync::Arc<[ItemHandle]>,
     empty_data: std::sync::Arc<[TypeId]>,

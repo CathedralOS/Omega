@@ -531,33 +531,11 @@ impl<'input> SideTableTyper<'input> {
                                             let nested_owner = nested_sym.map_or(0, SymbolId::raw);
                                             let saved_nested_g = self
                                                 .push_existing_owner_generic_params(nested_owner);
-                                            let mut param_types = Vec::new();
-                                            for &param_handle in self
-                                                .ast
-                                                .items
-                                                .state_parameters(nested_entry.parameters)
-                                            {
-                                                let param =
-                                                    self.ast.items.state_parameter(param_handle);
-                                                let param_ty = self
-                                                    .lower_type_reference(
-                                                        param.type_reference,
-                                                        param.name.source_span(),
-                                                    )
-                                                    .unwrap_or(TypeId::UNIT);
-                                                param_types.push(param_ty);
-                                            }
-                                            let nested_ret = self
-                                                .lower_type_reference(
-                                                    nested_entry.return_type,
-                                                    nested_machine.name.source_span(),
-                                                )
-                                                .unwrap_or(TypeId::UNIT);
+                                            let nested_sig = self.state_signature(
+                                                nested_entry,
+                                                nested_machine.name.source_span(),
+                                            );
                                             self.active_generic_params.truncate(saved_nested_g);
-                                            let nested_sig = self
-                                                .typed
-                                                .type_pool
-                                                .intern_machine(&param_types, nested_ret);
                                             self.active_machine_states
                                                 .push((nested_name, nested_sig));
                                         }
@@ -746,6 +724,26 @@ impl<'input> SideTableTyper<'input> {
         builtin_type_from_name(&mut self.typed.type_pool, spelling)
     }
 
+    fn state_signature(&mut self, state: &State, site: source_text::SourceSpan) -> TypeId {
+        let saved = self.signature_parameters.len();
+        for &handle in self.ast.items.state_parameters(state.parameters) {
+            let parameter = self.ast.items.state_parameter(handle);
+            let parameter_type = self
+                .lower_type_reference(parameter.type_reference, parameter.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            self.signature_parameters.push(parameter_type);
+        }
+        let result = self
+            .lower_type_reference(state.return_type, site)
+            .unwrap_or(TypeId::UNIT);
+        let signature = self
+            .typed
+            .type_pool
+            .intern_machine(&self.signature_parameters[saved..], result);
+        self.signature_parameters.truncate(saved);
+        signature
+    }
+
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
         if self.is_unscoped_build_plan_machine(machine)
             || symbol.is_some_and(|sym| self.is_deferred_body_symbol(sym))
@@ -774,25 +772,13 @@ impl<'input> SideTableTyper<'input> {
 
         let saved_carrier_families = self.push_machine_carrier_families(machine);
         let saved_states_len = self.active_machine_states.len();
-        let mut param_types = Vec::new();
         for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
             if !state.name.is_source_backed() {
                 continue;
             }
             let state_name = state.name.as_str(self.ast);
-            param_types.clear();
-            for &param_handle in self.ast.items.state_parameters(state.parameters) {
-                let param = self.ast.items.state_parameter(param_handle);
-                let param_ty = self
-                    .lower_type_reference(param.type_reference, param.name.source_span())
-                    .unwrap_or(TypeId::UNIT);
-                param_types.push(param_ty);
-            }
-            let return_ty = self
-                .lower_type_reference(state.return_type, state.name.source_span())
-                .unwrap_or(TypeId::UNIT);
-            let state_sig = self.typed.type_pool.intern_machine(&param_types, return_ty);
+            let state_sig = self.state_signature(state, state.name.source_span());
             self.active_machine_states.push((state_name, state_sig));
         }
         for nested_handle in machine.nested_machines.handles() {
@@ -802,21 +788,8 @@ impl<'input> SideTableTyper<'input> {
             {
                 let nested_entry = self.ast.items.state(nested_entry_handle);
                 let nested_name = nested_machine.name.as_str(self.ast);
-                param_types.clear();
-                for &param_handle in self.ast.items.state_parameters(nested_entry.parameters) {
-                    let param = self.ast.items.state_parameter(param_handle);
-                    let param_ty = self
-                        .lower_type_reference(param.type_reference, param.name.source_span())
-                        .unwrap_or(TypeId::UNIT);
-                    param_types.push(param_ty);
-                }
-                let return_ty = self
-                    .lower_type_reference(
-                        nested_entry.return_type,
-                        nested_machine.name.source_span(),
-                    )
-                    .unwrap_or(TypeId::UNIT);
-                let nested_sig = self.typed.type_pool.intern_machine(&param_types, return_ty);
+                let nested_sig =
+                    self.state_signature(nested_entry, nested_machine.name.source_span());
                 self.active_machine_states.push((nested_name, nested_sig));
             }
         }
@@ -1094,12 +1067,11 @@ impl<'input> SideTableTyper<'input> {
         let entry_idx = self
             .generic_params
             .owner_indices(owner_symbol)
-            .iter()
-            .copied()
-            .rfind(|&index| {
+            .filter(|&index| {
                 let entry = &self.generic_params[index];
                 !entry.is_const && entry.param_name.as_ref() == name
             })
+            .last()
             .or_else(|| {
                 self.active_generic_params.iter().rev().find_map(|active| {
                     if active.is_const || active.param_name.as_ref() != name {

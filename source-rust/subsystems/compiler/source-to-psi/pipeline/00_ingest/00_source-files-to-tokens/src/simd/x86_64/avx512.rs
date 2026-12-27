@@ -1391,28 +1391,34 @@ pub(in crate::simd) unsafe fn compact_and_fill_non_trivia_avx512_vbmi2(
             offsets = _mm512_add_epi32(o3, step_16);
             let count = starts_out.offset_from(prev_out) as usize;
 
-            // Populate exact exclusive ends right from `s_mask` in registers (same cache line
-            // for >94% of tokens; spills to next chunk only on the last token crossing byte 63).
+            // Populate exact exclusive ends right from `s_mask` in registers.
+            // Peeling the highest set bit guarantees every earlier token has a following
+            // boundary inside `s_mask` (zero branch in the inner loop).
             let s_mask = *starts_masks_ptr.add(chunk_idx);
+            debug_assert_eq!(nt_mask & !s_mask, 0);
             let chunk_base = chunk_idx * 64;
-            let mut nt_rem = nt_mask;
-            while nt_rem != 0 {
-                let bit = nt_rem.trailing_zeros() as usize;
-                nt_rem &= nt_rem - 1;
+            let last_bit = 63 - nt_mask.leading_zeros() as usize;
+            let mut remaining_bits = nt_mask ^ (1u64 << last_bit);
+            while remaining_bits != 0 {
+                let bit = remaining_bits.trailing_zeros() as usize;
+                remaining_bits &= remaining_bits - 1;
                 let after = (s_mask >> bit) >> 1;
-                let end = if after != 0 {
-                    chunk_base + bit + 1 + after.trailing_zeros() as usize
-                } else {
-                    crate::simd::next_boundary_offset_unchecked(
-                        starts_masks_ptr,
-                        mask_count,
-                        chunk_base + bit,
-                        source_len,
-                    )
-                };
-                *ends_out = end as u32;
+                *ends_out = (chunk_base + bit + 1 + after.trailing_zeros() as usize) as u32;
                 ends_out = ends_out.add(1);
             }
+            let last_after = (s_mask >> last_bit) >> 1;
+            let last_end = if last_after != 0 {
+                chunk_base + last_bit + 1 + last_after.trailing_zeros() as usize
+            } else {
+                crate::simd::next_boundary_offset_unchecked(
+                    starts_masks_ptr,
+                    mask_count,
+                    chunk_base + last_bit,
+                    source_len,
+                )
+            };
+            *ends_out = last_end as u32;
+            ends_out = ends_out.add(1);
 
             if tile_len >= TILE_FLUSH_THRESHOLD {
                 flush_tile_nt!();

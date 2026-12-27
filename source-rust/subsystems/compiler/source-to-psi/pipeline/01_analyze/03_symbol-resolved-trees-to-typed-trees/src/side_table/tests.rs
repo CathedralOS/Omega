@@ -7534,3 +7534,19 @@ fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
         typed.typing_diagnostics()
     );
 }
+
+#[test]
+fn nested_owners_keep_registration_order_across_backfills() {
+    let mut groups = super::RowGroups::<u32>::default();
+    for owner in [3, 7, 3, 4, 7, 3] {
+        groups.append(owner);
+    }
+    assert!(groups.indices(3).eq([0, 2, 5]));
+    assert!(groups.indices(7).eq([1, 4]));
+    assert!(groups.indices(4).eq([3]));
+    assert_eq!(groups.indices(1).next(), None);
+    let mut extended = groups.clone();
+    extended.append(7);
+    assert!(extended.indices(7).eq([1, 4, 6]));
+    assert!(groups.indices(7).eq([1, 4]));
+}

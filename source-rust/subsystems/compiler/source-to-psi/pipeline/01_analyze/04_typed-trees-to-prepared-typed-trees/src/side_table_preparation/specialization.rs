@@ -598,18 +598,19 @@ fn collect_expression_tree<'a>(
 pub(super) const TILE_ROWS: usize =
     (128 * 1024) / std::mem::size_of::<(ExpressionHandle, u32, &ExpressionNode)>();
 
-pub(super) type CloseScratch<'a> = (
-    Vec<(SymbolId, ConstValueId)>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<TypeParameter>,
-    Vec<u32>,
-    Vec<u64>,
-    CompoundTypeIndex,
-    Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
-    Vec<SpecId>,           // Reflection visitors for the current call.
-    Vec<ExpressionHandle>, // Pending requires equations.
-);
+#[derive(Default)]
+struct CloseScratch<'a> {
+    constants: Vec<(SymbolId, ConstValueId)>,
+    arguments: Vec<u32>,
+    call_types: Vec<u32>,
+    parameters: Vec<TypeParameter>,
+    effective_arguments: Vec<u32>,
+    argument_references: Vec<u64>,
+    compound_types: CompoundTypeIndex,
+    expressions: Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    visitors: Vec<SpecId>,
+    equations: Vec<ExpressionHandle>,
+}
 
 pub(super) fn caller_conformance_owner_for(
     prepared: &PreparedSideTable,
@@ -691,24 +692,32 @@ pub(super) fn close_specializations(
         dense_index, typed, ..
     } = inputs;
     let mut scratch: CloseScratch<'_> = Default::default();
-    // Each visit needs only the kind. Scatter the sparse entries once in
-    // insertion order, preserving the last coercion at a repeated slot.
-    let total_expressions = dense_index.table_counts().expression_count;
-    let coercion_len = total_expressions.saturating_sub(coercion_base);
-
+    // Each visit needs only the coercion kind. Scatter the active suffix once into
+    // a tightly bounded flat table in insertion order so repeated slots keep the
+    // last coercion and lookups stay a single indexed read.
+    let expression_count = dense_index.table_counts().expression_count;
     let entries = &typed.coercions[coercion_start..];
-    let mut coercions = if entries.is_empty() {
-        Vec::new()
-    } else {
-        vec![None; coercion_len]
-    };
+    let mut min_coercion_slot = usize::MAX;
+    let mut max_coercion_slot = 0usize;
     for entry in entries {
-        if let Some(offset) = (entry.expression_slot as usize).checked_sub(coercion_base)
-            && let Some(slot) = coercions.get_mut(offset)
-        {
-            *slot = Some(entry.kind);
+        let slot = entry.expression_slot as usize;
+        if slot >= coercion_base && slot < expression_count {
+            min_coercion_slot = min_coercion_slot.min(slot);
+            max_coercion_slot = max_coercion_slot.max(slot);
         }
     }
+    let (coercions, effective_coercion_base) = if min_coercion_slot <= max_coercion_slot {
+        let mut table = vec![None; max_coercion_slot - min_coercion_slot + 1];
+        for entry in entries {
+            let slot = entry.expression_slot as usize;
+            if slot >= min_coercion_slot && slot <= max_coercion_slot {
+                table[slot - min_coercion_slot] = Some(entry.kind);
+            }
+        }
+        (table, min_coercion_slot)
+    } else {
+        (Vec::new(), coercion_base)
+    };
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
     while let Some(next) = worklist.pop() {
@@ -726,7 +735,7 @@ pub(super) fn close_specializations(
             worklist,
             SpecializationClosureConfig {
                 coercions: &coercions,
-                coercion_base,
+                coercion_base: effective_coercion_base,
                 has_trait_defaults,
             },
             caller_spec,
@@ -764,7 +773,7 @@ struct CallExpressionSite {
     specialized_symbol: u32,
 }
 
-pub(super) fn close_single_specialization_serial<'a>(
+fn close_single_specialization_serial<'a>(
     inputs: PreparationInputs<'a>,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
@@ -797,23 +806,23 @@ pub(super) fn close_single_specialization_serial<'a>(
 
     // Copy active specialization type arguments into a reused scratch buffer so
     // `prepared` can be mutated freely while visiting the frozen body.
-    scratch.1.clear();
+    scratch.arguments.clear();
     scratch
-        .1
+        .arguments
         .extend_from_slice(prepared.specialization_type_args(caller_spec));
     let enclosing_conf_params = enclosing_conf_params_for(syntax, index, template_record);
     let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
-    scratch.3.clear();
-    scratch.3.extend_from_slice(enclosing_conf_params);
-    scratch.3.extend_from_slice(machine_type_params);
+    scratch.parameters.clear();
+    scratch.parameters.extend_from_slice(enclosing_conf_params);
+    scratch.parameters.extend_from_slice(machine_type_params);
     build_spec_const_env(
-        &mut scratch.0,
+        &mut scratch.constants,
         resolved,
         typed,
         prepared,
         enclosing_conf_params,
         machine_type_params,
-        &scratch.1,
+        &scratch.arguments,
     );
 
     // Walk the frozen template body once to collect `(expression, global_slot, node)` and
@@ -824,34 +833,35 @@ pub(super) fn close_single_specialization_serial<'a>(
         }
         MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
     };
-    scratch.7.clear();
+    scratch.expressions.clear();
     let mut minimum_slot = u32::MAX;
     let mut maximum_slot = 0u32;
-    if scratch.1.is_empty() {
+    if scratch.arguments.is_empty() {
         collect_machine_expressions(
             syntax,
             dense_index,
             machine,
             default_body,
             None::<&fn(ExpressionHandle) -> Option<bool>>,
-            &mut scratch.7,
+            &mut scratch.expressions,
             &mut minimum_slot,
             &mut maximum_slot,
         );
     } else {
-        let guard_value = |guard| specialized_type_guard(inputs, guard, &scratch.3, &scratch.1);
+        let guard_value =
+            |guard| specialized_type_guard(inputs, guard, &scratch.parameters, &scratch.arguments);
         collect_machine_expressions(
             syntax,
             dense_index,
             machine,
             default_body,
             Some(&guard_value),
-            &mut scratch.7,
+            &mut scratch.expressions,
             &mut minimum_slot,
             &mut maximum_slot,
         );
     }
-    if scratch.7.is_empty() {
+    if scratch.expressions.is_empty() {
         return;
     }
     let body_expression_base = minimum_slot;
@@ -874,7 +884,7 @@ pub(super) fn close_single_specialization_serial<'a>(
     // while the node is hot. Compact pending calls into the consumed suffix
     // of the same scratch, retaining their original discovery order.
     let indexed_inputs = inputs.with_index(index);
-    let mut calls_start = scratch.7.len();
+    let mut calls_start = scratch.expressions.len();
     // Limit each reverse sweep to 128 KiB of traversal records. Leave the
     // rest of L2 for syntax, typed inputs and the four destination columns.
     // A child in a later tile has already published its constant.
@@ -882,7 +892,7 @@ pub(super) fn close_single_specialization_serial<'a>(
     while end != 0 {
         let start = end.saturating_sub(TILE_ROWS);
         for position in (start..end).rev() {
-            let (expression, global_slot, expr_node) = scratch.7[position];
+            let (expression, global_slot, expr_node) = scratch.expressions[position];
             let Some(local_index) = global_slot
                 .checked_sub(spec_base)
                 .filter(|&local| local < spec_count)
@@ -905,7 +915,7 @@ pub(super) fn close_single_specialization_serial<'a>(
                     spec_count,
                     consts_offset,
                     owner_symbol_id: spec_header.declaration_symbol_id,
-                    spec_const_env: &scratch.0,
+                    spec_const_env: &scratch.constants,
                 },
             ) {
                 prepared.spec_expr_consts[consts_offset + local_index as usize] = const_id.raw();
@@ -913,16 +923,16 @@ pub(super) fn close_single_specialization_serial<'a>(
 
             // 1. Specialized type (substitute GenericParam when present).
             let specialized_type = expression_type.map_or(NONE_SENTINEL, |raw| {
-                if scratch.1.is_empty() {
+                if scratch.arguments.is_empty() {
                     raw.raw()
                 } else {
                     substitute_type_id_with_params(
                         raw,
                         Some(resolved),
                         typed,
-                        &scratch.3,
-                        &scratch.1,
-                        Some(&mut scratch.6),
+                        &scratch.parameters,
+                        &scratch.arguments,
+                        Some(&mut scratch.compound_types),
                     )
                 }
             });
@@ -944,12 +954,10 @@ pub(super) fn close_single_specialization_serial<'a>(
             }
 
             // 3. Specialized coercion.
-            let specialized_coercion = (global_slot as usize)
-                .checked_sub(coercion_base)
-                .and_then(|offset| coercions.get(offset).copied().flatten())
-                .map_or(NONE_SENTINEL, |kind| kind as u32);
-            if specialized_coercion != NONE_SENTINEL {
-                prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
+            if let Some(offset) = (global_slot as usize).checked_sub(coercion_base)
+                && let Some(Some(kind)) = coercions.get(offset).copied()
+            {
+                prepared.spec_expr_coercions[coercions_offset + local_usize] = kind as u32;
             }
 
             if matches!(expr_node, ExpressionNode::Call(_))
@@ -957,14 +965,14 @@ pub(super) fn close_single_specialization_serial<'a>(
                 if !application.arguments.is_empty())
             {
                 calls_start -= 1;
-                scratch.7[calls_start] = (expression, global_slot, expr_node);
+                scratch.expressions[calls_start] = (expression, global_slot, expr_node);
             }
         }
         end = start;
     }
 
-    for position in calls_start..scratch.7.len() {
-        let (expression, global_slot, expr_node) = scratch.7[position];
+    for position in calls_start..scratch.expressions.len() {
+        let (expression, global_slot, expr_node) = scratch.expressions[position];
         let local_index = global_slot - spec_base;
         let specialized_symbol = prepared.spec_expr_symbols[symbols_offset + local_index as usize];
         if let ExpressionNode::Call(call) = expr_node {
@@ -1054,12 +1062,12 @@ fn close_call_site(
         resolved,
         typed,
     } = inputs;
-    let spec_const_env = &mut scratch.0;
-    let active_spec_args = &mut scratch.1;
-    let call_type_args = &mut scratch.2;
-    let effective_caller_type_params = &mut scratch.3;
-    let effective_args = &mut scratch.4;
-    let call_arg_refs = &mut scratch.5;
+    let spec_const_env = &mut scratch.constants;
+    let active_spec_args = &mut scratch.arguments;
+    let call_type_args = &mut scratch.call_types;
+    let effective_caller_type_params = &mut scratch.parameters;
+    let effective_args = &mut scratch.effective_arguments;
+    let call_arg_refs = &mut scratch.argument_references;
     if let Some(route) = resolved.call_route_for_slot(global_slot)
         && route.is_selection()
     {
@@ -1996,7 +2004,7 @@ fn close_call_site(
             }
             return;
         }
-        let visitors = &mut scratch.8;
+        let visitors = &mut scratch.visitors;
         visitors.clear();
         if callee_machine.is_some()
             && !seed_reflection_visitor_specializations(
@@ -2083,7 +2091,7 @@ fn close_call_site(
                         callee,
                         param_name,
                         call_type_args,
-                        &mut scratch.9,
+                        &mut scratch.equations,
                     ) {
                         let inferred = named_const_index(typed, prepared, inferred)
                             .map(encode_spec_const_value)
@@ -2173,7 +2181,7 @@ fn close_call_site(
                                     arg_handles,
                                     active_spec_args,
                                     call_type_args,
-                                    &mut scratch.9,
+                                    &mut scratch.equations,
                                 )
                             })
                         })
@@ -2571,10 +2579,10 @@ fn close_name_application(
         specialized_symbol,
     } = site;
     let syntax = inputs.syntax;
-    let spec_const_env = &scratch.0;
-    let active_spec_args = &scratch.1;
-    let call_type_args = &mut scratch.2;
-    let effective_caller_type_params = &scratch.3;
+    let spec_const_env = &scratch.constants;
+    let active_spec_args = &scratch.arguments;
+    let call_type_args = &mut scratch.call_types;
+    let effective_caller_type_params = &scratch.parameters;
     let template = if app.member.is_valid() {
         syntax
             .expressions

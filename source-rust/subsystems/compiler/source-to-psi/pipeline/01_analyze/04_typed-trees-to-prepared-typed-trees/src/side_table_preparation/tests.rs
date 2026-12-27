@@ -3499,7 +3499,7 @@ fn body_columns_keep_holes_and_fold_across_tiles() {
         CoercionKind::UntypedIntMaterialize,
         CoercionKind::DomainCarrier,
     ] {
-        typed.coercions.push(CoercionEntry {
+        typed.record_coercion(CoercionEntry {
             expression_slot: left_slot,
             kind,
             source_type: TypeId::U32,

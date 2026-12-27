@@ -24,7 +24,7 @@ fn may_have_top_level_logical_operator(input: Input<'_, '_>) -> bool {
     const MATCH: u8 = CompactTokenKind::encode_keyword(KeywordKind::Match);
 
     let mut group_depth = 0usize;
-    for &code in input.compact_kinds() {
+    for (_, code, _) in input.structural_events(0) {
         group_depth = match code {
             LEFT_PAREN | LEFT_BRACKET => group_depth + 1,
             RIGHT_PAREN | RIGHT_BRACKET => {

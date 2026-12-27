@@ -77,19 +77,17 @@ impl<'input> SideTableTyper<'input> {
             return Some(resolved);
         };
         let source = original.name.source_span().source_id;
-        let mut candidates = self
-            .domains_by_source
-            .get(source.0)
-            .map(std::sync::Arc::as_ref)
-            .into_iter()
-            .flatten()
-            .filter_map(|&symbol| {
-                (self.resolved.domain_named(symbol.raw(), name)
-                    && self.domain_carrier_types.get(symbol.raw()) == Some(&carrier))
-                .then_some(symbol)
-            });
-        if let Some(selected) = candidates.next()
-            && candidates.next().is_none()
+        let matches = {
+            let mut candidates = self
+                .domains_by_source
+                .symbols_in(source.0)
+                .filter(|&symbol| {
+                    self.resolved.domain_named(symbol.raw(), name)
+                        && self.domain_carrier_types.get(symbol.raw()) == Some(&carrier)
+                });
+            (candidates.next(), candidates.next())
+        };
+        if let (Some(selected), None) = matches
             && let Some(slot) = self.dense_index.expression_slot(handle)
         {
             self.write_carrier_domain(slot, selected.raw());

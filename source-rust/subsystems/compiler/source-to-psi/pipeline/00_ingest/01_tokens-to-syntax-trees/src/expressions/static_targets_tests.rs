@@ -463,7 +463,9 @@ fn generic_type_operands_require_a_delimiter_and_equality_context() {
         let tokens = Lexer::new(&source).tokenize().unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         let parsed = try_generic_type_operand(&mut syntax, input, allow_body, |_| equality);
         if let Some((_, rest)) = parsed {
             assert_eq!(
@@ -530,7 +532,9 @@ fn type_lookahead_stops_at_the_leading_array_and_skips_lifetime_trivia() {
         let tokens = Lexer::new(source).tokenize().unwrap();
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
-        let input = Input::new(source_id, &tokens, &mut syntax);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut syntax);
         assert_eq!(starts_fixed_array_type(input), array, "{source}");
         assert_eq!(starts_lifetime_reference_type(input), lifetime, "{source}");
     }

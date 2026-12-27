@@ -8,6 +8,7 @@ bytes. `TokenScratch`, beside it, provides optional buffer reuse for stream buil
 | Follow the field or type | Definition |
 | --- | --- |
 | `TokenStream` / `TokenScratch` | [token_stream.rs](token_stream.rs): 5-byte/token SoA storage, source retention, and decoded literal lookup |
+| `TokenStructure` | [structural.rs](structural.rs): SIMD-indexed 2-bit/token delimiter and separator bitmasks plus exact `u32` token ends for compacted streams |
 | `CompactTokenKind` | [lexemes/compact.rs](lexemes/compact.rs): lossless 1-byte kind codec (`0..120`) and parser predicates |
 | `Token` | [lexemes/token.rs](lexemes/token.rs): zero-storage `Copy` value view (`kind`, `span`) produced on demand |
 | `TokenKind` | [lexemes/kinds.rs](lexemes/kinds.rs): lexical categories, numeric spelling metadata, and classification helpers |

@@ -28,7 +28,7 @@ pub(super) struct GenericParamEntry {
 #[derive(Default, Clone)]
 pub(super) struct GenericParameters {
     entries: Vec<GenericParamEntry>,
-    by_owner: arena::FlatFnvMap<u32, Vec<usize>>,
+    by_owner: super::RowGroups<u32>,
     by_symbol: arena::FlatFnvMap<u32, usize>,
     witnesses: Vec<usize>,
     value_params: Vec<usize>,
@@ -46,31 +46,26 @@ impl GenericParameters {
         if let Some(symbol) = entry.param_symbol {
             self.by_symbol.insert(symbol.raw(), index);
         }
-        if let Some(indices) = self.by_owner.get_mut(entry.owner_symbol) {
-            indices.push(index);
-        } else {
-            self.by_owner.insert(entry.owner_symbol, vec![index]);
-        }
+        self.by_owner.append(entry.owner_symbol);
         self.entries.push(entry);
     }
 
     #[inline]
-    pub(super) fn owner_indices(&self, owner: u32) -> &[usize] {
-        self.by_owner.get(owner).map_or(&[], Vec::as_slice)
+    pub(super) fn owner_indices(&self, owner: u32) -> impl Iterator<Item = usize> + Clone + '_ {
+        self.by_owner.indices(owner)
     }
 
     #[inline]
     pub(super) fn owner_count(&self, owner: u32) -> usize {
-        self.by_owner.get(owner).map_or(0, Vec::len)
+        self.by_owner
+            .groups
+            .get(owner)
+            .map_or(0, |chain| chain.count as usize)
     }
 
     #[inline]
     pub(super) fn for_owner(&self, owner: u32) -> impl Iterator<Item = &GenericParamEntry> + Clone {
-        self.by_owner
-            .get(owner)
-            .into_iter()
-            .flatten()
-            .map(|&index| &self.entries[index])
+        self.owner_indices(owner).map(|index| &self.entries[index])
     }
 
     #[inline]
@@ -86,8 +81,6 @@ impl GenericParameters {
     #[inline]
     pub(super) fn param_index_for(&self, owner: u32, param_index: u32) -> Option<usize> {
         self.owner_indices(owner)
-            .iter()
-            .copied()
             .find(|&index| self.entries[index].param_index == param_index)
     }
 
@@ -175,10 +168,7 @@ impl GenericParameters {
         symbol: SymbolId,
     ) -> SymbolId {
         let mut canonical = symbol;
-        let Some(indices) = self.by_owner.get(owner) else {
-            return canonical;
-        };
-        for &index in indices {
+        for index in self.by_owner.indices(owner) {
             let entry = &mut self.entries[index];
             if entry.param_index == param_index {
                 if let Some(existing) = entry.param_symbol {

@@ -75,7 +75,6 @@ pub(super) fn parse(
     struct WorkerScratch {
         tokens: tokens::TokenScratch,
         bitmask: source_lexer::NonTriviaBitmaskScratch,
-        ends: Vec<u32>,
     }
     let restore_or_parse = |page_index: usize,
                             reused: Option<ReusableUnit<'_>>,
@@ -135,7 +134,6 @@ pub(super) fn parse(
             &mut syntax,
             &mut worker.tokens,
             &mut worker.bitmask,
-            &mut worker.ends,
             timings_enabled,
         );
         (syntax, page)
@@ -325,7 +323,6 @@ fn parse_page(
     syntax: &mut SyntaxTrees,
     scratch: &mut tokens::TokenScratch,
     bitmask_scratch: &mut source_lexer::NonTriviaBitmaskScratch,
-    ends_scratch: &mut Vec<u32>,
     timings_enabled: bool,
 ) -> ParsedPageSources {
     let page_bytes: usize = sources.iter().map(|source| source.source.len()).sum();
@@ -334,75 +331,18 @@ fn parse_page(
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()
     };
-    // Strict linear Stage 00 -> Stage 01 boundary: Stage 00 emits the 2-bit/byte
-    // `NonTriviaBitmaskIndex` (whitespace/comment starts cleared in SIMD registers),
-    // and Stage 01 consumes only non-trivia tokens via recycled per-worker buffers.
-    // After a parse error we still scan later units to preserve lexical-error precedence.
-
-    if !timings_enabled {
-        for source in sources {
-            let index = match source_lexer::index_unit_non_trivia_bitmask_reusing(
-                &source.source,
-                bitmask_scratch,
-            ) {
-                Ok(index) => index,
-                Err(error) => {
-                    page.error =
-                        Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
-                    break;
-                }
-            };
-            if page.error.is_none() {
-                let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
-                    &index,
-                    scratch,
-                    ends_scratch,
-                );
-                let path = std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-                match source_parser::parse_non_trivia_with_shared_source(
-                    syntax,
-                    source.source_id,
-                    source.source.clone(),
-                    &tokens,
-                    ends_scratch,
-                ) {
-                    Ok(root_items) => page.sources.push(ParsedSource {
-                        source_id: source.source_id,
-                        path,
-                        source: source.source.clone(),
-                        origin: source.origin,
-                        root_items: root_items.items,
-                        import_root_range: root_items.import_range,
-                        scope: source.scope,
-                    }),
-                    Err(error) => {
-                        let position =
-                            SourcePosition::of(&source.source, error.source_span.span.start);
-                        page.error = Some((
-                            PageErrorKind::Parse,
-                            error.with_location(path, position).into_diagnostic(),
-                        ));
-                    }
-                }
-                tokens.recycle(scratch);
-            }
-            index.recycle(bitmask_scratch);
-        }
-        return page;
-    }
-
+    // Keep lexical refusals ahead of parse failures across the whole batch.
     for source in sources {
         let bytes = source.source.len() as u64;
-        let lex_start = Instant::now();
+        let lex_start = timings_enabled.then(Instant::now);
         let lexed =
             source_lexer::index_unit_non_trivia_bitmask_reusing(&source.source, bitmask_scratch);
-        page.timings.lex_us = page
-            .timings
-            .lex_us
-            .saturating_add(lex_start.elapsed().as_micros());
-        page.timings.lex_files = page.timings.lex_files.saturating_add(1);
-        page.timings.lex_bytes = page.timings.lex_bytes.saturating_add(bytes);
-        let index = match lexed {
+        if let Some(start) = lex_start {
+            page.timings.lex_us += start.elapsed().as_micros();
+            page.timings.lex_files += 1;
+            page.timings.lex_bytes += bytes;
+        }
+        let mut index = match lexed {
             Ok(index) => index,
             Err(error) => {
                 page.error = Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
@@ -410,37 +350,33 @@ fn parse_page(
             }
         };
         let token_count = index.len() as u64;
-        page.timings.lex_tokens = page.timings.lex_tokens.saturating_add(token_count);
+        if timings_enabled {
+            page.timings.lex_tokens += token_count;
+        }
         if page.error.is_none() {
-            let nodes_before = syntax.syntax_node_count() as u64;
-            let parse_start = Instant::now();
-            let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
-                &index,
-                scratch,
-                ends_scratch,
-            );
+            let measurement =
+                timings_enabled.then(|| (syntax.syntax_node_count() as u64, Instant::now()));
+            let tokens = source_lexer::structural_tokens(&mut index, scratch);
             let path = std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-            let parsed = source_parser::parse_non_trivia_with_shared_source(
+            let parsed = source_parser::parse_structural_tokens(
                 syntax,
                 source.source_id,
                 source.source.clone(),
                 &tokens,
-                ends_scratch,
+                index.structure(),
             );
-            page.timings.parse_us = page
-                .timings
-                .parse_us
-                .saturating_add(parse_start.elapsed().as_micros());
-            page.timings.parse_files = page.timings.parse_files.saturating_add(1);
-            page.timings.parse_tokens = page.timings.parse_tokens.saturating_add(token_count);
+            if let Some((before, start)) = measurement {
+                page.timings.parse_us += start.elapsed().as_micros();
+                page.timings.parse_files += 1;
+                page.timings.parse_tokens += token_count;
+                if parsed.is_ok() {
+                    page.timings.parse_nodes +=
+                        (syntax.syntax_node_count() as u64).saturating_sub(before);
+                }
+            }
             tokens.recycle(scratch);
             match parsed {
                 Ok(root_items) => {
-                    let nodes_after = syntax.syntax_node_count() as u64;
-                    page.timings.parse_nodes = page
-                        .timings
-                        .parse_nodes
-                        .saturating_add(nodes_after.saturating_sub(nodes_before));
                     page.sources.push(ParsedSource {
                         source_id: source.source_id,
                         path,

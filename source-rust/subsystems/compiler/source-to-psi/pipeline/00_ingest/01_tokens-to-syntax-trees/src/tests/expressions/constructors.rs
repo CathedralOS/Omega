@@ -22,7 +22,9 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(source_id);
 
-        let input = Input::new(source_id, &tokens, &mut trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, &mut trees);
         let (expression, rest) =
             crate::expressions::parse::parse_expression_handle(&mut trees, input)
                 .expect("qualified constructor");
@@ -66,7 +68,9 @@ fn nested_literals_keep_fields_qualifiers_and_omissions_local() {
     let source_id = source_text::SourceId(23);
     let tokens = Lexer::new(source).tokenize().expect("tokens");
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut trees);
+    let mut structure = tokens::TokenStructure::default();
+    structure.index_lossless(&tokens);
+    let input = Input::new(source_id, &tokens, &structure, &mut trees);
     let (root, rest) = crate::expressions::parse::parse_expression_handle(&mut trees, input)
         .expect("nested constructors");
     assert!(rest.is_empty());

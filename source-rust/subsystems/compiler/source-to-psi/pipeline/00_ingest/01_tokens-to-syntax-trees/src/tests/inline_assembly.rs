@@ -16,7 +16,9 @@ fn rejected_assembly_bodies_leave_previous_operands_intact() {
     let mut trees = SyntaxTrees::new(source_id);
     let parse = |trees: &mut SyntaxTrees, source: &str| {
         let tokens = Lexer::new(source).tokenize().unwrap();
-        let input = Input::new(source_id, &tokens, trees);
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let input = Input::new(source_id, &tokens, &structure, trees);
         parse_machine_body(trees, input).is_ok()
     };
     let complete = "registers eax = count { mov eax, count; ret }";

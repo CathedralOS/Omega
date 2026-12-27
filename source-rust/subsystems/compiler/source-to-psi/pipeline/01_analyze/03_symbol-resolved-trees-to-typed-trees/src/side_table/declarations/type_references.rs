@@ -728,8 +728,6 @@ impl<'input> SideTableTyper<'input> {
                 let mut parameter_indices: Vec<usize> = self
                     .generic_params
                     .owner_indices(owner_symbol_id)
-                    .iter()
-                    .copied()
                     .filter(|&index| self.generic_params[index].public_index.is_some())
                     .collect();
                 parameter_indices

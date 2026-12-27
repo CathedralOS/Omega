@@ -53,6 +53,11 @@ That walk lives in the Omega implementation.
 [Statements](src/side_table/expressions/statements.rs) check bindings, assignments,
 patterns and transitions. [Calls](src/side_table/expressions/calls/calls.rs) select targets
 using argument types and [conformance checks](src/side_table/declarations/conformance_checks.rs).
+The typer stores one flat link per generic parameter, attached method and
+public domain. The owning symbol or source selects the first and last rows.
+Appending an interleaved owner preserves registration order. State signatures
+share a parameter buffer and release their suffix after interning.
+
 A body tile holds at most 4,096 resolved symbol IDs from one syntax page.
 The typer checks roots in order so forward references see the complete declaration
 table and diagnostics keep their source order. The tile bounds symbol scratch only.

@@ -670,20 +670,21 @@ fn machine_qualifiers_belong_only_to_complete_paths() {
         let tokens = Lexer::new(source).tokenize().unwrap();
         let source_id = source_text::SourceId(17);
         let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-        let file = crate::FileContext::default();
-        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        let file = crate::FileContext::from_scratch(tokens.source_text(), Default::default());
+        let mut structure = tokens::TokenStructure::default();
+        structure.index_lossless(&tokens);
+        let mut input = Input::new(source_id, &tokens, &structure, &mut syntax);
         input.file = Some(&file);
         let result = parse_machine(&mut syntax, input, BodyLanguage::Omega);
         let span = Span::new(0, source.len());
         file.qualifiers.close_declaration(span, span, None);
-        let uses = file
-            .qualifiers
-            .take_occurrences(&syntax, &Default::default());
+        file.qualifiers.finalize(&syntax, &Default::default());
+        let uses = file.qualifiers.occurrences("wire").collect::<Vec<_>>();
         if let Some(expected_name) = expected_name {
             let (machine, rest) = result.unwrap();
             assert!(rest.is_empty());
             assert_eq!(machine.name.as_str(&syntax), expected_name);
-            let [("wire", usage)] = uses.as_slice() else {
+            let [usage] = uses.as_slice() else {
                 panic!("expected one qualifier in {source}");
             };
             assert_eq!(usage.offset, 0);
