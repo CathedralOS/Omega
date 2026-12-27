@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use image/alpha_image.omg;
 use image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
@@ -1528,6 +1529,142 @@ machine seed_two_function_call_program(
     bf_instructions[2] = move_immediate(0u8, 41u64);
     bf_terminators[0] = return_register(0u8);
     bf_terminators[1] = return_register(0u8);
+}
+
+// The same two functions must publish identical images as one range or two
+// consecutive slices, including call displacements and PE unwind tables.
+public machine test_streamed_call_images(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    compare(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    compare(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    compare(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_MACOS_X64);
+    compare(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
+    compare(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
+    compare(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_MACOS_ARM64);
+
+    machine compare(
+        buffers: @mutable EmitTestBuffers,
+        arch: u8,
+        profile: u8
+    )
+        crashes? Trap
+    {
+        seed_call_program(buffers, arch);
+        buffers.bf_functions[1].frame_size_bytes = 16u64;
+        buffers.bf_functions[1].spill_slot_count = 2u64;
+        let whole: |emitter|::EmittedNativeImage = emit_program(buffers, profile);
+        require_ok(whole.admitted && whole.image_byte_length > 0u64 && whole.image_byte_length <= buffers.image_output.length);
+        match |dyn|::allocate_zeroed::<u8>(buffers.image_output.length) {
+            |dyn|::CreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
+                mutable output: |dyn|::DynamicBuffer<u8> = move fresh;
+                let equal: bool8 = match |hosted|::create_hosted_storage(true) {
+                    |hosted|::HostedStorageOutcome::Failed -> false,
+                    |hosted|::HostedStorageOutcome::Ok { storage as initial } -> {
+                        mutable storage: |hosted|::HostedStorage = move initial;
+                        buffers.bound.function_count = 1u64;
+                        buffers.bound.block_count = 1u64;
+                        buffers.bound.instruction_count = 2u64;
+                        let pending: |emitter|::EmittedNativeImage = append_function(
+                            buffers,
+                            @mutable storage,
+                            |dyn|::as_mut_slice::<u8>(@mutable output),
+                            profile,
+                            0u64
+                        );
+                        buffers.bf_functions[0] = buffers.bf_functions[1];
+                        buffers.bf_functions[0].blocks_start = 0u64;
+                        buffers.bf_blocks[0] = bound_block(2u64, 0u64, 1u64);
+                        buffers.bf_instructions[0] = buffers.bf_instructions[2];
+                        buffers.bf_terminators[0] = buffers.bf_terminators[1];
+                        buffers.bound.instruction_count = 1u64;
+                        let final_image: |emitter|::EmittedNativeImage = append_function(
+                            buffers,
+                            @mutable storage,
+                            |dyn|::as_mut_slice::<u8>(@mutable output),
+                            profile,
+                            1u64
+                        );
+                        |hosted|::release_hosted_storage(move storage);
+                        pending.status == |emitter|::EMIT_BATCH_PENDING && final_image.admitted && whole.image_byte_length == final_image.image_byte_length
+                            && final_image.encoded_instruction_count == whole.encoded_instruction_count && same_image(
+                            @buffers.image_output[..],
+                            |dyn|::as_slice::<u8>(@output),
+                            whole.image_byte_length
+                        )
+                    }
+                };
+                |dyn|::release::<u8>(move output);
+                require_ok(equal);
+            }
+        }
+    }
+
+    machine same_image(
+        expected: @[u8],
+        actual: @[u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            remaining > expected.length || remaining > actual.length -> false,
+            expected[remaining - 1u64] != actual[remaining - 1u64] -> false,
+            _ -> same_image(expected, actual, remaining - 1u64)
+        }
+    }
+
+    machine append_function(
+        bufs: @mutable EmitTestBuffers,
+        storage: @mutable |hosted|::HostedStorage,
+        output: @mutable [u8],
+        profile: u8,
+        first: u64
+    ) -> |emitter|::EmittedNativeImage {
+        |emitter|::emit_batch_with_storage(
+            storage,
+            @mutable bufs.workspace.text_bytes[..],
+            @bufs.bound,
+            @bufs.bf_functions[..],
+            @bufs.bf_parameter_moves[..],
+            @bufs.bf_blocks[..],
+            @bufs.bf_instructions[..],
+            @bufs.bf_terminators[..],
+            @bufs.bf_trapping[..],
+            @bufs.bf_arg_rows[..],
+            profile,
+            all_opt_selections(),
+            @mutable bufs.workspace.state,
+            @mutable bufs.workspace.functions[..],
+            @mutable bufs.workspace.function_offsets[..],
+            @mutable bufs.workspace.slot_calls[..],
+            @mutable bufs.workspace.call_patch_offsets[..],
+            @mutable bufs.workspace.calls[..],
+            @mutable bufs.workspace.nodes[..],
+            @mutable bufs.workspace.stack[..],
+            @mutable bufs.workspace.path[..],
+            @mutable bufs.workspace.contributors[..],
+            @mutable bufs.workspace.block_ids[..],
+            @mutable bufs.workspace.block_offsets[..],
+            @mutable bufs.workspace.patch_text_offsets[..],
+            @mutable bufs.workspace.patch_target_blocks[..],
+            @mutable bufs.workspace.patch_kinds[..],
+            @mutable bufs.workspace.patch_cond_codes[..],
+            @mutable bufs.workspace.flags_dead_after_cache[..],
+            @mutable bufs.workspace.signature_scratch[..],
+            @mutable bufs.workspace.container_scratch[..],
+            output,
+            first,
+            2
+        )
+    }
 }
 
 public machine test_hosted_frame_growth(

@@ -53,7 +53,8 @@ machine encode_alpha_with_scratch(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     match |alpha|::encode(
             bound,
             bf_functions,
@@ -102,7 +103,8 @@ machine encode_alpha_small(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
     encode_alpha_with_scratch(
@@ -139,7 +141,8 @@ machine encode_alpha_medium(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
     encode_alpha_with_scratch(
@@ -177,7 +180,8 @@ machine encode_alpha_large(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
         |dyn|::CreateOutcome::Ok { buffer as raw_labels } ->
@@ -230,7 +234,8 @@ machine encode_alpha_tiered(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
             encode_alpha_small(
@@ -354,7 +359,8 @@ machine imports_match_profile(
     index: u64
 ) -> bool8
     requires index <= table.entries.length
-    terminates by table.entries.length - index {
+    terminates by table.entries.length - index
+{
     transition {
         table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
         table.has_process_exit && table.process_exit_import_index >= table.count -> false,
@@ -373,7 +379,8 @@ machine imports_match_profile(
 machine hosted_text_length(
     capacity: u64
 ) -> u64
-    ensures result <= capacity && result <= |text|::REL32_SPAN {
+    ensures result <= capacity && result <= |text|::REL32_SPAN
+{
     match capacity > |text|::REL32_SPAN {
         true -> |text|::REL32_SPAN,
         false -> capacity
@@ -424,7 +431,99 @@ public machine emit_batch(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
+    match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
+        |hosted_image|::HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
+        |hosted_image|::HostedStorageOutcome::Ok { storage as initial } -> {
+            mutable storage: |hosted_image|::HostedStorage = move initial;
+            let result: EmittedNativeImage = emit_batch_with_storage(
+                @mutable storage,
+                text_store,
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                selections,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                flags_dead_after_cache,
+                signature_scratch,
+                container_scratch,
+                image_output,
+                first,
+                total
+            );
+            |hosted_image|::release_hosted_storage(move storage);
+            result
+        }
+    }
+}
+
+public machine emit_batch_with_storage(
+    storage: @mutable |hosted_image|::HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|thk|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory
+{
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
@@ -447,6 +546,7 @@ public machine emit_batch(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             |hosted_image|::emit_hosted_image(
+                storage,
                 @mutable text_store[..hosted_capacity],
                 bound,
                 bf_functions,
@@ -541,7 +641,8 @@ public machine emit_single_function(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
@@ -615,7 +716,8 @@ public machine link_image(
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
@@ -692,7 +794,8 @@ public machine emit_into_mapped_slice(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     transition mapped_output.length == 0u64 {
         true -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
         false ->

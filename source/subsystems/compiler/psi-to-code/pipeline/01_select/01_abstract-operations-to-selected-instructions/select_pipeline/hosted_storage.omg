@@ -12,7 +12,8 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data SelectLoA [linear]
-    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     u64s: |page_slab|::ChunkSplit8<u64>;
@@ -20,7 +21,8 @@ data SelectLoA [linear]
 }
 
 data SelectLoB [linear]
-    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.pad.byte_length > 0u64, embed(self.pad.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.pad.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.pad.byte_length > 0u64, embed(self.pad.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.pad.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     bools: |page_slab|::ChunkSplit2<bool8>;
@@ -28,7 +30,8 @@ data SelectLoB [linear]
 }
 
 data SelectLo [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     a: SelectLoA;
@@ -36,7 +39,8 @@ data SelectLo [linear]
 }
 
 data SelectRoot [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: SelectLo;
@@ -45,7 +49,8 @@ data SelectRoot [linear]
 
 public data SelectBuffers [linear]
     requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
+{
     ticket: |vm|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: SelectRoot;
@@ -61,7 +66,8 @@ machine retire_select_loa(
     a: SelectLoA
 ) -> |page_slab|::Extent
     ensures result.base == a.base, result.length == a.byte_length
-    reaches none {
+    reaches none
+{
     let SelectLoA { base as _, byte_length as _, u64s, u32s } = move a;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u64>(move u64s);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u32>(move u32s);
@@ -72,7 +78,8 @@ machine retire_select_lob(
     b: SelectLoB
 ) -> |page_slab|::Extent
     ensures result.base == b.base, result.length == b.byte_length
-    reaches none {
+    reaches none
+{
     let SelectLoB { base as _, byte_length as _, bools, pad } = move b;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move pad);
@@ -83,7 +90,8 @@ machine retire_select_lo(
     lo: SelectLo
 ) -> |page_slab|::Extent
     ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none {
+    reaches none
+{
     let SelectLo { base as _, byte_length as _, a, b } = move lo;
     let e0: |page_slab|::Extent = retire_select_loa(move a);
     let e1: |page_slab|::Extent = retire_select_lob(move b);
@@ -94,7 +102,8 @@ machine retire_select_root(
     root: SelectRoot
 ) -> |page_slab|::Extent
     ensures result.base == root.base, result.length == root.byte_length
-    reaches none {
+    reaches none
+{
     let SelectRoot { base as _, byte_length as _, lo, hi } = move root;
     let e0: |page_slab|::Extent = retire_select_lo(move lo);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move hi);
@@ -104,7 +113,8 @@ machine retire_select_root(
 public machine release_select_buffers(
     bufs: SelectBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let SelectBuffers { ticket, tail_slack, root, record_rows } = move bufs;
     |dyn|::release::<|record|::Field>(move record_rows);
     let prefix: |page_slab|::Extent = retire_select_root(move root);
@@ -114,7 +124,8 @@ public machine release_select_buffers(
 
 public machine alloc_select_buffers(
 ) -> SelectBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let v: u64 = |selection|::MAX_TRACKED_VREGS;
     let u64_tot: u64 = v + v + v + v + v + v + v + 1u64;
     match |page_slab|::alloc_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(
@@ -203,6 +214,8 @@ public machine alloc_select_buffers(
 public machine select_batch_with_buffers(
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     batch: @|abstract_ir|::AbstractBatchProgram,
+    local_function: u64,
+    stream: bool8,
     bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
     bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
@@ -233,7 +246,12 @@ public machine select_batch_with_buffers(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
+    let limit: u64 = match stream && batch.target_arch != |abstract_ir|::TARGET_ARCH_ALPHA && local_function < batch.function_count {
+        true -> local_function + 1u64,
+        false -> batch.function_count
+    };
     |selection|::select_slices(
         carriers,
         batch.admitted,
@@ -269,8 +287,8 @@ public machine select_batch_with_buffers(
         si_trapping,
         si_arg_vregs,
         si_arg_param_bits,
-        0u64,
-        batch.function_count,
+        local_function,
+        limit,
         workspace,
         @mutable bufs.record_rows,
         |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.left),

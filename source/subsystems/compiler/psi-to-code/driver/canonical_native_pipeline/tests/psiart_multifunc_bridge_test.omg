@@ -44,7 +44,8 @@ public data PsiartMultifuncTestBufs {
 public data PsiartMultifuncTestFn = machine(bufs: @mutable PsiartMultifuncTestBufs) crashes? Trap;
 
 public machine with_psiart_multifunc_bufs<const Test: PsiartMultifuncTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PsiartMultifuncTestBufs;
     Test(@mutable bufs);
 }
@@ -60,7 +61,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -202,7 +204,8 @@ public machine test_checked_integer_helper_keeps_seals_after_dense_value_renamin
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     checked_pair(bufs, |structural|::OP_EXACT_INTEGER_ADD, |structural|::OP_EXACT_INTEGER_SHIFT_LEFT);
     let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1, .. };
@@ -246,7 +249,8 @@ machine checked_pair(
     first_tag: u8,
     second_tag: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     bufs.publish_input.ops[4] = |scalar_body|::integer_constant(2, |scalar_body|::ScalarValue { id: 2, scalar_type: ty }, 1, 0);
@@ -290,7 +294,8 @@ public machine test_divisor_proof_preserves_each_overflow_policy(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let division: u8 = |structural|::OP_SATURATING_INTEGER_DIVIDE;
     let remainder: u8 = |structural|::OP_WRAPPING_INTEGER_REMAINDER;
     checked_pair(bufs, division, remainder);
@@ -310,7 +315,8 @@ public machine test_exact_cast_and_widen_preserve_their_carriers(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
@@ -350,7 +356,8 @@ public machine test_exact_cast_and_widen_preserve_their_carriers(
 machine compile_helper(
     state: @mutable PsiartMultifuncTestBufs
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     compile_for_profile(state, |target_profile_mod|::PROFILE_LINUX_X64)
 }
 
@@ -358,7 +365,8 @@ machine compile_for_profile(
     state: @mutable PsiartMultifuncTestBufs,
     profile: u8
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @state.publish_input,
         @mutable state.publish_scratch,
@@ -395,7 +403,8 @@ public machine test_zeroed_record_call_defines_typed_operands_after_dense_values
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     bufs.publish_input.record_field_init_count = 0;
@@ -411,7 +420,8 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_MUTABLE_BORROW;
@@ -443,7 +453,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     require_ok(compile_helper(bufs));
@@ -555,7 +566,8 @@ public machine test_record_call_transfers_only_the_owned_cleanup(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     bufs.publish_input.structural_types[0].multiplicity = |selectors|::MULTIPLICITY_AFFINE;
@@ -598,7 +610,8 @@ public machine test_two_shared_record_inputs_bind_independent_field_ranges(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
@@ -632,7 +645,8 @@ public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     owned_record(@mutable bufs.publish_input, 2);
     // (u8, Row, u64) uses the two constructor values in reverse order.
@@ -678,7 +692,8 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     identity(@mutable bufs.publish_input, 1);
     require_ok(compile_helper(bufs));
@@ -711,7 +726,8 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
         count: u64
     )
         crashes? Trap
-        requires count == 1 || count == 2 {
+        requires count == 1 || count == 2
+    {
         record_argument(input, count);
         require_ok(|canonical_publish|::push_structural_call(input, 4, 1, 2, 0, 0, false) == 2);
         input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
@@ -759,7 +775,8 @@ machine owned_record(
     count: u64
 )
     crashes? Trap
-    requires 2 <= count && count <= 16 {
+    requires 2 <= count && count <= 16
+{
     record_argument(input, count);
     input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
@@ -811,7 +828,8 @@ machine record_argument(
     count: u64
 )
     crashes? Trap
-    requires 1 <= count && count <= 16 {
+    requires 1 <= count && count <= 16
+{
     let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
     let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
     let tag: u64 = |canonical_publish|::push_name_bytes(input, "tag");
@@ -880,7 +898,8 @@ machine record_argument(
         index: u64
     )
         requires index <= count && count <= 16
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> {},
             true -> {
@@ -902,7 +921,8 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -957,7 +977,8 @@ public machine test_native_direct_calls_across_eighteen_machines(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Every helper is reachable. Seventeen calls exercise both the function
     // inventory and the independent call-site patch table.
     direct_call_chain(@mutable bufs.publish_input, 18);
@@ -985,6 +1006,8 @@ public machine test_native_direct_calls_across_eighteen_machines(
     require_ok(image.object_format == |target_profile_mod|::FMT_ELF && image.text_byte_length > 0);
     let summary: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
     require_ok(summary.admitted && summary.function_count == 18 && summary.allocated_vreg_count == image.allocated_vreg_count);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.function_count == 1);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.function_count == 1);
     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == 17);
     check_call(bufs, image, 0, 16);
     check_call(bufs, image, 16, 1);
@@ -1007,6 +1030,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
         @mutable bufs.inspection
     );
     require_ok(forwarded.admitted && forwarded.machine_count == 18 && forwarded.text_byte_length > 0);
+    require_ok(|driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace).argument_count == 68);
     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == 17);
     check_call(bufs, forwarded, 16, 1);
 
@@ -1017,7 +1041,8 @@ public machine test_native_direct_calls_across_eighteen_machines(
         count: u64
     )
         requires count <= 18
-        terminates by count {
+        terminates by count
+    {
         let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
         transition count == 0 {
             true -> {
@@ -1068,7 +1093,8 @@ public machine test_native_direct_calls_across_eighteen_machines(
         offset: u64
     )
         requires group < 17 && offset <= 4
-        terminates by 4 - offset {
+        terminates by 4 - offset
+    {
         transition offset < 4 {
             false -> {},
             true -> {
@@ -1095,7 +1121,8 @@ machine direct_call_chain(
     count: u64
 )
     requires count > 0 && count <= 99999
-    crashes? Trap {
+    crashes? Trap
+{
     |canonical_publish|::reset_publish_input(input);
     require_ok(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
     input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
@@ -1110,7 +1137,8 @@ machine direct_call_chain(
     )
         requires remaining <= 99999
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition {
             remaining == 0 -> {},
             remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
@@ -1178,7 +1206,8 @@ public machine test_publish_and_emit_1025_reachable_machines(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_chain_image(bufs, 1025);
 }
 
@@ -1186,7 +1215,8 @@ public machine test_full_machine_directory_and_overflow(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Each machine needs its own identities in addition to the shared result type.
     check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
     bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
@@ -1204,7 +1234,8 @@ machine check_chain_image(
 )
     requires count > 0 && count <= 99999
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_chain(@mutable bufs.publish_input, count);
     match |vm_pages|::allocate_zeroed::<u8>(|canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
@@ -1248,7 +1279,8 @@ machine check_chain_image(
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining == 0 {
             true -> {},
             false -> {
@@ -1268,7 +1300,8 @@ machine find_nth_call_patch(
     seen: u64
 ) -> u64
     requires limit <= bytes.length && cursor <= limit && seen <= cursor
-    terminates by limit - cursor {
+    terminates by limit - cursor
+{
     transition cursor < limit && limit - cursor >= 5u64 && cursor <= 18446744073709551610u64 {
         false -> limit,
         true ->
@@ -1289,7 +1322,8 @@ machine check_call(
     caller: u64,
     callee: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(image.text_byte_length >= 5 && image.text_file_offset <= bufs.image_output.length && image.text_byte_length <= bufs.image_output.length - image.text_file_offset);
     let patch: u64 = find_nth_call_patch(@bufs.image_output[image.text_file_offset..], image.text_byte_length, caller, 0u64, 0u64);
     require_ok(patch >= 1u64 && patch <= image.text_byte_length - 4u64 && patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
@@ -1307,7 +1341,8 @@ machine text_has_pair(
     index: u64
 ) -> bool8
     requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     transition index + 1u64 < byte_length {
         false -> false,
         true ->
@@ -1325,7 +1360,8 @@ machine text_has_u32(
     index: u64
 ) -> bool8
     requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     transition index + 3u64 < byte_length {
         false -> false,
         true -> {
@@ -1345,7 +1381,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let pkg_key: [u8; 32] = [
         21u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -1904,7 +1941,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         index: u64
     )
         requires index <= 64
-        terminates by 64 - index {
+        terminates by 64 - index
+    {
         transition index < 64 {
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {
@@ -1923,7 +1961,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         count: u64
     )
         requires count == 9 || count == 64
-        crashes? Trap {
+        crashes? Trap
+    {
         state_bufs.publish_input.param_count = count;
         state_bufs.publish_input.machines[1].param_count = count;
         state_bufs.publish_input.machines[1].result.id = count;
@@ -1945,7 +1984,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
             @mutable state_bufs.inspection
         );
         require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
-        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.count == count);
+        require_ok(|driver|::allocation_summary(@state_bufs.bridge_workspace.pipeline_workspace).argument_count == count);
 
         let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @state_bufs.psiart_bytes[..artifact.written],
@@ -1963,7 +2002,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         state_bufs: @mutable PsiartMultifuncTestBufs,
         bits: u16
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
             @state_bufs.publish_input,
             @mutable state_bufs.publish_scratch,
@@ -1986,7 +2026,8 @@ public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_nati
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a sealed PSIART v4 artifact exercising INTEGER_WIDEN, INTEGER_BITWISE_NOT,
     // BOOLEAN_NOT, and SATURATING_INTEGER_ADD through all 5 canonical native stages.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2123,7 +2164,8 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 2-machine sealed PSIART v4 artifact with a 2-parameter helper:
     //   machine 1 (root::main): v1 = 19u64; v2 = 23u64; v3 = call add2(v1, v2); return v3
     //   machine 2 (root::add2(a: u64, b: u64)): v3 = a +% b; return v3
@@ -2331,7 +2373,8 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 3-block signed i64 PSIART v4 artifact:
     //   block 1: v1 = -1i64 (0xFFFF_FFFF_FFFF_FFFF); v2 = 0i64; v3 = (v1 < v2); branch v3 -> block 2 / block 3
     //   block 2: v4 = 1i64; return v4
@@ -2487,7 +2530,8 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 4-block diamond-phi PSIART v4 artifact (same shape emitted by
     // Stage 05..07 for `match` expressions):
     //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 -> block 2 / block 3
@@ -2707,7 +2751,8 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 4-block signed i64 loop with 2 loop-carried block parameters and a back-edge:
     //   block 1 (entry): v1 = -3i64; v2 = 0i64; jump block 2(v1, v2)
     //   block 2 (header, v3: i64, v4: i64): v5 = 5i64; v6 = (v3 < v5); branch v6 -> block 3 / block 4
@@ -2933,7 +2978,8 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: signed i64 saturating ADD/MUL + unsigned u64 saturating SUB through all 5 stages.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -3134,7 +3180,8 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: 0-param `root::main` calls `root::widen2(a: i8, b: u16) -> i64`,
     // which widens `a` via SEXT_I8 (36) and `b` via ZEXT_U16 (33) instead of COPY_I64.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -3333,7 +3380,8 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 2-machine PSIART v4 artifact where `root::main` calls `root::checked(x: u64) -> u64`:
     //   block 1: v2 = 10u64; v3 = (x < v2); branch v3 -> block 2 / block 3
     //   block 2: return x
@@ -3520,7 +3568,8 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Both arms pass five arguments to the same successor in different
     // orders. On the backedge, swap the first two and retain the rest.
     // Selection needs one temporary for the swap and no identity copies.
@@ -3778,7 +3827,8 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Publish a 2-machine PSIART v4 artifact exercising:
     //   - narrow wrapping u8 addition (normalized via ZEXT 8)
     //   - narrow u8 bitwise NOT (normalized via ZEXT 8)
@@ -4075,7 +4125,8 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The three narrow operations each occupy one row through selection.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -4339,7 +4390,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable params: [|scalar_body|::ScalarValue; 1];
     mutable args: [u64; 4] = [1, 1025, 1026, 1027];
     let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
@@ -4418,7 +4470,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         index: u64
     )
         requires index <= ops.length
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         transition index < ops.length {
             true -> {
                 let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: index + 1, scalar_type: |scalar_body|::unsigned_type(8) };
@@ -4434,7 +4487,8 @@ public machine test_dense_value_capacity_and_invalid_references(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable params: [|scalar_body|::ScalarValue; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable ops: [|scalar_body|::ScalarOperation; 1];
     mutable args: [u64; 1];
@@ -4520,7 +4574,8 @@ public machine test_dense_value_capacity_and_invalid_references(
         index: u64
     )
         requires index <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition index < rows.length {
             true -> {
                 rows[index].id = 3146 + index * 256;
@@ -4535,7 +4590,8 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable params: [|scalar_body|::ScalarValue; 1];
     mutable args: [u64; 5] = [33, 44, 55, 66, 77];
     mutable ops: [|scalar_body|::ScalarOperation; 6];
@@ -4615,7 +4671,8 @@ public machine test_checked_mutual_transfers_reach_linux_emission(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     direct_call_input(bufs);
     bufs.publish_input.machines[0].promises.termination = false;
     bufs.publish_input.machines[1].promises.termination = false;
