@@ -2407,10 +2407,9 @@ machine finish_scalar_return(
         _ -> {
             let callers: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
             let caller: u64 = fidx - 1u64;
-            match {
-                caller >= callers.length -> yield_op(RunEvent::Malformed { code: 125u8 }),
-                !callers[caller].has_scalar_result -> cont_op(),
-                _ -> {
+            match !callers[caller].has_scalar_result {
+                true -> cont_op(),
+                false -> {
                     let result_id: u64 = callers[caller].result_value_id;
                     match |st|::frame_set_scalar(vm, result_id, value) {
                         true -> cont_op(),
@@ -2441,10 +2440,9 @@ machine finish_structural_return(
         _ -> {
             let callers: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
             let caller: u64 = fidx - 1u64;
-            match {
-                caller >= callers.length -> yield_op(RunEvent::Malformed { code: 128u8 }),
-                !callers[caller].has_struct_result -> cont_op(),
-                _ -> {
+            match !callers[caller].has_struct_result {
+                true -> cont_op(),
+                false -> {
                     let place: u64 = callers[caller].result_place_id;
                     let start: u64 = callers[caller].result_qualification_start;
                     match |st|::frame_set_place(vm, place, value) && bind_result_qualifications(semantic, vm, place, start) {

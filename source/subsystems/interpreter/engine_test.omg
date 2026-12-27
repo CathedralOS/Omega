@@ -12623,3 +12623,590 @@ public machine test_activation_claim_ops(
     run_claim_malformed_after_split(bufs, 1u8);
     run_claim_malformed_after_split(bufs, 2u8);
 }
+
+machine write_empty_record_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    multiplicity: u8
+)
+    crashes? Trap
+{
+    let fields_off: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
+    let end_off: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: fields_off,
+        payload_end: end_off,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: multiplicity,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_RECORD_PACKED,
+                declares_requires: false,
+                offset: fields_off,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine write_ref_type_row(
+    bufs: @mutable EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    target_type: u64,
+    target_access: u8
+)
+    crashes? Trap
+{
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        target_type: target_type,
+        target_access: target_access,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_REFERENCE,
+                declares_requires: false,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine run_content_access_module(
+    bufs: @mutable EngineTestBufs,
+    semantic_length: u64,
+    structural_type_count: u64,
+    access_plan_count: u64,
+    allow_init_malformed: bool8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    require_ok(semantic_length <= 4096u64);
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+    summary.counts.structural_type_count = structural_type_count;
+    summary.counts.access_view_plan_count = access_plan_count;
+    let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
+    let outcome: |eng|::RunEvent = match init_status == |eng|::INIT_OK {
+        true -> drive_content_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm),
+        false -> {
+            require_ok(allow_init_malformed && init_status == |eng|::INIT_ERR_MALFORMED);
+            |eng|::RunEvent::Malformed { code: init_status }
+        }
+    };
+    outcome
+
+    machine drive_content_fixture(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        summary: @|mi|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        catalog_bufs: @|st|::CatalogBuffers,
+        vm: @mutable |st|::InterpreterState
+    ) -> |eng|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        let selected_outcome: |eng|::RunEvent = match vm.frame_depth > 0u64 && vm.frame_depth <= vm.frames.length {
+            false -> |eng|::RunEvent::CompleteUnit,
+            true -> {
+                let fidx: u64 = vm.frame_depth - 1u64;
+                let active_frame: |st|::CallFrame = vm_frame(vm, fidx);
+                let ops_rem: u64 = active_frame.ops_remaining;
+                let outcome: |eng|::OpOutcome = match {
+                    active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                    ops_rem > 0u64 -> fixture_operation(semantic, identities, summary, tables, catalog_bufs, vm, fidx),
+                    _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
+                };
+                match outcome.kind == 2u8 {
+                    true -> outcome.event,
+                    false -> drive_content_fixture(semantic, identities, summary, tables, catalog_bufs, vm)
+                }
+            }
+        };
+        selected_outcome
+    }
+}
+
+machine write_valid_content_derivation(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    bad_algebra_tag: bool8
+) {
+    _ = |wire|::write_u32(writer, bytes, 1u32);
+    // Conservation: algebra + left term + right term.
+    let algebra_tag: u8 = match bad_algebra_tag {
+        true -> 9u8,
+        false -> 1u8
+    };
+    _ = |wire|::write_u8(writer, bytes, algebra_tag);
+    _ = |wire|::write_u32(writer, bytes, 1u32);
+    _ = |wire|::write_u8(writer, bytes, 97u8);
+    // Left projection body: domain_id=1, fingerprint=2, place(v1, root=1, 0 segs).
+    _ = |wire|::write_u8(writer, bytes, 1u8);
+    _ = |wire|::write_id(writer, bytes, 1u64);
+    _ = |wire|::write_u64(writer, bytes, 2u64);
+    _ = |wire|::write_u8(writer, bytes, 1u8);
+    _ = |wire|::write_id(writer, bytes, 1u64);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    // Right projection body.
+    _ = |wire|::write_u8(writer, bytes, 1u8);
+    _ = |wire|::write_id(writer, bytes, 1u64);
+    _ = |wire|::write_u64(writer, bytes, 2u64);
+    _ = |wire|::write_u8(writer, bytes, 1u8);
+    _ = |wire|::write_id(writer, bytes, 1u64);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    // roots=0, ancestry=0, inputs=0, outputs=0, custody=0.
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u8(writer, bytes, 0u8);
+}
+
+machine begin_transform_content_fixture(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    op_count: u32,
+    out_blocks_off: @mutable u64
+) -> u64
+    crashes? Trap
+{
+    reset_entry_literal_places(case_bufs);
+    write_empty_record_type(case_bufs, writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable case_bufs.semantic[..], 0u32);
+    $out_blocks_off = writer.offset;
+    write_block_prefix(writer, @mutable case_bufs.semantic[..], 10u64, op_count);
+    write_op_header_struct(writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 10u64);
+    _ = |wire|::write_u8(writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(writer, @mutable case_bufs.semantic[..]);
+    empty_off
+}
+
+machine finish_content_access_fixture(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    empty_off: u64,
+    blocks_off: u64,
+    structural_type_count: u64,
+    access_plan_count: u64,
+    allow_init_malformed: bool8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    write_return_unit_terminator(writer, @mutable case_bufs.semantic[..], 900u64);
+    let end_off: u64 = writer.offset;
+    require_ok(end_off <= 4096u64);
+    register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+    run_content_access_module(case_bufs, end_off, structural_type_count, access_plan_count, allow_init_malformed)
+}
+
+machine run_transform_content_move_ok(
+    case_bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = begin_transform_content_fixture(case_bufs, @mutable writer, 2u32, @mutable blocks_off);
+    write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 125u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 1u32);
+    write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 1u64, 0u64, false);
+    require_ok(is_complete_unit(outcome));
+    let slots: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@case_bufs.vm.places);
+    require_ok(slots.length >= 2u64);
+    let slot0_moved: bool8 = slots[0u64].id == 2u64 && slots[0u64].binding.type_id == 10u64 && slots[0u64].binding.owned_multiplicity == |tags|::MULTIPLICITY_AFFINE;
+    let slot1_moved: bool8 = slots[0u64].id == 0u64 && slots[1u64].id == 2u64 && slots[1u64].binding.type_id == 10u64 && slots[1u64].binding.owned_multiplicity == |tags|::MULTIPLICITY_AFFINE;
+    require_ok(slot0_moved || slot1_moved);
+}
+
+machine run_transform_content_nonempty(
+    case_bufs: @mutable EngineTestBufs,
+    expect_unavailable: bool8,
+    parent_access: u8,
+    bad_algebra_tag: bool8,
+    trailing_byte: bool8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = begin_transform_content_fixture(case_bufs, @mutable writer, 3u32, @mutable blocks_off);
+    write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 10u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 3u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 125u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 1u32);
+    write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 1u32);
+    write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 2u64, parent_access);
+    write_valid_content_derivation(@mutable writer, @mutable case_bufs.semantic[..], bad_algebra_tag);
+    match trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 1u64, 0u64, !expect_unavailable);
+    match expect_unavailable {
+        true -> require_ok(is_unavailable(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
+}
+
+machine run_transform_content_bad_counts(
+    case_bufs: @mutable EngineTestBufs,
+    source_count: u32,
+    parent_count: u32,
+    write_derivation: bool8,
+    source_access: u8,
+    result_multiplicity: u8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = begin_transform_content_fixture(case_bufs, @mutable writer, 2u32, @mutable blocks_off);
+    write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 10u64, result_multiplicity);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 125u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], source_count);
+    match source_count >= 1u32 {
+        true -> write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, source_access),
+        false -> {}
+    };
+    match source_count >= 2u32 {
+        true -> write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, source_access),
+        false -> {}
+    };
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], parent_count);
+    match parent_count >= 1u32 {
+        true -> write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED),
+        false -> {}
+    };
+    match write_derivation {
+        true -> write_valid_content_derivation(@mutable writer, @mutable case_bufs.semantic[..], false),
+        false -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+        }
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 1u64, 0u64, true);
+    require_ok(is_malformed(outcome));
+}
+
+public machine test_transform_content_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    run_transform_content_move_ok(bufs);
+    run_transform_content_nonempty(bufs, true, |tags|::ACCESS_OWNED, false, false);
+    run_transform_content_nonempty(bufs, false, |tags|::ACCESS_SHARED_BORROW, false, false);
+    run_transform_content_nonempty(bufs, false, |tags|::ACCESS_OWNED, true, false);
+    run_transform_content_nonempty(bufs, false, |tags|::ACCESS_OWNED, false, true);
+    run_transform_content_bad_counts(bufs, 0u32, 0u32, false, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_AFFINE);
+    run_transform_content_bad_counts(bufs, 2u32, 0u32, false, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_AFFINE);
+    run_transform_content_bad_counts(bufs, 1u32, 1u32, false, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_AFFINE);
+    run_transform_content_bad_counts(bufs, 1u32, 0u32, true, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_AFFINE);
+    run_transform_content_bad_counts(bufs, 1u32, 0u32, false, |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE);
+    run_transform_content_bad_counts(bufs, 1u32, 0u32, false, |tags|::ACCESS_OWNED, |tags|::MULTIPLICITY_UNRESTRICTED);
+}
+
+machine run_access_ref_case(
+    case_bufs: @mutable EngineTestBufs,
+    expect_unavailable: bool8,
+    source_place: u64,
+    source_access: u8,
+    result_type: u64,
+    result_access: u8,
+    result_multiplicity: u8,
+    resident_flag: u8,
+    resident_id: u64,
+    trailing_byte: bool8,
+    plan_count: u64,
+    plan_schema: u64
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    reset_entry_literal_places(case_bufs);
+    write_empty_record_type(case_bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    write_ref_type_row(case_bufs, 1u64, 20u64, 30u64, result_access);
+    case_bufs.tables.access_view_plans[0u64] = |access_calling|::AccessViewPlanRow { carrier: 30u64, schema: plan_schema, .. };
+    case_bufs.tables.access_view_plans[1u64] = |access_calling|::AccessViewPlanRow { carrier: 30u64, schema: plan_schema, .. };
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable case_bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable case_bufs.semantic[..], 10u64, 2u32);
+    write_op_header_struct(@mutable writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 10u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    write_structural_result(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, result_type, result_multiplicity);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 120u8);
+    write_whole_struct_arg(@mutable writer, @mutable case_bufs.semantic[..], source_place, source_access);
+    _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], resident_flag);
+    match resident_flag == 1u8 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], resident_id);
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 3u64);
+            _ = |wire|::write_id(@mutable writer, @mutable case_bufs.semantic[..], 4u64);
+        },
+        false -> {}
+    };
+    match trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable case_bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(@mutable writer, @mutable case_bufs.semantic[..]);
+    let outcome: |eng|::RunEvent = finish_content_access_fixture(case_bufs, @mutable writer, empty_off, blocks_off, 2u64, plan_count, !expect_unavailable);
+    case_bufs.tables.access_view_plans[0u64] = |access_calling|::AccessViewPlanRow { .. };
+    case_bufs.tables.access_view_plans[1u64] = |access_calling|::AccessViewPlanRow { .. };
+    match expect_unavailable {
+        true -> require_ok(is_unavailable(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
+}
+
+public machine test_establish_access_reference_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // Valid resident=0 forms (SharedBorrow->SharedBorrow, MutableBorrow->SharedBorrow) fail closed as Unavailable.
+    run_access_ref_case(
+        bufs,
+        true,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        true,
+        1u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    // resident=1 (valid IDs and zero ID), invalid resident flag, trailing byte.
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        1u8,
+        1u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        1u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        2u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        true,
+        1u64,
+        10u64
+    );
+    // Ownership/access/result/plan validation failures.
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_OWNED,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        99u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_LINEAR,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        10u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        0u64,
+        10u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        1u64,
+        99u64
+    );
+    run_access_ref_case(
+        bufs,
+        false,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        20u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8,
+        0u64,
+        false,
+        2u64,
+        10u64
+    );
+}
