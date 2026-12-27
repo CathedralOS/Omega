@@ -5899,11 +5899,12 @@ public machine test_nested_bool_phi_join_false_arm_refuses()
     |ir|::lowered_program_release(move program);
 }
 
-// Nested immutable record projection (`cur.path`) passed to a callee requiring
+// Nested record projection (`cur.path`) passed to a callee requiring
 // `b.start <= pool.length` and `b.len <= pool.length - b.start`:
-// mode 0: guards `cur.path.start <= pool.length` and `cur.path.len <= pool.length - cur.path.start` -> admits.
-// mode 1: guards `cur.other.start`/`cur.other.len` but passes `cur.path` -> refuses.
-// mode 2: `cur` is mutable -> refuses.
+// mode 0: immutable `cur`, guards `cur.path.start <= pool.length` and `cur.path.len <= pool.length - cur.path.start` -> admits.
+// mode 1: immutable `cur`, guards `cur.other.start`/`cur.other.len` but passes `cur.path` -> refuses.
+// mode 2: mutable `cur` with an intervening write to `cur.path` before the call -> refuses.
+// mode 3: mutable `cur` with no intervening write before the call -> admits (history-verified).
 machine build_nested_immutable_record_projection_program(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
@@ -5940,7 +5941,7 @@ machine build_nested_immutable_record_projection_program(
 
     // Machine 1 (`caller`): (pool: @[u8], cur: CaptureEntry) -> u64
     let m1_pool: u32 = |ir|::append_local(program, 1000u32, ref_slice_ty, true, false);
-    let m1_cur: u32 = |ir|::append_local(program, 1001u32, entry_ty, true, mode == 2u8);
+    let m1_cur: u32 = |ir|::append_local(program, 1001u32, entry_ty, true, mode == 2u8 || mode == 3u8);
     let guard_field: u32 = match mode == 1u8 {
         true -> 1u32,
         false -> 0u32
@@ -5969,6 +5970,14 @@ machine build_nested_immutable_record_projection_program(
     let cmp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LE, |types|::TYPE_BOOL, glen1, remaining, 0u64);
 
     let b_call: u32 = |ir|::append_block(program);
+    match mode == 2u8 {
+        true -> {
+            let lcur_w: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
+            let other_span: u32 = |ir|::append_inst(program, b_call, |ir|::OP_FIELD_READ, span_ty, lcur_w, 1u32, 0u64);
+            _ = |ir|::append_inst(program, b_call, |ir|::OP_FIELD_WRITE, span_ty, lcur_w, other_span, 0u64);
+        },
+        false -> {}
+    };
     let lpool2: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m1_pool, 0u32, 0u64);
     let lcur3: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
     let cpath: u32 = |ir|::append_inst(program, b_call, |ir|::OP_FIELD_READ, span_ty, lcur3, 0u32, 0u64);
@@ -6051,6 +6060,17 @@ public machine test_nested_immutable_record_projection_mutable_outer_refuses()
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
+    |ir|::lowered_program_release(move program);
+}
+
+public machine test_nested_record_projection_unmodified_mutable_outer_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    build_nested_immutable_record_projection_program(@mutable program, 3u8);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
