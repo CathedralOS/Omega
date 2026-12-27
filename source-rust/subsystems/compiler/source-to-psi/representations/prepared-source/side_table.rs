@@ -1404,7 +1404,6 @@ impl PreparedSideTable {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn register_specialization_with_arg_refs(
         &mut self,
         declaration_symbol_id: u32,

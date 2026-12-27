@@ -151,14 +151,16 @@ impl CheckedProgram {
             terminal_psi::TerminalModule::declarations(),
         );
         let (prepared, semantic_facts) = finalize_publication_module(
-            purpose,
-            &[],
+            FinalizePublicationRequest {
+                purpose,
+                waits: &[],
+                optimization: self.optimization.as_ref(),
+                semantic_facts: self.semantic_facts.as_ref(),
+                pre_encoded,
+                lowered_instructions,
+            },
             module,
             self.seals.clone(),
-            self.optimization.as_ref(),
-            self.semantic_facts.as_ref(),
-            pre_encoded,
-            lowered_instructions,
         )?;
         let _ = self.cached_identity.set(prepared.module.identity());
         self.semantic_facts = semantic_facts;
@@ -429,17 +431,28 @@ impl CheckedPublicationModule {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finalize_publication_module(
+struct FinalizePublicationRequest<'a> {
     purpose: PublicationPurpose,
-    waits: &[terminal_codec::BuildTransfer],
-    mut module: terminal_psi::TerminalModule,
-    seals: EvidenceSealList,
-    optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
-    semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
+    waits: &'a [terminal_codec::BuildTransfer],
+    optimization: Option<&'a terminal_codec::PsiOptimizationExecutionRecord>,
+    semantic_facts: Option<&'a Arc<CheckedSemanticFacts>>,
     pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
     lowered_instructions: u64,
+}
+
+fn finalize_publication_module(
+    request: FinalizePublicationRequest<'_>,
+    mut module: terminal_psi::TerminalModule,
+    seals: EvidenceSealList,
 ) -> Result<(CheckedPublicationModule, Option<Arc<CheckedSemanticFacts>>), PublicationError> {
+    let FinalizePublicationRequest {
+        purpose,
+        waits,
+        optimization,
+        semantic_facts,
+        pre_encoded,
+        lowered_instructions,
+    } = request;
     let (withheld, any_withheld) =
         withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
     let semantic_facts = match (semantic_facts, withheld.is_empty()) {
@@ -511,14 +524,16 @@ fn prepare(
     let lowered_instructions = elaboration.lowered_instruction_count();
     let module = clone_terminal_module(&elaboration.module);
     let (prepared, _) = finalize_publication_module(
-        purpose,
-        waits,
+        FinalizePublicationRequest {
+            purpose,
+            waits,
+            optimization,
+            semantic_facts,
+            pre_encoded,
+            lowered_instructions,
+        },
         module,
         seals,
-        optimization,
-        semantic_facts,
-        pre_encoded,
-        lowered_instructions,
     )?;
     Ok(prepared)
 }

@@ -1140,24 +1140,34 @@ fn body_child_const_id(
     ConstValueId::new(prepared.spec_expr_consts[consts_offset + local as usize])
 }
 
+pub(super) struct BodyConstEvalScope<'a> {
+    pub(super) spec_base: u32,
+    pub(super) spec_count: u32,
+    pub(super) consts_offset: usize,
+    pub(super) owner_symbol_id: u32,
+    pub(super) spec_const_env: &'a [(SymbolId, ConstValueId)],
+}
+
 /// Bottom-up constant evaluator for expressions inside a specialized machine body.
 ///
 /// Called in reverse pre-order (children before parents) so child constant IDs are
 /// read directly from `prepared.spec_expr_consts` in O(1) without allocating a
 /// whole-program `FoldIndex` or polluting `prepared.expression_consts`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn fold_body_expression_const(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
     expression_slot: u32,
     expr_node: &ExpressionNode,
-    spec_base: u32,
-    spec_count: u32,
-    consts_offset: usize,
-    owner_symbol_id: u32,
-    spec_const_env: &[(SymbolId, ConstValueId)],
+    scope: BodyConstEvalScope<'_>,
 ) -> Option<ConstValueId> {
+    let BodyConstEvalScope {
+        spec_base,
+        spec_count,
+        consts_offset,
+        owner_symbol_id,
+        spec_const_env,
+    } = scope;
     let IndexedPreparationInputs {
         syntax,
         dense_index,

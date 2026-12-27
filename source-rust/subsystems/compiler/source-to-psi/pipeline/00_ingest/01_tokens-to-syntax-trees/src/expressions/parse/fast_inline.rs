@@ -2,6 +2,14 @@
 
 use super::*;
 
+pub(super) struct InlineExprFrame {
+    pub(super) mode: ExprMode,
+    pub(super) context: ExpressionContext,
+    pub(super) flags: u8,
+    pub(super) depth: u16,
+    pub(super) base: usize,
+}
+
 impl Machine {
     /// Unified iterative Pratt expression parser: handles logical, comparison,
     /// membership (`in`), bitwise, shift (`<<`, `>>`), and arithmetic chains in
@@ -25,11 +33,13 @@ impl Machine {
             InlineStep::Value(expr) => {
                 let result = self.continue_expr_inline(
                     syntax_trees,
-                    mode,
-                    context,
-                    flags,
-                    depth,
-                    base,
+                    InlineExprFrame {
+                        mode,
+                        context,
+                        flags,
+                        depth,
+                        base,
+                    },
                     expr,
                     input,
                 );
@@ -57,18 +67,20 @@ impl Machine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn continue_expr_inline<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mode: ExprMode,
-        context: ExpressionContext,
-        mut flags: u8,
-        depth: u16,
-        base: usize,
+        frame: InlineExprFrame,
         mut expression: ExpressionHandle,
         input: &mut Input<'tokens, 'source>,
     ) -> InlineStep {
+        let InlineExprFrame {
+            mode,
+            context,
+            mut flags,
+            depth,
+            base,
+        } = frame;
         let prev_inline_base = self.inline_op_base;
         self.inline_op_base = base;
 
