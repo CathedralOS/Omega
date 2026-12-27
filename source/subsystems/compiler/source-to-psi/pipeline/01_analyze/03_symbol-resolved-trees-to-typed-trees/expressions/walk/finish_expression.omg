@@ -525,7 +525,7 @@ machine finish_expression_type(
                                                 }
                                             }
                                         },
-                                        has_binding_domains && !math && !scoped && |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) && (|domains|::supplied_domain(@tables.expressions, resolved, expression.left, typed) != 0 || |domains|::supplied_domain(@tables.expressions, resolved, expression.right, typed) != 0) && !(|queries|::comparison_operator(expression.operator) && (|ops|::integer_literal(tables, expression.left) || |ops|::integer_literal(tables, expression.right))) -> {
+                                        has_binding_domains && !math && !scoped && |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) && |domains|::needs_declared_operator(@tables.expressions, resolved, expression.operator, expression.left, expression.right, typed) && !(|queries|::comparison_operator(expression.operator) && (|ops|::integer_literal(tables, expression.left) || |ops|::integer_literal(tables, expression.right))) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
                                             |tside|::TYPE_NONE
                                         },

@@ -9315,7 +9315,12 @@ public machine test_policy_binary_supplied_domain_twins()
                                         @mutable tables.expressions,
                                         2,
                                         |exprs|::ExpressionNode::Binary {
-                                            expression: |exprs|::TableBinaryExpression { left: make_handle(5), right: make_handle(5), .. }
+                                            expression: |exprs|::TableBinaryExpression {
+                                                operator: |exprs|::BinaryOperator::Equal,
+                                                left: make_handle(5),
+                                                right: make_handle(5),
+                                                ..
+                                            }
                                         }
                                     );
                                     |exprs|::expr_nodes_set(
@@ -9370,8 +9375,8 @@ public machine test_policy_binary_supplied_domain_twins()
                                             require_ok(|tside|::is_ok(@typed));
 
                                             // Negative twins: bool comparison, plain binary, and domain-removing cast supply no domain.
-                                            // Plain binary defers to Stage 05/06 (`domain_source_deferred`), while a domain-removing
-                                            // cast refuses DOMAIN_CONSTRAINT directly in Stage 03.
+                                            // Builtin/plain binary expressions and domain-removing casts both refuse
+                                            // DOMAIN_CONSTRAINT directly in Stage 03 (`#29416`).
                                             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(2), @typed) == 0);
                                             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(3), @typed) == 0);
                                             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(4), @typed) == 0);
@@ -9385,7 +9390,15 @@ public machine test_policy_binary_supplied_domain_twins()
                                                 |tside|::TypeEvidence::BindingDomain { expected: dom_sym, supplied: 0, assigned: false },
                                                 @mutable typed
                                             );
-                                            require_ok(|tside|::is_ok(@typed));
+                                            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                            require_ok(
+                                                match typed.refusal.evidence {
+                                                    |tside|::TypeEvidence::BindingDomain { expected, supplied, assigned } ->
+                                                        expected == dom_sym && supplied == 0u32 && !assigned,
+                                                    _ -> false
+                                                }
+                                            );
+                                            typed.refusal = |tside|::TypeRefusal { .. };
                                             |domains|::check_binding_domain(
                                                 @domain_pool,
                                                 @tables,
@@ -9402,6 +9415,547 @@ public machine test_policy_binary_supplied_domain_twins()
                                     };
                                 }
                             };
+                        }
+                    };
+                    |tside|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
+public machine test_policy_domain_binary_unary_and_operator_twins()
+    satisfies PolicyBinarySuppliedDomainTests::run
+    crashes? Trap
+{
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            |rside|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+            let mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "numeric_policy");
+            let mod_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_name, true, 0, 0, 14);
+            let wrap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Wrapping");
+            let wrap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_sym, wrap_name, true, 0, 0, 8);
+            let sat_name: u32 = |rside|::intern_name(@mutable resolved.names, "Saturating");
+            let sat_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_sym, sat_name, true, 0, 0, 10);
+            let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "AtLeast100");
+            let other_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, other_name, true, 0, 0, 10);
+            let op_name: u32 = |rside|::intern_name(@mutable resolved.names, "add");
+            let op_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, op_name, true, 0, 0, 3);
+            let wrap_local: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_LOCAL,
+                |rside|::ROOT_SYMBOL,
+                |rside|::intern_name(@mutable resolved.names, "aw"),
+                false,
+                0,
+                0,
+                2
+            );
+            let sat_local: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_LOCAL,
+                |rside|::ROOT_SYMBOL,
+                |rside|::intern_name(@mutable resolved.names, "bs"),
+                false,
+                0,
+                0,
+                2
+            );
+            let plain_local: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_LOCAL,
+                |rside|::ROOT_SYMBOL,
+                |rside|::intern_name(@mutable resolved.names, "pl"),
+                false,
+                0,
+                0,
+                2
+            );
+            let other_local: u32 = |rside|::insert_symbol_raw(
+                @mutable resolved,
+                |rside|::KIND_LOCAL,
+                |rside|::ROOT_SYMBOL,
+                |rside|::intern_name(@mutable resolved.names, "ot"),
+                false,
+                0,
+                0,
+                2
+            );
+            require_ok(mod_sym != 0u32 && wrap_sym != 0u32 && sat_sym != 0u32 && other_sym != 0u32 && op_sym != 0u32);
+            require_ok(wrap_local != 0u32 && sat_local != 0u32 && plain_local != 0u32 && other_local != 0u32);
+
+            match |tside|::typed_syntax_side_table_create() {
+                |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
+                    _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
+                    let mod_slot: u64 = match mod_sym > 0u32 {
+                        true -> (mod_sym - 1u32) as u64,
+                        false -> {
+                            require_ok(false);
+                            0u64
+                        }
+                    };
+                    let wrap_slot: u64 = match wrap_local > 0u32 {
+                        true -> (wrap_local - 1u32) as u64,
+                        false -> {
+                            require_ok(false);
+                            0u64
+                        }
+                    };
+                    let sat_slot: u64 = match sat_local > 0u32 {
+                        true -> (sat_local - 1u32) as u64,
+                        false -> {
+                            require_ok(false);
+                            0u64
+                        }
+                    };
+                    let other_slot: u64 = match other_local > 0u32 {
+                        true -> (other_local - 1u32) as u64,
+                        false -> {
+                            require_ok(false);
+                            0u64
+                        }
+                    };
+                    |tside|::numeric_policy_modules_set(@mutable typed, mod_slot, true);
+                    |type_declarations|::set_sym_type(@mutable typed, wrap_local, |tside|::TYPE_I32);
+                    |type_declarations|::set_sym_type(@mutable typed, sat_local, |tside|::TYPE_I32);
+                    |type_declarations|::set_sym_type(@mutable typed, plain_local, |tside|::TYPE_I32);
+                    |type_declarations|::set_sym_type(@mutable typed, other_local, |tside|::TYPE_I32);
+                    |tside|::binding_domains_set(@mutable typed, wrap_slot, wrap_sym);
+                    |tside|::binding_domains_set(@mutable typed, sat_slot, sat_sym);
+                    |tside|::binding_domains_set(@mutable typed, other_slot, other_sym);
+                    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BINDING_DOMAINS, wrap_slot);
+
+                    match |trees|::syntax_tree_tables_create() {
+                        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                            |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
+                            tables.text.sources[0].generation = 1;
+                            tables.expressions.count = 18;
+                            // 0: aw (Wrapping), 1: bs (Saturating), 2: 0 (plain int), 3: ot (AtLeast100), 4: true (plain bool)
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. },.. });
+                            |rside|::expr_syms_set(@mutable resolved, 0, wrap_local);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 1, |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. },.. });
+                            |rside|::expr_syms_set(@mutable resolved, 1, sat_local);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 2, |exprs|::ExpressionNode::Integer { slot: 0u32 });
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 3, |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. },.. });
+                            |rside|::expr_syms_set(@mutable resolved, 3, other_local);
+                            |exprs|::expr_nodes_set(@mutable tables.expressions, 4, |exprs|::ExpressionNode::Boolean { value: true });
+                            // 5: aw + 0, 6: 0 + aw, 7: aw + aw, 8: aw << bs, 9: aw >> bs, 10: ~aw
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                5,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(0),
+                                        right: make_handle(2),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                6,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(2),
+                                        right: make_handle(0),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                7,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(0),
+                                        right: make_handle(0),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                8,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::ShiftLeft,
+                                        left: make_handle(0),
+                                        right: make_handle(1),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                9,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::ShiftRight,
+                                        left: make_handle(0),
+                                        right: make_handle(1),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                10,
+                                |exprs|::ExpressionNode::Unary {
+                                    expression: |exprs|::TableUnaryExpression {
+                                        operator: |exprs|::UnaryOperator::BitwiseNot,
+                                        operand: make_handle(0)
+                                    }
+                                }
+                            );
+                            // 11: 0 - 0 (known plain), 12: ~0 (known plain), 13: !true (known plain), 14: aw == bs (known plain bool)
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                11,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Subtract,
+                                        left: make_handle(2),
+                                        right: make_handle(2),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                12,
+                                |exprs|::ExpressionNode::Unary {
+                                    expression: |exprs|::TableUnaryExpression {
+                                        operator: |exprs|::UnaryOperator::BitwiseNot,
+                                        operand: make_handle(2)
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                13,
+                                |exprs|::ExpressionNode::Unary {
+                                    expression: |exprs|::TableUnaryExpression {
+                                        operator: |exprs|::UnaryOperator::LogicalNot,
+                                        operand: make_handle(4)
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                14,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Equal,
+                                        left: make_handle(0),
+                                        right: make_handle(1),
+                                        ..
+                                    }
+                                }
+                            );
+                            // 15: aw + bs (mismatched policies -> unknown), 16: 0 + ot (non-policy -> unknown), 17: declared operator binary (unknown)
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                15,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(0),
+                                        right: make_handle(1),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                16,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(2),
+                                        right: make_handle(3),
+                                        ..
+                                    }
+                                }
+                            );
+                            |exprs|::expr_nodes_set(
+                                @mutable tables.expressions,
+                                17,
+                                |exprs|::ExpressionNode::Binary {
+                                    expression: |exprs|::TableBinaryExpression {
+                                        operator: |exprs|::BinaryOperator::Add,
+                                        left: make_handle(2),
+                                        right: make_handle(2),
+                                        ..
+                                    }
+                                }
+                            );
+                            |tside|::call_targets_set(@mutable typed, 17, op_sym);
+
+                            // Positive twins: core policy propagation, shift-left-only policy, unary bitwise not, and comparison/logical plain results.
+                            let r5: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, @resolved, make_handle(5), @typed);
+                            let r6: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, @resolved, make_handle(6), @typed);
+                            let r7: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, @resolved, make_handle(7), @typed);
+                            let r8: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, @resolved, make_handle(8), @typed);
+                            let r9: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, @resolved, make_handle(9), @typed);
+                            let r10: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(10),
+                                @typed
+                            );
+                            let r11: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(11),
+                                @typed
+                            );
+                            let r12: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(12),
+                                @typed
+                            );
+                            let r13: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(13),
+                                @typed
+                            );
+                            let r14: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(14),
+                                @typed
+                            );
+                            let r15: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(15),
+                                @typed
+                            );
+                            let r16: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(16),
+                                @typed
+                            );
+                            let r17: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(
+                                @tables.expressions,
+                                @resolved,
+                                make_handle(17),
+                                @typed
+                            );
+                            require_ok(r5.known && r5.domain == wrap_sym && r6.known && r6.domain == wrap_sym && r7.known && r7.domain == wrap_sym);
+                            require_ok(r8.known && r8.domain == wrap_sym && r9.known && r9.domain == wrap_sym && r10.known && r10.domain == wrap_sym);
+                            require_ok(r11.known && r11.domain == 0u32 && r12.known && r12.domain == 0u32 && r13.known && r13.domain == 0u32 && r14.known
+                                && r14.domain == 0u32);
+                            require_ok(!r15.known && !r16.known && !r17.known);
+
+                            // Operator overload requirement checks matching calls/operators.rs::needs_declared_operator.
+                            require_ok(!|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::Add,
+                                make_handle(0),
+                                make_handle(2),
+                                @typed
+                            ));
+                            require_ok(!|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::Add,
+                                make_handle(0),
+                                make_handle(0),
+                                @typed
+                            ));
+                            require_ok(!|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::ShiftLeft,
+                                make_handle(0),
+                                make_handle(1),
+                                @typed
+                            ));
+                            require_ok(!|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::ShiftRight,
+                                make_handle(0),
+                                make_handle(1),
+                                @typed
+                            ));
+                            require_ok(|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::Add,
+                                make_handle(0),
+                                make_handle(1),
+                                @typed
+                            ));
+                            require_ok(|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::Equal,
+                                make_handle(0),
+                                make_handle(1),
+                                @typed
+                            ));
+                            require_ok(|domains|::needs_declared_operator(
+                                @tables.expressions,
+                                @resolved,
+                                |exprs|::BinaryOperator::Add,
+                                make_handle(2),
+                                make_handle(3),
+                                @typed
+                            ));
+
+                            match |strings|::string_pool_create() {
+                                |strings|::StringPoolCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |strings|::StringPoolCreateOutcome::Ok { pool as domain_pool_init } -> {
+                                    mutable domain_pool: |strings|::StringPool = move domain_pool_init;
+                                    |fixtures|::prepare(@mutable domain_pool, "aw");
+                                    // Positive binding: aw + 0 -> Wrapping, aw << bs -> Wrapping.
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(5),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(|tside|::is_ok(@typed));
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(8),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(|tside|::is_ok(@typed));
+                                    // Negative 1: plain binary (0 - 0) into Wrapping refuses DOMAIN_CONSTRAINT.
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(11),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                    require_ok(
+                                        match typed.refusal.evidence {
+                                            |tside|::TypeEvidence::BindingDomain { expected, supplied, assigned } ->
+                                                expected == wrap_sym && supplied == 0u32 && !assigned,
+                                            _ -> false
+                                        }
+                                    );
+                                    // Negative 2: policy binary (aw + 0) into plain local refuses DOMAIN_CONSTRAINT.
+                                    typed.refusal = |tside|::TypeRefusal { .. };
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        plain_local,
+                                        make_handle(5),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                    require_ok(
+                                        match typed.refusal.evidence {
+                                            |tside|::TypeEvidence::BindingDomain { expected, supplied, assigned } ->
+                                                expected == 0u32 && supplied == wrap_sym && !assigned,
+                                            _ -> false
+                                        }
+                                    );
+                                    // Negative 3: plain bitwise-not (~0) and logical-not (!true) into Wrapping refuse DOMAIN_CONSTRAINT.
+                                    typed.refusal = |tside|::TypeRefusal { .. };
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(12),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                    typed.refusal = |tside|::TypeRefusal { .. };
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(13),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                    // Negative 4: mismatched policy (Wrapping into Saturating) refuses DOMAIN_CONSTRAINT.
+                                    typed.refusal = |tside|::TypeRefusal { .. };
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        sat_local,
+                                        make_handle(0),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+                                    require_ok(
+                                        match typed.refusal.evidence {
+                                            |tside|::TypeEvidence::BindingDomain { expected, supplied, assigned } ->
+                                                expected == sat_sym && supplied == wrap_sym && !assigned,
+                                            _ -> false
+                                        }
+                                    );
+                                    // Negative 5: declared operator binary (17) remains deferred.
+                                    typed.refusal = |tside|::TypeRefusal { .. };
+                                    |domains|::check_binding_domain(
+                                        @domain_pool,
+                                        @tables,
+                                        @resolved,
+                                        wrap_local,
+                                        make_handle(17),
+                                        |tside|::TypeEvidence::Local,
+                                        @mutable typed
+                                    );
+                                    require_ok(|tside|::is_ok(@typed));
+                                    |strings|::string_pool_release(move domain_pool);
+                                }
+                            };
+                            |trees|::syntax_tree_tables_release(move tables);
                         }
                     };
                     |tside|::typed_syntax_side_table_release(move typed);
