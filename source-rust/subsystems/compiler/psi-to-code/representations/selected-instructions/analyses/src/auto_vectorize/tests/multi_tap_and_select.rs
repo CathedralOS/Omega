@@ -12,411 +12,100 @@ use selected_instructions::{
 use semantic_vocabulary::ObligationId;
 use target::{TargetProfile, X86FeatureSet, X86TargetFeature};
 
-struct LoopFixtureBuilder {
-    function: SelectedFunction,
-    structural: LegalizedStructuralContract,
-    constraints: SelectedConstraintKeys,
-    catalog: PreparedRegisterConstraintCatalog,
-    gpr_class: RegisterClassId,
-    u64_type: ScalarType,
-    provenance: SelectedInstructionProvenance,
-    next_inst_id: u32,
-}
-
-impl LoopFixtureBuilder {
-    fn new(target: NativeTarget, alias_src_with_dst: bool, constant_limit: Option<u64>) -> Self {
-        let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let constraints = env.selected_keys().clone();
-        let catalog = env.constraints().clone();
-        let gpr_class = row(&catalog, constraints.add_i64).unwrap().operands[0].class;
-        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let owner_op = OperationId::new(1).unwrap();
-        let provenance =
-            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![owner_op],
-                edges: Vec::new(),
-                work: Vec::new(),
-                obligations: Vec::new(),
-                values: Vec::new(),
-            });
-
-        let dst_place = PlaceId::new(1).unwrap();
-        let src_a_place = if alias_src_with_dst {
-            dst_place
-        } else {
-            PlaceId::new(2).unwrap()
-        };
-        let src_b_place = PlaceId::new(3).unwrap();
-        let src_c_place = PlaceId::new(4).unwrap();
-
-        // v0 = dst_ptr, v1 = src_a_ptr, v2 = src_b_ptr, v3 = src_c_ptr, v4 = limit, v5 = iv
-        let virtual_registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
-                    place: dst_place,
-                    parameter_index: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
-                    place: src_a_place,
-                    parameter_index: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(2),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
-                    place: src_b_place,
-                    parameter_index: 2,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(3),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
-                    place: src_c_place,
-                    parameter_index: 3,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(4),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 4,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(5),
-                scalar_type: u64_type,
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::BlockParameter {
-                    block: SelectedBlockId(0),
-                    source_value: ValueId::new(2).unwrap(),
-                    parameter_index: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-        ];
-
-        let mut next_inst_id = 1u32;
-        let mut alloc = || {
-            let id = SelectedInstructionId(next_inst_id);
-            next_inst_id += 1;
-            id
-        };
-
-        let header_src = BlockId::new(1).unwrap();
-        let body_src = BlockId::new(2).unwrap();
-        let exit_src = BlockId::new(3).unwrap();
-        let enter_edge = EdgeId::new(1).unwrap();
-        let exit_edge = EdgeId::new(2).unwrap();
-        let return_edge = EdgeId::new(4).unwrap();
-
-        let compare_inst = match constant_limit {
-            Some(bound) => build_inst(
-                alloc(),
-                Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(bound)),
-                },
-                constraints.compare_i64_immediate,
-                &[VirtualRegisterId(5)],
-                &catalog,
-                provenance.clone(),
-            )
-            .unwrap(),
-            None => build_inst(
-                alloc(),
-                Kind::CompareI64,
-                constraints.compare_i64,
-                &[VirtualRegisterId(5), VirtualRegisterId(4)],
-                &catalog,
-                provenance.clone(),
-            )
-            .unwrap(),
-        };
-        let branch_inst = build_inst(
-            alloc(),
-            Kind::ConditionalBranchU64LessThan,
-            constraints.conditional_branch,
-            &[],
-            &catalog,
-            provenance.clone(),
-        )
-        .unwrap();
-        let header_block = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(header_src),
-            instructions: vec![compare_inst],
-            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
-                instruction: branch_inst,
-                when_less: SelectedSuccessor {
-                    block: SelectedBlockId(1),
-                    source_target: body_src,
-                    psi_edge: Some(enter_edge),
-                    role: SelectedSuccessorRole::Semantic,
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_not_less: SelectedSuccessor {
-                    block: SelectedBlockId(2),
-                    source_target: exit_src,
-                    psi_edge: Some(exit_edge),
-                    role: SelectedSuccessorRole::Semantic,
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let body_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(body_src),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction: build_inst(
-                    alloc(),
-                    Kind::ReturnUnit,
-                    constraints.return_unit,
-                    &[],
-                    &catalog,
-                    provenance.clone(),
-                )
-                .unwrap(),
-                psi_return_edge: return_edge,
-            },
-        };
-        let exit_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(exit_src),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction: build_inst(
-                    alloc(),
-                    Kind::ReturnUnit,
-                    constraints.return_unit,
-                    &[],
-                    &catalog,
-                    provenance.clone(),
-                )
-                .unwrap(),
-                psi_return_edge: return_edge,
-            },
-        };
-
-        let structural = LegalizedStructuralContract {
-            result: None,
-            structural_types: Default::default(),
-            parameters: vec![
-                make_structural_param(1, 0, StructuralAccess::MutableBorrow, 1),
-                make_structural_param(2, 1, StructuralAccess::SharedBorrow, 2),
-                make_structural_param(3, 2, StructuralAccess::SharedBorrow, 2),
-                make_structural_param(4, 3, StructuralAccess::SharedBorrow, 2),
-            ],
-            structural_places: Vec::new(),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
-        };
-
-        let function = SelectedFunction {
-            contracts: Arc::new(SelectedFunctionContracts {
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: Default::default(),
-                structural: Some(structural.clone()),
-                structural_block_parameters: Vec::new(),
-                local_storage_slots: Vec::new(),
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
-                memory_accesses: Vec::new(),
-                boundary_settlements: Vec::new(),
-                virtual_registers,
-            }),
-            entry_block: SelectedBlockId(0),
-            blocks: vec![header_block, body_block, exit_block].into(),
-        };
-
-        Self {
-            function,
-            structural,
-            constraints,
-            catalog,
-            gpr_class,
-            u64_type,
-            provenance,
-            next_inst_id,
-        }
-    }
-
-    fn alloc_inst(&mut self) -> SelectedInstructionId {
-        let id = SelectedInstructionId(self.next_inst_id);
-        self.next_inst_id += 1;
-        id
-    }
-
-    fn push_gpr(&mut self, inst: SelectedInstructionId, operand: u16) -> VirtualRegisterId {
-        let id = VirtualRegisterId(self.function.virtual_registers.len() as u32);
-        self.function.virtual_registers.push(VirtualRegister {
-            id,
-            scalar_type: self.u64_type,
-            class: self.gpr_class,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: inst,
-                operand,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        });
-        id
-    }
-
-    fn emit_body(
+impl LoopBody<'_> {
+    fn load_indexed(
         &mut self,
-        kind: Kind,
-        key: RegisterConstraintKey,
-        inputs: &[VirtualRegisterId],
-        defines_output: bool,
-    ) -> (SelectedInstructionId, Option<VirtualRegisterId>) {
-        let inst_id = self.alloc_inst();
-        let mut operands = inputs.to_vec();
-        let output = if defines_output {
-            let out_reg = self.push_gpr(inst_id, operands.len() as u16);
-            operands.push(out_reg);
-            Some(out_reg)
-        } else {
-            None
-        };
-        let inst = build_inst(
-            inst_id,
-            kind,
-            key,
-            &operands,
-            &self.catalog,
-            self.provenance.clone(),
-        )
-        .unwrap();
-        self.function.blocks[1].instructions.push(inst);
-        (inst_id, output)
-    }
-
-    fn record_load_access(
-        &mut self,
-        instruction: SelectedInstructionId,
-        place: PlaceId,
-        byte_size: u32,
+        pointer: VirtualRegisterId,
+        index: VirtualRegisterId,
+        byte_size: u8,
         extent: Option<u64>,
-    ) {
+    ) -> VirtualRegisterId {
+        let loaded = self.define(
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size,
+                scale: byte_size,
+                signed: true,
+            },
+            self.keys.scaled_indexed_load.unwrap(),
+            &[pointer, index],
+        );
         let role = match extent {
             Some(bound) => SelectedMemoryAccessRole::ReadIndexedPrimitive {
                 index: ValueId::new(2).unwrap(),
-                stride: byte_size,
+                stride: u32::from(byte_size),
                 extent: Some(bound),
                 obligation: ObligationId::new(1).unwrap(),
                 accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
             },
             None => SelectedMemoryAccessRole::ReadPlace,
         };
-        self.function.memory_accesses.push(SelectedMemoryAccess {
-            instruction,
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            byte_offset: 0,
-            byte_count: byte_size,
-            role,
-        });
+        self.record_access(pointer, byte_size, role);
+        loaded
     }
 
-    fn record_store_access(
-        &mut self,
-        instruction: SelectedInstructionId,
-        place: PlaceId,
-        byte_size: u32,
-    ) {
-        self.function.memory_accesses.push(SelectedMemoryAccess {
-            instruction,
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            byte_offset: 0,
-            byte_count: byte_size,
-            role: SelectedMemoryAccessRole::WritePlace,
-        });
-    }
-
-    fn finish_backedge(&mut self, iv_next: VirtualRegisterId) {
-        let jump_inst = build_inst(
-            self.alloc_inst(),
-            Kind::Jump,
-            self.constraints.jump,
-            &[],
-            &self.catalog,
-            self.provenance.clone(),
-        )
-        .unwrap();
-        self.function.blocks[1].terminator = SelectedTerminator::Jump {
-            instruction: jump_inst,
-            successor: SelectedSuccessor {
-                block: SelectedBlockId(0),
-                source_target: BlockId::new(1).unwrap(),
-                psi_edge: Some(EdgeId::new(3).unwrap()),
-                role: SelectedSuccessorRole::Semantic,
-                bindings: vec![SelectedValueBinding {
-                    semantic: ValueBinding {
-                        parameter: ValueId::new(2).unwrap(),
-                        argument: ValueId::new(9).unwrap(),
-                        scalar_type: self.u64_type,
-                    },
-                    transport: SelectedValueTransport::Registers {
-                        argument: iv_next,
-                        parameter: VirtualRegisterId(5),
-                    },
-                }],
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
+    fn store_indexed(&mut self, byte_size: u8, value: VirtualRegisterId) {
+        let destination = VirtualRegisterId(0);
+        self.emit(
+            Kind::StoreIndexed {
+                byte_offset: 0,
+                byte_size,
+                scale: byte_size,
             },
-        };
+            self.keys.store_indexed.unwrap(),
+            &[destination, self.index, value],
+        );
+        self.record_access(destination, byte_size, SelectedMemoryAccessRole::WritePlace);
     }
 
-    fn into_parts(
-        self,
-    ) -> (
-        SelectedFunction,
-        LegalizedStructuralContract,
-        SelectedConstraintKeys,
-        PreparedRegisterConstraintCatalog,
-    ) {
-        (
-            self.function,
-            self.structural,
-            self.constraints,
-            self.catalog,
+    fn tap_index(&mut self, offset: u8) -> VirtualRegisterId {
+        self.define(
+            Kind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(u128::from(offset)),
+                obligation: ObligationId::new(u64::from(offset)).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([offset; 32]),
+            },
+            self.keys.add_i64_immediate,
+            &[self.index],
         )
+    }
+
+    fn compare_select(
+        &mut self,
+        compared: VirtualRegisterId,
+        bound: i128,
+        condition: SelectI64Condition,
+        when_true: VirtualRegisterId,
+        when_false: VirtualRegisterId,
+    ) -> VirtualRegisterId {
+        self.emit(
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Signed(bound),
+            },
+            self.keys.compare_i64_immediate,
+            &[compared],
+        );
+        self.define(
+            Kind::SelectI64 { condition },
+            self.keys.select_i64.unwrap(),
+            &[when_true, when_false],
+        )
+    }
+
+    fn clamp_bound(
+        &mut self,
+        input: VirtualRegisterId,
+        bound: i128,
+        condition: SelectI64Condition,
+    ) -> VirtualRegisterId {
+        let limit = self.define(
+            Kind::MaterializeI64 {
+                value: IntegerValue::Signed(bound),
+            },
+            self.keys.materialize_i64,
+            &[],
+        );
+        self.compare_select(input, bound, condition, input, limit)
     }
 }
 
@@ -426,366 +115,62 @@ fn build_multi_tap_stencil_fixture(
     alias_src_with_dst: bool,
     constant_limit: Option<u64>,
     source_extent: Option<u64>,
-) -> (
-    SelectedFunction,
-    LegalizedStructuralContract,
-    SelectedConstraintKeys,
-    PreparedRegisterConstraintCatalog,
-) {
-    let mut builder = LoopFixtureBuilder::new(target, alias_src_with_dst, constant_limit);
-    let dst_ptr = VirtualRegisterId(0);
-    let src_ptr = if alias_src_with_dst {
-        VirtualRegisterId(0)
-    } else {
-        VirtualRegisterId(1)
-    };
-    let index_reg = VirtualRegisterId(5);
-    let dst_place = PlaceId::new(1).unwrap();
-    let src_place = if alias_src_with_dst {
-        dst_place
-    } else {
-        PlaceId::new(2).unwrap()
-    };
-
-    let load_key = builder.constraints.scaled_indexed_load.unwrap();
-    let store_key = builder.constraints.store_indexed.unwrap();
-
-    // tap 0: src[index]
-    let (load0_id, tap0) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-            signed: true,
+) -> LoopFixture {
+    counted_loop(
+        target,
+        LoopLayout::Indexed,
+        alias_src_with_dst,
+        constant_limit,
+        |body| {
+            let source = VirtualRegisterId(if alias_src_with_dst { 0 } else { 1 });
+            let first = body.load_indexed(source, body.index, 4, source_extent);
+            let next_index = body.tap_index(1);
+            let second = body.load_indexed(source, next_index, 4, source_extent);
+            let last_index = body.tap_index(2);
+            let third = body.load_indexed(source, last_index, 4, source_extent);
+            let partial = body.add(first, second);
+            let sum = body.add(partial, third);
+            body.store_indexed(4, sum);
+            next_index
         },
-        load_key,
-        &[src_ptr, index_reg],
-        true,
-    );
-    builder.record_load_access(load0_id, src_place, 4, source_extent);
-
-    // index_plus_1 = ExactAddI64Immediate(index, 1) (shared with backedge IV increment)
-    let (_, index_plus_1) = builder.emit_body(
-        Kind::ExactAddI64Immediate {
-            immediate: IntegerValue::Unsigned(1),
-            obligation: ObligationId::new(1).unwrap(),
-            accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
-        },
-        builder.constraints.add_i64_immediate,
-        &[index_reg],
-        true,
-    );
-    let index_plus_1 = index_plus_1.unwrap();
-
-    // tap 1: src[index + 1]
-    let (load1_id, tap1) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-            signed: true,
-        },
-        load_key,
-        &[src_ptr, index_plus_1],
-        true,
-    );
-    builder.record_load_access(load1_id, src_place, 4, source_extent);
-
-    // index_plus_2 = ExactAddI64Immediate(index, 2)
-    let (_, index_plus_2) = builder.emit_body(
-        Kind::ExactAddI64Immediate {
-            immediate: IntegerValue::Unsigned(2),
-            obligation: ObligationId::new(2).unwrap(),
-            accepted_fact: AcceptedObligationFactIdentity::from_bytes([2; 32]),
-        },
-        builder.constraints.add_i64_immediate,
-        &[index_reg],
-        true,
-    );
-    let index_plus_2 = index_plus_2.unwrap();
-
-    // tap 2: src[index + 2]
-    let (load2_id, tap2) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-            signed: true,
-        },
-        load_key,
-        &[src_ptr, index_plus_2],
-        true,
-    );
-    builder.record_load_access(load2_id, src_place, 4, source_extent);
-
-    // sum = (tap0 + tap1) + tap2
-    let (_, sum01) = builder.emit_body(
-        Kind::WrappingAddI64,
-        builder.constraints.add_i64,
-        &[tap0.unwrap(), tap1.unwrap()],
-        true,
-    );
-    let (_, sum012) = builder.emit_body(
-        Kind::WrappingAddI64,
-        builder.constraints.add_i64,
-        &[sum01.unwrap(), tap2.unwrap()],
-        true,
-    );
-
-    // dst[index] = sum012
-    let (store_id, _) = builder.emit_body(
-        Kind::StoreIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-        },
-        store_key,
-        &[dst_ptr, index_reg, sum012.unwrap()],
-        false,
-    );
-    builder.record_store_access(store_id, dst_place, 4);
-
-    builder.finish_backedge(index_plus_1);
-    builder.into_parts()
+    )
 }
 
-/// Builds a clamp loop: `dst[index] = min(max(src[index], 0), 100)` using `CompareI64Immediate` + `SelectI64`.
-fn build_clamp_select_fixture(
-    target: NativeTarget,
-    constant_limit: Option<u64>,
-) -> (
-    SelectedFunction,
-    LegalizedStructuralContract,
-    SelectedConstraintKeys,
-    PreparedRegisterConstraintCatalog,
-) {
-    let mut builder = LoopFixtureBuilder::new(target, false, constant_limit);
-    let dst_ptr = VirtualRegisterId(0);
-    let src_ptr = VirtualRegisterId(1);
-    let index_reg = VirtualRegisterId(5);
-    let load_key = builder.constraints.scaled_indexed_load.unwrap();
-    let store_key = builder.constraints.store_indexed.unwrap();
-    let select_key = builder.constraints.select_i64.unwrap();
-
-    let (load_id, loaded) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-            signed: true,
-        },
-        load_key,
-        &[src_ptr, index_reg],
-        true,
-    );
-    builder.record_load_access(load_id, PlaceId::new(2).unwrap(), 4, None);
-    let loaded = loaded.unwrap();
-
-    let (_, zero_reg) = builder.emit_body(
-        Kind::MaterializeI64 {
-            value: IntegerValue::Signed(0),
-        },
-        builder.constraints.materialize_i64,
-        &[],
-        true,
-    );
-    let zero_reg = zero_reg.unwrap();
-
-    // clamped_lo = loaded > 0 ? loaded : 0
-    builder.emit_body(
-        Kind::CompareI64Immediate {
-            immediate: IntegerValue::Signed(0),
-        },
-        builder.constraints.compare_i64_immediate,
-        &[loaded],
-        false,
-    );
-    let (_, clamped_lo) = builder.emit_body(
-        Kind::SelectI64 {
-            condition: SelectI64Condition::I64GreaterThan,
-        },
-        select_key,
-        &[loaded, zero_reg],
-        true,
-    );
-    let clamped_lo = clamped_lo.unwrap();
-
-    let (_, hundred_reg) = builder.emit_body(
-        Kind::MaterializeI64 {
-            value: IntegerValue::Signed(100),
-        },
-        builder.constraints.materialize_i64,
-        &[],
-        true,
-    );
-    let hundred_reg = hundred_reg.unwrap();
-
-    // clamped = clamped_lo < 100 ? clamped_lo : 100
-    builder.emit_body(
-        Kind::CompareI64Immediate {
-            immediate: IntegerValue::Signed(100),
-        },
-        builder.constraints.compare_i64_immediate,
-        &[clamped_lo],
-        false,
-    );
-    let (_, clamped) = builder.emit_body(
-        Kind::SelectI64 {
-            condition: SelectI64Condition::I64LessThan,
-        },
-        select_key,
-        &[clamped_lo, hundred_reg],
-        true,
-    );
-
-    let (store_id, _) = builder.emit_body(
-        Kind::StoreIndexed {
-            byte_offset: 0,
-            byte_size: 4,
-            scale: 4,
-        },
-        store_key,
-        &[dst_ptr, index_reg, clamped.unwrap()],
-        false,
-    );
-    builder.record_store_access(store_id, PlaceId::new(1).unwrap(), 4);
-
-    let (_, iv_next) = builder.emit_body(
-        Kind::WrappingAddI64Immediate { offset: 1 },
-        builder.constraints.add_i64_immediate,
-        &[index_reg],
-        true,
-    );
-    builder.finish_backedge(iv_next.unwrap());
-    builder.into_parts()
+/// Builds a clamp loop: `dst[index] = min(max(src[index], 0), 100)`.
+fn build_clamp_select_fixture(target: NativeTarget, constant_limit: Option<u64>) -> LoopFixture {
+    counted_loop(target, LoopLayout::Indexed, false, constant_limit, |body| {
+        let loaded = body.load_indexed(VirtualRegisterId(1), body.index, 4, None);
+        let lower = body.clamp_bound(loaded, 0, SelectI64Condition::I64GreaterThan);
+        let clamped = body.clamp_bound(lower, 100, SelectI64Condition::I64LessThan);
+        body.store_indexed(4, clamped);
+        body.advance(1)
+    })
 }
 
-/// Builds a general conditional select loop: `dst[index] = (a[index] > 10) ? b[index] : c[index]`.
-/// When `poison_high_bits` is true, adds an unextended `WrappingAddI64` before the compare so
-/// high bits are unknown and vectorization must fail closed.
+/// Builds `dst[index] = (a[index] > 10) ? b[index] : c[index]`.
+/// Adding an unextended value before the comparison makes the high bits unknown.
 fn build_general_select_fixture(
     target: NativeTarget,
     byte_size: u8,
     poison_high_bits: bool,
-) -> (
-    SelectedFunction,
-    LegalizedStructuralContract,
-    SelectedConstraintKeys,
-    PreparedRegisterConstraintCatalog,
-) {
-    let mut builder = LoopFixtureBuilder::new(target, false, Some(64));
-    let dst_ptr = VirtualRegisterId(0);
-    let src_a_ptr = VirtualRegisterId(1);
-    let src_b_ptr = VirtualRegisterId(2);
-    let src_c_ptr = VirtualRegisterId(3);
-    let index_reg = VirtualRegisterId(5);
-    let load_key = builder.constraints.scaled_indexed_load.unwrap();
-    let store_key = builder.constraints.store_indexed.unwrap();
-    let select_key = builder.constraints.select_i64.unwrap();
-
-    let (load_a_id, value_a) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size,
-            scale: byte_size,
-            signed: true,
-        },
-        load_key,
-        &[src_a_ptr, index_reg],
-        true,
-    );
-    builder.record_load_access(
-        load_a_id,
-        PlaceId::new(2).unwrap(),
-        u32::from(byte_size),
-        None,
-    );
-    let mut compared_value = value_a.unwrap();
-
-    let (load_b_id, value_b) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size,
-            scale: byte_size,
-            signed: true,
-        },
-        load_key,
-        &[src_b_ptr, index_reg],
-        true,
-    );
-    builder.record_load_access(
-        load_b_id,
-        PlaceId::new(3).unwrap(),
-        u32::from(byte_size),
-        None,
-    );
-
-    let (load_c_id, value_c) = builder.emit_body(
-        Kind::LoadIndexed {
-            byte_offset: 0,
-            byte_size,
-            scale: byte_size,
-            signed: true,
-        },
-        load_key,
-        &[src_c_ptr, index_reg],
-        true,
-    );
-    builder.record_load_access(
-        load_c_id,
-        PlaceId::new(4).unwrap(),
-        u32::from(byte_size),
-        None,
-    );
-
-    if poison_high_bits {
-        // Unextended wrapping add leaves bits above the lane width undefined for 64-bit compare.
-        let (_, poisoned) = builder.emit_body(
-            Kind::WrappingAddI64,
-            builder.constraints.add_i64,
-            &[compared_value, value_b.unwrap()],
-            true,
+) -> LoopFixture {
+    counted_loop(target, LoopLayout::Indexed, false, Some(64), |body| {
+        let mut compared = body.load_indexed(VirtualRegisterId(1), body.index, byte_size, None);
+        let when_true = body.load_indexed(VirtualRegisterId(2), body.index, byte_size, None);
+        let when_false = body.load_indexed(VirtualRegisterId(3), body.index, byte_size, None);
+        if poison_high_bits {
+            compared = body.add(compared, when_true);
+        }
+        let selected = body.compare_select(
+            compared,
+            10,
+            SelectI64Condition::I64GreaterThan,
+            when_true,
+            when_false,
         );
-        compared_value = poisoned.unwrap();
-    }
-
-    builder.emit_body(
-        Kind::CompareI64Immediate {
-            immediate: IntegerValue::Signed(10),
-        },
-        builder.constraints.compare_i64_immediate,
-        &[compared_value],
-        false,
-    );
-    let (_, selected) = builder.emit_body(
-        Kind::SelectI64 {
-            condition: SelectI64Condition::I64GreaterThan,
-        },
-        select_key,
-        &[value_b.unwrap(), value_c.unwrap()],
-        true,
-    );
-
-    let (store_id, _) = builder.emit_body(
-        Kind::StoreIndexed {
-            byte_offset: 0,
-            byte_size,
-            scale: byte_size,
-        },
-        store_key,
-        &[dst_ptr, index_reg, selected.unwrap()],
-        false,
-    );
-    builder.record_store_access(store_id, PlaceId::new(1).unwrap(), u32::from(byte_size));
-
-    let (_, iv_next) = builder.emit_body(
-        Kind::WrappingAddI64Immediate { offset: 1 },
-        builder.constraints.add_i64_immediate,
-        &[index_reg],
-        true,
-    );
-    builder.finish_backedge(iv_next.unwrap());
-    builder.into_parts()
+        body.store_indexed(byte_size, selected);
+        body.advance(1)
+    })
 }
 
 fn run_autovec(

@@ -1,5 +1,6 @@
 // Unit tests for diamond if-conversion and substitution target tracking.
 
+use super::super::fixtures::*;
 use super::arm_lowering_and_branch_extract::*;
 use super::diamond_rewrite::*;
 use super::*;
@@ -223,155 +224,103 @@ fn return_diamond_refuses_arm_boundary_settlements_and_unclaimed_edge_work() {
             }),
             units: 1,
         }];
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: keys.compare_i64_zero,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(0),
-                    access: RegisterOperandAccess::Use,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+        let header = blk(
+            0,
+            1,
+            vec![row_inst(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(0),
+                    RegisterOperandAccess::Use,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: keys.conditional_branch,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                cmp_row,
+            )],
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    Default::default(),
+                    br_row,
+                ),
                 when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(taken_edge),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
                     work: taken_work,
+                    ..succ_e(1, 2, taken_edge)
                 },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let then_block = blk(
+            1,
+            2,
+            vec![row_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(10),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(1),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(1),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::ReturnScalar,
-                    constraint: keys.return_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(1),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
+                mat_row,
+            )],
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(4),
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    (vec![SelectedOperand {
                         fixed_view: ret_row.operands[0].fixed_view,
-                        tied_to: None,
-                        early_clobber: false,
+                        ..plain_op(0, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr)
                     }])
                     .into(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
-            },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(5),
-                kind: SelectedInstructionKind::MaterializeI64 {
+                    ret_row,
+                ),
+                3,
+            ),
+        );
+        let else_block = blk(
+            2,
+            3,
+            vec![row_inst(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(20),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(2),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(2),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(6),
-                    kind: SelectedInstructionKind::ReturnScalar,
-                    constraint: keys.return_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(2),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
+                mat_row,
+            )],
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(6),
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    (vec![SelectedOperand {
                         fixed_view: ret_row.operands[0].fixed_view,
-                        tied_to: None,
-                        early_clobber: false,
+                        ..plain_op(0, VirtualRegisterId(2), RegisterOperandAccess::Use, gpr)
                     }])
                     .into(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
-            },
-        };
+                    ret_row,
+                ),
+                4,
+            ),
+        );
         let settlements = if settlement_in_then {
             vec![selected_instructions::SelectedBoundarySettlement {
                 block: SelectedBlockId(1),
@@ -391,30 +340,9 @@ fn return_diamond_refuses_arm_boundary_settlements_and_unclaimed_edge_work() {
         };
         test_function(
             vec![
-                test_vreg(
-                    0,
-                    gpr,
-                    VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                ),
-                test_vreg(
-                    1,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                ),
-                test_vreg(
-                    2,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(5),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                ),
+                test_vreg(0, gpr, entry_origin(0, 1)),
+                test_vreg(1, gpr, result_origin(3, 2)),
+                test_vreg(2, gpr, result_origin(5, 3)),
             ],
             settlements,
             vec![header, then_block, else_block],
@@ -457,110 +385,67 @@ fn diamond_refuses_zero_cmp_branch_when_join_reads_live_flags() {
     let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
 
     let make_diamond = |join_reads_flags: bool| {
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: keys.compare_i64_zero,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(1),
-                    access: RegisterOperandAccess::Use,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+        let header = blk(
+            0,
+            1,
+            vec![row_inst(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(1),
+                    RegisterOperandAccess::Use,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::BranchIfNonZeroI64,
-                    constraint: br_nz_key,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(0),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
-                        fixed_view: None,
-                        tied_to: None,
-                        early_clobber: false,
-                    }])
+                cmp_row,
+            )],
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::BranchIfNonZeroI64,
+                    br_nz_key,
+                    (vec![plain_op(
+                        0,
+                        VirtualRegisterId(0),
+                        RegisterOperandAccess::Use,
+                        gpr,
+                    )])
                     .into(),
-                    implicit_uses: (br_nz_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_nz_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_nz_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                    br_nz_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let then_block = blk(
+            1,
+            2,
+            vec![row_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(11),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(2),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(2),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                mat_row,
+            )],
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(4),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: vec![SelectedValueBinding {
                         semantic: operation_operands::values::ValueBinding {
                             argument: ValueId::new(3).unwrap(),
@@ -572,52 +457,37 @@ fn diamond_refuses_zero_cmp_branch_when_join_reads_live_flags() {
                             parameter: VirtualRegisterId(4),
                         },
                     }],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 3)
                 },
             },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(5),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let else_block = blk(
+            2,
+            3,
+            vec![row_inst(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(22),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(3),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(3),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(6),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                mat_row,
+            )],
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(6),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: vec![SelectedValueBinding {
                         semantic: operation_operands::values::ValueBinding {
                             argument: ValueId::new(4).unwrap(),
@@ -629,100 +499,61 @@ fn diamond_refuses_zero_cmp_branch_when_join_reads_live_flags() {
                             parameter: VirtualRegisterId(4),
                         },
                     }],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 4)
                 },
             },
-        };
+        );
         let join_insts = if join_reads_flags {
-            vec![SelectedInstruction {
-                id: SelectedInstructionId(7),
-                kind: SelectedInstructionKind::MaterializeBooleanEqual,
-                constraint: keys.materialize_boolean,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(5),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+            vec![row_inst(
+                SelectedInstructionId(7),
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                keys.materialize_boolean,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(5),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_bool_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_bool_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_bool_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }]
+                mat_bool_row,
+            )]
         } else {
             Vec::new()
         };
-        let join_block = SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-            instructions: join_insts,
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(8),
-                    kind: SelectedInstructionKind::ReturnScalar,
-                    constraint: keys.return_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: if join_reads_flags {
-                            VirtualRegisterId(5)
-                        } else {
-                            VirtualRegisterId(4)
-                        },
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
+        let join_block = blk(
+            3,
+            4,
+            join_insts,
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(8),
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    (vec![SelectedOperand {
                         fixed_view: ret_row.operands[0].fixed_view,
-                        tied_to: None,
-                        early_clobber: false,
+                        ..plain_op(
+                            0,
+                            if join_reads_flags {
+                                VirtualRegisterId(5)
+                            } else {
+                                VirtualRegisterId(4)
+                            },
+                            RegisterOperandAccess::Use,
+                            gpr,
+                        )
                     }])
                     .into(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-            },
-        };
+                    ret_row,
+                ),
+                5,
+            ),
+        );
         test_function(
             vec![
-                test_vreg(
-                    0,
-                    gpr,
-                    VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                ),
-                test_vreg(
-                    1,
-                    gpr,
-                    VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(2).unwrap(),
-                        parameter_index: 1,
-                    },
-                ),
-                test_vreg(
-                    2,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                ),
-                test_vreg(
-                    3,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(5),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                ),
+                test_vreg(0, gpr, entry_origin(0, 1)),
+                test_vreg(1, gpr, entry_origin(1, 2)),
+                test_vreg(2, gpr, result_origin(3, 3)),
+                test_vreg(3, gpr, result_origin(5, 4)),
                 test_vreg(
                     4,
                     gpr,
@@ -732,14 +563,7 @@ fn diamond_refuses_zero_cmp_branch_when_join_reads_live_flags() {
                         parameter_index: 0,
                     },
                 ),
-                test_vreg(
-                    5,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(7),
-                        source_value: ValueId::new(6).unwrap(),
-                    },
-                ),
+                test_vreg(5, gpr, result_origin(7, 6)),
             ],
             Vec::new(),
             vec![header, then_block, else_block, join_block],
@@ -774,180 +598,107 @@ fn triangle_refuses_single_arm_mdef_defined_only_in_trailing_flag_group() {
     let ret_row = env.constraint(keys.return_i64).unwrap();
 
     let make_triangle = |def_after_compare: bool| {
-        let cmp = SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::CompareI64Zero,
-            constraint: keys.compare_i64_zero,
-            operands: (vec![SelectedOperand {
-                operand: 0,
-                virtual_register: VirtualRegisterId(0),
-                access: RegisterOperandAccess::Use,
-                class: gpr,
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }])
+        let cmp = row_inst(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            (vec![plain_op(
+                0,
+                VirtualRegisterId(0),
+                RegisterOperandAccess::Use,
+                gpr,
+            )])
             .into(),
-            implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-            clobbers: (cmp_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
-        let init_mdef = SelectedInstruction {
-            id: SelectedInstructionId(2),
-            kind: SelectedInstructionKind::MaterializeI64 {
+            cmp_row,
+        );
+        let init_mdef = row_inst(
+            SelectedInstructionId(2),
+            SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(1),
             },
-            constraint: keys.materialize_i64,
-            operands: (vec![SelectedOperand {
-                operand: 0,
-                virtual_register: VirtualRegisterId(1),
-                access: RegisterOperandAccess::Def,
-                class: gpr,
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }])
+            keys.materialize_i64,
+            (vec![plain_op(
+                0,
+                VirtualRegisterId(1),
+                RegisterOperandAccess::Def,
+                gpr,
+            )])
             .into(),
-            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-            clobbers: (mat_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
+            mat_row,
+        );
         let header_insts = if def_after_compare {
             vec![cmp, init_mdef]
         } else {
             vec![init_mdef, cmp]
         };
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: header_insts,
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(3),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: keys.conditional_branch,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+        let header = blk(
+            0,
+            1,
+            header_insts,
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(3),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    Default::default(),
+                    br_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(4),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let then_block = blk(
+            1,
+            2,
+            vec![row_inst(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(2),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(1),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(1),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                mat_row,
+            )],
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(5),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
+                successor: succ(2, 3, 3),
             },
-        };
-        let join_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(6),
-                    kind: SelectedInstructionKind::ReturnScalar,
-                    constraint: keys.return_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(1),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
+        );
+        let join_block = blk(
+            2,
+            3,
+            Vec::new(),
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(6),
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    (vec![SelectedOperand {
                         fixed_view: ret_row.operands[0].fixed_view,
-                        tied_to: None,
-                        early_clobber: false,
+                        ..plain_op(0, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr)
                     }])
                     .into(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
-            },
-        };
+                    ret_row,
+                ),
+                4,
+            ),
+        );
         test_function(
             vec![
-                test_vreg(
-                    0,
-                    gpr,
-                    VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                ),
-                test_vreg(
-                    1,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(2),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                ),
+                test_vreg(0, gpr, entry_origin(0, 1)),
+                test_vreg(1, gpr, result_origin(2, 2)),
             ],
             Vec::new(),
             vec![header, then_block, join_block],
@@ -982,185 +733,105 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
     let jump_row = env.constraint(keys.jump).unwrap();
     let ret_row = env.constraint(keys.return_i64).unwrap();
 
-    let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-        operand: idx,
-        virtual_register: VirtualRegisterId(reg),
-        access,
-        class: gpr,
-        fixed_view: None,
-        tied_to: None,
-        early_clobber: false,
+    let op = |idx: u16, reg: u32, access: RegisterOperandAccess| {
+        plain_op(idx, VirtualRegisterId(reg), access, gpr)
     };
-    let mk_mat = |id: u32, dst: u32, val: u128| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind: SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(val),
-        },
-        constraint: keys.materialize_i64,
-        operands: (vec![op(0, dst, RegisterOperandAccess::Def)]).into(),
-        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-        clobbers: (mat_row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
+    let mk_mat = |id: u32, dst: u32, val: u128| {
+        row_inst(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(val),
+            },
+            keys.materialize_i64,
+            vec![op(0, dst, RegisterOperandAccess::Def)].into(),
+            mat_row,
+        )
     };
     let mk_jump_term = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
-        instruction: SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind: SelectedInstructionKind::Jump,
-            constraint: keys.jump,
-            operands: Default::default(),
-            implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-            clobbers: (jump_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        },
-        successor: selected_instructions::SelectedSuccessor {
-            role: SelectedSuccessorRole::Semantic,
-            psi_edge: Some(semantic_vocabulary::EdgeId::new(edge).unwrap()),
-            block: SelectedBlockId(target),
-            source_target: semantic_vocabulary::BlockId::new(src_blk).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        },
+        instruction: row_inst(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::Jump,
+            keys.jump,
+            Default::default(),
+            jump_row,
+        ),
+        successor: succ(target, src_blk, edge),
     };
 
     // Header defines d1 = 5, d2 = 99, then branches on v0.
-    let header = SelectedBlock {
-        id: SelectedBlockId(0),
-        origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-        instructions: vec![
+    let header = blk(
+        0,
+        1,
+        vec![
             mk_mat(1, 1, 5),
             mk_mat(2, 2, 99),
-            SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: keys.compare_i64_zero,
-                operands: (vec![op(0, 0, RegisterOperandAccess::Use)]).into(),
-                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+            row_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                vec![op(0, 0, RegisterOperandAccess::Use)].into(),
+                cmp_row,
+            ),
         ],
-        terminator: SelectedTerminator::ConditionalBranch {
-            instruction: SelectedInstruction {
-                id: SelectedInstructionId(4),
-                kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                constraint: keys.conditional_branch,
-                operands: Default::default(),
-                implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                clobbers: (br_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            when_nonzero: selected_instructions::SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                block: SelectedBlockId(1),
-                source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_zero: selected_instructions::SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                block: SelectedBlockId(2),
-                source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
+        SelectedTerminator::ConditionalBranch {
+            instruction: row_inst(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                Default::default(),
+                br_row,
+            ),
+            when_nonzero: succ(1, 2, 1),
+            when_zero: succ(2, 3, 2),
         },
-    };
+    );
     // Then arm: d2 = CopyI64(d1) (reads pre-branch d1 = 5), then d1 = 10.
-    let then_block = SelectedBlock {
-        id: SelectedBlockId(1),
-        origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-        instructions: vec![
-            SelectedInstruction {
-                id: SelectedInstructionId(5),
-                kind: SelectedInstructionKind::CopyI64,
-                constraint: keys.copy_i64,
-                operands: (vec![
+    let then_block = blk(
+        1,
+        2,
+        vec![
+            row_inst(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                (vec![
                     op(0, 1, RegisterOperandAccess::Use),
                     op(1, 2, RegisterOperandAccess::Def),
                 ])
                 .into(),
-                implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
-                clobbers: (copy_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
+                copy_row,
+            ),
             mk_mat(6, 1, 10),
         ],
-        terminator: mk_jump_term(7, 3, 4, 3),
-    };
+        mk_jump_term(7, 3, 4, 3),
+    );
     // Else arm: d1 = 20 (d2 remains 99).
-    let else_block = SelectedBlock {
-        id: SelectedBlockId(2),
-        origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-        instructions: vec![mk_mat(8, 1, 20)],
-        terminator: mk_jump_term(9, 3, 4, 4),
-    };
-    let join_block = SelectedBlock {
-        id: SelectedBlockId(3),
-        origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-        instructions: Vec::new(),
-        terminator: SelectedTerminator::Return {
-            instruction: SelectedInstruction {
-                id: SelectedInstructionId(10),
-                kind: SelectedInstructionKind::ReturnScalar,
-                constraint: keys.return_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(2),
-                    access: RegisterOperandAccess::Use,
-                    class: gpr,
+    let else_block = blk(2, 3, vec![mk_mat(8, 1, 20)], mk_jump_term(9, 3, 4, 4));
+    let join_block = blk(
+        3,
+        4,
+        Vec::new(),
+        ret_term(
+            row_inst(
+                SelectedInstructionId(10),
+                SelectedInstructionKind::ReturnScalar,
+                keys.return_i64,
+                (vec![SelectedOperand {
                     fixed_view: ret_row.operands[0].fixed_view,
-                    tied_to: None,
-                    early_clobber: false,
+                    ..plain_op(0, VirtualRegisterId(2), RegisterOperandAccess::Use, gpr)
                 }])
                 .into(),
-                implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                clobbers: (ret_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-        },
-    };
+                ret_row,
+            ),
+            5,
+        ),
+    );
 
     let mut func = test_function(
         vec![
-            test_vreg(
-                0,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
-            ),
-            test_vreg(
-                1,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            test_vreg(
-                2,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
+            test_vreg(0, gpr, entry_origin(0, 1)),
+            test_vreg(1, gpr, result_origin(1, 2)),
+            test_vreg(2, gpr, result_origin(2, 3)),
         ],
         Vec::new(),
         vec![header, then_block, else_block, join_block],
@@ -1213,26 +884,19 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
     let jump_row = env.constraint(keys.jump).unwrap();
     let ret_row = env.constraint(keys.return_i64).unwrap();
 
-    let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-        operand: idx,
-        virtual_register: VirtualRegisterId(reg),
-        access,
-        class: gpr,
-        fixed_view: None,
-        tied_to: None,
-        early_clobber: false,
+    let op = |idx: u16, reg: u32, access: RegisterOperandAccess| {
+        plain_op(idx, VirtualRegisterId(reg), access, gpr)
     };
-    let mk_mat = |id: u32, dst: u32, val: u128| SelectedInstruction {
-        id: SelectedInstructionId(id),
-        kind: SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(val),
-        },
-        constraint: keys.materialize_i64,
-        operands: (vec![op(0, dst, RegisterOperandAccess::Def)]).into(),
-        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-        clobbers: (mat_row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
+    let mk_mat = |id: u32, dst: u32, val: u128| {
+        row_inst(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(val),
+            },
+            keys.materialize_i64,
+            vec![op(0, dst, RegisterOperandAccess::Def)].into(),
+            mat_row,
+        )
     };
 
     let build_case = |redef_arg_in_join: bool, spill_param: bool| {
@@ -1251,159 +915,95 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
                 },
             }]
         };
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: vec![
+        let header = blk(
+            0,
+            1,
+            vec![
                 mk_mat(1, 1, 5),
-                SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::CompareI64Zero,
-                    constraint: keys.compare_i64_zero,
-                    operands: (vec![op(0, 0, RegisterOperandAccess::Use)]).into(),
-                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                    clobbers: (cmp_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                row_inst(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    vec![op(0, 0, RegisterOperandAccess::Use)].into(),
+                    cmp_row,
+                ),
             ],
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(3),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: keys.conditional_branch,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(3),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    Default::default(),
+                    br_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+        );
+        let then_block = blk(
+            1,
+            2,
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(4),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: mk_binding(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 3)
                 },
             },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+        );
+        let else_block = blk(
+            2,
+            3,
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(5),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: mk_binding(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 4)
                 },
             },
-        };
+        );
         let join_insts = if redef_arg_in_join {
             vec![mk_mat(6, 1, 999)]
         } else {
             Vec::new()
         };
-        let join_block = SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-            instructions: join_insts,
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(7),
-                    kind: SelectedInstructionKind::ReturnScalar,
-                    constraint: keys.return_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: param_v,
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
+        let join_block = blk(
+            3,
+            4,
+            join_insts,
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(7),
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    (vec![SelectedOperand {
                         fixed_view: ret_row.operands[0].fixed_view,
-                        tied_to: None,
-                        early_clobber: false,
+                        ..plain_op(0, param_v, RegisterOperandAccess::Use, gpr)
                     }])
                     .into(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-            },
-        };
+                    ret_row,
+                ),
+                5,
+            ),
+        );
         let mut func = test_function(
             vec![
-                test_vreg(
-                    0,
-                    gpr,
-                    VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                ),
-                test_vreg(
-                    1,
-                    gpr,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(1),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                ),
+                test_vreg(0, gpr, entry_origin(0, 1)),
+                test_vreg(1, gpr, result_origin(1, 2)),
                 test_vreg(
                     2,
                     gpr,
@@ -1490,142 +1090,87 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     };
 
     let build_case = |else_units: u64| {
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: keys.compare_i64_zero,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(0),
-                    access: RegisterOperandAccess::Use,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+        let header = blk(
+            0,
+            1,
+            vec![row_inst(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(0),
+                    RegisterOperandAccess::Use,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                clobbers: (cmp_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: keys.conditional_branch,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(3),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: mk_work_prov(10, 1),
-                },
-                successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: mk_work_prov(20, else_units),
-                },
-                successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let join_block = SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::ReturnUnit,
-                    constraint: keys.return_unit,
-                    operands: Default::default(),
-                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                    clobbers: (ret_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-            },
-        };
-        test_function(
-            vec![test_vreg(
-                0,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
+                cmp_row,
             )],
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    Default::default(),
+                    br_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
+            },
+        );
+        let then_block = blk(
+            1,
+            2,
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    provenance: mk_work_prov(10, 1),
+                    ..row_inst(
+                        SelectedInstructionId(3),
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        Default::default(),
+                        jump_row,
+                    )
+                },
+                successor: succ(3, 4, 3),
+            },
+        );
+        let else_block = blk(
+            2,
+            3,
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    provenance: mk_work_prov(20, else_units),
+                    ..row_inst(
+                        SelectedInstructionId(4),
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        Default::default(),
+                        jump_row,
+                    )
+                },
+                successor: succ(3, 4, 4),
+            },
+        );
+        let join_block = blk(
+            3,
+            4,
+            Vec::new(),
+            ret_term(
+                row_inst(
+                    SelectedInstructionId(5),
+                    SelectedInstructionKind::ReturnUnit,
+                    keys.return_unit,
+                    Default::default(),
+                    ret_row,
+                ),
+                5,
+            ),
+        );
+        test_function(
+            vec![test_vreg(0, gpr, entry_origin(0, 1))],
             Vec::new(),
             vec![header, then_block, else_block, join_block],
         )
@@ -1679,35 +1224,18 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     cleanup::term_prov_mut(&mut rehomed.blocks[1].terminator).clear_work();
     let mat_row = env.constraint(keys.materialize_i64).unwrap();
     let scratch_vreg = VirtualRegisterId(1);
-    rehomed.virtual_registers.push(test_vreg(
-        scratch_vreg.0,
-        gpr,
-        VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(6),
-            operand: 0,
-        },
-    ));
-    rehomed.blocks[2].instructions.push(SelectedInstruction {
-        id: SelectedInstructionId(6),
-        kind: SelectedInstructionKind::MaterializeI64 {
+    rehomed
+        .virtual_registers
+        .push(test_vreg(scratch_vreg.0, gpr, scratch_origin(6, 0)));
+    rehomed.blocks[2].instructions.push(row_inst(
+        SelectedInstructionId(6),
+        SelectedInstructionKind::MaterializeI64 {
             value: semantic_vocabulary::IntegerValue::Unsigned(7),
         },
-        constraint: keys.materialize_i64,
-        operands: (vec![SelectedOperand {
-            operand: 0,
-            virtual_register: scratch_vreg,
-            access: RegisterOperandAccess::Def,
-            class: gpr,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }])
-        .into(),
-        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-        clobbers: (mat_row.clobbers.as_slice()).into(),
-        provenance: SelectedInstructionProvenance::default(),
-    });
+        keys.materialize_i64,
+        (vec![plain_op(0, scratch_vreg, RegisterOperandAccess::Def, gpr)]).into(),
+        mat_row,
+    ));
     assert!(
         if_convert_diamonds(&mut rehomed, &env, &keys, gpr),
         "single-arm folded Operation jump work should re-home onto the surviving arm instruction"
@@ -1755,24 +1283,8 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
     let gpr = mat_row.operands[0].class;
 
     let build_diamond = |early_clobber_arm: bool, use_param_in_case_payload: bool| {
-        let mat_then_op = SelectedOperand {
-            operand: 0,
-            virtual_register: VirtualRegisterId(1),
-            access: RegisterOperandAccess::Def,
-            class: gpr,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
-        let mat_else_op = SelectedOperand {
-            operand: 0,
-            virtual_register: VirtualRegisterId(2),
-            access: RegisterOperandAccess::Def,
-            class: gpr,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
+        let mat_then_op = plain_op(0, VirtualRegisterId(1), RegisterOperandAccess::Def, gpr);
+        let mat_else_op = plain_op(0, VirtualRegisterId(2), RegisterOperandAccess::Def, gpr);
         let join_param = VirtualRegisterId(3);
         let make_binding =
             |arg: VirtualRegisterId, arg_val: u64| selected_instructions::SelectedValueBinding {
@@ -1788,151 +1300,92 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
                     parameter: join_param,
                 },
             };
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: SelectedInstructionKind::BranchIfNonZeroI64,
-                    constraint: keys.conditional_branch,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(0),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
-                        fixed_view: None,
-                        tied_to: None,
+        let header = blk(
+            0,
+            1,
+            Vec::new(),
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::BranchIfNonZeroI64,
+                    keys.conditional_branch,
+                    (vec![SelectedOperand {
                         early_clobber: early_clobber_arm,
+                        ..plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr)
                     }])
                     .into(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+                    br_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(2),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let then_block = blk(
+            1,
+            2,
+            vec![row_inst(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(11),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![mat_then_op]).into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(3),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                keys.materialize_i64,
+                vec![mat_then_op].into(),
+                mat_row,
+            )],
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(3),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: vec![make_binding(VirtualRegisterId(1), 2)],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 3)
                 },
             },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(4),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let else_block = blk(
+            2,
+            3,
+            vec![row_inst(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(22),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![mat_else_op]).into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                    clobbers: (jump_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                keys.materialize_i64,
+                vec![mat_else_op].into(),
+                mat_row,
+            )],
+            SelectedTerminator::Jump {
+                instruction: row_inst(
+                    SelectedInstructionId(5),
+                    SelectedInstructionKind::Jump,
+                    keys.jump,
+                    Default::default(),
+                    jump_row,
+                ),
                 successor: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
                     bindings: vec![make_binding(VirtualRegisterId(2), 3)],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
+                    ..succ(3, 4, 4)
                 },
             },
-        };
-        let join_block = SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-            instructions: Vec::new(),
-            terminator: if use_param_in_case_payload {
+        );
+        let join_block = blk(
+            3,
+            4,
+            Vec::new(),
+            if use_param_in_case_payload {
                 SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(6),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: keys.jump,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
+                    instruction: row_inst(
+                        SelectedInstructionId(6),
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        Default::default(),
+                        jump_row,
+                    ),
                     successor: selected_instructions::SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(semantic_vocabulary::EdgeId::new(5).unwrap()),
-                        block: SelectedBlockId(4),
-                        source_target: semantic_vocabulary::BlockId::new(5).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
                         structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
                             source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
                                 place: semantic_vocabulary::PlaceId::new(1).unwrap(),
@@ -1944,51 +1397,27 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
                             payloads: Vec::new(),
                             cleanup_actions: Vec::new(),
                         }),
-                        work: Vec::new(),
+                        ..succ(4, 5, 5)
                     },
                 }
             } else {
-                SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(6),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-                }
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(6),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Default::default(),
+                        ret_row,
+                    ),
+                    5,
+                )
             },
-        };
+        );
         let mut blocks = vec![header, then_block, else_block, join_block];
         let vregs = vec![
-            test_vreg(
-                0,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
-            ),
-            test_vreg(
-                1,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            test_vreg(
-                2,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
+            test_vreg(0, gpr, entry_origin(0, 1)),
+            test_vreg(1, gpr, result_origin(2, 2)),
+            test_vreg(2, gpr, result_origin(4, 3)),
             test_vreg(
                 3,
                 gpr,
@@ -2000,24 +1429,21 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
             ),
         ];
         if use_param_in_case_payload {
-            blocks.push(SelectedBlock {
-                id: SelectedBlockId(4),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(5).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(7),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(6).unwrap(),
-                },
-            });
+            blocks.push(blk(
+                4,
+                5,
+                Vec::new(),
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(7),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Default::default(),
+                        ret_row,
+                    ),
+                    6,
+                ),
+            ));
         }
         test_function(vregs, Vec::new(), blocks)
     };
@@ -2072,264 +1498,158 @@ fn if_convert_guards_header_boundary_settlements_at_trailing_flag_group() {
         };
 
     let build_diamond = |return_diamond: bool, header_settlement_idx: Option<u32>| {
-        let header = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-            instructions: vec![
-                SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::MaterializeI64 {
+        let header = blk(
+            0,
+            1,
+            vec![
+                row_inst(
+                    SelectedInstructionId(0),
+                    SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(7),
                     },
-                    constraint: keys.materialize_i64,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(1),
-                        access: RegisterOperandAccess::Def,
-                        class: gpr,
-                        fixed_view: None,
-                        tied_to: None,
-                        early_clobber: false,
-                    }])
+                    keys.materialize_i64,
+                    (vec![plain_op(
+                        0,
+                        VirtualRegisterId(1),
+                        RegisterOperandAccess::Def,
+                        gpr,
+                    )])
                     .into(),
-                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                    clobbers: (mat_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: SelectedInstructionKind::CompareI64Zero,
-                    constraint: keys.compare_i64_zero,
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(0),
-                        access: RegisterOperandAccess::Use,
-                        class: gpr,
-                        fixed_view: None,
-                        tied_to: None,
-                        early_clobber: false,
-                    }])
+                    mat_row,
+                ),
+                row_inst(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    (vec![plain_op(
+                        0,
+                        VirtualRegisterId(0),
+                        RegisterOperandAccess::Use,
+                        gpr,
+                    )])
                     .into(),
-                    implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
-                    clobbers: (cmp0_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
+                    cmp0_row,
+                ),
             ],
-            terminator: SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: keys.conditional_branch,
-                    operands: Default::default(),
-                    implicit_uses: (cb_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (cb_row.implicit_defs.as_slice()).into(),
-                    clobbers: (cb_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                    block: SelectedBlockId(2),
-                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
+            SelectedTerminator::ConditionalBranch {
+                instruction: row_inst(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    Default::default(),
+                    cb_row,
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
             },
-        };
-        let then_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let then_block = blk(
+            1,
+            2,
+            vec![row_inst(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(1),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(2),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(2),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: if return_diamond {
-                SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(4),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
-                }
+                mat_row,
+            )],
+            if return_diamond {
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(4),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Default::default(),
+                        ret_row,
+                    ),
+                    3,
+                )
             } else {
                 SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(4),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: keys.jump,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    successor: selected_instructions::SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
-                        block: SelectedBlockId(3),
-                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                    instruction: row_inst(
+                        SelectedInstructionId(4),
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        Default::default(),
+                        jump_row,
+                    ),
+                    successor: succ(3, 4, 3),
                 }
             },
-        };
-        let else_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(5),
-                kind: SelectedInstructionKind::MaterializeI64 {
+        );
+        let else_block = blk(
+            2,
+            3,
+            vec![row_inst(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(2),
                 },
-                constraint: keys.materialize_i64,
-                operands: (vec![SelectedOperand {
-                    operand: 0,
-                    virtual_register: VirtualRegisterId(3),
-                    access: RegisterOperandAccess::Def,
-                    class: gpr,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }])
+                keys.materialize_i64,
+                (vec![plain_op(
+                    0,
+                    VirtualRegisterId(3),
+                    RegisterOperandAccess::Def,
+                    gpr,
+                )])
                 .into(),
-                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
-                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
-                clobbers: (mat_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: if return_diamond {
-                SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(6),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
-                }
+                mat_row,
+            )],
+            if return_diamond {
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(6),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Default::default(),
+                        ret_row,
+                    ),
+                    4,
+                )
             } else {
                 SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(6),
-                        kind: SelectedInstructionKind::Jump,
-                        constraint: keys.jump,
-                        operands: Default::default(),
-                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
-                        clobbers: (jump_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    successor: selected_instructions::SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
-                        block: SelectedBlockId(3),
-                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                    instruction: row_inst(
+                        SelectedInstructionId(6),
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        Default::default(),
+                        jump_row,
+                    ),
+                    successor: succ(3, 4, 4),
                 }
             },
-        };
+        );
         let mut blocks = vec![header, then_block, else_block];
         if !return_diamond {
-            blocks.push(SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(7),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: keys.return_unit,
-                        operands: Default::default(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-                },
-            });
+            blocks.push(blk(
+                3,
+                4,
+                Vec::new(),
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(7),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Default::default(),
+                        ret_row,
+                    ),
+                    5,
+                ),
+            ));
         }
         let vregs = vec![
-            test_vreg(
-                0,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
-            ),
-            test_vreg(
-                1,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            test_vreg(
-                2,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            test_vreg(
-                3,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(5),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
+            test_vreg(0, gpr, entry_origin(0, 1)),
+            test_vreg(1, gpr, result_origin(0, 2)),
+            test_vreg(2, gpr, result_origin(3, 3)),
+            test_vreg(3, gpr, result_origin(5, 4)),
         ];
         let settlements = header_settlement_idx
             .map(mk_settlement)
@@ -2387,250 +1707,111 @@ fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obli
             VirtualRegisterId(1)
         };
         let blocks = vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-                instructions: vec![SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::CompareI64,
-                    constraint: keys.compare_i64,
-                    operands: vec![
-                        SelectedOperand {
-                            operand: 0,
-                            virtual_register: VirtualRegisterId(0),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 1,
-                            virtual_register: VirtualRegisterId(1),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
+            blk(
+                0,
+                1,
+                vec![row_inst(
+                    SelectedInstructionId(0),
+                    SelectedInstructionKind::CompareI64,
+                    keys.compare_i64,
+                    vec![
+                        plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
+                        plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
                     ]
                     .into(),
-                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
-                    clobbers: (cmp_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                }],
-                terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(1),
-                        kind: SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
-                        constraint: keys.conditional_branch,
-                        operands: Default::default(),
-                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
-                        clobbers: (br_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    when_not_less: selected_instructions::SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                    when_less: selected_instructions::SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                    cmp_row,
+                )],
+                SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                    instruction: row_inst(
+                        SelectedInstructionId(1),
+                        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                        keys.conditional_branch,
+                        Default::default(),
+                        br_row,
+                    ),
+                    when_not_less: succ(1, 2, 1),
+                    when_less: succ(2, 3, 2),
                 },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-                instructions: vec![SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::ExactSubtractI64 {
-                        obligation: ob_then,
-                        accepted_fact: fact,
-                    },
-                    constraint: keys.subtract_i64,
-                    operands: vec![
-                        SelectedOperand {
-                            operand: 0,
-                            virtual_register: VirtualRegisterId(0),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 1,
-                            virtual_register: then_rhs,
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 2,
-                            virtual_register: VirtualRegisterId(3),
-                            access: RegisterOperandAccess::Def,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                    ]
-                    .into(),
-                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
-                    clobbers: (sub_row.clobbers.as_slice()).into(),
+            ),
+            blk(
+                1,
+                2,
+                vec![SelectedInstruction {
                     provenance: then_prov,
+                    ..row_inst(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::ExactSubtractI64 {
+                            obligation: ob_then,
+                            accepted_fact: fact,
+                        },
+                        keys.subtract_i64,
+                        vec![
+                            plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
+                            plain_op(1, then_rhs, RegisterOperandAccess::Use, gpr),
+                            plain_op(2, VirtualRegisterId(3), RegisterOperandAccess::Def, gpr),
+                        ]
+                        .into(),
+                        sub_row,
+                    )
                 }],
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(3),
-                        kind: SelectedInstructionKind::ReturnScalar,
-                        constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
-                            operand: 0,
-                            virtual_register: VirtualRegisterId(3),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(3),
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        vec![SelectedOperand {
                             fixed_view: ret_row.operands[0].fixed_view,
-                            tied_to: None,
-                            early_clobber: false,
+                            ..plain_op(0, VirtualRegisterId(3), RegisterOperandAccess::Use, gpr)
                         }]
                         .into(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-                instructions: vec![SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::ExactSubtractI64 {
-                        obligation: ob_else,
-                        accepted_fact: fact,
-                    },
-                    constraint: keys.subtract_i64,
-                    operands: vec![
-                        SelectedOperand {
-                            operand: 0,
-                            virtual_register: VirtualRegisterId(1),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 1,
-                            virtual_register: VirtualRegisterId(0),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                        SelectedOperand {
-                            operand: 2,
-                            virtual_register: VirtualRegisterId(4),
-                            access: RegisterOperandAccess::Def,
-                            class: gpr,
-                            fixed_view: None,
-                            tied_to: None,
-                            early_clobber: false,
-                        },
-                    ]
-                    .into(),
-                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
-                    clobbers: (sub_row.clobbers.as_slice()).into(),
+                        ret_row,
+                    ),
+                    3,
+                ),
+            ),
+            blk(
+                2,
+                3,
+                vec![SelectedInstruction {
                     provenance: else_prov,
+                    ..row_inst(
+                        SelectedInstructionId(4),
+                        SelectedInstructionKind::ExactSubtractI64 {
+                            obligation: ob_else,
+                            accepted_fact: fact,
+                        },
+                        keys.subtract_i64,
+                        vec![
+                            plain_op(0, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
+                            plain_op(1, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
+                            plain_op(2, VirtualRegisterId(4), RegisterOperandAccess::Def, gpr),
+                        ]
+                        .into(),
+                        sub_row,
+                    )
                 }],
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(5),
-                        kind: SelectedInstructionKind::ReturnScalar,
-                        constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
-                            operand: 0,
-                            virtual_register: VirtualRegisterId(4),
-                            access: RegisterOperandAccess::Use,
-                            class: gpr,
+                ret_term(
+                    row_inst(
+                        SelectedInstructionId(5),
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        vec![SelectedOperand {
                             fixed_view: ret_row.operands[0].fixed_view,
-                            tied_to: None,
-                            early_clobber: false,
+                            ..plain_op(0, VirtualRegisterId(4), RegisterOperandAccess::Use, gpr)
                         }]
                         .into(),
-                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
-                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
-                        clobbers: (ret_row.clobbers.as_slice()).into(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
-                },
-            },
+                        ret_row,
+                    ),
+                    4,
+                ),
+            ),
         ];
         let vregs = vec![
-            test_vreg(
-                0,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
-                    parameter_index: 0,
-                },
-            ),
-            test_vreg(
-                1,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(2).unwrap(),
-                    parameter_index: 1,
-                },
-            ),
-            test_vreg(
-                2,
-                gpr,
-                VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(3).unwrap(),
-                    parameter_index: 2,
-                },
-            ),
-            test_vreg(
-                3,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            test_vreg(
-                4,
-                gpr,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
+            test_vreg(0, gpr, entry_origin(0, 1)),
+            test_vreg(1, gpr, entry_origin(1, 2)),
+            test_vreg(2, gpr, entry_origin(2, 3)),
+            test_vreg(3, gpr, result_origin(2, 4)),
+            test_vreg(4, gpr, result_origin(4, 5)),
         ];
         test_function(vregs, Vec::new(), blocks)
     };

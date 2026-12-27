@@ -88,6 +88,8 @@ use orchestration::{
 };
 
 #[cfg(test)]
+mod test_inputs;
+#[cfg(test)]
 mod tests;
 
 use prepared_source::side_table::{PreparedSideTable, SpecId};

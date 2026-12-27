@@ -838,6 +838,9 @@ pub(super) fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool
 }
 
 #[cfg(test)]
+#[path = "tests/fixtures.rs"]
+mod fixtures;
+#[cfg(test)]
 mod tests;
 
 mod block_promotion;

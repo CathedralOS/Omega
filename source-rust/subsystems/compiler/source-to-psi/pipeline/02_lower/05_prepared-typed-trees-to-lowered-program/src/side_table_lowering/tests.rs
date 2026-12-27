@@ -8,9 +8,8 @@ use prepared_source::side_table::{
     SpecId,
 };
 use source_text::{SourceId, SourceSpan};
-use symbol_resolved_trees::side_table::{
-    ResolveRefusal, ResolveRefusalKind, ResolvedSideTable, SymbolId,
-};
+use symbol_resolved_trees::side_table::{ResolveRefusal, ResolveRefusalKind, SymbolId};
+use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
     TableMemberExpression, TableMembershipExpression, TableStructLiteral, TableStructLiteralField,
@@ -18,227 +17,27 @@ use syntax_trees::expression::{
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
     CrashCause as SyntaxCrashCause, DataDefinition, DataField, DataMember, DataProperties,
-    DataVariant, Item, Machine, State, StateHandle, StateParameterHandle, StateParameterNode,
+    DataVariant, Item, Machine, State, StateParameterNode,
 };
 use syntax_trees::statement::{
-    StatementHandle, StatementNode, TableAssignment, TableLocalData, TableTransition,
-    TransitionExit, TransitionGuardNode, TransitionTargetNode,
+    StatementNode, TableAssignment, TableLocalData, TableTransition, TransitionExit,
+    TransitionGuardNode, TransitionTargetNode,
 };
-use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use terminal_check_tables::obligations::ObligationKind;
-use typed_trees::side_table::{
-    TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
-};
+use typed_trees::side_table::{TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable};
 
 use super::{
     SideTableLoweringInput, SideTableLoweringRequest, lower_from_side_tables,
     lower_side_table_compilation,
 };
 
-pub(super) fn test_trait(
-    syntax: &mut SyntaxTrees,
-    name: Identifier,
-    method: Identifier,
-    result: syntax_trees::types::TypeReferenceHandle,
-) -> syntax_trees::item::ItemHandle {
-    let signature = syntax
-        .items
-        .insert_state_signature(&syntax_trees::item::StateSignature {
-            name: method,
-            return_type: result,
-            ..Default::default()
-        });
-    let slot = syntax.items.append_state_signature_handle(signature);
-    syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
-        name,
-        is_boundary: false,
-        is_public: true,
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(slot, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
-    }))
-}
-
-fn dummy_span(start: usize, end: usize) -> SourceSpan {
-    SourceSpan {
-        source_id: SourceId(1),
-        span: source_text::Span { start, end },
-    }
-}
-
-fn make_ident(name: &str, start: usize) -> Identifier {
-    Identifier::new(name, dummy_span(start, start + name.len()))
-}
-
-fn make_named_type(
-    syntax: &mut SyntaxTrees,
-    name: &str,
-) -> syntax_trees::types::TypeReferenceHandle {
-    syntax.type_references.insert_named(make_ident(name, 1))
-}
-
-macro_rules! push_span {
-    ($items:expr, $append:expr) => {{
-        let mut span = HandleSpan::empty();
-        for item in $items {
-            let handle = $append(item);
-            span = if span.is_empty() {
-                HandleSpan::from_parts(handle, 1)
-            } else {
-                HandleSpan::from_parts(span.start(), (span.len() as u32) + 1)
-            };
-        }
-        span
-    }};
-}
-
-fn make_ident_path(syntax: &mut SyntaxTrees, names: &[&str]) -> HandleSpan<Identifier> {
-    push_span!(names.iter().copied().enumerate(), |(index, name)| {
-        syntax
-            .expressions
-            .append_identifier_path_member(make_ident(name, 10 + index * 4))
-    })
-}
-
-fn make_name_expr(syntax: &mut SyntaxTrees, names: &[&str]) -> ExpressionHandle {
-    let span = make_ident_path(syntax, names);
-    syntax.expressions.insert(ExpressionNode::Name {
-        members: span,
-        application: None,
-    })
-}
-
-fn push_params(
-    syntax: &mut SyntaxTrees,
-    params: &[StateParameterHandle],
-) -> HandleSpan<StateParameterHandle> {
-    push_span!(params, |&param| syntax
-        .items
-        .append_state_parameter_handle(param))
-}
-
-fn push_states(syntax: &mut SyntaxTrees, states: &[StateHandle]) -> HandleSpan<StateHandle> {
-    push_span!(states, |&state| syntax.items.append_state_handle(state))
-}
-
-fn push_statements(
-    syntax: &mut SyntaxTrees,
-    stmts: &[StatementHandle],
-) -> HandleSpan<StatementHandle> {
-    push_span!(stmts, |&stmt| syntax.items.append_statement_handle(stmt))
-}
-
-fn push_data_members(syntax: &mut SyntaxTrees, members: Vec<DataMember>) -> HandleSpan<DataMember> {
-    push_span!(members, |member| syntax.items.append_data_member(member))
-}
-
-fn build_side_tables(
-    syntax: &SyntaxTrees,
-    symbol_count: usize,
-) -> (
-    DenseSyntaxIndex,
-    ResolvedSideTable,
-    TypedSideTable,
-    PreparedSideTable,
-) {
-    let dense_index = DenseSyntaxIndex::from_trees(syntax);
-    let counts = dense_index.table_counts();
-    let resolved = ResolvedSideTable::from_counts(counts);
-    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: counts.item_count,
-        expression_count: counts.expression_count,
-        statement_count: counts.statement_count,
-        type_reference_count: counts.type_reference_count,
-        symbol_count,
-    });
-    let prepared = PreparedSideTable::new();
-    (dense_index, resolved, typed, prepared)
-}
-
-fn bind_type(
-    typed: &mut TypedSideTable,
-    dense_index: &DenseSyntaxIndex,
-    handle: syntax_trees::types::TypeReferenceHandle,
-    ty: TypeId,
-) {
-    typed.bind_type_reference_type(dense_index.type_reference_slot(handle).unwrap(), ty);
-}
-
-fn bind_expr(
-    typed: &mut TypedSideTable,
-    dense_index: &DenseSyntaxIndex,
-    handle: ExpressionHandle,
-    ty: TypeId,
-) {
-    typed.bind_expression_type(dense_index.expression_slot(handle).unwrap(), ty);
-}
-
-fn reg_mono(prepared: &mut PreparedSideTable, dense_index: &DenseSyntaxIndex, sym: SymbolId) {
-    prepared.register_monomorphic_specialization(
-        sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
-}
-
-fn make_param(
-    syntax: &mut SyntaxTrees,
-    name: &str,
-    pos: usize,
-    type_reference: syntax_trees::types::TypeReferenceHandle,
-) -> StateParameterHandle {
-    syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident(name, pos),
-            type_reference,
-            ..Default::default()
-        })
-}
-
-fn make_binary(
-    syntax: &mut SyntaxTrees,
-    operator: BinaryOperator,
-    left: ExpressionHandle,
-    right: ExpressionHandle,
-) -> ExpressionHandle {
-    syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            operator,
-            left,
-            right,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }))
-}
-
-fn lower_with_spec(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    prepared: &PreparedSideTable,
-    entry_specialization: Option<SpecId>,
-) -> super::Checked<super::Elaboration> {
-    lower_from_side_tables(SideTableLoweringInput {
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        entry_specialization,
-    })
-}
+use super::test_inputs::{
+    bare_call, bind_expr, bind_type, build_side_tables, data_definition, dummy_span,
+    expression_body, expression_statement, integer, lower_with_spec, make_binary, make_ident,
+    make_ident_path, make_name_expr, make_named_type, make_param, non_crashing_machine,
+    plain_trait, public_machine, push_contracted_machine, push_data_members, push_machine,
+    push_params, push_statements, push_states, reg_mono, total_machine,
+};
 
 #[test]
 fn trait_issuer_candidates_preserve_specializations_and_missing_declarations() {
@@ -375,36 +174,16 @@ fn push_addition(
 
     let left_expr = make_name_expr(syntax, &["left"]);
     let right_expr = make_name_expr(syntax, &["right"]);
-    let add_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: left_expr,
-            operator: BinaryOperator::Add,
-            right: right_expr,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(add_expr));
-    let stmts = push_statements(syntax, &[tail_stmt]);
+    let add_expr = make_binary(syntax, BinaryOperator::Add, left_expr, right_expr);
+    let stmts = expression_body(syntax, add_expr);
 
-    let state_handle = syntax.items.insert_state(&State {
-        name: make_ident(name, start),
-        parameters: params,
-        return_type: u64_ret,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(syntax, &[state_handle]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident(name, start),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        syntax,
+        total_machine(make_ident(name, start)),
+        params,
+        u64_ret,
+        stmts,
+    );
 
     (
         machine_item,
@@ -422,12 +201,12 @@ fn lowered_addition() -> super::Elaboration {
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
 
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u64_a).unwrap(), TypeId::U64);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u64_b).unwrap(), TypeId::U64);
+    bind_type(&mut typed, &dense_index, u64_a, TypeId::U64);
+    bind_type(&mut typed, &dense_index, u64_b, TypeId::U64);
     bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(left_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, left_expr, TypeId::U64);
     bind_expr(&mut typed, &dense_index, right_expr, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(add_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, add_expr, TypeId::U64);
 
     let spec_id = prepared
         .register_monomorphic_specialization(
@@ -542,23 +321,10 @@ fn stage05_scale_stored_references() {
                     })
                     .collect(),
             );
-            let record_item = syntax.push_root_item(Item::Data(DataDefinition {
-                name: make_ident(&record_name, 1),
-                is_public: true,
-                supply_mode: Default::default(),
-                lifetime_parameters: Vec::new(),
-                type_parameters: Default::default(),
-                generic_instance: None,
-                conformance_bounds: Vec::new(),
-                properties: DataProperties {
-                    multiplicity: language_core::Multiplicity::Unrestricted,
-                    erased: false,
-                },
-                quotient: None,
-                access_policy: None,
-                requires_facts: Default::default(),
-                members: fields,
-            }));
+            let record_item = syntax.push_root_item(Item::Data(data_definition(
+                make_ident(&record_name, 1),
+                fields,
+            )));
 
             let (sum_item, payload_ty) = push_amount_sum(&mut syntax, &sum_name);
             let param_ty = make_named_type(&mut syntax, &sum_name);
@@ -576,51 +342,28 @@ fn stage05_scale_stored_references() {
                 match_expr,
             ] = push_amount_match(&mut syntax, &sum_name);
             let callee_name = make_name_expr(&mut syntax, &[&addition_name]);
-            let bias = syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+            let bias = integer(&mut syntax, 3);
 
             let call_args = syntax
                 .expressions
                 .insert_expression_handles([match_expr, bias]);
             let call_expr = syntax
                 .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
-                    TableCallExpression {
-                        callee: callee_name,
-                        receiver: ExpressionHandle::invalid(),
-                        target: make_ident(&addition_name, 20),
-                        target_is_static: false,
-                        is_runtime_invoke: false,
-                        lifetime_arguments: std::sync::Arc::from([]),
-                        machine_arguments: std::sync::Arc::from([]),
-                        arguments: call_args,
-                        evidence_arguments: Default::default(),
-                        operational_acknowledgement: Default::default(),
-                    },
-                )));
+                .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+                    callee_name,
+                    make_ident(&addition_name, 20),
+                    call_args,
+                ))));
 
-            let tail_stmt = syntax
-                .statements
-                .insert(StatementNode::Expression(call_expr));
-            let stmts = push_statements(&mut syntax, &[tail_stmt]);
+            let stmts = expression_body(&mut syntax, call_expr);
 
-            let state = syntax.items.insert_state(&State {
-                name: make_ident(&match_name, 30),
-                parameters: params,
-                return_type: ret_ty,
-                statements: stmts,
-                ..Default::default()
-            });
-            let states = push_states(&mut syntax, &[state]);
-            let machine_item = syntax.push_root_item(Item::Machine(Machine {
-                name: make_ident(&match_name, 30),
-                is_public: true,
-                terminates_guarantee: true,
-                declares_no_crash_route: true,
-                states,
-                ..Default::default()
-            }));
+            let machine_item = push_machine(
+                &mut syntax,
+                total_machine(make_ident(&match_name, 30)),
+                params,
+                ret_ty,
+                stmts,
+            );
 
             let items = [record_item, sum_item, machine_item];
             let types = [record_ref, payload_ty, param_ty, ret_ty];
@@ -677,11 +420,11 @@ fn stage05_scale_stored_references() {
             bind_type(&mut typed, &dense_index, reference, borrowed);
         }
         bind_type(&mut typed, &dense_index, record_ref, record_type);
-        typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), amount);
+        bind_type(&mut typed, &dense_index, param_ty, amount);
         for reference in helper_types.into_iter().chain([payload_ty, ret_ty]) {
             bind_type(&mut typed, &dense_index, reference, TypeId::U64);
         }
-        typed.bind_expression_type(dense_index.expression_slot(subject).unwrap(), amount);
+        bind_expr(&mut typed, &dense_index, subject, amount);
         for expression in helper_expressions
             .into_iter()
             .chain([bound, fallback, matched, bias, call])
@@ -1461,9 +1204,7 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
     let params = push_params(&mut syntax, &[param_cond]);
 
     let cond_expr = make_name_expr(&mut syntax, &["ok"]);
-    let one_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let one_expr = integer(&mut syntax, 1);
     let val_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(one_expr));
@@ -1517,7 +1258,7 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
     bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
     bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
     bind_expr(&mut typed, &dense_index, cond_expr, TypeId::BOOL);
-    typed.bind_expression_type(dense_index.expression_slot(one_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, one_expr, TypeId::U64);
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
@@ -1564,23 +1305,8 @@ fn lowers_locals_records_and_field_projection() {
             }),
         ],
     );
-    let data_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Point", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members,
-    }));
+    let data_item =
+        syntax.push_root_item(Item::Data(data_definition(make_ident("Point", 1), members)));
 
     // An imported declaration can have the same spelling and shape. Both
     // structural identities must survive the saved-Psi uniqueness check.
@@ -1606,12 +1332,8 @@ fn lowers_locals_records_and_field_projection() {
     let point_ty_ref = make_named_type(&mut syntax, "Point");
     let ret_u64 = make_named_type(&mut syntax, "u64");
 
-    let lit_10 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let lit_20 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(20)));
+    let lit_10 = integer(&mut syntax, 10);
+    let lit_20 = integer(&mut syntax, 20);
     let struct_fields = syntax.expressions.insert_struct_fields([
         TableStructLiteralField {
             qualifier: None,
@@ -1670,9 +1392,7 @@ fn lowers_locals_records_and_field_projection() {
             ..Default::default()
         });
     let acc_lhs = make_name_expr(&mut syntax, &["acc"]);
-    let lit_99 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(99)));
+    let lit_99 = integer(&mut syntax, 99);
     let assign_stmt = syntax
         .statements
         .insert(StatementNode::Assignment(TableAssignment {
@@ -1680,27 +1400,16 @@ fn lowers_locals_records_and_field_projection() {
             value: lit_99,
         }));
     let acc_tail = make_name_expr(&mut syntax, &["acc"]);
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(acc_tail));
+    let tail_stmt = expression_statement(&mut syntax, acc_tail);
 
     let stmts = push_statements(&mut syntax, &[local_p, local_copy, assign_stmt, tail_stmt]);
-    let state_handle = syntax.items.insert_state(&State {
-        name: make_ident("make_point", 1),
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("make_point", 1)),
         parameters,
-        return_type: ret_u64,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state_handle]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("make_point", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+        ret_u64,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
     let data_sym = SymbolId::new(2).unwrap();
@@ -1728,14 +1437,14 @@ fn lowers_locals_records_and_field_projection() {
 
     typed.bind_local_type(dense_index.statement_slot(local_p).unwrap(), point_type_id);
     typed.bind_local_type(dense_index.statement_slot(local_copy).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(lit_10).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(lit_20).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, lit_10, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, lit_20, TypeId::U64);
     bind_expr(&mut typed, &dense_index, point_lit, point_type_id);
     bind_expr(&mut typed, &dense_index, point_ref_expr, point_type_id);
     bind_expr(&mut typed, &dense_index, field_read, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(acc_lhs).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(lit_99).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(acc_tail).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, acc_lhs, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, lit_99, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, acc_tail, TypeId::U64);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
         .expect("record + field projection lowering should succeed");
@@ -1785,23 +1494,10 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
             }),
         ],
     );
-    let flag_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Flag", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: flag_members,
-    }));
+    let flag_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident("Flag", 1),
+        flag_members,
+    )));
 
     // Generic template machine: identity<T>(value: T) -> T { value }
     let generic_t_param_ref = make_named_type(&mut syntax, "T");
@@ -1809,26 +1505,14 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     let param_x = make_param(&mut syntax, "value", 1, generic_t_param_ref);
     let id_params = push_params(&mut syntax, &[param_x]);
     let id_body_expr = make_name_expr(&mut syntax, &["value"]);
-    let id_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(id_body_expr));
-    let id_stmts = push_statements(&mut syntax, &[id_tail]);
-    let id_state = syntax.items.insert_state(&State {
-        name: make_ident("identity", 1),
-        parameters: id_params,
-        return_type: generic_t_ret_ref,
-        statements: id_stmts,
-        ..Default::default()
-    });
-    let id_states = push_states(&mut syntax, &[id_state]);
-    let id_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("identity", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: id_states,
-        ..Default::default()
-    }));
+    let id_stmts = expression_body(&mut syntax, id_body_expr);
+    let id_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("identity", 1)),
+        id_params,
+        generic_t_ret_ref,
+        id_stmts,
+    );
 
     // Entry machine: main() -> bool1 { let checked: u64 = identity(LIMIT); let flag: Flag = Flag::On; flag in Flag::On }
     let bool_ret = make_named_type(&mut syntax, "bool1");
@@ -1840,20 +1524,11 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     let call_args = syntax.expressions.insert_expression_handles([const_arg]);
     let call_expr = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: callee_name,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("identity", 20),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: call_args,
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee_name,
+            make_ident("identity", 20),
+            call_args,
+        ))));
     let local_c = syntax
         .statements
         .insert_local_data_statement(TableLocalData {
@@ -1881,25 +1556,15 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         },
         Default::default(),
     );
-    let main_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(is_on_expr));
+    let main_tail = expression_statement(&mut syntax, is_on_expr);
     let main_stmts = push_statements(&mut syntax, &[local_c, local_f, main_tail]);
-    let main_state = syntax.items.insert_state(&State {
-        name: make_ident("main", 1),
-        return_type: bool_ret,
-        statements: main_stmts,
-        ..Default::default()
-    });
-    let main_states = push_states(&mut syntax, &[main_state]);
-    let main_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("main", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: main_states,
-        ..Default::default()
-    }));
+    let main_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("main", 1)),
+        HandleSpan::empty(),
+        bool_ret,
+        main_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let flag_sym = SymbolId::new(2).unwrap();
@@ -1942,7 +1607,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     let id_expr_slot = dense_index.expression_slot(id_body_expr).unwrap();
     let call_expr_slot = dense_index.expression_slot(call_expr).unwrap();
     typed.bind_expression_type(id_expr_slot, generic_t_id);
-    typed.bind_expression_type(dense_index.expression_slot(const_arg).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, const_arg, TypeId::U64);
     typed.bind_expression_type(call_expr_slot, TypeId::U64);
     bind_expr(&mut typed, &dense_index, flag_on_expr, flag_type_id);
     bind_expr(&mut typed, &dense_index, flag_read, flag_type_id);
@@ -2098,20 +1763,11 @@ fn lowers_multi_state_loop_with_ranking() {
     let step_callee = make_name_expr(&mut syntax, &["step"]);
     let step_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: step_callee,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("step", 20),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: entry_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            step_callee,
+            make_ident("step", 20),
+            entry_args,
+        ))));
     let entry_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Named(step_call));
@@ -2119,9 +1775,6 @@ fn lowers_multi_state_loop_with_ranking() {
         .statements
         .insert_transition_statement(TableTransition {
             target: entry_target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(15, 30),
             ..Default::default()
         });
@@ -2138,21 +1791,9 @@ fn lowers_multi_state_loop_with_ranking() {
     let loop_param = make_param(&mut syntax, "remaining", 40, u64_loop_param);
     let loop_params = push_params(&mut syntax, &[loop_param]);
     let rem_cmp = make_name_expr(&mut syntax, &["remaining"]);
-    let zero_cmp = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let done_cond = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: rem_cmp,
-            operator: BinaryOperator::Equal,
-            right: zero_cmp,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let done_val = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_cmp = integer(&mut syntax, 0);
+    let done_cond = make_binary(&mut syntax, BinaryOperator::Equal, rem_cmp, zero_cmp);
+    let done_val = integer(&mut syntax, 0);
     let done_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(done_val));
@@ -2168,36 +1809,17 @@ fn lowers_multi_state_loop_with_ranking() {
         });
 
     let rem_sub = make_name_expr(&mut syntax, &["remaining"]);
-    let one_lit = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let next_rem = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: rem_sub,
-            operator: BinaryOperator::Subtract,
-            right: one_lit,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let one_lit = integer(&mut syntax, 1);
+    let next_rem = make_binary(&mut syntax, BinaryOperator::Subtract, rem_sub, one_lit);
     let loop_args = syntax.expressions.insert_expression_handles([next_rem]);
     let loop_callee = make_name_expr(&mut syntax, &["step"]);
     let loop_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: loop_callee,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("step", 80),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: loop_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            loop_callee,
+            make_ident("step", 80),
+            loop_args,
+        ))));
     let loop_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Named(loop_call));
@@ -2205,9 +1827,6 @@ fn lowers_multi_state_loop_with_ranking() {
         .statements
         .insert_transition_statement(TableTransition {
             target: loop_target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(75, 100),
             ..Default::default()
         });
@@ -2245,7 +1864,7 @@ fn lowers_multi_state_loop_with_ranking() {
     for expr in [
         entry_arg, step_call, rem_cmp, zero_cmp, done_val, rem_sub, one_lit, next_rem, loop_call,
     ] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     bind_expr(&mut typed, &dense_index, done_cond, TypeId::BOOL);
 
@@ -2299,23 +1918,10 @@ fn push_amount_sum(
             }),
         ],
     );
-    let sum_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident(sum_name, 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: sum_members,
-    }));
+    let sum_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident(sum_name, 1),
+        sum_members,
+    )));
 
     (sum_item, payload_ty)
 }
@@ -2352,9 +1958,7 @@ fn push_amount_match(syntax: &mut SyntaxTrees, sum_name: &str) -> [ExpressionHan
     let wildcard_pat = syntax
         .expressions
         .insert_match_patterns([MatchPattern::Wildcard]);
-    let fallback_zero = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let fallback_zero = integer(syntax, 0);
 
     let arms = syntax.expressions.insert_match_arms([
         TableMatchArm {
@@ -2402,27 +2006,15 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
         fallback_zero,
         match_expr,
     ] = push_amount_match(&mut syntax, "MaybeAmount");
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(match_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, match_expr);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("unwrap_or_zero", 30),
-        parameters: params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("unwrap_or_zero", 30),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("unwrap_or_zero", 30)),
+        params,
+        ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let sum_sym = SymbolId::new(2).unwrap();
@@ -2435,10 +2027,10 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
     bind_type(&mut typed, &dense_index, payload_ty, TypeId::U64);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
+    bind_type(&mut typed, &dense_index, param_ty, sum_type);
     bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
-    typed.bind_expression_type(dense_index.expression_slot(bound_ref).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, subject_expr, sum_type);
+    bind_expr(&mut typed, &dense_index, bound_ref, TypeId::U64);
     bind_expr(&mut typed, &dense_index, fallback_zero, TypeId::U64);
     bind_expr(&mut typed, &dense_index, match_expr, TypeId::U64);
 
@@ -2493,27 +2085,19 @@ fn lowers_fixed_array_indexing_and_length_measure() {
             policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
             negation: false,
         }));
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(sum_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, sum_expr);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("read_item", 1),
-        parameters: params,
-        return_type: ret_ty_ref,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("read_item", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: false,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            terminates_guarantee: true,
+            declares_no_crash_route: false,
+            ..public_machine(make_ident("read_item", 1))
+        },
+        params,
+        ret_ty_ref,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
@@ -2527,11 +2111,11 @@ fn lowers_fixed_array_indexing_and_length_measure() {
     bind_type(&mut typed, &dense_index, idx_ty_ref, TypeId::U64);
     bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U64);
     bind_expr(&mut typed, &dense_index, items_for_len, arr_type);
-    typed.bind_expression_type(dense_index.expression_slot(len_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, len_expr, TypeId::U64);
     bind_expr(&mut typed, &dense_index, items_for_idx, arr_type);
-    typed.bind_expression_type(dense_index.expression_slot(idx_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, idx_expr, TypeId::U64);
     bind_expr(&mut typed, &dense_index, indexed_expr, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, sum_expr, TypeId::U64);
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
@@ -2554,12 +2138,8 @@ fn lowers_byte_slice_indexing_and_subslice() {
     let params = push_params(&mut syntax, &[slice_param]);
 
     let buf_for_sub = make_name_expr(&mut syntax, &["buffer"]);
-    let start_lit = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let end_lit = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let start_lit = integer(&mut syntax, 0);
+    let end_lit = integer(&mut syntax, 2);
     let range_expr = syntax
         .expressions
         .insert(ExpressionNode::Range(TableRangeExpression {
@@ -2574,36 +2154,26 @@ fn lowers_byte_slice_indexing_and_subslice() {
                 collection: buf_for_sub,
                 index: range_expr,
             }));
-    let zero_idx = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_idx = integer(&mut syntax, 0);
     let byte_read = syntax
         .expressions
         .insert(ExpressionNode::Indexed(TableIndexedExpression {
             collection: subslice_expr,
             index: zero_idx,
         }));
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(byte_read));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, byte_read);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("first_byte", 1),
-        parameters: params,
-        return_type: ret_ty_ref,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("first_byte", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: false,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            terminates_guarantee: true,
+            declares_no_crash_route: false,
+            ..public_machine(make_ident("first_byte", 1))
+        },
+        params,
+        ret_ty_ref,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
@@ -2615,12 +2185,12 @@ fn lowers_byte_slice_indexing_and_subslice() {
         .intern_reference(slice_inner, REFERENCE_ACCESS_SHARED);
     bind_type(&mut typed, &dense_index, slice_ty_ref, slice_ref);
     bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U8);
-    typed.bind_expression_type(dense_index.expression_slot(buf_for_sub).unwrap(), slice_ref);
-    typed.bind_expression_type(dense_index.expression_slot(start_lit).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(end_lit).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, buf_for_sub, slice_ref);
+    bind_expr(&mut typed, &dense_index, start_lit, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, end_lit, TypeId::U64);
     bind_expr(&mut typed, &dense_index, subslice_expr, slice_ref);
-    typed.bind_expression_type(dense_index.expression_slot(zero_idx).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(byte_read).unwrap(), TypeId::U8);
+    bind_expr(&mut typed, &dense_index, zero_idx, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, byte_read, TypeId::U8);
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
@@ -2641,10 +2211,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     let self_param = make_param(&mut syntax, "value", 1, u64_method_param);
     let method_params = push_params(&mut syntax, &[self_param]);
     let self_ref = make_name_expr(&mut syntax, &["value"]);
-    let method_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(self_ref));
-    let method_stmts = push_statements(&mut syntax, &[method_tail]);
+    let method_stmts = expression_body(&mut syntax, self_ref);
     let method_state = syntax.items.insert_state(&State {
         name: make_ident("measure", 1),
         parameters: method_params,
@@ -2672,21 +2239,10 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
             ..Default::default()
         });
     let signature_slot = syntax.items.append_state_signature_handle(signature);
-    let trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
-        is_boundary: false,
-        is_public: true,
-        name: make_ident("Measurable", 1),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(signature_slot, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
-    }));
+    let trait_item = syntax.push_root_item(Item::Trait(plain_trait(
+        make_ident("Measurable", 1),
+        HandleSpan::from_parts(signature_slot, 1),
+    )));
     let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
         is_public: true,
         trait_name: make_ident("Measurable", 1),
@@ -2704,38 +2260,22 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(
             TableCallExpression {
-                callee: ExpressionHandle::invalid(),
                 receiver: recv_expr,
-                target: make_ident("measure", 45),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: HandleSpan::empty(),
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
+                ..bare_call(
+                    ExpressionHandle::invalid(),
+                    make_ident("measure", 45),
+                    HandleSpan::empty(),
+                )
             },
         )));
-    let caller_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(method_call));
-    let caller_stmts = push_statements(&mut syntax, &[caller_tail]);
-    let caller_state = syntax.items.insert_state(&State {
-        name: make_ident("run", 30),
-        parameters: caller_params,
-        return_type: caller_ret_ty,
-        statements: caller_stmts,
-        ..Default::default()
-    });
-    let caller_states = push_states(&mut syntax, &[caller_state]);
-    let caller_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("run", 30),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: caller_states,
-        ..Default::default()
-    }));
+    let caller_stmts = expression_body(&mut syntax, method_call);
+    let caller_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("run", 30)),
+        caller_params,
+        caller_ret_ty,
+        caller_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let conf_sym = SymbolId::new(2).unwrap();
@@ -2758,7 +2298,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [self_ref, recv_expr, method_call] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
 
     let lowered = lower_side_table_compilation(
@@ -2832,27 +2372,15 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
         },
         Default::default(),
     );
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(membership_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, membership_expr);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("is_wrapping", 15),
-        parameters: params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("is_wrapping", 15),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("is_wrapping", 15)),
+        params,
+        ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let domain_sym = SymbolId::new(2).unwrap();
@@ -2862,7 +2390,7 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
 
     bind_type(&mut typed, &dense_index, carrier, TypeId::U64);
     if let Some(expr) = predicate {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::BOOL);
     }
     let policy_u64 = typed.type_pool.intern(
         TypeKind::PolicyInteger,
@@ -2899,21 +2427,8 @@ fn lowers_generic_data_instance_and_tuple() {
         })],
     );
     let box_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Boxed", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::from_parts(type_param_handle, 1),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: box_members,
+        ..data_definition(make_ident("Boxed", 1), box_members)
     }));
 
     let param_ty = make_named_type(&mut syntax, "Boxed");
@@ -2933,27 +2448,15 @@ fn lowers_generic_data_instance_and_tuple() {
         },
         Default::default(),
     );
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(field_read));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, field_read);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("unbox", 20),
-        parameters: params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("unbox", 20),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("unbox", 20)),
+        params,
+        ret_ty,
+        stmts,
+    );
 
     let member_ty = make_named_type(&mut syntax, "Boxed");
     let members = push_data_members(
@@ -2990,7 +2493,7 @@ fn lowers_generic_data_instance_and_tuple() {
     bind_type(&mut typed, &dense_index, generic_param_ty, t_type);
     bind_type(&mut typed, &dense_index, param_ty, boxed_u64);
     bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(boxed_ref).unwrap(), boxed_u64);
+    bind_expr(&mut typed, &dense_index, boxed_ref, boxed_u64);
     bind_expr(&mut typed, &dense_index, field_read, TypeId::U64);
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
@@ -3086,18 +2589,10 @@ fn lowers_multi_subject_match_and_dispatch() {
     let cap_b = syntax.expressions.insert_match_subject(sub_b);
     let captures = syntax.expressions.insert_match_captures([cap_a, cap_b]);
 
-    let lit_1 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let lit_2 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
-    let lit_10 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let lit_0 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let lit_1 = integer(&mut syntax, 1);
+    let lit_2 = integer(&mut syntax, 2);
+    let lit_10 = integer(&mut syntax, 10);
+    let lit_0 = integer(&mut syntax, 0);
 
     let arm1_pats = syntax
         .expressions
@@ -3135,18 +2630,12 @@ fn lowers_multi_subject_match_and_dispatch() {
     let target_match = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(match_expr));
-    let lit_99 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(99)));
+    let lit_99 = integer(&mut syntax, 99);
     let target_99 = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(lit_99));
-    let lit_3 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
-    let lit_4 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
+    let lit_3 = integer(&mut syntax, 3);
+    let lit_4 = integer(&mut syntax, 4);
     let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
         subjects: disp_subjects,
         subjects_span: Some(dummy_span(52, 65)),
@@ -3192,22 +2681,13 @@ fn lowers_multi_subject_match_and_dispatch() {
         .insert(StatementNode::Dispatch(dispatch_handle));
     let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("pair_dispatch", 1),
-        parameters: params,
-        return_type: u64_ret,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("pair_dispatch", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("pair_dispatch", 1)),
+        params,
+        u64_ret,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
@@ -3219,7 +2699,7 @@ fn lowers_multi_subject_match_and_dispatch() {
     for expr in [
         sub_a, sub_b, lit_1, lit_2, lit_10, lit_0, match_expr, disp_a, disp_b, lit_99, lit_3, lit_4,
     ] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
@@ -3240,26 +2720,14 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let target_param = make_param(&mut syntax, "value", 1, target_param_ty);
     let target_params = push_params(&mut syntax, &[target_param]);
     let target_body_expr = make_name_expr(&mut syntax, &["value"]);
-    let target_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(target_body_expr));
-    let target_stmts = push_statements(&mut syntax, &[target_tail]);
-    let target_state = syntax.items.insert_state(&State {
-        name: make_ident("identity", 1),
-        parameters: target_params,
-        return_type: target_ret_ty,
-        statements: target_stmts,
-        ..Default::default()
-    });
-    let target_states = push_states(&mut syntax, &[target_state]);
-    let target_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("identity", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: target_states,
-        ..Default::default()
-    }));
+    let target_stmts = expression_body(&mut syntax, target_body_expr);
+    let target_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("identity", 1)),
+        target_params,
+        target_ret_ty,
+        target_stmts,
+    );
 
     // Caller: `apply(arg: u64) -> u64 { let func: fn(u64) -> u64 = identity; func(arg) }`
     let caller_param_ty = make_named_type(&mut syntax, "u64");
@@ -3282,40 +2750,20 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
     let dynamic_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: callee_expr,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("func", 45),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: call_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let caller_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(dynamic_call));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee_expr,
+            make_ident("func", 45),
+            call_args,
+        ))));
+    let caller_tail = expression_statement(&mut syntax, dynamic_call);
     let caller_stmts = push_statements(&mut syntax, &[local_fn_stmt, caller_tail]);
-    let caller_state = syntax.items.insert_state(&State {
-        name: make_ident("apply", 20),
-        parameters: caller_params,
-        return_type: caller_ret_ty,
-        statements: caller_stmts,
-        ..Default::default()
-    });
-    let caller_states = push_states(&mut syntax, &[caller_state]);
-    let caller_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("apply", 20),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: caller_states,
-        ..Default::default()
-    }));
+    let caller_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("apply", 20)),
+        caller_params,
+        caller_ret_ty,
+        caller_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let target_sym = SymbolId::new(2).unwrap();
@@ -3335,9 +2783,9 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     }
     bind_type(&mut typed, &dense_index, local_fn_ty, fn_type);
     bind_expr(&mut typed, &dense_index, target_body_expr, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(fn_value_expr).unwrap(), fn_type);
-    typed.bind_expression_type(dense_index.expression_slot(callee_expr).unwrap(), fn_type);
-    typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, fn_value_expr, fn_type);
+    bind_expr(&mut typed, &dense_index, callee_expr, fn_type);
+    bind_expr(&mut typed, &dense_index, arg_expr, TypeId::U64);
     bind_expr(&mut typed, &dense_index, dynamic_call, TypeId::U64);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -3368,24 +2816,17 @@ fn lowers_boundary_declaration_and_boundary_call() {
     let bnd_ret_ty = make_named_type(&mut syntax, "u64");
     let bnd_param = make_param(&mut syntax, "input", 1, bnd_param_ty);
     let bnd_params = push_params(&mut syntax, &[bnd_param]);
-    let bnd_state = syntax.items.insert_state(&State {
-        name: make_ident("host_read", 1),
-        parameters: bnd_params,
-        return_type: bnd_ret_ty,
-        statements: HandleSpan::empty(),
-        ..Default::default()
-    });
-    let bnd_states = push_states(&mut syntax, &[bnd_state]);
-    let bnd_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("host_read", 1),
-        is_public: true,
-        bodyless: true,
-        boundary: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: bnd_states,
-        ..Default::default()
-    }));
+    let bnd_item = push_machine(
+        &mut syntax,
+        Machine {
+            bodyless: true,
+            boundary: true,
+            ..total_machine(make_ident("host_read", 1))
+        },
+        bnd_params,
+        bnd_ret_ty,
+        HandleSpan::empty(),
+    );
 
     // Caller invoking boundary `host_read(arg)`
     let caller_param_ty = make_named_type(&mut syntax, "u64");
@@ -3397,40 +2838,19 @@ fn lowers_boundary_declaration_and_boundary_call() {
     let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
     let bnd_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: bnd_callee,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("host_read", 35),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: call_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let caller_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(bnd_call));
-    let caller_stmts = push_statements(&mut syntax, &[caller_tail]);
-    let caller_state = syntax.items.insert_state(&State {
-        name: make_ident("call_host", 20),
-        parameters: caller_params,
-        return_type: caller_ret_ty,
-        statements: caller_stmts,
-        ..Default::default()
-    });
-    let caller_states = push_states(&mut syntax, &[caller_state]);
-    let caller_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("call_host", 20),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: caller_states,
-        ..Default::default()
-    }));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            bnd_callee,
+            make_ident("host_read", 35),
+            call_args,
+        ))));
+    let caller_stmts = expression_body(&mut syntax, bnd_call);
+    let caller_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("call_host", 20)),
+        caller_params,
+        caller_ret_ty,
+        caller_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let bnd_sym = SymbolId::new(2).unwrap();
@@ -3443,7 +2863,7 @@ fn lowers_boundary_declaration_and_boundary_call() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [arg_expr, bnd_call] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
 
     let mut elaboration =
@@ -3527,26 +2947,14 @@ fn lowers_requirement_binding_and_root_binding() {
     let helper_param = make_param(&mut syntax, "item", 1, helper_param_ty);
     let helper_params = push_params(&mut syntax, &[helper_param]);
     let helper_ref = make_name_expr(&mut syntax, &["item"]);
-    let helper_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(helper_ref));
-    let helper_stmts = push_statements(&mut syntax, &[helper_tail]);
-    let helper_state = syntax.items.insert_state(&State {
-        name: make_ident("step_fn", 1),
-        parameters: helper_params,
-        return_type: helper_ret_ty,
-        statements: helper_stmts,
-        ..Default::default()
-    });
-    let helper_states = push_states(&mut syntax, &[helper_state]);
-    let helper_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("step_fn", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: helper_states,
-        ..Default::default()
-    }));
+    let helper_stmts = expression_body(&mut syntax, helper_ref);
+    let helper_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("step_fn", 1)),
+        helper_params,
+        helper_ret_ty,
+        helper_stmts,
+    );
 
     // An ordinary machine can bind the root and then select a requirement.
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
@@ -3580,29 +2988,16 @@ fn lowers_requirement_binding_and_root_binding() {
             initial_value: req_binding,
             ..Default::default()
         });
-    let zero_ret = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(zero_ret));
+    let zero_ret = integer(&mut syntax, 0);
+    let tail_stmt = expression_statement(&mut syntax, zero_ret);
     let caller_stmts = push_statements(&mut syntax, &[root_stmt, req_local, tail_stmt]);
-    let caller_state = syntax.items.insert_state(&State {
-        name: make_ident("driver", 10),
-        parameters: HandleSpan::empty(),
-        return_type: caller_ret_ty,
-        statements: caller_stmts,
-        ..Default::default()
-    });
-    let caller_states = push_states(&mut syntax, &[caller_state]);
-    let caller_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("driver", 10),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: caller_states,
-        ..Default::default()
-    }));
+    let caller_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("driver", 10)),
+        HandleSpan::empty(),
+        caller_ret_ty,
+        caller_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let helper_sym = SymbolId::new(2).unwrap();
@@ -3617,8 +3012,8 @@ fn lowers_requirement_binding_and_root_binding() {
     }
     bind_type(&mut typed, &dense_index, local_req_ty, fn_type);
     bind_expr(&mut typed, &dense_index, helper_ref, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(req_binding).unwrap(), fn_type);
-    typed.bind_expression_type(dense_index.expression_slot(zero_ret).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, req_binding, fn_type);
+    bind_expr(&mut typed, &dense_index, zero_ret, TypeId::U64);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
         .expect("RequirementBinding and RootBinding should lower");
@@ -3640,58 +3035,27 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
 
     // `transition remaining == 0 { true -> 0, false -> countdown(remaining - 1) }`
     let rem_cmp = make_name_expr(&mut syntax, &["remaining"]);
-    let zero_cmp = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
-    let cond_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: rem_cmp,
-            operator: BinaryOperator::Equal,
-            right: zero_cmp,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let zero_cmp = integer(&mut syntax, 0);
+    let cond_expr = make_binary(&mut syntax, BinaryOperator::Equal, rem_cmp, zero_cmp);
     let true_pat = syntax.expressions.insert(ExpressionNode::Boolean(true));
     let false_pat = syntax.expressions.insert(ExpressionNode::Boolean(false));
-    let zero_ret = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_ret = integer(&mut syntax, 0);
     let done_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(zero_ret));
 
     let rem_sub = make_name_expr(&mut syntax, &["remaining"]);
-    let one_lit = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let next_rem = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: rem_sub,
-            operator: BinaryOperator::Subtract,
-            right: one_lit,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let one_lit = integer(&mut syntax, 1);
+    let next_rem = make_binary(&mut syntax, BinaryOperator::Subtract, rem_sub, one_lit);
     let self_args = syntax.expressions.insert_expression_handles([next_rem]);
     let self_callee = make_name_expr(&mut syntax, &["countdown"]);
     let self_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: self_callee,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("countdown", 55),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: self_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            self_callee,
+            make_ident("countdown", 55),
+            self_args,
+        ))));
     let self_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Named(self_call));
@@ -3778,10 +3142,10 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         self_call,
         rank_subject,
     ] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     for expr in [cond_expr, true_pat, false_pat] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::BOOL);
     }
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
@@ -3833,23 +3197,10 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
             }),
         ],
     );
-    let sum_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Choice", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: sum_members,
-    }));
+    let sum_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident("Choice", 1),
+        sum_members,
+    )));
 
     let param_ty = make_named_type(&mut syntax, "Choice");
     let ret_ty = make_named_type(&mut syntax, "u64");
@@ -3889,9 +3240,7 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
     let value_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(payload_member));
-    let zero_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_expr = integer(&mut syntax, 0);
     // The empty case returns through a nested transition. Its block has
     // no tail value, but this machine must never return unit.
     let target = syntax
@@ -3901,9 +3250,6 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(60, 72),
             ..Default::default()
         });
@@ -3968,22 +3314,13 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         .insert(StatementNode::Dispatch(dispatch_handle));
     let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("extract", 30),
-        parameters: params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("extract", 30),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("extract", 30)),
+        params,
+        ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let sum_sym = SymbolId::new(2).unwrap();
@@ -3999,13 +3336,13 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
     bind_type(&mut typed, &dense_index, payload_ty, TypeId::U64);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
+    bind_type(&mut typed, &dense_index, param_ty, sum_type);
     bind_type(&mut typed, &dense_index, ret_ty, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
+    bind_expr(&mut typed, &dense_index, subject_expr, sum_type);
     bind_expr(&mut typed, &dense_index, saved_subject, sum_type);
     bind_expr(&mut typed, &dense_index, payload_member, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(block).unwrap(), TypeId::UNIT);
-    typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, block, TypeId::UNIT);
+    bind_expr(&mut typed, &dense_index, zero_expr, TypeId::U64);
 
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
@@ -4035,13 +3372,7 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
         param_types.push(param_ty);
         ret_types.push(ret_ty);
 
-        let param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("input", 1 + index * 20),
-                type_reference: param_ty,
-                ..Default::default()
-            });
+        let param = make_param(&mut syntax, "input", 1 + index * 20, param_ty);
         let params = push_params(&mut syntax, &[param]);
         let input_ref = make_name_expr(&mut syntax, &["input"]);
         let addend =
@@ -4050,15 +3381,7 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
                 .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
                     index as i64 + 1,
                 )));
-        let sum_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                left: input_ref,
-                operator: BinaryOperator::Add,
-                right: addend,
-                policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                negation: false,
-            }));
+        let sum_expr = make_binary(&mut syntax, BinaryOperator::Add, input_ref, addend);
         exprs.extend([input_ref, addend, sum_expr]);
 
         let target = syntax
@@ -4068,30 +3391,22 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
             .statements
             .insert_transition_statement(TableTransition {
                 target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
                 source_span: dummy_span(index * 20, index * 20 + 15),
                 ..Default::default()
             });
         let stmts = push_statements(&mut syntax, &[stmt]);
         let state_name = format!("worker_{index}");
-        let state = syntax.items.insert_state(&State {
-            name: make_ident(&state_name, 1 + index * 20),
-            parameters: params,
-            return_type: ret_ty,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let machine_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident(&state_name, 1 + index * 20),
-            is_public: true,
-            terminates_guarantee: true,
-            declares_no_crash_route: false,
-            states,
-            ..Default::default()
-        }));
+        let machine_item = push_machine(
+            &mut syntax,
+            Machine {
+                terminates_guarantee: true,
+                declares_no_crash_route: false,
+                ..public_machine(make_ident(&state_name, 1 + index * 20))
+            },
+            params,
+            ret_ty,
+            stmts,
+        );
         machine_items.push(machine_item);
     }
 
@@ -4105,7 +3420,7 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in exprs {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
 
     let scratch_stats = super::lower_side_table_compilation(
@@ -4143,55 +3458,17 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
 
     // `requires a <= 50 && b <= 50`
     let req_a = make_name_expr(&mut syntax, &["a"]);
-    let lit_50_a = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
-    let cmp_a = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: req_a,
-            operator: BinaryOperator::LessOrEqual,
-            right: lit_50_a,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let lit_50_a = integer(&mut syntax, 50);
+    let cmp_a = make_binary(&mut syntax, BinaryOperator::LessOrEqual, req_a, lit_50_a);
     let req_b = make_name_expr(&mut syntax, &["b"]);
-    let lit_50_b = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
-    let cmp_b = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: req_b,
-            operator: BinaryOperator::LessOrEqual,
-            right: lit_50_b,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
-    let req_and = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: cmp_a,
-            operator: BinaryOperator::And,
-            right: cmp_b,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let lit_50_b = integer(&mut syntax, 50);
+    let cmp_b = make_binary(&mut syntax, BinaryOperator::LessOrEqual, req_b, lit_50_b);
+    let req_and = make_binary(&mut syntax, BinaryOperator::And, cmp_a, cmp_b);
 
     // `ensures result <= 100`
     let ens_res = make_name_expr(&mut syntax, &["result"]);
-    let lit_100 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(100)));
-    let ens_cmp = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: ens_res,
-            operator: BinaryOperator::LessOrEqual,
-            right: lit_100,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let lit_100 = integer(&mut syntax, 100);
+    let ens_cmp = make_binary(&mut syntax, BinaryOperator::LessOrEqual, ens_res, lit_100);
 
     let req_fact = syntax
         .items
@@ -4216,15 +3493,7 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     // Body: `a + b`
     let body_a = make_name_expr(&mut syntax, &["a"]);
     let body_b = make_name_expr(&mut syntax, &["b"]);
-    let sum_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: body_a,
-            operator: BinaryOperator::Add,
-            right: body_b,
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-            negation: false,
-        }));
+    let sum_expr = make_binary(&mut syntax, BinaryOperator::Add, body_a, body_b);
     let target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(sum_expr));
@@ -4232,31 +3501,19 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(40, 50),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[stmt]);
 
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("add50", 1),
-        parameters: params,
-        return_type: u64_ret,
+    let machine_item = push_contracted_machine(
+        &mut syntax,
+        total_machine(make_ident("add50", 1)),
+        params,
+        u64_ret,
+        stmts,
         contracts,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("add50", 1),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let sym = SymbolId::new(2).unwrap();
@@ -4267,10 +3524,10 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     for expr in [
         req_a, lit_50_a, req_b, lit_50_b, ens_res, lit_100, body_a, body_b, sum_expr,
     ] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     for expr in [cmp_a, cmp_b, req_and, ens_cmp] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::BOOL);
     }
     reg_mono(&mut prepared, &dense_index, sym);
 
@@ -4342,9 +3599,7 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
         },
         Default::default(),
     );
-    let lit_50 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
+    let lit_50 = integer(&mut syntax, 50);
     let value_le_50 = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_value, lit_50);
     let ready_and_bound = make_binary(&mut syntax, BinaryOperator::And, is_ready, value_le_50);
     let disj = make_binary(&mut syntax, BinaryOperator::Or, is_empty, ready_and_bound);
@@ -4354,21 +3609,8 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
     let requires_facts = HandleSpan::from_parts(req_fact, 1);
 
     let data_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Outcome", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
         requires_facts,
-        members,
+        ..data_definition(make_ident("Outcome", 1), members)
     }));
 
     let main_state = syntax.items.insert_state(&State {
@@ -4449,27 +3691,17 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(30, 35),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[decl_stmt, ret_stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("main", 1),
-        return_type: u64_ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let main_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("main", 1),
-        is_public: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let main_item = push_machine(
+        &mut syntax,
+        non_crashing_machine(make_ident("main", 1)),
+        HandleSpan::empty(),
+        u64_ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let main_sym = SymbolId::new(2).unwrap();
@@ -4481,7 +3713,7 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [max_lit, entry_cast, value_ref] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     reg_mono(&mut prepared, &dense_index, main_sym);
 
@@ -4499,9 +3731,7 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
 
     // domain u64::Small requires self <= 5;
     let self_ref = make_name_expr(&mut syntax, &["self"]);
-    let lit_5 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+    let lit_5 = integer(&mut syntax, 5);
     let pred = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_ref, lit_5);
     let domain_fact = syntax
         .items
@@ -4515,9 +3745,7 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
     }));
 
     // machine main() -> u64 { 4u64 as +Small }
-    let lit_4 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
+    let lit_4 = integer(&mut syntax, 4);
     let small_path = make_ident_path(&mut syntax, &["Small"]);
     let entry_cast = syntax.expressions.insert_cast_expression(
         syntax_trees::expression::TableCastExpression {
@@ -4543,27 +3771,17 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(20, 30),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("main", 10),
-        return_type: u64_ret,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let main_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("main", 10),
-        is_public: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let main_item = push_machine(
+        &mut syntax,
+        non_crashing_machine(make_ident("main", 10)),
+        HandleSpan::empty(),
+        u64_ret,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let domain_sym = SymbolId::new(2).unwrap();
@@ -4574,7 +3792,7 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [lit_4, entry_cast] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     reg_mono(&mut prepared, &dense_index, main_sym);
 
@@ -4638,29 +3856,18 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(30, 40),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("keep_reading", 1),
-        parameters: params,
-        return_type: f64_ret_ty,
+    let machine_item = push_contracted_machine(
+        &mut syntax,
+        non_crashing_machine(make_ident("keep_reading", 1)),
+        params,
+        f64_ret_ty,
+        stmts,
         contracts,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("keep_reading", 1),
-        is_public: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let sym = SymbolId::new(2).unwrap();
@@ -4669,9 +3876,9 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::F64);
     }
     for expr in [reading_req, lit_1_5, body_reading] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::F64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::F64);
     }
-    typed.bind_expression_type(dense_index.expression_slot(cmp_ge).unwrap(), TypeId::BOOL);
+    bind_expr(&mut typed, &dense_index, cmp_ge, TypeId::BOOL);
     reg_mono(&mut prepared, &dense_index, sym);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -4701,19 +3908,13 @@ fn flattens_nested_disjunction_contract_clauses() {
 
     // requires value == 1 || value == 2 || value == 3
     let v1 = make_name_expr(&mut syntax, &["value"]);
-    let lit1 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let lit1 = integer(&mut syntax, 1);
     let eq1 = make_binary(&mut syntax, BinaryOperator::Equal, v1, lit1);
     let v2 = make_name_expr(&mut syntax, &["value"]);
-    let lit2 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let lit2 = integer(&mut syntax, 2);
     let eq2 = make_binary(&mut syntax, BinaryOperator::Equal, v2, lit2);
     let v3 = make_name_expr(&mut syntax, &["value"]);
-    let lit3 = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+    let lit3 = integer(&mut syntax, 3);
     let eq3 = make_binary(&mut syntax, BinaryOperator::Equal, v3, lit3);
     let or12 = make_binary(&mut syntax, BinaryOperator::Or, eq1, eq2);
     let or123 = make_binary(&mut syntax, BinaryOperator::Or, or12, eq3);
@@ -4739,29 +3940,18 @@ fn flattens_nested_disjunction_contract_clauses() {
         .statements
         .insert_transition_statement(TableTransition {
             target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(30, 40),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("check_three", 1),
-        parameters: params,
-        return_type: u64_ret_ty,
+    let machine_item = push_contracted_machine(
+        &mut syntax,
+        non_crashing_machine(make_ident("check_three", 1)),
+        params,
+        u64_ret_ty,
+        stmts,
         contracts,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("check_three", 1),
-        is_public: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let sym = SymbolId::new(2).unwrap();
@@ -4770,10 +3960,10 @@ fn flattens_nested_disjunction_contract_clauses() {
         bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
     }
     for expr in [v1, lit1, v2, lit2, v3, lit3, body_value] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
     }
     for expr in [eq1, eq2, eq3, or12, or123] {
-        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+        bind_expr(&mut typed, &dense_index, expr, TypeId::BOOL);
     }
     reg_mono(&mut prepared, &dense_index, sym);
 
@@ -4826,39 +4016,22 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         let journal_item =
             syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
                 is_boundary: true,
-                is_public: true,
-                name: make_ident("Journal", 1),
-                lifetime_parameters: Vec::new(),
-                type_parameters: HandleSpan::empty(),
-                conformance_bounds: Vec::new(),
-                parents: HandleSpan::empty(),
-                requires: HandleSpan::empty(),
-                machines: trait_machines,
-                fields: HandleSpan::empty(),
-                requires_facts: HandleSpan::empty(),
-                refines: None,
-                refinement_clauses: Vec::new(),
+                ..plain_trait(make_ident("Journal", 1), trait_machines)
             }));
 
         // public machine observe() -> u64 reaches Journal (or reaches none) { Journal::note(1) }
-        let lit_1 = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let lit_1 = integer(&mut syntax, 1);
         let args = syntax.expressions.insert_expression_handles([lit_1]);
         let call_note = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(
                 TableCallExpression {
-                    callee: ExpressionHandle::invalid(),
-                    receiver: ExpressionHandle::invalid(),
-                    target: make_ident("Journal::note", 20),
                     target_is_static: true,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: args,
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
+                    ..bare_call(
+                        ExpressionHandle::invalid(),
+                        make_ident("Journal::note", 20),
+                        args,
+                    )
                 },
             )));
         let target = syntax
@@ -4868,9 +4041,6 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             .statements
             .insert_transition_statement(TableTransition {
                 target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
                 source_span: dummy_span(20, 40),
                 ..Default::default()
             });
@@ -4915,7 +4085,7 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
         }
         for expr in [lit_1, call_note] {
-            typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+            bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
         }
         reg_mono(&mut prepared, &dense_index, sym);
 
@@ -4972,9 +4142,7 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
             });
         let block_stmts = syntax.statements.insert_block_statements([crash_stmt]);
         let tail = if include_trailing_tail {
-            syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)))
+            integer(&mut syntax, 5)
         } else {
             ExpressionHandle::invalid()
         };
@@ -4991,26 +4159,17 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
             .statements
             .insert_transition_statement(TableTransition {
                 target: ret_target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
                 source_span: dummy_span(5, 30),
                 ..Default::default()
             });
         let stmts = push_statements(&mut syntax, &[ret_stmt]);
-        let state = syntax.items.insert_state(&State {
-            name: make_ident("fail_block", 1),
-            return_type: u64_ret,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let machine_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("fail_block", 1),
-            is_public: true,
-            states,
-            ..Default::default()
-        }));
+        let machine_item = push_machine(
+            &mut syntax,
+            public_machine(make_ident("fail_block", 1)),
+            HandleSpan::empty(),
+            u64_ret,
+            stmts,
+        );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
         let sym = SymbolId::new(2).unwrap();
@@ -5018,7 +4177,7 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
         bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
         bind_expr(&mut typed, &dense_index, block_expr, TypeId::U64);
         if tail.is_valid() {
-            typed.bind_expression_type(dense_index.expression_slot(tail).unwrap(), TypeId::U64);
+            bind_expr(&mut typed, &dense_index, tail, TypeId::U64);
         }
         reg_mono(&mut prepared, &dense_index, sym);
 
@@ -5046,8 +4205,7 @@ fn lowers_string_literal_into_fixed_byte_array_storage() {
             .insert(ExpressionNode::String(source_text::SourceBytes::from(
                 b"abc".as_slice(),
             )));
-    let tail_stmt = syntax.statements.insert(StatementNode::Expression(str_lit));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = expression_body(&mut syntax, str_lit);
     let state = syntax.items.insert_state(&State {
         name: make_ident("entry", 1),
         return_type: array_type,
@@ -5074,7 +4232,7 @@ fn lowers_string_literal_into_fixed_byte_array_storage() {
         .expect("intern [u8; 3]");
     bind_type(&mut typed, &dense_index, u8_type, TypeId::U8);
     bind_type(&mut typed, &dense_index, array_type, fixed_u8_3);
-    typed.bind_expression_type(dense_index.expression_slot(str_lit).unwrap(), fixed_u8_3);
+    bind_expr(&mut typed, &dense_index, str_lit, fixed_u8_3);
     reg_mono(&mut prepared, &dense_index, sym);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -5092,10 +4250,7 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
     let bool_ret = make_named_type(&mut syntax, "bool");
 
     let true_lit = syntax.expressions.insert(ExpressionNode::Boolean(true));
-    let callee_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(true_lit));
-    let callee_stmts = push_statements(&mut syntax, &[callee_stmt]);
+    let callee_stmts = expression_body(&mut syntax, true_lit);
     let callee_state = syntax.items.insert_state(&State {
         name: make_ident("entry", 1),
         return_type: bool_ret,
@@ -5116,25 +4271,18 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(
             TableCallExpression {
-                callee: ExpressionHandle::invalid(),
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("park", 10),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: HandleSpan::empty(),
-                evidence_arguments: HandleSpan::empty(),
                 operational_acknowledgement: language_core::CallOperationalAcknowledgement {
                     suspend_modality: language_core::OperationalModality::May,
                     ..Default::default()
                 },
+                ..bare_call(
+                    ExpressionHandle::invalid(),
+                    make_ident("park", 10),
+                    HandleSpan::empty(),
+                )
             },
         )));
-    let caller_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(call_expr));
-    let caller_stmts = push_statements(&mut syntax, &[caller_stmt]);
+    let caller_stmts = expression_body(&mut syntax, call_expr);
     let caller_state = syntax.items.insert_state(&State {
         name: make_ident("entry", 10),
         return_type: bool_ret,
@@ -5158,7 +4306,7 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
     resolved.bind_expression_symbol(&dense_index, call_expr, callee_sym);
     bind_type(&mut typed, &dense_index, bool_ret, TypeId::BOOL);
-    typed.bind_expression_type(dense_index.expression_slot(true_lit).unwrap(), TypeId::BOOL);
+    bind_expr(&mut typed, &dense_index, true_lit, TypeId::BOOL);
     bind_expr(&mut typed, &dense_index, call_expr, TypeId::BOOL);
     reg_mono(&mut prepared, &dense_index, caller_sym);
     reg_mono(&mut prepared, &dense_index, callee_sym);
@@ -5264,23 +4412,10 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
             ..Default::default()
         })],
     );
-    let data_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Matrices", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
+    let data_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident("Matrices", 1),
         members,
-    }));
+    )));
     let data_ref = make_named_type(&mut syntax, "Matrices");
     let param = syntax
         .items
@@ -5328,7 +4463,7 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
     bind_type(&mut typed, &dense_index, wrapped_i32_ref, TypeId::I32);
     bind_type(&mut typed, &dense_index, inner_arr_ref, inner_arr_ty);
     bind_type(&mut typed, &dense_index, outer_arr_ref, outer_arr_ty);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(data_ref).unwrap(), data_ty);
+    bind_type(&mut typed, &dense_index, data_ref, data_ty);
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
     let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -5355,40 +4490,22 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
         let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
         let call_expr = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: callee_expr,
-                    receiver: ExpressionHandle::invalid(),
-                    target: make_ident("step", 30),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: call_args,
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
-        let tail_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_expr));
-        let stmts = push_statements(&mut syntax, &[tail_stmt]);
-        let state = syntax.items.insert_state(&State {
-            name: make_ident("invoke_step", 1),
-            parameters: params,
-            return_type: u32_ref,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let machine_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("invoke_step", 1),
-            is_public,
-            terminates_guarantee: true,
-            declares_no_crash_route: true,
-            states,
-            ..Default::default()
-        }));
+            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+                callee_expr,
+                make_ident("step", 30),
+                call_args,
+            ))));
+        let stmts = expression_body(&mut syntax, call_expr);
+        let machine_item = push_machine(
+            &mut syntax,
+            Machine {
+                is_public,
+                ..total_machine(make_ident("invoke_step", 1))
+            },
+            params,
+            u32_ref,
+            stmts,
+        );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
         let machine_sym = SymbolId::new(2).unwrap();
@@ -5398,8 +4515,8 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
         bind_type(&mut typed, &dense_index, val_param_ref, TypeId::U32);
         bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
         bind_expr(&mut typed, &dense_index, callee_expr, callable_ty);
-        typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U32);
-        typed.bind_expression_type(dense_index.expression_slot(call_expr).unwrap(), TypeId::U32);
+        bind_expr(&mut typed, &dense_index, arg_expr, TypeId::U32);
+        bind_expr(&mut typed, &dense_index, call_expr, TypeId::U32);
         reg_mono(&mut prepared, &dense_index, machine_sym);
 
         let elaboration =
@@ -5442,19 +4559,8 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     let inc_sig_handle = syntax.items.append_state_signature_handle(inc_sig);
     let inc_sigs = HandleSpan::from_parts(inc_sig_handle, 1);
     let inc_trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
-        is_boundary: false,
         is_public: false,
-        name: make_ident("Increment", 3),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: inc_sigs,
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(make_ident("Increment", 3), inc_sigs)
     }));
 
     let other_param_ty = make_named_type(&mut syntax, "u32");
@@ -5473,19 +4579,8 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     let other_sigs = HandleSpan::from_parts(other_sig_handle, 1);
     let other_trait_item =
         syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
-            is_boundary: false,
             is_public: false,
-            name: make_ident("Other", 6),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
-            parents: HandleSpan::empty(),
-            requires: HandleSpan::empty(),
-            machines: other_sigs,
-            fields: HandleSpan::empty(),
-            requires_facts: HandleSpan::empty(),
-            refines: None,
-            refinement_clauses: Vec::new(),
+            ..plain_trait(make_ident("Other", 6), other_sigs)
         }));
 
     // machine rebind(source: Increment) -> Other { Other { apply: source.apply } }
@@ -5522,25 +4617,17 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
         },
         Default::default(),
     );
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(struct_lit));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("rebind", 20),
-        parameters: fn_params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("rebind", 20),
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let stmts = expression_body(&mut syntax, struct_lit);
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            is_public: false,
+            ..total_machine(make_ident("rebind", 20))
+        },
+        fn_params,
+        ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let inc_sym = SymbolId::new(2).unwrap();
@@ -5558,11 +4645,11 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     bind_type(&mut typed, &dense_index, other_param_ty, TypeId::U32);
     bind_type(&mut typed, &dense_index, other_ret_ty, TypeId::U32);
     bind_type(&mut typed, &dense_index, src_param_ty, inc_ty);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(ret_ty).unwrap(), other_ty);
+    bind_type(&mut typed, &dense_index, ret_ty, other_ty);
     bind_type(&mut typed, &dense_index, other_type_ref, other_ty);
-    typed.bind_expression_type(dense_index.expression_slot(src_expr).unwrap(), inc_ty);
+    bind_expr(&mut typed, &dense_index, src_expr, inc_ty);
     bind_expr(&mut typed, &dense_index, member_expr, callable_ty);
-    typed.bind_expression_type(dense_index.expression_slot(struct_lit).unwrap(), other_ty);
+    bind_expr(&mut typed, &dense_index, struct_lit, other_ty);
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
     let result = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None);
@@ -5586,9 +4673,7 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         lifetime_arguments: Vec::new(),
         arguments: atomic_u32_args,
     });
-    let width_13_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(13)));
+    let width_13_expr = integer(&mut syntax, 13);
     let width_13_ref = syntax
         .type_references
         .insert(TypeReferenceNode::ConstExpression(width_13_expr));
@@ -5610,51 +4695,24 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         })],
     );
     let cell_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("AtomicCell", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
             erased: false,
         },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: cell_field,
+        ..data_definition(make_ident("AtomicCell", 1), cell_field)
     }));
 
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("value", 50),
-            type_reference: u13_ref,
-            relevance: language_core::BindingRelevance::Relevant,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "value", 50, u13_ref);
     let params = push_params(&mut syntax, &[param]);
     let ret_expr = make_name_expr(&mut syntax, &["value"]);
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(ret_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("keep_u13", 50),
-        parameters: params,
-        return_type: u13_ref,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("keep_u13", 50),
-        is_public: true,
-        states,
-        ..Default::default()
-    }));
+    let stmts = expression_body(&mut syntax, ret_expr);
+    let machine_item = push_machine(
+        &mut syntax,
+        public_machine(make_ident("keep_u13", 50)),
+        params,
+        u13_ref,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
 
@@ -5679,8 +4737,8 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
     bind_type(&mut typed, &dense_index, f64_ref, TypeId::F64);
     bind_type(&mut typed, &dense_index, atomic_u32_ref, atomic_u32_ty);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
-    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
+    bind_type(&mut typed, &dense_index, u13_ref, u13_ty);
+    bind_expr(&mut typed, &dense_index, ret_expr, u13_ty);
     typed.bind_symbol_type(cell_sym.raw(), cell_ty);
     reg_mono(&mut prepared, &dense_index, machine_sym);
 
@@ -5711,8 +4769,8 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     let u0_ty = typed
         .type_pool
         .intern_generic_instance(u_sym.raw(), &[const_0_ty.raw()]);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u0_ty);
-    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u0_ty);
+    bind_type(&mut typed, &dense_index, u13_ref, u0_ty);
+    bind_expr(&mut typed, &dense_index, ret_expr, u0_ty);
     let refusal = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
         .expect_err("u<0> must fail closed as invalid bit width");
     assert_eq!(
@@ -5721,8 +4779,8 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     );
 
     // Fail-closed negative twin: Atomic<f64> must be refused (float is not atomic-supported).
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
-    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
+    bind_type(&mut typed, &dense_index, u13_ref, u13_ty);
+    bind_expr(&mut typed, &dense_index, ret_expr, u13_ty);
     let atomic_f64_ty = typed
         .type_pool
         .intern_generic_instance(atomic_sym.raw(), &[TypeId::F64.raw()]);
@@ -5890,21 +4948,16 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
         .statements
         .insert(StatementNode::Dispatch(dispatch_handle));
     let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("f", 4),
-        parameters: fn_params,
-        return_type: i64_wrapping_ref,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("f", 4),
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            is_public: false,
+            ..total_machine(make_ident("f", 4))
+        },
+        fn_params,
+        i64_wrapping_ref,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let f_sym = SymbolId::new(1).unwrap();
@@ -5912,10 +4965,10 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
     bind_type(&mut typed, &dense_index, i32_ref, TypeId::I32);
     bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
     bind_type(&mut typed, &dense_index, i64_wrapping_ref, TypeId::I64);
-    typed.bind_expression_type(dense_index.expression_slot(ch_subj).unwrap(), TypeId::I32);
+    bind_expr(&mut typed, &dense_index, ch_subj, TypeId::I32);
     bind_expr(&mut typed, &dense_index, ch_for_cast, TypeId::I32);
     bind_expr(&mut typed, &dense_index, cast_widened, TypeId::I64);
-    typed.bind_expression_type(dense_index.expression_slot(cast_zero).unwrap(), TypeId::I64);
+    bind_expr(&mut typed, &dense_index, cast_zero, TypeId::I64);
     reg_mono(&mut prepared, &dense_index, f_sym);
 
     let lowered = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -5972,32 +5025,16 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         })],
     );
     let stepper_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Stepper", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: some_param,
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
             erased: false,
         },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: stepper_members,
+        ..data_definition(make_ident("Stepper", 1), stepper_members)
     }));
 
     let stepper_ref = make_named_type(&mut syntax, "Stepper");
-    let param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("s", 20),
-            type_reference: stepper_ref,
-            relevance: language_core::BindingRelevance::Relevant,
-            ..Default::default()
-        });
+    let param = make_param(&mut syntax, "s", 20, stepper_ref);
     let params = push_params(&mut syntax, &[param]);
     let state = syntax.items.insert_state(&State {
         name: make_ident("accept_stepper", 20),
@@ -6027,7 +5064,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         typed_trees::side_table::REFERENCE_ACCESS_MUTABLE,
     );
     let stepper_ty = typed.type_pool.intern_data(stepper_sym.raw());
-    typed.bind_type_reference_type(dense_index.type_reference_slot(s_ref).unwrap(), s_param_ty);
+    bind_type(&mut typed, &dense_index, s_ref, s_param_ty);
     bind_type(&mut typed, &dense_index, mut_s_ref, mut_s_ty);
     bind_type(&mut typed, &dense_index, stepper_ref, stepper_ty);
     reg_mono(&mut prepared, &dense_index, machine_sym);
@@ -6063,21 +5100,8 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         })],
     );
     let box_item = neg_syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Box", 1),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: t_param,
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: box_members,
+        ..data_definition(make_ident("Box", 1), box_members)
     }));
     let box_ref = make_named_type(&mut neg_syntax, "Box");
     let neg_param = neg_syntax
@@ -6201,14 +5225,7 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         bounds: DataProperties::default(),
     });
     let const_count_param = HandleSpan::from_parts(const_count_handle, 1);
-    let sig_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("text", 10),
-            type_reference: ref_arr_count,
-            relevance: language_core::BindingRelevance::Relevant,
-            ..Default::default()
-        });
+    let sig_param = make_param(&mut syntax, "text", 10, ref_arr_count);
     let sig_params = push_params(&mut syntax, &[sig_param]);
     let length_sig = syntax.items.insert_state_signature(&StateSignature {
         name: make_ident("length", 10),
@@ -6221,18 +5238,7 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let trait_machines = HandleSpan::from_parts(length_sig_slot, 1);
     let trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
-        is_public: true,
-        name: make_ident("CText", 1),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: trait_machines,
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(make_ident("CText", 1), trait_machines)
     }));
 
     let arr4_ref = syntax.type_references.insert_fixed_array(u8_ref, 4usize);
@@ -6241,14 +5247,7 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         access: language_core::ReferenceAccess::Shared,
         lifetime: None,
     });
-    let caller_param = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: make_ident("buf", 30),
-            type_reference: ref_arr4,
-            relevance: language_core::BindingRelevance::Relevant,
-            ..Default::default()
-        });
+    let caller_param = make_param(&mut syntax, "buf", 30, ref_arr4);
     let caller_params = push_params(&mut syntax, &[caller_param]);
 
     // Call 1: explicit `CText::length::<4>(buf)`
@@ -6259,19 +5258,11 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(
             TableCallExpression {
-                callee: callee1,
-                receiver: ExpressionHandle::invalid(),
-                target: Default::default(),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
                 machine_arguments: std::sync::Arc::from([StaticMachineArgument {
                     const_literal: Some(IntegerLiteral::from_value(4)),
                     ..Default::default()
                 }]),
-                arguments: args1,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
+                ..bare_call(callee1, Default::default(), args1)
             },
         )));
     // Call 2: inferred `CText::length(buf)`
@@ -6280,20 +5271,11 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let args2 = syntax.expressions.insert_expression_handles([arg2]);
     let call2 = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: callee2,
-                receiver: ExpressionHandle::invalid(),
-                target: Default::default(),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: args2,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee2,
+            Default::default(),
+            args2,
+        ))));
     let sum_expr = syntax.expressions.insert(ExpressionNode::Binary(
         syntax_trees::expression::TableBinaryExpression {
             left: call1,
@@ -6303,24 +5285,14 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
             negation: false,
         },
     ));
-    let stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(sum_expr));
-    let stmts = push_statements(&mut syntax, &[stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("measure", 30),
-        parameters: caller_params,
-        return_type: u64_ref,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("measure", 30),
-        is_public: true,
-        states,
-        ..Default::default()
-    }));
+    let stmts = expression_body(&mut syntax, sum_expr);
+    let machine_item = push_machine(
+        &mut syntax,
+        public_machine(make_ident("measure", 30)),
+        caller_params,
+        u64_ref,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let trait_sym = SymbolId::new(1).unwrap();
@@ -6363,17 +5335,17 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         .type_pool
         .intern_reference(arr4_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
 
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
+    bind_type(&mut typed, &dense_index, u8_ref, TypeId::U8);
     bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
     bind_type(&mut typed, &dense_index, arr_count_ref, arr_count_ty);
     bind_type(&mut typed, &dense_index, ref_arr_count, ref_arr_count_ty);
-    typed.bind_type_reference_type(dense_index.type_reference_slot(arr4_ref).unwrap(), arr4_ty);
+    bind_type(&mut typed, &dense_index, arr4_ref, arr4_ty);
     bind_type(&mut typed, &dense_index, ref_arr4, ref_arr4_ty);
-    typed.bind_expression_type(dense_index.expression_slot(arg1).unwrap(), ref_arr4_ty);
-    typed.bind_expression_type(dense_index.expression_slot(arg2).unwrap(), ref_arr4_ty);
-    typed.bind_expression_type(dense_index.expression_slot(call1).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(call2).unwrap(), TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, arg1, ref_arr4_ty);
+    bind_expr(&mut typed, &dense_index, arg2, ref_arr4_ty);
+    bind_expr(&mut typed, &dense_index, call1, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, call2, TypeId::U64);
+    bind_expr(&mut typed, &dense_index, sum_expr, TypeId::U64);
 
     let caller = prepared
         .register_monomorphic_specialization(
@@ -6404,27 +5376,18 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
 
     // Fail-closed negative twin: removing the argument type and explicit static argument
     // leaves `Count` unresolved, so lowering must fail closed instead of registering a bogus boundary.
-    typed.bind_expression_type(dense_index.expression_slot(arg2).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, arg2, TypeId::U64);
     let mut neg_syntax = syntax;
     let neg_callee = make_name_expr(&mut neg_syntax, &["CText", "length"]);
     let neg_arg = make_name_expr(&mut neg_syntax, &["buf"]);
     let neg_args = neg_syntax.expressions.insert_expression_handles([neg_arg]);
     let neg_call = neg_syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: neg_callee,
-                receiver: ExpressionHandle::invalid(),
-                target: Default::default(),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: neg_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            neg_callee,
+            Default::default(),
+            neg_args,
+        ))));
     let neg_stmt = neg_syntax
         .statements
         .insert(StatementNode::Expression(neg_call));
@@ -6512,26 +5475,18 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
         });
         let moments_param = make_param(&mut syntax, "moments", 5, ref_arr);
         let params = push_params(&mut syntax, &[moments_param]);
-        let zero = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
-        let stmt = syntax.statements.insert(StatementNode::Expression(zero));
-        let stmts = push_statements(&mut syntax, &[stmt]);
-        let state = syntax.items.insert_state(&State {
-            name: make_ident("kernel", 10),
-            parameters: params,
-            return_type: i64_ref,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let kernel_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("kernel", 10),
-            is_public: true,
-            type_parameters: HandleSpan::from_parts(count_tp, 1),
-            states,
-            ..Default::default()
-        }));
+        let zero = integer(&mut syntax, 0);
+        let stmts = expression_body(&mut syntax, zero);
+        let kernel_item = push_machine(
+            &mut syntax,
+            Machine {
+                type_parameters: HandleSpan::from_parts(count_tp, 1),
+                ..public_machine(make_ident("kernel", 10))
+            },
+            params,
+            i64_ref,
+            stmts,
+        );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
         let kernel_sym = SymbolId::new(1).unwrap();
@@ -6552,9 +5507,9 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
         let ref_arr_ty = typed.type_pool.intern_reference(arr_ty, 0);
         bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
         bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        typed.bind_type_reference_type(dense_index.type_reference_slot(arr_ref).unwrap(), arr_ty);
+        bind_type(&mut typed, &dense_index, arr_ref, arr_ty);
         bind_type(&mut typed, &dense_index, ref_arr, ref_arr_ty);
-        typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::I64);
+        bind_expr(&mut typed, &dense_index, zero, TypeId::I64);
 
         // An unrelated declaration next to Count must never override its argument
         // or mask either refusal below.
@@ -6653,44 +5608,34 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         let u64_ref = make_named_type(&mut syntax, "u64");
 
         // Terminating callback `ent_less`.
-        let cb_zero = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
-        let cb_stmt = syntax.statements.insert(StatementNode::Expression(cb_zero));
-        let cb_stmts = push_statements(&mut syntax, &[cb_stmt]);
-        let cb_state = syntax.items.insert_state(&State {
-            name: make_ident("ent_less", 1),
-            return_type: u64_ref,
-            statements: cb_stmts,
-            ..Default::default()
-        });
-        let cb_states = push_states(&mut syntax, &[cb_state]);
-        let cb_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("ent_less", 1),
-            terminates_guarantee: true,
-            states: cb_states,
-            ..Default::default()
-        }));
+        let cb_zero = integer(&mut syntax, 0);
+        let cb_stmts = expression_body(&mut syntax, cb_zero);
+        let cb_item = push_machine(
+            &mut syntax,
+            Machine {
+                is_public: false,
+                terminates_guarantee: true,
+                ..public_machine(make_ident("ent_less", 1))
+            },
+            HandleSpan::empty(),
+            u64_ref,
+            cb_stmts,
+        );
 
         // Nested recursive machine `up` calling itself (unranked cycle).
         let call_up = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(
                 syntax_trees::expression::TableCallExpression {
-                    callee: ExpressionHandle::default(),
                     receiver: ExpressionHandle::default(),
-                    target: make_ident("up", 20),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
+                    ..bare_call(
+                        ExpressionHandle::default(),
+                        make_ident("up", 20),
+                        HandleSpan::empty(),
+                    )
                 },
             )));
-        let up_stmt = syntax.statements.insert(StatementNode::Expression(call_up));
-        let up_stmts = push_statements(&mut syntax, &[up_stmt]);
+        let up_stmts = expression_body(&mut syntax, call_up);
         let up_state = syntax.items.insert_state(&State {
             name: make_ident("up", 20),
             return_type: u64_ref,
@@ -6712,22 +5657,15 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
                 .expressions
                 .insert(ExpressionNode::Call(std::sync::Arc::new(
                     syntax_trees::expression::TableCallExpression {
-                        callee: ExpressionHandle::default(),
                         receiver: ExpressionHandle::default(),
-                        target: make_ident("up", 30),
-                        target_is_static: false,
-                        is_runtime_invoke: false,
-                        lifetime_arguments: std::sync::Arc::from([]),
-                        machine_arguments: std::sync::Arc::from([]),
-                        arguments: HandleSpan::empty(),
-                        evidence_arguments: HandleSpan::empty(),
-                        operational_acknowledgement: Default::default(),
+                        ..bare_call(
+                            ExpressionHandle::default(),
+                            make_ident("up", 30),
+                            HandleSpan::empty(),
+                        )
                     },
                 )));
-        let parent_stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(call_up_from_parent));
-        let parent_stmts = push_statements(&mut syntax, &[parent_stmt]);
+        let parent_stmts = expression_body(&mut syntax, call_up_from_parent);
         let parent_state = syntax.items.insert_state(&State {
             name: make_ident("push_heap", 10),
             return_type: u64_ref,
@@ -6760,8 +5698,8 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         resolved.bind_expression_symbol(&dense_index, call_up, up_sym);
         resolved.bind_expression_symbol(&dense_index, call_up_from_parent, up_sym);
         bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        typed.bind_expression_type(dense_index.expression_slot(cb_zero).unwrap(), TypeId::U64);
-        typed.bind_expression_type(dense_index.expression_slot(call_up).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, cb_zero, TypeId::U64);
+        bind_expr(&mut typed, &dense_index, call_up, TypeId::U64);
         bind_expr(&mut typed, &dense_index, call_up_from_parent, TypeId::U64);
 
         let cb_tag = prepared_source::side_table::encode_spec_symbol(cb_sym.raw()).unwrap();
@@ -6849,18 +5787,10 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         })],
     );
     let gate_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Gate", 3),
         is_public: false,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::from_parts(data_tparam, 1),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: HandleSpan::empty(),
-        members: gate_members,
+        ..data_definition(make_ident("Gate", 3), gate_members)
     }));
 
     // machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code }
@@ -6901,31 +5831,21 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         Default::default(),
     );
     let read_ret_u8 = make_named_type(&mut syntax, "u8");
-    let read_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(gate_code));
-    let read_stmts = push_statements(&mut syntax, &[read_tail]);
-    let read_state = syntax.items.insert_state(&State {
-        name: make_ident("read_gate", 15),
-        parameters: gate_params,
-        return_type: read_ret_u8,
-        statements: read_stmts,
-        ..Default::default()
-    });
-    let read_states = push_states(&mut syntax, &[read_state]);
-    let read_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("read_gate", 15),
-        type_parameters: HandleSpan::from_parts(fn_tparam, 1),
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: read_states,
-        ..Default::default()
-    }));
+    let read_stmts = expression_body(&mut syntax, gate_code);
+    let read_item = push_machine(
+        &mut syntax,
+        Machine {
+            is_public: false,
+            type_parameters: HandleSpan::from_parts(fn_tparam, 1),
+            ..total_machine(make_ident("read_gate", 15))
+        },
+        gate_params,
+        read_ret_u8,
+        read_stmts,
+    );
 
     // machine main() -> u8 { let value: Gate<0>; read_gate(@value) }
-    let zero_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_expr = integer(&mut syntax, 0);
     let zero_ref = syntax
         .type_references
         .insert(TypeReferenceNode::ConstExpression(zero_expr));
@@ -6957,40 +5877,24 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
     let call_args = syntax.expressions.insert_expression_handles([borrow_value]);
     let call_read = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: callee_read,
-                receiver: ExpressionHandle::invalid(),
-                target: make_ident("read_gate", 22),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: call_args,
-                evidence_arguments: HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
-    let main_tail = syntax
-        .statements
-        .insert(StatementNode::Expression(call_read));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee_read,
+            make_ident("read_gate", 22),
+            call_args,
+        ))));
+    let main_tail = expression_statement(&mut syntax, call_read);
     let main_stmts = push_statements(&mut syntax, &[local_value, main_tail]);
     let main_ret_u8 = make_named_type(&mut syntax, "u8");
-    let main_state = syntax.items.insert_state(&State {
-        name: make_ident("main", 25),
-        parameters: HandleSpan::empty(),
-        return_type: main_ret_u8,
-        statements: main_stmts,
-        ..Default::default()
-    });
-    let main_states = push_states(&mut syntax, &[main_state]);
-    let main_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("main", 25),
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states: main_states,
-        ..Default::default()
-    }));
+    let main_item = push_machine(
+        &mut syntax,
+        Machine {
+            is_public: false,
+            ..total_machine(make_ident("main", 25))
+        },
+        HandleSpan::empty(),
+        main_ret_u8,
+        main_stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let gate_sym = SymbolId::new(2).unwrap();
@@ -7022,17 +5926,17 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         typed_trees::side_table::REFERENCE_ACCESS_SHARED,
     );
 
-    typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
+    bind_type(&mut typed, &dense_index, u8_ref, TypeId::U8);
     bind_type(&mut typed, &dense_index, read_ret_u8, TypeId::U8);
     bind_type(&mut typed, &dense_index, main_ret_u8, TypeId::U8);
     bind_type(&mut typed, &dense_index, gate_sel_ref, gate_sel_ty);
     bind_type(&mut typed, &dense_index, ref_gate_sel, ref_gate_sel_ty);
     bind_type(&mut typed, &dense_index, gate_zero_ref, gate_zero_ty);
     bind_expr(&mut typed, &dense_index, gate_name, ref_gate_sel_ty);
-    typed.bind_expression_type(dense_index.expression_slot(gate_code).unwrap(), TypeId::U8);
+    bind_expr(&mut typed, &dense_index, gate_code, TypeId::U8);
     bind_expr(&mut typed, &dense_index, value_expr, gate_zero_ty);
     bind_expr(&mut typed, &dense_index, borrow_value, ref_gate_zero_ty);
-    typed.bind_expression_type(dense_index.expression_slot(call_read).unwrap(), TypeId::U8);
+    bind_expr(&mut typed, &dense_index, call_read, TypeId::U8);
 
     let main_spec = prepared
         .register_monomorphic_specialization(
@@ -7116,43 +6020,25 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
         // Non-generic boundary trait `HostIo` that is NOT otherwise referenced in `reaches`.
         let trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
             is_boundary: true,
-            is_public: true,
-            name: make_ident("HostIo", 1),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
-            parents: HandleSpan::empty(),
-            requires: HandleSpan::empty(),
-            machines: HandleSpan::empty(),
-            fields: HandleSpan::empty(),
-            requires_facts: HandleSpan::empty(),
-            refines: None,
-            refinement_clauses: Vec::new(),
+            ..plain_trait(make_ident("HostIo", 1), HandleSpan::empty())
         }));
 
         let invoke_ref = make_named_type(&mut syntax, invoked_name);
         let invoke_slot = syntax
             .type_references
             .append_type_reference_handle(invoke_ref);
-        let zero = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
-        let stmt = syntax.statements.insert(StatementNode::Expression(zero));
-        let stmts = push_statements(&mut syntax, &[stmt]);
-        let state = syntax.items.insert_state(&State {
-            name: make_ident("run", 10),
-            return_type: u64_ref,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let run_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("run", 10),
-            is_public: true,
-            invokes: HandleSpan::from_parts(invoke_slot, 1),
-            states,
-            ..Default::default()
-        }));
+        let zero = integer(&mut syntax, 0);
+        let stmts = expression_body(&mut syntax, zero);
+        let run_item = push_machine(
+            &mut syntax,
+            Machine {
+                invokes: HandleSpan::from_parts(invoke_slot, 1),
+                ..public_machine(make_ident("run", 10))
+            },
+            HandleSpan::empty(),
+            u64_ref,
+            stmts,
+        );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
         let trait_sym = SymbolId::new(1).unwrap();
@@ -7163,7 +6049,7 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
         }
         resolved.bind_item_symbol(&dense_index, run_item, run_sym);
         bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::U64);
+        bind_expr(&mut typed, &dense_index, zero, TypeId::U64);
         reg_mono(&mut prepared, &dense_index, run_sym);
         lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
@@ -7195,18 +6081,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
 
         let leaf_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
             is_boundary: true,
-            is_public: true,
-            name: make_ident("SelectedBodyCheck", 1),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
-            parents: HandleSpan::empty(),
-            requires: HandleSpan::empty(),
-            machines: HandleSpan::empty(),
-            fields: HandleSpan::empty(),
-            requires_facts: HandleSpan::empty(),
-            refines: None,
-            refinement_clauses: Vec::new(),
+            ..plain_trait(make_ident("SelectedBodyCheck", 1), HandleSpan::empty())
         }));
 
         let reach_ref = make_named_type(&mut syntax, "SelectedBodyCheck");
@@ -7239,18 +6114,10 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         let observe_sig_slot = syntax.items.append_state_signature_handle(observe_sig);
         let outer_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
             is_boundary: true,
-            is_public: true,
-            name: make_ident("SelectedObserveTarget", 20),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
-            parents: HandleSpan::empty(),
-            requires: HandleSpan::empty(),
-            machines: HandleSpan::from_parts(observe_sig_slot, 1),
-            fields: HandleSpan::empty(),
-            requires_facts: HandleSpan::empty(),
-            refines: None,
-            refinement_clauses: Vec::new(),
+            ..plain_trait(
+                make_ident("SelectedObserveTarget", 20),
+                HandleSpan::from_parts(observe_sig_slot, 1),
+            )
         }));
 
         let empty_stmts = push_statements(&mut syntax, &[]);
@@ -7477,18 +6344,9 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
         let carrier_ref = make_named_type(&mut syntax, "CarrierWord");
 
         let opaque_item = syntax.push_root_item(Item::Data(DataDefinition {
-            name: make_ident("OpaqueHandle", 1),
-            is_public: true,
             supply_mode: language_core::DataSupplyMode::BoundaryOpaque,
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            generic_instance: None,
-            conformance_bounds: Vec::new(),
             properties: DataProperties::default(),
-            quotient: None,
-            access_policy: None,
-            requires_facts: Default::default(),
-            members: HandleSpan::empty(),
+            ..data_definition(make_ident("OpaqueHandle", 1), HandleSpan::empty())
         }));
         let carrier_members = push_data_members(
             &mut syntax,
@@ -7499,48 +6357,21 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             })],
         );
         let carrier_item = syntax.push_root_item(Item::Data(DataDefinition {
-            name: make_ident("CarrierWord", 5),
-            is_public: true,
-            supply_mode: Default::default(),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            generic_instance: None,
-            conformance_bounds: Vec::new(),
             properties: DataProperties::default(),
-            quotient: None,
-            access_policy: None,
-            requires_facts: Default::default(),
-            members: carrier_members,
+            ..data_definition(make_ident("CarrierWord", 5), carrier_members)
         }));
 
-        let param = syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: make_ident("value", 20),
-                type_reference: opaque_ref,
-                relevance: language_core::BindingRelevance::Relevant,
-                ..Default::default()
-            });
+        let param = make_param(&mut syntax, "value", 20, opaque_ref);
         let params = push_params(&mut syntax, &[param]);
         let value_expr = make_name_expr(&mut syntax, &["value"]);
-        let stmt = syntax
-            .statements
-            .insert(StatementNode::Expression(value_expr));
-        let stmts = push_statements(&mut syntax, &[stmt]);
-        let state = syntax.items.insert_state(&State {
-            name: make_ident("forward", 15),
-            parameters: params,
-            return_type: opaque_ref,
-            statements: stmts,
-            ..Default::default()
-        });
-        let states = push_states(&mut syntax, &[state]);
-        let machine_item = syntax.push_root_item(Item::Machine(Machine {
-            name: make_ident("forward", 15),
-            is_public: true,
-            states,
-            ..Default::default()
-        }));
+        let stmts = expression_body(&mut syntax, value_expr);
+        let machine_item = push_machine(
+            &mut syntax,
+            public_machine(make_ident("forward", 15)),
+            params,
+            opaque_ref,
+            stmts,
+        );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
         let opaque_sym = SymbolId::new(1).unwrap();
@@ -7560,7 +6391,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
         bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
         bind_type(&mut typed, &dense_index, opaque_ref, opaque_ty);
         bind_type(&mut typed, &dense_index, carrier_ref, carrier_ty);
-        typed.bind_expression_type(dense_index.expression_slot(value_expr).unwrap(), opaque_ty);
+        bind_expr(&mut typed, &dense_index, value_expr, opaque_ty);
         reg_mono(&mut prepared, &dense_index, machine_sym);
 
         let identity_encoding = b"side-table-opaque-test".to_vec();
@@ -7676,9 +6507,7 @@ fn module_qualified_contract_membership_domain_twins() {
 
         // domain u64::Small requires self <= 5;
         let self_ref = make_name_expr(&mut syntax, &["self"]);
-        let lit_5 = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+        let lit_5 = integer(&mut syntax, 5);
         let pred = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_ref, lit_5);
         let domain_fact = syntax
             .items
@@ -7731,21 +6560,8 @@ fn module_qualified_contract_membership_domain_twins() {
         let requires_facts = HandleSpan::from_parts(req_fact, 1);
 
         let data_item = syntax.push_root_item(Item::Data(DataDefinition {
-            name: make_ident("Wrapper", 10),
-            is_public: true,
-            supply_mode: Default::default(),
-            lifetime_parameters: Vec::new(),
-            type_parameters: Default::default(),
-            generic_instance: None,
-            conformance_bounds: Vec::new(),
-            properties: DataProperties {
-                multiplicity: language_core::Multiplicity::Unrestricted,
-                erased: false,
-            },
-            quotient: None,
-            access_policy: None,
             requires_facts,
-            members,
+            ..data_definition(make_ident("Wrapper", 10), members)
         }));
 
         let main_state = syntax.items.insert_state(&State {
@@ -7772,9 +6588,9 @@ fn module_qualified_contract_membership_domain_twins() {
             bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
         }
         for expr in [self_ref, lit_5, self_value] {
-            typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+            bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
         }
-        typed.bind_expression_type(dense_index.expression_slot(pred).unwrap(), TypeId::BOOL);
+        bind_expr(&mut typed, &dense_index, pred, TypeId::BOOL);
         reg_mono(&mut prepared, &dense_index, main_sym);
 
         lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
@@ -7824,21 +6640,11 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
             mathematical_type: None,
         }));
     let boxed_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Boxed", 0),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::from_parts(tparam_a, 1),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: HandleSpan::from_parts(member_start, 1),
+        ..data_definition(
+            make_ident("Boxed", 0),
+            HandleSpan::from_parts(member_start, 1),
+        )
     }));
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
@@ -7974,21 +6780,8 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             ..Default::default()
         });
     let layout_storage_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("LayoutStorage", 0),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::from_parts(tparam_v, 2),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: Default::default(),
+        ..data_definition(make_ident("LayoutStorage", 0), Default::default())
     }));
 
     // data PortableByte [copy] { value: i8; }
@@ -8002,51 +6795,23 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             identity: None,
             mathematical_type: None,
         }));
-    let value_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("PortableByte", 10),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: HandleSpan::from_parts(field_start, 1),
-    }));
+    let value_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident("PortableByte", 10),
+        HandleSpan::from_parts(field_start, 1),
+    )));
 
     // data SignedByte {}
-    let policy_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("SignedByte", 30),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties {
-            multiplicity: language_core::Multiplicity::Unrestricted,
-            erased: false,
-        },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: Default::default(),
-    }));
+    let policy_item = syntax.push_root_item(Item::Data(data_definition(
+        make_ident("SignedByte", 30),
+        Default::default(),
+    )));
 
     // machine entry(storage: LayoutStorage<PortableByte, SignedByte>) -> u64 { 0 }
     let param_ty = make_named_type(&mut syntax, "LayoutStorage");
     let u64_ret = make_named_type(&mut syntax, "u64");
     let param_storage = make_param(&mut syntax, "storage", 45, param_ty);
     let params = push_params(&mut syntax, &[param_storage]);
-    let zero_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_expr = integer(&mut syntax, 0);
     let val_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(zero_expr));
@@ -8054,29 +6819,21 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         .statements
         .insert_transition_statement(TableTransition {
             target: val_target,
-            guard: TransitionGuardNode::Always,
-            exit: TransitionExit::Ordinary,
-            ends_dispatch: true,
             source_span: dummy_span(50, 55),
             ..Default::default()
         });
     let stmts = push_statements(&mut syntax, &[ret_arm]);
-    let state_handle = syntax.items.insert_state(&State {
-        name: make_ident("entry", 40),
-        parameters: params,
-        return_type: u64_ret,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state_handle]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("entry", 40),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: false,
-        states,
-        ..Default::default()
-    }));
+    let machine_item = push_machine(
+        &mut syntax,
+        Machine {
+            terminates_guarantee: true,
+            declares_no_crash_route: false,
+            ..public_machine(make_ident("entry", 40))
+        },
+        params,
+        u64_ret,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
     let layout_storage_sym = SymbolId::new(2).unwrap();
@@ -8102,7 +6859,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
     bind_type(&mut typed, &dense_index, value_field_ty, TypeId::I8);
     bind_type(&mut typed, &dense_index, param_ty, layout_storage_ty);
     bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-    typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, zero_expr, TypeId::U64);
 
     // Populate realizations in unsorted order with a duplicate target.
     for target_name in [
@@ -8230,18 +6987,7 @@ fn qualified_result_local_binding_retains_only_the_selected_imported_member() {
     let slot = syntax.items.append_state_signature_handle(signature);
     let service = syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
-        is_public: true,
-        name: imported("Factory"),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(slot, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(imported("Factory"), HandleSpan::from_parts(slot, 1))
     }));
     let (dense, mut resolved, typed, prepared) = build_side_tables(&syntax, 8);
     let owner = SymbolId::new(3).unwrap();
@@ -8430,19 +7176,8 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
     let sig_slot = syntax.items.append_state_signature_handle(sig_handle);
     let trait_name = make_ident("Broker", 8);
     let definition = TraitDefinition {
-        name: trait_name,
         is_boundary: true,
-        is_public: true,
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(sig_slot, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(trait_name, HandleSpan::from_parts(sig_slot, 1))
     };
 
     let (dense, mut resolved, _, _) = build_side_tables(&syntax, 8);
@@ -8508,21 +7243,12 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         })],
     );
     let inner_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Inner", 0),
         is_public: false,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
             erased: false,
         },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: inner_members,
+        ..data_definition(make_ident("Inner", 0), inner_members)
     }));
 
     let inner_ty_ref = make_named_type(&mut syntax, "Inner");
@@ -8548,21 +7274,12 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         ],
     );
     let outer_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: make_ident("Outer", 21),
         is_public: false,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
             erased: false,
         },
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: outer_members,
+        ..data_definition(make_ident("Outer", 21), outer_members)
     }));
 
     let param_ty = make_named_type(&mut syntax, "Outer");
@@ -8625,9 +7342,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
     let wildcard_pat = syntax
         .expressions
         .insert_match_patterns([MatchPattern::Wildcard]);
-    let fallback_zero = syntax
-        .expressions
-        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let fallback_zero = integer(&mut syntax, 0);
     let arms = syntax.expressions.insert_match_arms([
         TableMatchArm {
             patterns: destructure_pat,
@@ -8648,26 +7363,14 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
             subjects: subject_capture_span,
             arms,
         }));
-    let tail_stmt = syntax
-        .statements
-        .insert(StatementNode::Expression(match_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
-    let state = syntax.items.insert_state(&State {
-        name: make_ident("read_x", 55),
-        parameters: params,
-        return_type: ret_ty,
-        statements: stmts,
-        ..Default::default()
-    });
-    let states = push_states(&mut syntax, &[state]);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("read_x", 55),
-        is_public: true,
-        terminates_guarantee: true,
-        declares_no_crash_route: true,
-        states,
-        ..Default::default()
-    }));
+    let stmts = expression_body(&mut syntax, match_expr);
+    let machine_item = push_machine(
+        &mut syntax,
+        total_machine(make_ident("read_x", 55)),
+        params,
+        ret_ty,
+        stmts,
+    );
 
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let inner_sym = SymbolId::new(1).unwrap();
@@ -8689,7 +7392,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
     bind_expr(&mut typed, &dense_index, subject_expr, outer_type);
     bind_expr(&mut typed, &dense_index, saved_subject, outer_type);
     bind_expr(&mut typed, &dense_index, inner_member, inner_type);
-    typed.bind_expression_type(dense_index.expression_slot(x_member).unwrap(), TypeId::U64);
+    bind_expr(&mut typed, &dense_index, x_member, TypeId::U64);
     bind_expr(&mut typed, &dense_index, fallback_zero, TypeId::U64);
     bind_expr(&mut typed, &dense_index, match_expr, TypeId::U64);
 
@@ -8911,33 +7614,11 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     // while lexicographical order is AlphaService < ZetaService.
     let zeta_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
-        is_public: true,
-        name: make_ident("ZetaService", 1),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::empty(),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(make_ident("ZetaService", 1), HandleSpan::empty())
     }));
     let alpha_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
-        is_public: true,
-        name: make_ident("AlphaService", 2),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::empty(),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(make_ident("AlphaService", 2), HandleSpan::empty())
     }));
 
     let reach_zeta = make_named_type(&mut syntax, "ZetaService");
@@ -8967,18 +7648,10 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     let step_sig_slot = syntax.items.append_state_signature_handle(step_sig);
     let outer_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
         is_boundary: true,
-        is_public: true,
-        name: make_ident("WindowSurface", 20),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(step_sig_slot, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
+        ..plain_trait(
+            make_ident("WindowSurface", 20),
+            HandleSpan::from_parts(step_sig_slot, 1),
+        )
     }));
 
     let empty_stmts = push_statements(&mut syntax, &[]);

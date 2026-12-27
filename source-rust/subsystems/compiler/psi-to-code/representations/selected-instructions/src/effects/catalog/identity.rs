@@ -364,7 +364,7 @@ fn encode_units<Sink: MachineIdentityBytes + ?Sized>(bytes: &mut Sink, units: &[
 }
 
 macro_rules! match_effect_tag {
-    ($enum:ident; $value:expr; $( $variant:ident $( ( $bind:ident : $payload:ident ) )? => $tag:expr, )*) => {
+    ($enum:ident; $value:expr; $( $variant:ident $( ( $bind:ident : $payload:ident ) )? => $tag:expr, $state:ident $( on $target:ident )?; )*) => {
         match $value {
             $( $enum::$variant $( ( $bind ) )? => $tag, )*
         }
