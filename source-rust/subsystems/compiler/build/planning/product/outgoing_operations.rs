@@ -253,7 +253,7 @@ pub(super) fn query_checked_entry(
 
     let mut native_bindings_by_boundary: BoundaryTable<&EvaluatedNativeBinding> =
         BoundaryTable::new(boundary_capacity);
-    for row in &proposal.providers().native_bindings.rows {
+    for row in proposal.providers().native_bindings.rows.iter() {
         native_bindings_by_boundary.insert_if_absent(row.boundary, &row.binding);
     }
 
