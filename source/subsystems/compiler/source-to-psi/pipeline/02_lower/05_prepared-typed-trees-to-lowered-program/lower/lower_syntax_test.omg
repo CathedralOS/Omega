@@ -2,6 +2,7 @@ use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as c
 use read/proofs/parameter_bounds/ensures_and_linear.omg as linear_bounds;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/match_rows.omg as coverage_rows;
+use read/coverage/parameter_order.omg as order;
 use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/storage/string_pool.omg as strings;
@@ -7919,6 +7920,51 @@ public machine test_sparse_entry_guard_coverage()
     dispatch_fixture(DispatchCase::SparseEntry);
 }
 
+// Keep the authored page-slab example executable alongside its prepared
+// rows below. The fixture also lowers the missing-arm twin through Stage 05.
+public machine test_guard_only_match_coverage()
+    satisfies NotEqualLowerTests::run
+    crashes? Trap
+{
+    lemma_align16_divides(16 as address, 8u64);
+    require_ok(alignment_index(16 as address, 8u64) == 3u64);
+    dispatch_fixture(DispatchCase::GuardMatch);
+
+    machine lemma_align16_divides(
+        base: address,
+        align: u64
+    )
+        requires embed(base) % 16 == 0, align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
+        ensures embed(base) % embed(align) == 0
+        reaches none
+    {
+        match {
+            align == 1u64 -> {},
+            align == 2u64 -> {},
+            align == 4u64 -> {},
+            align == 8u64 -> {},
+            align == 16u64 -> {}
+        }
+    }
+
+    machine alignment_index(
+        base: address,
+        align: u64
+    ) -> u64
+        requires embed(base) % 16 == 0, align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
+        reaches none
+    {
+        let index: u64 = match {
+            align == 1u64 -> 0u64,
+            align == 2u64 -> 1u64,
+            align == 4u64 -> 2u64,
+            align == 8u64 -> 3u64,
+            align == 16u64 -> 4u64
+        };
+        index
+    }
+}
+
 public machine test_record_match_coverage()
     satisfies NotEqualLowerTests::run
     crashes? Trap
@@ -7930,6 +7976,7 @@ data DispatchCase [copy] {
     case ParameterOrder;
     case IntegerRange;
     case SparseEntry;
+    case GuardMatch;
     case RecordFields;
 }
 
@@ -7979,7 +8026,11 @@ machine dispatch_fixture(
         crashes? Trap
     {
         let owner: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MACHINE, "walk", 0);
-        let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 3, |tside|::TYPE_UNIT);
+        let input_count: u32 = match scenario in DispatchCase::GuardMatch {
+            true -> 2,
+            false -> 3
+        };
+        let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, input_count, |tside|::TYPE_UNIT);
         set_sym_type(typed, owner, signature);
         require_ok(|pside|::register_monomorphic_spec(prepared, owner, 0, false) != |pside|::SPEC_NONE);
         match |trees|::syntax_tree_tables_create() {
@@ -7999,10 +8050,18 @@ machine dispatch_fixture(
                     |machines|::ParameterPageCreateOutcome::Ok { value as inputs } -> {
                         mutable parameters: |machines|::ParameterPage = move inputs;
                         shrink_test_parameters(@mutable parameters);
-                        parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 0, "cursor");
-                        parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 1, "count");
-                        parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 2, "other");
-                        parameters.used = 3;
+                        match scenario in DispatchCase::GuardMatch {
+                            true -> {
+                                parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 0, "base");
+                                parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 1, "align");
+                            },
+                            false -> {
+                                parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 0, "cursor");
+                                parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 1, "count");
+                                parameter(@mutable tables, resolved, typed, @mutable parameters, owner, 2, "other");
+                            }
+                        };
+                        parameters.used = input_count;
                         match |machines|::clause_page_create() {
                             |machines|::ClausePageCreateOutcome::Failed -> {
                                 crash Trap;
@@ -8016,6 +8075,8 @@ machine dispatch_fixture(
                                         integer_guards(@mutable tables, resolved, typed, prepared, @mutable parameters, @mutable clauses, owner),
                                     DispatchCase::SparseEntry ->
                                         sparse_guards(@mutable tables, resolved, typed, prepared, @mutable parameters, @mutable clauses, owner),
+                                    DispatchCase::GuardMatch ->
+                                        guard_match(@mutable tables, resolved, typed, prepared, @mutable parameters, @mutable clauses, owner),
                                     DispatchCase::RecordFields -> record_match(@mutable tables, resolved, typed, prepared, @parameters, @clauses, owner)
                                 };
                                 |machines|::clause_page_release(move clauses);
@@ -8200,6 +8261,238 @@ machine dispatch_fixture(
         |exprs|::expr_nodes_set(@mutable tables.expressions, 6, binary(|exprs|::BinaryOperator::Equal, 0, 2));
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
         |lpir|::lowered_program_release(move program);
+    }
+
+    machine guard_match(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        parameters: @mutable |machines|::ParameterPage,
+        clauses: @mutable |machines|::ClausePage,
+        owner: u32
+    )
+        crashes? Trap
+    {
+        let base: u32 = |rside|::expr_syms_get(resolved, 0);
+        let align: u32 = |rside|::expr_syms_get(resolved, 1);
+        set_sym_type(typed, base, |tside|::TYPE_ADDRESS);
+        |tside|::expr_types_set(typed, 0, |tside|::TYPE_ADDRESS);
+        // The first fact is unrelated to coverage. Only the second fact
+        // constrains align. The postcondition must contribute no evidence.
+        let embedding: u32 = declare_symbol(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_BUILTIN_FUNCTION, "embed", 0);
+        let integer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+        embedded_argument(tables, resolved, typed, embedding, integer, 0, 2);
+        embedded_argument(tables, resolved, typed, embedding, integer, 1, 3);
+        tables.expressions.handle_count = 2;
+        literal(tables, typed, prepared, 4, 16, integer);
+        literal(tables, typed, prepared, 5, 0, integer);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 6, binary(|exprs|::BinaryOperator::Modulo, 2, 4));
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 7, binary(|exprs|::BinaryOperator::Modulo, 2, 3));
+        |tside|::expr_types_set(typed, 6, integer);
+        |tside|::expr_types_set(typed, 7, integer);
+        predicate(tables, typed, 8, |exprs|::BinaryOperator::Equal, 6, 5);
+        predicate(tables, typed, 9, |exprs|::BinaryOperator::Equal, 7, 5);
+
+        // Separate comparisons for the requirement and the written arms.
+        alignment_row(tables, typed, prepared, 0, 1);
+        alignment_row(tables, typed, prepared, 1, 2);
+        alignment_row(tables, typed, prepared, 2, 4);
+        alignment_row(tables, typed, prepared, 3, 8);
+        alignment_row(tables, typed, prepared, 4, 16);
+        predicate(tables, typed, 20, |exprs|::BinaryOperator::Or, 15, 16);
+        predicate(tables, typed, 21, |exprs|::BinaryOperator::Or, 20, 17);
+        predicate(tables, typed, 22, |exprs|::BinaryOperator::Or, 21, 18);
+        predicate(tables, typed, 23, |exprs|::BinaryOperator::Or, 22, 19);
+        |machines|::clause_items_set(clauses, 0, |machines|::OperationalClause { kind: |machines|::ClauseKind::Requires, facts: make_span(0, 2),.. });
+        |machines|::clause_items_set(clauses, 1, |machines|::OperationalClause { kind: |machines|::ClauseKind::Ensures, facts: make_span(2, 1),.. });
+        |machines|::clause_facts_set(clauses, 0, |machines|::ProofFact::Expression { value: make_handle(8) });
+        |machines|::clause_facts_set(clauses, 1, |machines|::ProofFact::Expression { value: make_handle(23) });
+        |machines|::clause_facts_set(clauses, 2, |machines|::ProofFact::Expression { value: make_handle(9) });
+        |tside|::fact_values_set(typed, 0, make_handle(8));
+        |tside|::fact_values_set(typed, 1, make_handle(23));
+        |tside|::fact_values_set(typed, 2, make_handle(9));
+        clauses.used = 2;
+        clauses.fact_count = 3;
+
+        let lemma: |machines|::Machine = |machines|::Machine {
+            parameters: make_span(0, 2),
+            statements: make_span(0, 1),
+            clauses: make_span(0, 2),
+            ..
+        };
+        let returning: |machines|::Machine = |machines|::Machine {
+            parameters: make_span(0, 2),
+            statements: make_span(0, 1),
+            clauses: make_span(0, 1),
+            ..
+        };
+        let open: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 2), statements: make_span(0, 1), .. };
+        |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Expression { expression: make_handle(34) });
+        |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+        tables.statements.count = 1;
+        tables.statements.handle_count = 1;
+        tables.expressions.count = 35;
+        // The arm span starts after slot zero. Exercise backing capacity
+        // and the active row count independently before lowering the match.
+        tables.expressions.arm_count = 65;
+        reject_match_span(tables, resolved, typed, make_span(1, 64));
+        tables.expressions.arm_count = 6;
+        reject_match_span(tables, resolved, typed, make_span(1, 6));
+        reject_match_span(tables, resolved, typed, make_span(1, 0));
+        let zero: |rel|::PageHandle = |rel|::PageHandle { arena_index: 0, generation: 1 };
+        let stale: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 2 };
+        reject_match_span(tables, resolved, typed, |rel|::PageHandleSpan { start: zero, count: 5 });
+        reject_match_span(tables, resolved, typed, |rel|::PageHandleSpan { start: stale, count: 5 });
+        let full: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(1, 5), .. };
+        let missing: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(1, 4), .. };
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: full });
+        |exprs|::expr_spans_set(@mutable tables.expressions, 34, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 12, end: 90 },.. });
+        |tside|::expr_types_set(typed, 34, |tside|::TYPE_UNIT);
+        mutable program: |lpir|::LoweredProgram = test_make_program();
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, true);
+        require_ok(|lpir|::blocks_at(@program, 0).terminator_kind == |lpir|::TERM_BRANCH);
+        require_ok(|lpir|::blocks_at(@program, 1).term_val_a == |lpir|::VALUE_NONE);
+        // Remove only the 8 arm. The final test is still align == 16.
+        let eight: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, 4);
+        let sixteen: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, 5);
+        |exprs|::expr_arms_set(@mutable tables.expressions, 4, sixteen);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: missing });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, false);
+        |exprs|::expr_arms_set(@mutable tables.expressions, 4, eight);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: full });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+        |machines|::param_items_set(parameters, 1, |machines|::StateParameterNode { is_mutable: true,.. });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, false);
+        |machines|::param_items_set(parameters, 1, |machines|::StateParameterNode { .. });
+        |tside|::expr_types_set(typed, 14, |tside|::TYPE_I64);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, false);
+        |tside|::expr_types_set(typed, 14, |tside|::TYPE_U64);
+        mutable patterned: |exprs|::TableMatchArm = eight;
+        patterned.patterns = make_span(0, 1);
+        |exprs|::expr_arms_set(@mutable tables.expressions, 4, patterned);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, false);
+        |exprs|::expr_arms_set(@mutable tables.expressions, 4, eight);
+        |exprs|::expr_subjects_set(
+            @mutable tables.expressions,
+            0,
+            |exprs|::MatchSubjectCapture {
+                purpose: |exprs|::SubjectCapturePurpose::Match,
+                subject: make_handle(1)
+            }
+        );
+        tables.expressions.subject_count = 1;
+        let subject: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { subjects: make_span(0, 1), arms: full.arms };
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: subject });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, lemma, @mutable program, false);
+
+        // A value-producing match must pass its arm value through the join.
+        let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 2, |tside|::TYPE_U64);
+        set_sym_type(typed, owner, signature);
+        |tside|::expr_types_set(typed, 34, |tside|::TYPE_U64);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: full });
+        literal(tables, typed, prepared, 29, 0, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 30, 1, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 31, 2, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 32, 3, |tside|::TYPE_U64);
+        literal(tables, typed, prepared, 33, 4, |tside|::TYPE_U64);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, returning, @mutable program, true);
+        let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(@program, 1);
+        require_ok(jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_val_a != |lpir|::VALUE_NONE && jump.term_target_true > 0);
+        let join: |lpir|::LoweredBlock = |lpir|::blocks_at(@program, (jump.term_target_true as u64) -| 1);
+        require_ok(|lpir|::insts_at(@program, join.inst_start as u64).op == |lpir|::OP_BLOCK_PARAM);
+        |exprs|::expr_arms_set(@mutable tables.expressions, 4, sixteen);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: missing });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, returning, @mutable program, false);
+
+        // Reuse the first three expression arms for comparisons with a
+        // second parameter, then with a signed zero. Omit equality in each.
+        let triple: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(1, 3), .. };
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: triple });
+        set_sym_type(typed, base, |tside|::TYPE_I64);
+        set_sym_type(typed, align, |tside|::TYPE_I64);
+        |tside|::expr_types_set(typed, 0, |tside|::TYPE_I64);
+        |tside|::expr_types_set(typed, 1, |tside|::TYPE_I64);
+        predicate(tables, typed, 24, |exprs|::BinaryOperator::Less, 0, 1);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::Equal, 0, 1);
+        predicate(tables, typed, 26, |exprs|::BinaryOperator::Greater, 0, 1);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::Less, 0, 1);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+        literal(tables, typed, prepared, 10, 0, |tside|::TYPE_I64);
+        predicate(tables, typed, 24, |exprs|::BinaryOperator::Less, 0, 10);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::Equal, 0, 10);
+        predicate(tables, typed, 26, |exprs|::BinaryOperator::Greater, 0, 10);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
+        predicate(tables, typed, 25, |exprs|::BinaryOperator::Less, 0, 10);
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+        |lpir|::lowered_program_release(move program);
+    }
+
+    machine reject_match_span(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        arms: |rel|::PageHandleSpan
+    )
+        crashes? Trap
+    {
+        let dispatch: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch { arms: arms, terminal: false, .. };
+        match |dyn|::allocate::<|order|::Obligation>(0) {
+            |dyn|::CreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable pending: |dyn|::DynamicBuffer<|order|::Obligation> = move buffer;
+                let refusal: u8 = |order|::check_final_row(tables, resolved, typed, dispatch, false, |rel|::SyntaxSpan { .. }, @mutable pending);
+                require_ok(refusal == |lpir|::LOWER_REFUSAL_INVALID_HANDLE && pending.length == 0);
+                |dyn|::release::<|order|::Obligation>(move pending);
+            }
+        };
+    }
+
+    machine embedded_argument(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        embedding: u32,
+        integer: u32,
+        argument: u64,
+        slot: u64
+    )
+        requires argument <= 1
+    {
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, argument, make_handle(argument));
+        let call: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(argument, 1),.. });
+        |exprs|::expr_nodes_set(@mutable tables.expressions, slot, |exprs|::ExpressionNode::Call { slot: call });
+        |rside|::expr_syms_set(resolved, slot, embedding);
+        |tside|::call_targets_set(typed, slot, embedding);
+        |tside|::expr_types_set(typed, slot, integer);
+    }
+
+    machine alignment_row(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        offset: u64,
+        alignment: i64
+    )
+        requires offset < 5
+    {
+        literal(tables, typed, prepared, 10 + offset, alignment, |tside|::TYPE_U64);
+        predicate(tables, typed, 15 + offset, |exprs|::BinaryOperator::Equal, 1, 10 + offset);
+        predicate(tables, typed, 24 + offset, |exprs|::BinaryOperator::Equal, 1, 10 + offset);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 29 + offset, |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { .. } });
+        |tside|::expr_types_set(typed, 29 + offset, |tside|::TYPE_UNIT);
+        |exprs|::expr_arms_set(
+            @mutable tables.expressions,
+            1 + offset,
+            |exprs|::TableMatchArm {
+                guard: make_handle(24 + offset),
+                value: make_handle(29 + offset),
+                ..
+            }
+        );
     }
 
     machine sparse_guards(

@@ -486,6 +486,20 @@ machine arm_at(
     }
 }
 
+// Coverage may revisit an arm after the machine contracts have been read.
+// Use the same page and guard as row expansion, without rebuilding selectors.
+public machine patternless_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch: Dispatch,
+    offset: u32
+) -> |rel|::PageHandle {
+    let arm: Arm = arm_at(tables, dispatch, offset);
+    match arm.valid && arm.patterns.count == 0 {
+        true -> arm.guard,
+        false -> |rel|::PageHandle { .. }
+    }
+}
+
 // Ignore literal true
 // conjuncts. Keep the pattern test and all other guards.
 machine true_guard(
@@ -515,6 +529,9 @@ machine read_into(
     match {
         !arm.valid || (!arm.unit && !valid(@tables.expressions, arm.value, generation)) || (arm.guard.arena_index != 0 && !valid(@tables.expressions, arm.guard, generation)) -> {
             state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+        },
+        !dispatch.terminal && dispatch.subjects.count == 0 && arm.patterns.count != 0 -> {
+            state.refusal = |ir|::LOWER_REFUSAL_INVALID_TRANSITION;
         },
         arm.patterns.count != 0 && (arm.patterns.count != dispatch.subjects.count || arm.patterns.start.generation != generation) -> {
             state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
