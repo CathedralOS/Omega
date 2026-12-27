@@ -14,7 +14,7 @@ use terminal_psi::{
     TrappingIntegerOperation,
 };
 
-use crate::wasm::codec::{BlockType, FuncType, Instruction, MemArg, ValType};
+use crate::wasm::codec::{BlockType, FuncType, Instruction, ValType};
 use crate::wasm::lower::activation::{
     emit_establish_activation_claim_unchecked, emit_store_slice_field, emit_zero_struct,
 };
@@ -44,6 +44,47 @@ fn integer_local(
         ty,
         index: context.ensure_value_as_type(value, vt, out),
     }
+}
+
+fn emit_byte_access_address(
+    context: &mut FnLowerCtx<'_>,
+    view: &terminal_psi::StructuralArgument,
+    index: semantic_vocabulary::ValueId,
+    length: semantic_vocabulary::ValueId,
+    scalar: ScalarType,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    let bits = if let ScalarType::Integer(integer) = scalar
+        && integer.sign() == IntegerSign::Unsigned
+        && let Some(bits @ (8 | 32 | 64)) = integer.bits()
+    {
+        bits
+    } else {
+        return Err(vec![Diagnostic::error(
+            "Wasm byte sequence access requires a u8, u32 or u64 scalar",
+        )]);
+    };
+
+    // Check the whole view before narrowing the byte index to an address.
+    // Comparing the remaining extent avoids overflowing index + width.
+    context.push_value_as_i64(index, out);
+    context.push_value_as_i64(length, out);
+    out.push(Instruction::I64GeU);
+    if bits > 8 {
+        context.push_value_as_i64(length, out);
+        context.push_value_as_i64(index, out);
+        out.push(Instruction::I64Sub);
+        out.push(Instruction::I64Const(i64::from(bits / 8)));
+        out.push(Instruction::I64LtU);
+        out.push(Instruction::I32Or);
+    }
+    emit_trap_if_true(out);
+
+    let (field_offset, _, _) = context.resolve_projection_addr(view.place, &view.path, out);
+    emit_addr_load(field_offset, context.is_memory64, out);
+    context.push_value_as_addr(index, out);
+    emit_addr_add(context.is_memory64, out);
+    Ok(())
 }
 
 pub(in crate::wasm::lower) fn lower_operation(
@@ -1154,22 +1195,16 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            let val_loc = context.get_value_local(*value, ValType::I32);
-            context.push_value_as_i64(*index, out);
-            context.push_value_as_i64(*length, out);
-            out.push(Instruction::I64GeU);
-            emit_trap_if_true(out);
-
-            let (field_offset, _, _) =
-                context.resolve_projection_addr(destination.place, &destination.path, out);
-            emit_addr_load(field_offset, context.is_memory64, out);
-            context.push_value_as_addr(*index, out);
-            emit_addr_add(context.is_memory64, out);
-            out.push(Instruction::LocalGet(val_loc));
-            out.push(Instruction::I32Store8(MemArg {
-                align: 0,
-                offset: 0,
-            }));
+            let Some(&scalar) = context.value_scalars.get(value) else {
+                return Err(vec![Diagnostic::error(
+                    "Wasm byte sequence write requires a known value type",
+                )]);
+            };
+            emit_byte_access_address(context, destination, *index, *length, scalar, out)?;
+            let value_type = scalar_to_val_type(scalar, context.is_memory64);
+            let local = context.get_value_local(*value, value_type);
+            out.push(Instruction::LocalGet(local));
+            emit_scalar_store(scalar, 0, context.is_memory64, out);
         }
         AbstractOperation::ByteSequenceSubslice {
             result,
@@ -1455,24 +1490,12 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            let destination = context.bind_value(result.value, ValType::I32);
-            context
-                .value_scalars
-                .insert(result.value, result.scalar_type);
-            context.push_value_as_i64(*index, out);
-            context.push_value_as_i64(*length, out);
-            out.push(Instruction::I64GeU);
-            emit_trap_if_true(out);
-
-            let (field_offset, _, _) =
-                context.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(field_offset, context.is_memory64, out);
-            context.push_value_as_addr(*index, out);
-            emit_addr_add(context.is_memory64, out);
-            out.push(Instruction::I32Load8U(MemArg {
-                align: 0,
-                offset: 0,
-            }));
+            let scalar = result.scalar_type;
+            let value_type = scalar_to_val_type(scalar, context.is_memory64);
+            let destination = context.bind_value(result.value, value_type);
+            context.value_scalars.insert(result.value, scalar);
+            emit_byte_access_address(context, source, *index, *length, scalar, out)?;
+            emit_scalar_load(scalar, 0, context.is_memory64, out);
             out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::Call {

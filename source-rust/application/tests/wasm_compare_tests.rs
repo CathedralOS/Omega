@@ -2084,3 +2084,25 @@ fn wasi_preview2_reads_whole_arguments_and_bounded_command_lines() {
         }
     }
 }
+
+#[test]
+fn wasi_unaligned_byte_words_agree_with_psi() {
+    let _wasmtime = require_wasmtime();
+    // Reuse the native fixture. Its sentinel bytes also check that the
+    // unaligned stores stay within the twelve-byte subslice.
+    let main = include_str!(
+        "../../subsystems/compiler/build/tests/fixtures/registered_entries/run/byte_words/main.omg"
+    );
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "byte_words" };
+    Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::main);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Checks::run>();
+}
+"#;
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let (_directory, output) = omega_compare_tests("byte-words", build, main, target, &[]);
+        assert_compare_passed("byte-words", target, &output, &["check_byte_words"]);
+    }
+}
