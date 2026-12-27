@@ -1,0 +1,120 @@
+// Read one semantic section, then emit the expanded operations length and a fresh encoding.
+// Keeping the input separate from the output prevents an accidental passthrough.
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg;
+use {psi_packed_tables}/columns.omg;
+
+data Buffers {
+    input: [u8; 131072];
+    output: [u8; 131072];
+    expanded: [u8; 4194304];
+    dictionary: [u32; 1048576];
+    model: [u32; 77568];
+    stream: [u8; 2097152];
+}
+
+machine receive(
+    input: @mutable [u8],
+    offset: u64
+) -> u64
+    requires offset <= input.length
+    reaches |process|::StandardInput
+    blocks?
+    terminates by input.length - offset
+{
+    transition offset == input.length {
+        true -> 0u64,
+        false -> {
+            let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable input[offset..]);
+            transition read {
+                |fs|::IoResult::Ok { count } if count == 0 -> offset,
+                |fs|::IoResult::Ok { count } if count > 0 && count <= input.length - offset -> blocks? receive(input, offset + count),
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine reencode(
+    buffers: @mutable Buffers,
+    size: u64
+) -> bool8
+    requires size <= buffers.input.length
+    reaches |process|::StandardOutput
+{
+    let arena: @mutable [u8] = @mutable buffers.expanded[..];
+    let dictionary: @mutable [u32] = @mutable buffers.dictionary[..];
+    let model: @mutable [u32] = @mutable buffers.model[..];
+    let stream: @mutable [u8] = @mutable buffers.stream[..];
+    let offsets: |columns|::Columns = |columns|::read(@buffers.input[..size], arena, dictionary, model, stream);
+    let ordered: bool8 = offsets.declarations <= offsets.proofs && offsets.proofs <= offsets.machines && offsets.machines <= offsets.blocks && offsets.blocks <= offsets.operations
+        && offsets.operations <= offsets.end;
+    transition {
+        !offsets.ok || !ordered || offsets.end > arena.length -> false,
+        _ -> {
+            let output: @mutable [u8] = @mutable buffers.output[..];
+            |bytes|::store_u64_le(output, 0, offsets.end - offsets.operations);
+            let written: u64 = |columns|::write(
+                @arena[..offsets.declarations],
+                @arena[offsets.declarations..offsets.proofs],
+                @arena[offsets.proofs..offsets.machines],
+                @arena[offsets.machines..offsets.blocks],
+                @arena[offsets.blocks..offsets.operations],
+                @arena[offsets.operations..offsets.end],
+                @mutable output[8..],
+                dictionary,
+                model,
+                stream
+            );
+            transition written > 0 && written <= output.length - 8 {
+                false -> false,
+                true ->
+                    match |console|::Console::write_stdout_bytes(@output[..8 + written]) {
+                        |fs|::IoResult::Ok { count } -> count == 8 + written,
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine run(
+    storage: @mutable [Buffers]
+) -> i32
+    reaches |process|::StandardInput + |process|::StandardOutput
+    blocks?
+{
+    transition storage.length == 0 {
+        true -> 1i32,
+        false -> {
+            let size: u64 = blocks? receive(@mutable storage[0].input[..], 0);
+            transition {
+                size == 0 || size > storage[0].input.length -> 2i32,
+                !reencode(@mutable storage[0], size) -> 3i32,
+                _ -> 0i32
+            }
+        }
+    }
+}
+
+public machine main()
+    reaches |process|::StandardInput + |process|::StandardOutput + |vm|::OsPageMemory + |exit|::ProcessExit
+    blocks?
+    terminates?
+{
+    let status: i32 = match |pages|::allocate_zeroed::<Buffers>(1) {
+        |pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |pages|::PageBuffer<Buffers> = move owned;
+            let result: i32 = blocks? run(|pages|::as_mut_slice::<Buffers>(@mutable storage));
+            |pages|::release_plain::<Buffers>(move storage);
+            result
+        },
+        |pages|::ZeroedAllocation::Failed -> 1i32
+    };
+    |exit|::ProcessExit::exit_process(status);
+}

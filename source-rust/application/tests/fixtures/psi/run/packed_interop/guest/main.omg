@@ -1,0 +1,24 @@
+public machine main()
+    crashes? Trap
+{
+    verify("AB")
+}
+
+machine verify(
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    transition {
+        payload.length < 2 -> {
+            crash Trap;
+        },
+        payload[0] != 65u8 -> {
+            crash Trap;
+        },
+        payload[payload.length - 1] != 66u8 -> {
+            crash Trap;
+        },
+        _ -> {}
+    }
+}
