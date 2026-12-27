@@ -4,17 +4,6 @@
 use super::super::request_validation::byte_loop_registers;
 use super::*;
 
-const UNARY_16_16: MemEff = MemEff::PackedUnary16To16BytesV1 {
-    source_pointer_operand: 0,
-    destination_pointer_operand: 1,
-};
-
-const BINARY_MEM: MemEff = MemEff::PackedBinary16BytesV1 {
-    left_pointer_operand: 0,
-    right_pointer_operand: 1,
-    destination_pointer_operand: 2,
-};
-
 // `vpshufb` byte masks for 3-channel RGB planar conversion: deinterleave groups
 // a 16-byte RGB chunk into contiguous per-channel runs of 6, 5, and 5 bytes;
 // interleave is the inverse permutation from 6+5+5 channel bytes back to RGB.
@@ -23,23 +12,6 @@ const DEINTERLEAVE3_SHUF_HI: u64 = 0x0e0b_0805_020d_0a07;
 const INTERLEAVE3_UNSHUF_LO: u64 = 0x0802_0c07_010b_0600;
 const INTERLEAVE3_UNSHUF_HI: u64 = 0x050f_0a04_0e09_030d;
 
-const XMM0_TO_5: &[MachineRegister] = &[
-    MachineRegister::X86Xmm(0),
-    MachineRegister::X86Xmm(1),
-    MachineRegister::X86Xmm(2),
-    MachineRegister::X86Xmm(3),
-    MachineRegister::X86Xmm(4),
-    MachineRegister::X86Xmm(5),
-];
-const XMM0_TO_6: &[MachineRegister] = &[
-    MachineRegister::X86Xmm(0),
-    MachineRegister::X86Xmm(1),
-    MachineRegister::X86Xmm(2),
-    MachineRegister::X86Xmm(3),
-    MachineRegister::X86Xmm(4),
-    MachineRegister::X86Xmm(5),
-    MachineRegister::X86Xmm(6),
-];
 const RAX_R10_XMM0_TO_5: &[MachineRegister] = &[
     MachineRegister::X86Rax,
     MachineRegister::X86R10,
@@ -103,6 +75,54 @@ fn load_xmm_const_via_gpr(
             lane: 1,
         },
     ]);
+}
+
+fn unpack_low_bytes(destination_xmm: u8, left_xmm: u8, right_xmm: u8) -> Insn {
+    Insn::Vpunpcklbw {
+        destination_xmm,
+        left_xmm,
+        right_xmm,
+    }
+}
+
+fn unpack_high_bytes(destination_xmm: u8, left_xmm: u8, right_xmm: u8) -> Insn {
+    Insn::Vpunpckhbw {
+        destination_xmm,
+        left_xmm,
+        right_xmm,
+    }
+}
+
+// Both forms separate the same 64 RGBA bytes before joining the channel
+// halves. Only the final quadword unpacks and moves depend on the destination.
+fn deinterleave4_channels<const N: usize>(
+    base: u8,
+    [first, second, third, fourth]: [u8; 4],
+    [low, high]: [u8; 2],
+    finish: [Insn; N],
+) -> Vec<Insn> {
+    let prefix = [
+        vmovdqu_load(first, base, 0),
+        vmovdqu_load(second, base, 16),
+        vmovdqu_load(third, base, 32),
+        vmovdqu_load(fourth, base, 48),
+        unpack_low_bytes(low, first, second),
+        unpack_high_bytes(high, first, second),
+        unpack_low_bytes(first, third, fourth),
+        unpack_high_bytes(second, third, fourth),
+        unpack_low_bytes(third, low, high),
+        unpack_high_bytes(fourth, low, high),
+        unpack_low_bytes(low, third, fourth),
+        unpack_high_bytes(high, third, fourth),
+        unpack_low_bytes(third, first, second),
+        unpack_high_bytes(fourth, first, second),
+        unpack_low_bytes(first, third, fourth),
+        unpack_high_bytes(second, third, fourth),
+    ];
+    let mut instructions = Vec::with_capacity(prefix.len() + finish.len());
+    instructions.extend(prefix);
+    instructions.extend(finish);
+    instructions
 }
 
 fn deinterleave3_channels(
@@ -318,14 +338,10 @@ pub(super) fn spec(
                         left_xmm: 0,
                         right_xmm: 1,
                     },
-                    Insn::VmovdquStore {
-                        base: destination,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
+                    vmovdqu_store(destination, 0, 0),
                 ],
                 operands,
-                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
+                XMM01,
                 BINARY_MEM,
             ))
         }
@@ -381,11 +397,7 @@ pub(super) fn spec(
             // Load from `base` before loading the shuffle constant through `rax`,
             // because the allocator may place `base` in `rax`.
             for (chunk, plane_reg) in [p0, p1, p2].into_iter().enumerate() {
-                insns.push(Insn::VmovdquLoad {
-                    destination_xmm: plane_reg,
-                    base,
-                    disp: (chunk as i32) * 16,
-                });
+                insns.push(vmovdqu_load(plane_reg, base, (chunk as i32) * 16));
             }
             load_xmm_const_via_gpr(
                 &mut insns,
@@ -429,11 +441,7 @@ pub(super) fn spec(
             let scratch_gpr = if destination == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(37);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
-                insns.push(Insn::VmovdquLoad {
-                    destination_xmm: reg,
-                    base: source,
-                    disp: (chunk as i32) * 16,
-                });
+                insns.push(vmovdqu_load(reg, source, (chunk as i32) * 16));
             }
             load_xmm_const_via_gpr(
                 &mut insns,
@@ -451,11 +459,7 @@ pub(super) fn spec(
             }
             deinterleave3_channels(&mut insns, [0, 1, 2], [4, 6, 7], 5);
             for (chunk, reg) in [4_u8, 6, 7].into_iter().enumerate() {
-                insns.push(Insn::VmovdquStore {
-                    base: destination,
-                    disp: (chunk as i32) * 16,
-                    source_xmm: reg,
-                });
+                insns.push(vmovdqu_store(destination, (chunk as i32) * 16, reg));
             }
             Ok(mem_spec(insns, operands, RAX_R10_XMM0_TO_7, UNARY_16_16))
         }
@@ -495,11 +499,7 @@ pub(super) fn spec(
                 accumulator_xmm,
                 scratch_xmm,
             );
-            insns.push(Insn::VmovdquStore {
-                base,
-                disp: 0,
-                source_xmm: accumulator_xmm,
-            });
+            insns.push(vmovdqu_store(base, 0, accumulator_xmm));
             interleave3_chunk(
                 &mut insns,
                 [green, blue, red],
@@ -508,11 +508,7 @@ pub(super) fn spec(
                 accumulator_xmm,
                 scratch_xmm,
             );
-            insns.push(Insn::VmovdquStore {
-                base,
-                disp: 16,
-                source_xmm: accumulator_xmm,
-            });
+            insns.push(vmovdqu_store(base, 16, accumulator_xmm));
             interleave3_chunk(
                 &mut insns,
                 [blue, red, green],
@@ -521,11 +517,7 @@ pub(super) fn spec(
                 accumulator_xmm,
                 scratch_xmm,
             );
-            insns.push(Insn::VmovdquStore {
-                base,
-                disp: 32,
-                source_xmm: accumulator_xmm,
-            });
+            insns.push(vmovdqu_store(base, 32, accumulator_xmm));
             Ok(PackedSpec {
                 instructions: insns,
                 reads: operands.to_vec(),
@@ -551,11 +543,7 @@ pub(super) fn spec(
             let scratch_gpr = if destination == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(25);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
-                insns.push(Insn::VmovdquLoad {
-                    destination_xmm: reg,
-                    base: source,
-                    disp: (chunk as i32) * 16,
-                });
+                insns.push(vmovdqu_load(reg, source, (chunk as i32) * 16));
             }
             load_xmm_const_via_gpr(
                 &mut insns,
@@ -568,11 +556,7 @@ pub(super) fn spec(
             interleave3_chunk(&mut insns, [1, 2, 0], [5, 5, 6], 3, 7, 5);
             interleave3_chunk(&mut insns, [2, 0, 1], [10, 11, 11], 3, 4, 5);
             for (chunk, reg) in [6_u8, 7, 4].into_iter().enumerate() {
-                insns.push(Insn::VmovdquStore {
-                    base: destination,
-                    disp: (chunk as i32) * 16,
-                    source_xmm: reg,
-                });
+                insns.push(vmovdqu_store(destination, (chunk as i32) * 16, reg));
             }
             Ok(mem_spec(insns, operands, RAX_R10_XMM0_TO_7, UNARY_16_16))
         }
@@ -599,116 +583,41 @@ pub(super) fn spec(
             let mut scratches = (0_u8..6).filter(|reg| !outs.contains(reg));
             let t0 = scratches.next().expect("six minus four leaves two");
             let t1 = scratches.next().expect("two scratches");
-            let insns = vec![
-                Insn::VmovdquLoad {
-                    destination_xmm: o0,
-                    base,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: o1,
-                    base,
-                    disp: 16,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: o2,
-                    base,
-                    disp: 32,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: o3,
-                    base,
-                    disp: 48,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: t0,
-                    left_xmm: o0,
-                    right_xmm: o1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: t1,
-                    left_xmm: o0,
-                    right_xmm: o1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: o0,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: o1,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: o2,
-                    left_xmm: t0,
-                    right_xmm: t1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: o3,
-                    left_xmm: t0,
-                    right_xmm: t1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: t0,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: t1,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: o2,
-                    left_xmm: o0,
-                    right_xmm: o1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: o3,
-                    left_xmm: o0,
-                    right_xmm: o1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: o0,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: o1,
-                    left_xmm: o2,
-                    right_xmm: o3,
-                },
-                Insn::Vpunpcklqdq {
-                    destination_xmm: o2,
-                    left_xmm: t0,
-                    right_xmm: o0,
-                },
-                Insn::Vpunpckhqdq {
-                    destination_xmm: t0,
-                    left_xmm: t0,
-                    right_xmm: o0,
-                },
-                Insn::VmovapsReg {
-                    destination_xmm: o0,
-                    source_xmm: o2,
-                },
-                Insn::Vpunpcklqdq {
-                    destination_xmm: o2,
-                    left_xmm: t1,
-                    right_xmm: o1,
-                },
-                Insn::Vpunpckhqdq {
-                    destination_xmm: o3,
-                    left_xmm: t1,
-                    right_xmm: o1,
-                },
-                Insn::VmovapsReg {
-                    destination_xmm: o1,
-                    source_xmm: t0,
-                },
-            ];
+            let insns = deinterleave4_channels(
+                base,
+                outs,
+                [t0, t1],
+                [
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: o2,
+                        left_xmm: t0,
+                        right_xmm: o0,
+                    },
+                    Insn::Vpunpckhqdq {
+                        destination_xmm: t0,
+                        left_xmm: t0,
+                        right_xmm: o0,
+                    },
+                    Insn::VmovapsReg {
+                        destination_xmm: o0,
+                        source_xmm: o2,
+                    },
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: o2,
+                        left_xmm: t1,
+                        right_xmm: o1,
+                    },
+                    Insn::Vpunpckhqdq {
+                        destination_xmm: o3,
+                        left_xmm: t1,
+                        right_xmm: o1,
+                    },
+                    Insn::VmovapsReg {
+                        destination_xmm: o1,
+                        source_xmm: t0,
+                    },
+                ],
+            );
             Ok(PackedSpec {
                 instructions: insns,
                 reads: vec![base_id],
@@ -731,128 +640,37 @@ pub(super) fn spec(
                 operands,
                 2,
             )?;
-            let insns = vec![
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: source,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: source,
-                    disp: 16,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 2,
-                    base: source,
-                    disp: 32,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 3,
-                    base: source,
-                    disp: 48,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 4,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 5,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 0,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 1,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 2,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 3,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 4,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 5,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 2,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 3,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 0,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 1,
-                    left_xmm: 2,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpcklqdq {
-                    destination_xmm: 2,
-                    left_xmm: 4,
-                    right_xmm: 0,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 2,
-                },
-                Insn::Vpunpckhqdq {
-                    destination_xmm: 2,
-                    left_xmm: 4,
-                    right_xmm: 0,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 16,
-                    source_xmm: 2,
-                },
-                Insn::Vpunpcklqdq {
-                    destination_xmm: 2,
-                    left_xmm: 5,
-                    right_xmm: 1,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 32,
-                    source_xmm: 2,
-                },
-                Insn::Vpunpckhqdq {
-                    destination_xmm: 2,
-                    left_xmm: 5,
-                    right_xmm: 1,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 48,
-                    source_xmm: 2,
-                },
-            ];
+            let insns = deinterleave4_channels(
+                source,
+                [0, 1, 2, 3],
+                [4, 5],
+                [
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: 2,
+                        left_xmm: 4,
+                        right_xmm: 0,
+                    },
+                    vmovdqu_store(destination, 0, 2),
+                    Insn::Vpunpckhqdq {
+                        destination_xmm: 2,
+                        left_xmm: 4,
+                        right_xmm: 0,
+                    },
+                    vmovdqu_store(destination, 16, 2),
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: 2,
+                        left_xmm: 5,
+                        right_xmm: 1,
+                    },
+                    vmovdqu_store(destination, 32, 2),
+                    Insn::Vpunpckhqdq {
+                        destination_xmm: 2,
+                        left_xmm: 5,
+                        right_xmm: 1,
+                    },
+                    vmovdqu_store(destination, 48, 2),
+                ],
+            );
             Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
         }
         Kind::PackedInterleave4U8x16RegsToMem | Kind::PackedInterleave4U8x8RegsToMem => {
@@ -880,69 +698,21 @@ pub(super) fn spec(
             let t2 = scratches.next().expect("three scratches");
             let mut insns = Vec::with_capacity(if is_u8x8 { 6 } else { 12 });
             insns.extend([
-                Insn::Vpunpcklbw {
-                    destination_xmm: t0,
-                    left_xmm: red,
-                    right_xmm: blue,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: t1,
-                    left_xmm: green,
-                    right_xmm: alpha,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: t2,
-                    left_xmm: t0,
-                    right_xmm: t1,
-                },
-                Insn::VmovdquStore {
-                    base,
-                    disp: 0,
-                    source_xmm: t2,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: t2,
-                    left_xmm: t0,
-                    right_xmm: t1,
-                },
-                Insn::VmovdquStore {
-                    base,
-                    disp: 16,
-                    source_xmm: t2,
-                },
+                unpack_low_bytes(t0, red, blue),
+                unpack_low_bytes(t1, green, alpha),
+                unpack_low_bytes(t2, t0, t1),
+                vmovdqu_store(base, 0, t2),
+                unpack_high_bytes(t2, t0, t1),
+                vmovdqu_store(base, 16, t2),
             ]);
             if !is_u8x8 {
                 insns.extend([
-                    Insn::Vpunpckhbw {
-                        destination_xmm: t0,
-                        left_xmm: red,
-                        right_xmm: blue,
-                    },
-                    Insn::Vpunpckhbw {
-                        destination_xmm: t1,
-                        left_xmm: green,
-                        right_xmm: alpha,
-                    },
-                    Insn::Vpunpcklbw {
-                        destination_xmm: t2,
-                        left_xmm: t0,
-                        right_xmm: t1,
-                    },
-                    Insn::VmovdquStore {
-                        base,
-                        disp: 32,
-                        source_xmm: t2,
-                    },
-                    Insn::Vpunpckhbw {
-                        destination_xmm: t2,
-                        left_xmm: t0,
-                        right_xmm: t1,
-                    },
-                    Insn::VmovdquStore {
-                        base,
-                        disp: 48,
-                        source_xmm: t2,
-                    },
+                    unpack_high_bytes(t0, red, blue),
+                    unpack_high_bytes(t1, green, alpha),
+                    unpack_low_bytes(t2, t0, t1),
+                    vmovdqu_store(base, 32, t2),
+                    unpack_high_bytes(t2, t0, t1),
+                    vmovdqu_store(base, 48, t2),
                 ]);
             }
             Ok(PackedSpec {
@@ -968,86 +738,22 @@ pub(super) fn spec(
                 2,
             )?;
             let insns = vec![
-                Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: source,
-                    disp: 0,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: source,
-                    disp: 16,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 2,
-                    base: source,
-                    disp: 32,
-                },
-                Insn::VmovdquLoad {
-                    destination_xmm: 3,
-                    base: source,
-                    disp: 48,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 4,
-                    left_xmm: 0,
-                    right_xmm: 2,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 5,
-                    left_xmm: 1,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 0,
-                    left_xmm: 0,
-                    right_xmm: 2,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 1,
-                    left_xmm: 1,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 2,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 3,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 4,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 5,
-                    left_xmm: 0,
-                    right_xmm: 1,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 2,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 16,
-                    source_xmm: 3,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 32,
-                    source_xmm: 4,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 48,
-                    source_xmm: 5,
-                },
+                vmovdqu_load(0, source, 0),
+                vmovdqu_load(1, source, 16),
+                vmovdqu_load(2, source, 32),
+                vmovdqu_load(3, source, 48),
+                unpack_low_bytes(4, 0, 2),
+                unpack_low_bytes(5, 1, 3),
+                unpack_high_bytes(0, 0, 2),
+                unpack_high_bytes(1, 1, 3),
+                unpack_low_bytes(2, 4, 5),
+                unpack_high_bytes(3, 4, 5),
+                unpack_low_bytes(4, 0, 1),
+                unpack_high_bytes(5, 0, 1),
+                vmovdqu_store(destination, 0, 2),
+                vmovdqu_store(destination, 16, 3),
+                vmovdqu_store(destination, 32, 4),
+                vmovdqu_store(destination, 48, 5),
             ];
             Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
         }
@@ -1080,36 +786,12 @@ pub(super) fn spec(
                     base: source,
                     disp: 24,
                 },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 4,
-                    left_xmm: 0,
-                    right_xmm: 2,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 5,
-                    left_xmm: 1,
-                    right_xmm: 3,
-                },
-                Insn::Vpunpcklbw {
-                    destination_xmm: 0,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::Vpunpckhbw {
-                    destination_xmm: 1,
-                    left_xmm: 4,
-                    right_xmm: 5,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 0,
-                },
-                Insn::VmovdquStore {
-                    base: destination,
-                    disp: 16,
-                    source_xmm: 1,
-                },
+                unpack_low_bytes(4, 0, 2),
+                unpack_low_bytes(5, 1, 3),
+                unpack_low_bytes(0, 4, 5),
+                unpack_high_bytes(1, 4, 5),
+                vmovdqu_store(destination, 0, 0),
+                vmovdqu_store(destination, 16, 1),
             ];
             Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
         }
@@ -1136,11 +818,7 @@ fn widen_add_u8_to_i16x8_spec(
                 disp: 0,
             }
         } else {
-            Insn::VmovdquLoad {
-                destination_xmm,
-                base,
-                disp: 0,
-            }
+            vmovdqu_load(destination_xmm, base, 0)
         });
         if extract_high {
             instructions.push(Insn::Vpunpckhqdq {
@@ -1159,15 +837,6 @@ fn widen_add_u8_to_i16x8_spec(
         left_xmm: 0,
         right_xmm: 1,
     });
-    instructions.push(Insn::VmovdquStore {
-        base: destination,
-        disp: 0,
-        source_xmm: 0,
-    });
-    Ok(mem_spec(
-        instructions,
-        operands,
-        &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
-        BINARY_MEM,
-    ))
+    instructions.push(vmovdqu_store(destination, 0, 0));
+    Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
 }
