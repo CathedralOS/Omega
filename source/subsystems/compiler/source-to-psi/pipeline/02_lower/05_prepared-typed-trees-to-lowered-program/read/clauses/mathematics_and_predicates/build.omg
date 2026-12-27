@@ -1,8 +1,0 @@
-use mathematics_and_predicates_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "stage05_mathematics_and_predicates" };
-    _ = builder.tests.group::<|tests|::Stage05MathematicsAndPredicatesTests::run>();
-}
