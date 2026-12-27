@@ -17,7 +17,8 @@ use optimization_core::OptimizationSelections;
 use std::process::{Command, Stdio};
 use target::TargetProfile;
 use terminal_codec::{
-    CanonicalTerminalArtifact, CanonicalTerminalArtifactError, CodecError, EvidenceSealValidator,
+    CanonicalTerminalArtifact, CanonicalTerminalArtifactError, CodecError,
+    EvidenceSealValidationError, EvidenceSealValidator,
 };
 
 fn verify_corpus_workload_seals_and_tamper(workload_name: &str) {
@@ -49,12 +50,38 @@ fn verify_corpus_workload_seals_and_tamper(workload_name: &str) {
     let flipped = flip_bit_in_psioevd(&psi_bytes, 0);
     let flipped_error = CanonicalTerminalArtifact::from_bytes(&flipped)
         .expect_err("workload accepted bit-flipped PSIOEVD seal");
-    assert_eq!(
-        flipped_error,
-        CanonicalTerminalArtifactError::Semantic(CodecError::MalformedMathematicalProofEvidence(
-            "operation evidence seal fingerprint mismatch"
-        )),
+    assert!(
+        matches!(
+            flipped_error,
+            CanonicalTerminalArtifactError::Semantic(
+                CodecError::NonCanonicalEncoding
+                    | CodecError::UnexpectedEnd
+                    | CodecError::MalformedMathematicalProofEvidence(
+                        "operation evidence seal fingerprint mismatch"
+                    )
+            )
+        ),
         "workload `{workload_name}` unexpected error on bit-flipped seal: {flipped_error:?}"
+    );
+    let mut tampered_seals = evidence.seals.clone();
+    let tampered = tampered_seals.make_mut().last_mut().unwrap();
+    let expected_machine = tampered.machine;
+    let expected_obligation = tampered.obligation;
+    tampered.fingerprint[31] ^= 0x01;
+    assert!(
+        matches!(
+            EvidenceSealValidator::validate_all_seals(
+                psi_artifact.semantic_module(),
+                &tampered_seals,
+                false,
+            ),
+            Err(EvidenceSealValidationError::SealMismatch {
+                machine,
+                obligation,
+                ..
+            }) if machine == expected_machine && obligation == expected_obligation
+        ),
+        "workload `{workload_name}` must reject tampered seal fingerprint"
     );
 
     let truncated = truncate_psioevd(&psi_bytes, 12);
