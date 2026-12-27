@@ -289,6 +289,20 @@ public machine write_macho_uuid_command(
     copy_bytes_at(out, second_param, @OMEGA_UUID_BYTES[..])
 }
 
+// Writes `LC_UUID` with 16 zero bytes to be hashed and patched with a
+// content-derived RFC 4122 v5 UUID before ad-hoc code signing.
+public machine write_macho_uuid_command_zeroed(
+    out: @mutable [u8],
+    position: u64
+) -> u64
+    requires out.length >= 24u64 && position <= out.length - 24u64
+    ensures result == position + 24u64
+    reaches none {
+    let first_param: u64 = write_le_u32_at(out, position, LC_UUID);
+    let second_param: u64 = write_le_u32_at(out, first_param, 24u32);
+    write_zero_bytes(out, second_param, 16u64)
+}
+
 // --- Segment Load Commands --------------------------------------------------
 
 public machine write_macho_pagezero_segment(

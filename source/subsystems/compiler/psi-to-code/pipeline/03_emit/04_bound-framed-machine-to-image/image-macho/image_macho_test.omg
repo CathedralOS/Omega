@@ -2491,6 +2491,390 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_zero_page_sha256_fast_path_and_non_zero_fallback>();
     with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
     with_macho_bufs::<test_macho_platform_dispatch>();
+    with_macho_bufs::<test_macho_entry_alignment_strtab_and_uuid>();
+}
+
+public machine test_macho_entry_alignment_strtab_and_uuid(
+    bufs: @mutable MachoTestBufs
+)
+    crashes? Trap {
+    let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
+    let dylib_pool: @[u8] = @runtime.library [..];
+    let dylibs: [|mimp|::TextSpan; 1] = [|mimp|::TextSpan { start: 0u64, len: dylib_pool.length }];
+    let empty_bytes: [u8; 0] = [];
+    // Two AArch64 `ret` instructions (8 bytes) and a 6-byte trailing-truncated variant.
+    let arm64_text_eight: [u8; 8] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let arm64_text_eight_alt: [u8; 8] = [0x1fu8, 0x20u8, 0x03u8, 0xd5u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let text_six: [u8; 6] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+
+    // 1. Entry alignment and full-width instruction check:
+    //    AArch64 rejects unaligned offset 2 and truncated trailing offset 4 on 6 bytes;
+    //    AArch64 accepts aligned offset 4 on 8 bytes; x86-64 accepts byte-aligned offset 5 on 6 bytes.
+    assert_true(|memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        2u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.entry-align",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    assert_true(|memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_six[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.entry-trunc",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    let arm64_ok: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.entry-ok",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(arm64_ok.status == |memit|::EMIT_OK && arm64_ok.bytes_written > 0u64 && arm64_ok.bytes_written <= 65536u64);
+
+    let x64_ok: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_six[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        5u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.x64-entry-ok",
+        |misa|::MACHO_ISA_X86_64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(x64_ok.status == |memit|::EMIT_OK);
+
+    // 2. Content-derived RFC 4122 v5 LC_UUID: deterministic, unique across text edits,
+    //    sets version 5 + variant 1 bits, and matches SHA-256 of the zeroed-UUID prefix.
+    let uuid_pos_first: u64 = find_lc_uuid_payload_offset(@bufs.arm64_out[0u64..arm64_ok.bytes_written]);
+    assert_true(uuid_pos_first > 0u64 && arm64_ok.bytes_written >= 16u64 && uuid_pos_first <= arm64_ok.bytes_written - 16u64);
+    mutable uuid_first: [u8; 16];
+    copy_fixed_16(@bufs.arm64_out[..], uuid_pos_first, @mutable uuid_first[..], 0u64);
+    let legacy_uuid: [u8; 16] = [
+        0x4fu8, 0x6du8, 0x65u8, 0x67u8, 0x61u8, 0x2du8, 0x64u8, 0x69u8, 0x72u8, 0x65u8, 0x63u8, 0x74u8, 0x2du8, 0x6du8, 0x30u8, 0x31u8
+    ];
+    assert_true(!fixed_16_eq(@uuid_first[..], @legacy_uuid[..], 0u64));
+    assert_true((uuid_first[6] & 0xf0u8) == 0x50u8 && (uuid_first[8] & 0xc0u8) == 0x80u8);
+
+    // Recompute expected UUID directly from the zeroed-UUID prefix [0..code_signature_offset].
+    let sig_off_first: u64 = arm64_ok.plan.code_signature_offset;
+    assert_true(sig_off_first <= 65536u64 && uuid_pos_first <= sig_off_first && sig_off_first - uuid_pos_first >= 16u64);
+    zero_fixed_16(@mutable bufs.arm64_out[..], uuid_pos_first, 0u64);
+    let expected_digest: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_out[0u64..sig_off_first]);
+    assert_true(!bufs.sha_state.bad);
+    mutable expected_uuid: [u8; 16];
+    copy_fixed_16(@expected_digest[..], 0u64, @mutable expected_uuid[..], 0u64);
+    expected_uuid[6] = (expected_uuid[6] & 0x0fu8) | 0x50u8;
+    expected_uuid[8] = (expected_uuid[8] & 0x3fu8) | 0x80u8;
+    assert_true(fixed_16_eq(@uuid_first[..], @expected_uuid[..], 0u64));
+
+    // Re-emitting identical inputs yields the exact same UUID.
+    let arm64_repeat: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.entry-ok",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(arm64_repeat.status == |memit|::EMIT_OK && arm64_repeat.bytes_written <= 65536u64);
+    let uuid_pos_repeat: u64 = find_lc_uuid_payload_offset(@bufs.arm64_out[0u64..arm64_repeat.bytes_written]);
+    assert_true(uuid_pos_repeat == uuid_pos_first && arm64_repeat.bytes_written >= 16u64 && uuid_pos_repeat <= arm64_repeat.bytes_written - 16u64);
+    mutable uuid_repeat: [u8; 16];
+    copy_fixed_16(@bufs.arm64_out[..], uuid_pos_repeat, @mutable uuid_repeat[..], 0u64);
+    assert_true(fixed_16_eq(@uuid_first[..], @uuid_repeat[..], 0u64));
+
+    // Changing one .text instruction changes the derived UUID.
+    let arm64_alt: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight_alt[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.entry-ok",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(arm64_alt.status == |memit|::EMIT_OK && arm64_alt.bytes_written <= 65536u64);
+    let uuid_pos_alt: u64 = find_lc_uuid_payload_offset(@bufs.arm64_out[0u64..arm64_alt.bytes_written]);
+    assert_true(uuid_pos_alt > 0u64 && arm64_alt.bytes_written >= 16u64 && uuid_pos_alt <= arm64_alt.bytes_written - 16u64);
+    mutable uuid_alt: [u8; 16];
+    copy_fixed_16(@bufs.arm64_out[..], uuid_pos_alt, @mutable uuid_alt[..], 0u64);
+    assert_true(!fixed_16_eq(@uuid_first[..], @uuid_alt[..], 0u64));
+
+    // 3. strtab NUL framing check when nsyms > 0.
+    let one_nlist: [u8; 16] = [
+        1u8, 0u8, 0u8, 0u8, 0x0eu8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
+    ];
+    let strtab_no_leading_nul: [u8; 8] = [0x5fu8, 0x6du8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let strtab_no_trailing_nul: [u8; 8] = [0u8, 0x5fu8, 0x6du8, 0u8, 0u8, 0u8, 0u8, 0x78u8];
+    let strtab_valid: [u8; 8] = [0u8, 0x5fu8, 0x6du8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    assert_true(|memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @one_nlist[..],
+        @strtab_no_leading_nul[..],
+        1u64,
+        "com.omega.strtab-lead",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    assert_true(|memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @one_nlist[..],
+        @strtab_no_trailing_nul[..],
+        1u64,
+        "com.omega.strtab-tail",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    assert_true(|memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @arm64_text_eight[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @one_nlist[..],
+        @strtab_valid[..],
+        1u64,
+        "com.omega.strtab-ok",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_OK);
+
+    machine read_u32_le_uuid(
+        bytes: @[u8],
+        offset: u64
+    ) -> u32 {
+        match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+            true -> |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64]),
+            false -> 0u32
+        }
+    }
+
+    machine find_lc_uuid_payload_offset(
+        bytes: @[u8]
+    ) -> u64 {
+        match bytes.length < 32u64 {
+            true -> 0u64,
+            false -> {
+                let cmd_count: u32 = read_u32_le_uuid(bytes, 16u64);
+                let cmds_size: u64 = read_u32_le_uuid(bytes, 20u64) as u64;
+                match cmds_size > bytes.length - 32u64 {
+                    true -> 0u64,
+                    false -> walk_uuid(bytes, cmd_count, 0u32, 32u64, 32u64 + cmds_size)
+                }
+            }
+        }
+
+        machine walk_uuid(
+            bytes: @[u8],
+            cmd_count: u32,
+            index: u32,
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires index <= cmd_count && cursor <= limit && limit <= bytes.length
+            terminates by cmd_count - index {
+            transition index >= cmd_count || limit < 8u64 || cursor > limit - 8u64 {
+                true -> 0u64,
+                false -> {
+                    let cmd: u32 = read_u32_le_uuid(bytes, cursor);
+                    let size: u64 = read_u32_le_uuid(bytes, cursor + 4u64) as u64;
+                    match size < 8u64 || size > limit - cursor {
+                        true -> 0u64,
+                        false ->
+                            match cmd == |mlc|::LC_UUID && size == 24u64 {
+                                true -> cursor + 8u64,
+                                false -> walk_uuid(bytes, cmd_count, index + 1u32, cursor + size, limit)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_fixed_16(
+        source: @[u8],
+        start: u64,
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires destination.length == 16u64 && index <= 16u64 && source.length >= 16u64 && start <= source.length - 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 && start < source.length && index < source.length - start {
+            false -> {},
+            true -> {
+                destination[index] = source[start + index];
+                copy_fixed_16(source, start, destination, index + 1u64)
+            }
+        }
+    }
+
+    machine zero_fixed_16(
+        destination: @mutable [u8],
+        start: u64,
+        index: u64
+    )
+        requires index <= 16u64 && destination.length >= 16u64 && start <= destination.length - 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 && start < destination.length && index < destination.length - start {
+            false -> {},
+            true -> {
+                destination[start + index] = 0u8;
+                zero_fixed_16(destination, start, index + 1u64)
+            }
+        }
+    }
+
+    machine fixed_16_eq(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == 16u64 && right.length == 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index >= 16u64 {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> fixed_16_eq(left, right, index + 1u64),
+                    false -> false
+                }
+        }
+    }
 }
 
 data ExportTrieTestBufs {
