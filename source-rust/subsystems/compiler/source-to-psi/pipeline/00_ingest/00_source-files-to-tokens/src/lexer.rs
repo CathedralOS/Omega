@@ -239,24 +239,28 @@ pub fn materialize_non_trivia_stream_with_ends_reusing<'source>(
     let non_trivia_masks = index.non_trivia_masks();
     tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
         let fast_count = simd::compact_and_fill_non_trivia_with_ends(
-            bytes,
-            starts_masks,
-            non_trivia_masks,
-            non_trivia_count,
+            simd::NonTriviaInput {
+                bytes,
+                starts_masks,
+                non_trivia_masks,
+                non_trivia_count,
+            },
             starts,
             ends,
             kinds,
-            &FAST_TOKEN_KIND_128,
-            &WIDE_FAST_KIND_128,
-            &FIRST_PREFIX_MASK_128,
-            &SECOND_PREFIX_MASK_128,
-            simd::FastSimdKinds {
-                identifier: CompactTokenKind::IDENTIFIER,
-                dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
-                arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
-                dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
-                less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
-                comment_line: CompactTokenKind::COMMENT_LINE,
+            simd::FastKindTables {
+                fast_kind_128: &FAST_TOKEN_KIND_128,
+                wide_fast_kind_128: &WIDE_FAST_KIND_128,
+                first_prefix_mask_128: &FIRST_PREFIX_MASK_128,
+                second_prefix_mask_128: &SECOND_PREFIX_MASK_128,
+                fast_simd_kinds: simd::FastSimdKinds {
+                    identifier: CompactTokenKind::IDENTIFIER,
+                    dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
+                    arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
+                    dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+                    less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
+                    comment_line: CompactTokenKind::COMMENT_LINE,
+                },
             },
             |word, start, width, base| resolve_fast_kind_from_word(bytes, start, word, width, base),
             |token_index, start, end, first| {
@@ -348,23 +352,27 @@ pub(crate) fn populate_stream_from_bitmask(
 ) {
     let bytes = source.as_bytes();
     let fast_count = simd::compact_and_fill_kinds(
-        bytes,
-        starts_masks,
-        token_count,
+        simd::BitmaskInput {
+            bytes,
+            starts_masks,
+            token_count,
+        },
         starts,
         kinds,
         &FAST_TOKEN_KIND_WITH_SPECIAL,
-        &FAST_TOKEN_KIND_128,
-        &WIDE_FAST_KIND_128,
-        &FIRST_PREFIX_MASK_128,
-        &SECOND_PREFIX_MASK_128,
-        simd::FastSimdKinds {
-            identifier: CompactTokenKind::IDENTIFIER,
-            dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
-            arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
-            dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
-            less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
-            comment_line: CompactTokenKind::COMMENT_LINE,
+        simd::FastKindTables {
+            fast_kind_128: &FAST_TOKEN_KIND_128,
+            wide_fast_kind_128: &WIDE_FAST_KIND_128,
+            first_prefix_mask_128: &FIRST_PREFIX_MASK_128,
+            second_prefix_mask_128: &SECOND_PREFIX_MASK_128,
+            fast_simd_kinds: simd::FastSimdKinds {
+                identifier: CompactTokenKind::IDENTIFIER,
+                dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
+                arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
+                dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+                less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
+                comment_line: CompactTokenKind::COMMENT_LINE,
+            },
         },
         |word, start, width, base| resolve_fast_kind_from_word(bytes, start, word, width, base),
         |token_index, start, end, first| {

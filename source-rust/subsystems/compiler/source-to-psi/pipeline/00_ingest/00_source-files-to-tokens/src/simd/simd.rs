@@ -208,43 +208,50 @@ pub(crate) fn next_boundary_offset_unchecked(
     source_len
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NonTriviaInput<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) starts_masks: &'a [u64],
+    pub(crate) non_trivia_masks: &'a [u64],
+    pub(crate) non_trivia_count: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BitmaskInput<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) starts_masks: &'a [u64],
+    pub(crate) token_count: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FastKindTables<'a> {
+    pub(crate) fast_kind_128: &'a [u8; 128],
+    pub(crate) wide_fast_kind_128: &'a [u8; 128],
+    pub(crate) first_prefix_mask_128: &'a [u8; 128],
+    pub(crate) second_prefix_mask_128: &'a [u8; 128],
+    pub(crate) fast_simd_kinds: FastSimdKinds,
+}
+
 /// Compacts only `non_trivia_masks` into `starts` (plus trailing `source_len` sentinel), writes
 /// exact exclusive token ends into `ends`, and writes `fast_count` 1-byte `CompactTokenKind`
 /// values into `kinds`, so trivia tokens are never compacted, classified, or emitted.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compact_and_fill_non_trivia_with_ends(
-    bytes: &[u8],
-    starts_masks: &[u64],
-    non_trivia_masks: &[u64],
-    non_trivia_count: usize,
+    input: NonTriviaInput<'_>,
     starts: &mut Vec<u32>,
     ends: &mut Vec<u32>,
     kinds: &mut Vec<u8>,
-    fast_kind_128: &[u8; 128],
-    wide_fast_kind_128: &[u8; 128],
-    first_prefix_mask_128: &[u8; 128],
-    second_prefix_mask_128: &[u8; 128],
-    fast_simd_kinds: FastSimdKinds,
+    tables: FastKindTables<'_>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if !bytes.starts_with(b"\xEF\xBB\xBF") {
-        let _ = (
-            fast_kind_128,
-            wide_fast_kind_128,
-            first_prefix_mask_128,
-            second_prefix_mask_128,
-            fast_simd_kinds,
-        );
+    if !input.bytes.starts_with(b"\xEF\xBB\xBF") {
+        let _ = tables;
         // SAFETY: NEON is mandatory on AArch64.
         return unsafe {
             crate::simd_neon_pass2::compact_and_fill_non_trivia_with_ends_neon(
-                bytes,
-                starts_masks,
-                non_trivia_masks,
-                non_trivia_count,
+                input,
                 starts,
                 ends,
                 kinds,
@@ -255,7 +262,7 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
     }
 
     #[cfg(target_arch = "x86_64")]
-    if !bytes.starts_with(b"\xEF\xBB\xBF")
+    if !input.bytes.starts_with(b"\xEF\xBB\xBF")
         && std::is_x86_feature_detected!("avx512vbmi2")
         && std::is_x86_feature_detected!("avx512vbmi")
         && std::is_x86_feature_detected!("avx512bw")
@@ -267,38 +274,23 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
         // SAFETY: AVX-512 VBMI2 + VBMI + BW + VL + BMI2 + BMI1 + POPCNT verified at runtime.
         return unsafe {
             x86_64_impl::compact_and_fill_non_trivia_avx512_vbmi2(
-                bytes,
-                starts_masks,
-                non_trivia_masks,
-                non_trivia_count,
+                input,
                 starts,
                 ends,
                 kinds,
-                fast_kind_128,
-                wide_fast_kind_128,
-                first_prefix_mask_128,
-                second_prefix_mask_128,
-                fast_simd_kinds,
+                tables,
                 resolve_fast,
                 resolve_special,
             )
         };
     }
 
-    let _ = (
-        fast_kind_128,
-        wide_fast_kind_128,
-        first_prefix_mask_128,
-        second_prefix_mask_128,
-        fast_simd_kinds,
-        resolve_fast,
-        resolve_special,
-    );
+    let _ = (tables, resolve_fast, resolve_special);
     compact_and_fill_non_trivia_with_ends_generic(
-        bytes,
-        starts_masks,
-        non_trivia_masks,
-        non_trivia_count,
+        input.bytes,
+        input.starts_masks,
+        input.non_trivia_masks,
+        input.non_trivia_count,
         starts,
         ends,
         kinds,
@@ -343,24 +335,17 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends_generic(
 /// On other SIMD tiers, runs `compact_masks_into` followed by the 4-wide zero-bounds-check word
 /// classifier (with BMI2 `shlx` when available on x86-64).
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compact_and_fill_kinds(
-    bytes: &[u8],
-    starts_masks: &[u64],
-    token_count: usize,
+    input: BitmaskInput<'_>,
     starts: &mut Vec<u32>,
     kinds: &mut Vec<u8>,
     fast_kind_with_special: &[u8; 256],
-    fast_kind_128: &[u8; 128],
-    wide_fast_kind_128: &[u8; 128],
-    first_prefix_mask_128: &[u8; 128],
-    second_prefix_mask_128: &[u8; 128],
-    fast_simd_kinds: FastSimdKinds,
+    tables: FastKindTables<'_>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if !bytes.starts_with(b"\xEF\xBB\xBF")
+    if !input.bytes.starts_with(b"\xEF\xBB\xBF")
         && std::is_x86_feature_detected!("avx512vbmi2")
         && std::is_x86_feature_detected!("avx512vbmi")
         && std::is_x86_feature_detected!("avx512bw")
@@ -372,33 +357,26 @@ pub(crate) fn compact_and_fill_kinds(
         // SAFETY: AVX-512 VBMI2 + VBMI + BW + VL + BMI2 verified at runtime.
         return unsafe {
             x86_64_impl::compact_and_fill_kinds_avx512_vbmi2(
-                bytes,
-                starts_masks,
-                token_count,
+                input,
                 starts,
                 kinds,
-                fast_kind_128,
-                wide_fast_kind_128,
-                first_prefix_mask_128,
-                second_prefix_mask_128,
-                fast_simd_kinds,
+                tables,
                 resolve_fast,
                 resolve_special,
             )
         };
     }
 
+    let BitmaskInput {
+        bytes,
+        starts_masks,
+        token_count,
+    } = input;
     compact_masks_into(starts_masks, token_count, starts);
     starts.push(bytes.len() as u32);
     assert!(starts.len() > token_count);
 
-    let _ = (
-        fast_kind_128,
-        wide_fast_kind_128,
-        first_prefix_mask_128,
-        second_prefix_mask_128,
-        fast_simd_kinds,
-    );
+    let _ = tables;
 
     #[cfg(target_arch = "x86_64")]
     {

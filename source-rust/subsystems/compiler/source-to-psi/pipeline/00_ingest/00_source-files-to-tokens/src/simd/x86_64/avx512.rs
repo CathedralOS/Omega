@@ -1142,23 +1142,28 @@ pub(super) unsafe fn scan_run_avx512<const WITH_NON_TRIVIA: bool>(
 /// `second_bytes` into a ~2.5 KiB L1-resident tile, then flushes full 64-token ZMM vectors
 /// while the tile's `starts` slice is still hot in L1d.
 #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,avx512vbmi2,bmi2,bmi1,popcnt")]
-#[allow(clippy::too_many_arguments)]
 pub(in crate::simd) unsafe fn compact_and_fill_non_trivia_avx512_vbmi2(
-    bytes: &[u8],
-    starts_masks: &[u64],
-    non_trivia_masks: &[u64],
-    non_trivia_count: usize,
+    input: crate::simd::NonTriviaInput<'_>,
     starts: &mut Vec<u32>,
     ends: &mut Vec<u32>,
     kinds: &mut Vec<u8>,
-    fast_kind_128: &[u8; 128],
-    wide_fast_kind_128: &[u8; 128],
-    first_prefix_mask_128: &[u8; 128],
-    second_prefix_mask_128: &[u8; 128],
-    fast_simd_kinds: crate::simd::FastSimdKinds,
+    tables: crate::simd::FastKindTables<'_>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
+    let crate::simd::NonTriviaInput {
+        bytes,
+        starts_masks,
+        non_trivia_masks,
+        non_trivia_count,
+    } = input;
+    let crate::simd::FastKindTables {
+        fast_kind_128,
+        wide_fast_kind_128,
+        first_prefix_mask_128,
+        second_prefix_mask_128,
+        fast_simd_kinds,
+    } = tables;
     starts.clear();
     starts.reserve(non_trivia_count + 17);
     ends.clear();
@@ -1475,21 +1480,26 @@ pub(in crate::simd) unsafe fn compact_and_fill_non_trivia_avx512_vbmi2(
 }
 
 #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,avx512vbmi2,bmi2,bmi1,popcnt")]
-#[allow(clippy::too_many_arguments)]
 pub(in crate::simd) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
-    bytes: &[u8],
-    starts_masks: &[u64],
-    token_count: usize,
+    input: crate::simd::BitmaskInput<'_>,
     starts: &mut Vec<u32>,
     kinds: &mut Vec<u8>,
-    fast_kind_128: &[u8; 128],
-    wide_fast_kind_128: &[u8; 128],
-    first_prefix_mask_128: &[u8; 128],
-    second_prefix_mask_128: &[u8; 128],
-    fast_simd_kinds: crate::simd::FastSimdKinds,
+    tables: crate::simd::FastKindTables<'_>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
+    let crate::simd::BitmaskInput {
+        bytes,
+        starts_masks,
+        token_count,
+    } = input;
+    let crate::simd::FastKindTables {
+        fast_kind_128,
+        wide_fast_kind_128,
+        first_prefix_mask_128,
+        second_prefix_mask_128,
+        fast_simd_kinds,
+    } = tables;
     starts.clear();
     starts.reserve(token_count + 17);
     kinds.clear();

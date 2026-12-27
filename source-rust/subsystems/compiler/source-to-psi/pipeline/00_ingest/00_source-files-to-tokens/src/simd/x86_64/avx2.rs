@@ -166,13 +166,8 @@ unsafe fn has_short_radix_prefix_avx2(
 /// Returns `true` only if this 64-byte chunk genuinely has a float/exponent boundary
 /// (`.5`, `1.`, `1.5`, `...`, or `e+`/`e-`) that needs the scalar bridge; returns `false`
 /// for false positives like `0..64`, `v0.field`, `foo_.bar`, `i+1`, `n-1`, `-1u64`.
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
-unsafe fn has_real_float_boundary_avx2(
-    v0: __m256i,
-    v1: __m256i,
+#[derive(Clone, Copy)]
+struct FloatBoundaryChunk {
     bytes_ptr: *const u8,
     source_len: usize,
     chunk_start: usize,
@@ -181,7 +176,26 @@ unsafe fn has_real_float_boundary_avx2(
     float_adj_mask: u64,
     float_punct_mask: u64,
     previous_byte_class: u8,
+}
+
+#[cold]
+#[inline(never)]
+#[target_feature(enable = "avx2")]
+unsafe fn has_real_float_boundary_avx2(
+    v0: __m256i,
+    v1: __m256i,
+    chunk: FloatBoundaryChunk,
 ) -> bool {
+    let FloatBoundaryChunk {
+        bytes_ptr,
+        source_len,
+        chunk_start,
+        active_mask,
+        ident_mask,
+        float_adj_mask,
+        float_punct_mask,
+        previous_byte_class,
+    } = chunk;
     unsafe {
         let eq64 = |target: __m256i| -> u64 {
             let m0 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v0, target)) as u32 as u64;
@@ -415,14 +429,16 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         && has_real_float_boundary_avx2(
                             v0,
                             v1,
-                            bytes_ptr,
-                            source_len,
-                            chunk_start,
-                            u64::MAX,
-                            ident_mask,
-                            float_adj_mask,
-                            fp_mask,
-                            previous_byte_class,
+                            FloatBoundaryChunk {
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                active_mask: u64::MAX,
+                                ident_mask,
+                                float_adj_mask,
+                                float_punct_mask: fp_mask,
+                                previous_byte_class,
+                            },
                         )
                     {
                         break 'outer;
@@ -743,14 +759,16 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         && has_real_float_boundary_avx2(
                             v0,
                             v1,
-                            bytes_ptr,
-                            source_len,
-                            chunk_start,
-                            active,
-                            id,
-                            float_adj_mask,
-                            fp_mask,
-                            previous_byte_class,
+                            FloatBoundaryChunk {
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                active_mask: active,
+                                ident_mask: id,
+                                float_adj_mask,
+                                float_punct_mask: fp_mask,
+                                previous_byte_class,
+                            },
                         )
                     {
                         break 'outer;
@@ -1005,14 +1023,16 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         && has_real_float_boundary_avx2(
                             v0,
                             v1,
-                            bytes_ptr,
-                            source_len,
-                            chunk_start,
-                            active,
-                            id,
-                            float_adj_mask,
-                            fp_mask,
-                            previous_byte_class,
+                            FloatBoundaryChunk {
+                                bytes_ptr,
+                                source_len,
+                                chunk_start,
+                                active_mask: active,
+                                ident_mask: id,
+                                float_adj_mask,
+                                float_punct_mask: fp_mask,
+                                previous_byte_class,
+                            },
                         )
                     {
                         break 'outer;
