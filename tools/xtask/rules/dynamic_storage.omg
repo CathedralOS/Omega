@@ -34,7 +34,7 @@ data DirCollectOutcome {
 }
 
 data ClassifyEntriesOutcome {
-    case Ok(dirs: StringList, files: StringList, cargo_toml_count: u64);
+    case Ok(dirs: StringList, files: StringList);
     case Failed(dirs: StringList, files: StringList);
 }
 
@@ -2454,20 +2454,17 @@ public machine run_git_unlimited(
 }
 
 public data CollectFilesOutcome {
-    case Ok(files: StringList, errors: StringList, cargo_toml_count: u64);
+    case Ok(files: StringList, errors: StringList);
     case Failed(files: StringList, errors: StringList);
 }
 
 // Recursively traverses `start_dir` using an explicit `StringList` directory
-// workstack (no recursion-depth or directory-count cap). When `ext` is `"rs"`
-// and `count_cargo_manifests` is true, also counts `Cargo.toml` files while
-// skipping `target` directories.
+// workstack (no recursion-depth or directory-count cap).
 public machine collect_files_tree(
     start_dir: @[u8],
     repo_root: @[u8],
     ext_with_dot: @[u8],
     skip_target_dir: bool8,
-    count_cargo_manifests: bool8,
     files: StringList,
     errors: StringList
 ) -> CollectFilesOutcome
@@ -2485,7 +2482,7 @@ public machine collect_files_tree(
                     CollectFilesOutcome::Failed { files: move files, errors: move errors }
                 },
                 StringListPushOutcome::Ok { list as ready_dirs } ->
-                    blocks? walk_dirs(repo_root, ext_with_dot, skip_target_dir, count_cargo_manifests, move ready_dirs, 0, move files, move errors, 0)
+                    blocks? walk_dirs(repo_root, ext_with_dot, skip_target_dir, move ready_dirs, 0, move files, move errors)
             }
     }
 
@@ -2493,12 +2490,10 @@ public machine collect_files_tree(
         repo_root: @[u8],
         ext_with_dot: @[u8],
         skip_target_dir: bool8,
-        count_cargo_manifests: bool8,
         pending_dirs: StringList,
         dir_cursor: u64,
         files: StringList,
-        errors: StringList,
-        cargo_count: u64
+        errors: StringList
     ) -> CollectFilesOutcome
         blocks?
         terminates?
@@ -2508,11 +2503,7 @@ public machine collect_files_tree(
         transition dir_cursor < pending_dirs.count {
             false -> {
                 string_list_release(move pending_dirs);
-                CollectFilesOutcome::Ok {
-                    files: move files,
-                    errors: move errors,
-                    cargo_toml_count: cargo_count
-                }
+                CollectFilesOutcome::Ok { files: move files, errors: move errors }
             },
             true -> {
                 let pending_text: @[u8] = |pages|::as_slice::<u8>(@pending_dirs.text.run);
@@ -2521,33 +2512,13 @@ public machine collect_files_tree(
                 match |byte_obs|::no_nul(current_dir) {
                     false -> {
                         let next_errs: StringList = append_dir_error(move errors, repo_root, current_dir, "invalid directory path");
-                        blocks? walk_dirs(
-                            repo_root,
-                            ext_with_dot,
-                            skip_target_dir,
-                            count_cargo_manifests,
-                            move pending_dirs,
-                            dir_cursor +| 1,
-                            move files,
-                            move next_errs,
-                            cargo_count
-                        )
+                        blocks? walk_dirs(repo_root, ext_with_dot, skip_target_dir, move pending_dirs, dir_cursor +| 1, move files, move next_errs)
                     },
                     true ->
                         match blocks? open_dir_checked(current_dir) {
                             |fs_api|::OpenDirResult::Error { kind as _ } -> {
                                 let next_errs: StringList = append_dir_error(move errors, repo_root, current_dir, "cannot read directory");
-                                blocks? walk_dirs(
-                                    repo_root,
-                                    ext_with_dot,
-                                    skip_target_dir,
-                                    count_cargo_manifests,
-                                    move pending_dirs,
-                                    dir_cursor +| 1,
-                                    move files,
-                                    move next_errs,
-                                    cargo_count
-                                )
+                                blocks? walk_dirs(repo_root, ext_with_dot, skip_target_dir, move pending_dirs, dir_cursor +| 1, move files, move next_errs)
                             },
                             |fs_api|::OpenDirResult::Ok { directory } -> {
                                 mutable read_dir: |fs_api|::ReadDir = move directory;
@@ -2568,12 +2539,10 @@ public machine collect_files_tree(
                                                     repo_root,
                                                     ext_with_dot,
                                                     skip_target_dir,
-                                                    count_cargo_manifests,
                                                     move pending_dirs,
                                                     dir_cursor +| 1,
                                                     move files,
-                                                    move next_errs,
-                                                    cargo_count
+                                                    move next_errs
                                                 )
                                             },
                                             DirCollectOutcome::Ok { names as collected_names } -> {
@@ -2603,12 +2572,10 @@ public machine collect_files_tree(
                                                                     @owned_dir_view[0..safe_owned_length],
                                                                     ext_with_dot,
                                                                     skip_target_dir,
-                                                                    count_cargo_manifests,
                                                                     @sorted_names,
                                                                     0,
                                                                     move pending_dirs,
-                                                                    move files,
-                                                                    cargo_count
+                                                                    move files
                                                                 );
                                                                 |byte_helpers|::buffer_release(move owned_dir_buffer);
                                                                 string_list_release(move sorted_names);
@@ -2617,17 +2584,15 @@ public machine collect_files_tree(
                                                                         string_list_release(move f_dirs);
                                                                         CollectFilesOutcome::Failed { files: move f_files, errors: move errors }
                                                                     },
-                                                                    ClassifyEntriesOutcome::Ok { dirs as n_dirs, files as n_files, cargo_toml_count as n_cargo } ->
+                                                                    ClassifyEntriesOutcome::Ok { dirs as n_dirs, files as n_files } ->
                                                                         blocks? walk_dirs(
                                                                             repo_root,
                                                                             ext_with_dot,
                                                                             skip_target_dir,
-                                                                            count_cargo_manifests,
                                                                             move n_dirs,
                                                                             dir_cursor +| 1,
                                                                             move n_files,
-                                                                            move errors,
-                                                                            n_cargo
+                                                                            move errors
                                                                         )
                                                                 }
                                                             }
@@ -2718,12 +2683,10 @@ public machine collect_files_tree(
         current_dir: @[u8],
         ext_with_dot: @[u8],
         skip_target_dir: bool8,
-        count_cargo_manifests: bool8,
         sorted_names: @StringList,
         index: u64,
         dirs: StringList,
-        files: StringList,
-        cargo_count: u64
+        files: StringList
     ) -> ClassifyEntriesOutcome
         blocks?
         terminates?
@@ -2731,44 +2694,18 @@ public machine collect_files_tree(
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition index < sorted_names.count {
-            false -> ClassifyEntriesOutcome::Ok {
-                    dirs: move dirs,
-                    files: move files,
-                    cargo_toml_count: cargo_count
-                },
+            false -> ClassifyEntriesOutcome::Ok { dirs: move dirs, files: move files },
             true -> {
                 let sorted_text: @[u8] = |pages|::as_slice::<u8>(@sorted_names.text.run);
                 let tagged_span: |byte_helpers|::ByteSpan = string_list_span(sorted_names, index, sorted_text.length);
                 let tagged: @[u8] = @sorted_text[tagged_span.start..tagged_span.end_offset];
                 match tagged.length <= 1 {
-                    true ->
-                        blocks? classify_entries(
-                            current_dir,
-                            ext_with_dot,
-                            skip_target_dir,
-                            count_cargo_manifests,
-                            sorted_names,
-                            index + 1,
-                            move dirs,
-                            move files,
-                            cargo_count
-                        ),
+                    true -> blocks? classify_entries(current_dir, ext_with_dot, skip_target_dir, sorted_names, index + 1, move dirs, move files),
                     false -> {
                         let tag: u8 = tagged[0];
                         let name: @[u8] = @tagged[1..tagged.length];
                         match skip_target_dir && |byte_helpers|::slice_equal(name, "target") {
-                            true ->
-                                blocks? classify_entries(
-                                    current_dir,
-                                    ext_with_dot,
-                                    skip_target_dir,
-                                    count_cargo_manifests,
-                                    sorted_names,
-                                    index + 1,
-                                    move dirs,
-                                    move files,
-                                    cargo_count
-                                ),
+                            true -> blocks? classify_entries(current_dir, ext_with_dot, skip_target_dir, sorted_names, index + 1, move dirs, move files),
                             false ->
                                 match |byte_helpers|::buffer_allocate(current_dir.length +| name.length +| 2) {
                                     |byte_helpers|::BufferCreateOutcome::Failed -> ClassifyEntriesOutcome::Failed { dirs: move dirs, files: move files },
@@ -2802,22 +2739,15 @@ public machine collect_files_tree(
                                                                     current_dir,
                                                                     ext_with_dot,
                                                                     skip_target_dir,
-                                                                    count_cargo_manifests,
                                                                     sorted_names,
                                                                     index + 1,
                                                                     move n_dirs,
-                                                                    move files,
-                                                                    cargo_count
+                                                                    move files
                                                                 )
                                                         }
                                                     },
                                                     false -> {
                                                         let matches_ext: bool8 = |byte_helpers|::ends_with(name, ext_with_dot);
-                                                        let is_cargo: bool8 = count_cargo_manifests && |byte_helpers|::slice_equal(name, "Cargo.toml");
-                                                        let next_cargo: u64 = match is_cargo {
-                                                            true -> cargo_count +| 1,
-                                                            false -> cargo_count
-                                                        };
                                                         match matches_ext {
                                                             true -> {
                                                                 let pushed: StringListPushOutcome = string_list_push(move files, full_path);
@@ -2830,12 +2760,10 @@ public machine collect_files_tree(
                                                                             current_dir,
                                                                             ext_with_dot,
                                                                             skip_target_dir,
-                                                                            count_cargo_manifests,
                                                                             sorted_names,
                                                                             index + 1,
                                                                             move dirs,
-                                                                            move n_files,
-                                                                            next_cargo
+                                                                            move n_files
                                                                         )
                                                                 }
                                                             },
@@ -2845,12 +2773,10 @@ public machine collect_files_tree(
                                                                     current_dir,
                                                                     ext_with_dot,
                                                                     skip_target_dir,
-                                                                    count_cargo_manifests,
                                                                     sorted_names,
                                                                     index + 1,
                                                                     move dirs,
-                                                                    move files,
-                                                                    next_cargo
+                                                                    move files
                                                                 )
                                                             }
                                                         }

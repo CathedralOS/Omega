@@ -336,15 +336,7 @@ machine check_directory(
             crash Abort;
         }
     };
-    let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-        buffer_view(@directory),
-        repo_root,
-        extension,
-        false,
-        false,
-        move names,
-        move errors
-    );
+    let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(buffer_view(@directory), repo_root, extension, false, move names, move errors);
     |bytes|::buffer_release(move directory);
     match gathered {
         |dyn|::CollectFilesOutcome::Failed { files, errors as failed } -> {

@@ -1144,7 +1144,6 @@ public machine bootstrap_subset_violations(
                                     repo_root,
                                     ".omg",
                                     false,
-                                    false,
                                     move files,
                                     move violations
                                 );
@@ -1152,7 +1151,7 @@ public machine bootstrap_subset_violations(
                                 match call_outcome {
                                     |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } ->
                                         blocks? gather_roots(roots, root_index + 1, repo_root, move f_files, move f_errs),
-                                    |dyn|::CollectFilesOutcome::Ok { files as n_files, errors as n_errs, cargo_toml_count as _ } ->
+                                    |dyn|::CollectFilesOutcome::Ok { files as n_files, errors as n_errs } ->
                                         blocks? gather_roots(roots, root_index + 1, repo_root, move n_files, move n_errs)
                                 }
                             }

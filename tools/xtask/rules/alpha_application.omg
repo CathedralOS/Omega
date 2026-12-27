@@ -391,22 +391,10 @@ machine gather_source_trees(
     crashes? Abort
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory + |fs|::DirectoryEnumeration {
     transition root_index >= roots.length {
-        true -> |dyn|::CollectFilesOutcome::Ok {
-                files: move files,
-                errors: move errors,
-                cargo_toml_count: 0u64
-            },
+        true -> |dyn|::CollectFilesOutcome::Ok { files: move files, errors: move errors },
         false -> {
             let directory: |bytes|::DynamicBytes = join(repo_root, roots[root_index]);
-            let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
-                view(@directory),
-                repo_root,
-                ".omg",
-                false,
-                false,
-                move files,
-                move errors
-            );
+            let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(view(@directory), repo_root, ".omg", false, move files, move errors);
             |bytes|::buffer_release(move directory);
             match gathered {
                 |dyn|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errors } ->

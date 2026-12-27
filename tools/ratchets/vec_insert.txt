@@ -1,4 +1,0 @@
-# Vec::insert / .insert(0, ...) index-shifting inserts per non-test file in
-# source-rust/subsystems/. Counts may only fall: append into a recycled ZII
-# Arena<T> with (start, len) ranges, linked indices, or CSR edge arrays.
-# Written by `./target/release/xtask check-rules --update-vec-insert`.

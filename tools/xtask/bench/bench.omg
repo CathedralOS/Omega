@@ -19,8 +19,8 @@ use {xtask_samples}/foundation/repository.omg;
 
 // CLI driver and host benchmark data validator for `./target/release/xtask bench`
 // matching `tools/xtask/src/bench.rs`.
-// Implements all 13 subcommands (`stats`, `suite`, `apps`, `pillars`, `roll`,
-// `runtime`, `diff`, `runtime-diff`, `gate`, `stage-gate`, `collect`, `all`, `validate`)
+// Implements all 12 subcommands (`stats`, `suite`, `apps`, `pillars`, `roll`,
+// `runtime`, `diff`, `runtime-diff`, `gate`, `collect`, `all`, `validate`)
 // and validates finite bounds on all 22 numeric/path/flag options.
 
 public data BenchSubcommand [copy] {
@@ -34,7 +34,6 @@ public data BenchSubcommand [copy] {
     case Diff;
     case RuntimeDiff;
     case Gate;
-    case StageGate;
     case Collect;
     case All;
     case Validate;
@@ -55,7 +54,6 @@ machine subcommand_to_tag(
         BenchSubcommand::Diff -> 7u64,
         BenchSubcommand::RuntimeDiff -> 8u64,
         BenchSubcommand::Gate -> 9u64,
-        BenchSubcommand::StageGate -> 13u64,
         BenchSubcommand::Collect -> 10u64,
         BenchSubcommand::All -> 11u64,
         BenchSubcommand::Validate -> 12u64
@@ -76,7 +74,6 @@ machine tag_to_subcommand(
         7u64 -> BenchSubcommand::Diff,
         8u64 -> BenchSubcommand::RuntimeDiff,
         9u64 -> BenchSubcommand::Gate,
-        13u64 -> BenchSubcommand::StageGate,
         10u64 -> BenchSubcommand::Collect,
         11u64 -> BenchSubcommand::All,
         12u64 -> BenchSubcommand::Validate,
@@ -111,7 +108,6 @@ public data BenchCliOptions [linear] {
     max_rss_percent_milli: u64;
     min_wall_ns: u64;
     allow_superlinear: bool8;
-    update_ceilings: bool8;
     skip_js_check: bool8;
     list_only: bool8;
     build_rust_lexer: bool8;
@@ -246,7 +242,7 @@ machine push_list_4(
 machine bench_usage_text(
 ) -> @[u8]
     reaches none {
-    "usage: ./target/release/xtask bench <subcommand> [options]\n\nsubcommands:\n  stats         Run build --timings for --only <root.omg> (--runs defaults to 1)\n  suite         Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg\n  apps          Run real-application compiler benchmarks from tools/bench/apps.json\n  pillars       Run the 5 real-application benchmark pillars and emit pillar JSONs\n  roll          Roll pinned revisions in tools/bench/apps.json to upstream HEAD (--only <id|all>)\n  runtime       Build frozen kernels, stage rust_lexer if present, and run runtime/v1\n  diff          Stage-by-stage diff of two suite/v1 TSV files via tools/bench/build.omg\n  runtime-diff  Kernel-by-kernel diff of two runtime/v1 TSV files via tools/bench/build.omg\n  gate          Fail non-zero on compile wall-time, peak-RSS, or scaling regressions\n  stage-gate    Check Product timings and work counters (default mode: native)\n                --timings-log <path> [--ceilings <path>] [--mode check|native] [--update]\n                --update lowers tools/ratchets/stage_ceilings.txt or the supplied ceilings file\n  collect       Compute binary SHA-256 natively, update dashboard JSON, and validate\n  all           Run suite -> runtime -> pillars -> optional collect -> validate in one command\n  validate      Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS\n\ncommon options:\n  --omega <path>          Path to omega binary (default: target/release/omega[.exe])\n  --out-dir <dir>         Output directory for TSVs and kernel binaries (default: build/bench-out)\n  --only <name>           Filter to one workload/family (suite), kernel (runtime), or pillar (pillars/roll)\n  --runs <1..15>          Measured repetitions (suite/pillars default: 3; runtime default: 5)\n  --warmup <0..5>         Untimed warmup runs discarded before measurement\n  --stage-runs <1..15>    Instrumented --timings runs (suite only)\n  --mode <check|build>    Suite mode (default: build)\n  --target <target>       Explicit hosted target (suite only)\n  --iters <N>             Override kernel iteration count (runtime only)\n  --rust-lexer <path>     Path to Rust Psi 00 lexing_lexer_timing binary\n  --build-rust-lexer      Build lexing_lexer_timing via mbx bench --no-run if absent\n  --skip-verify           Skip native/Psi verification before runtime timing\n  --skip-rust-lexer       Skip Rust Psi 00 head-to-head comparison\n  --skip-kernel-build     Reuse prebuilt kernels in <out-dir>/bins/\n  --skip-pillars          Skip the 5-pillar suite during `all`\n  --data-file <path>      Target host JSON under wiki/benchmarks/data/ (collect/all)\n  --compile-tsv <path>    Input # omega-bench-results/1 TSV (collect)\n  --runtime-tsv <path>    Input # omega-runtime-bench-results/1 TSV (collect)\n  --build-wall-s <sec>    Compiler release build wall seconds (collect/all)\n  --revision <sha>        Git revision recorded in JSON (default: HEAD short-11)\n  --date <YYYY-MM-DD>     UTC date recorded in JSON (default: HEAD commit date)\n  --profile <id>          Dashboard profile id (default: omega-in-rust)\n  --profile-name <name>   Dashboard profile display name\n  --app-json <path>       Repeatable app benchmark carveout JSON (collect/all)\n  --replace-apps          Replace existing app carveouts instead of merging\n  --app-dir <id=path>     Override local checkout directory for one app (apps/pillars)\n  --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps/pillars)\n  --list                  List registered real-app benchmarks and exit (apps)\n  --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)\n  --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js\n  --baseline <path>       Baseline TSV or host JSON for `diff`, `runtime-diff`, or `gate`\n  --candidate <path>      Candidate TSV or host JSON for `diff`, `runtime-diff`, or `gate` (gate runs `suite` if omitted)\n  --max-wall-pct <pct>    Max allowed compile wall regression % for `gate` (default: 15.0)\n  --max-rss-pct <pct>     Max allowed peak RSS regression % for `gate` (default: 20.0)\n  --min-wall-ms <ms>      Minimum wall ms before wall % gate applies (default: 5.0)\n  --allow-superlinear     Do not fail `gate` on 16x/1x superlinear scaling regressions\n"
+    "usage: ./target/release/xtask bench <subcommand> [options]\n\nsubcommands:\n  stats         Run build --timings for --only <root.omg> (--runs defaults to 1)\n  suite         Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg\n  apps          Run real-application compiler benchmarks from tools/bench/apps.json\n  pillars       Run the 5 real-application benchmark pillars and emit pillar JSONs\n  roll          Roll pinned revisions in tools/bench/apps.json to upstream HEAD (--only <id|all>)\n  runtime       Build frozen kernels, stage rust_lexer if present, and run runtime/v1\n  diff          Stage-by-stage diff of two suite/v1 TSV files via tools/bench/build.omg\n  runtime-diff  Kernel-by-kernel diff of two runtime/v1 TSV files via tools/bench/build.omg\n  gate          Fail non-zero on compile wall-time, peak-RSS, or scaling regressions\n  collect       Compute binary SHA-256 natively, update dashboard JSON, and validate\n  all           Run suite -> runtime -> pillars -> optional collect -> validate in one command\n  validate      Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS\n\ncommon options:\n  --omega <path>          Path to omega binary (default: target/release/omega[.exe])\n  --out-dir <dir>         Output directory for TSVs and kernel binaries (default: build/bench-out)\n  --only <name>           Filter to one workload/family (suite), kernel (runtime), or pillar (pillars/roll)\n  --runs <1..15>          Measured repetitions (suite/pillars default: 3; runtime default: 5)\n  --warmup <0..5>         Untimed warmup runs discarded before measurement\n  --stage-runs <1..15>    Instrumented --timings runs (suite only)\n  --mode <check|build>    Suite mode (default: build)\n  --target <target>       Explicit hosted target (suite only)\n  --iters <N>             Override kernel iteration count (runtime only)\n  --rust-lexer <path>     Path to Rust Psi 00 lexing_lexer_timing binary\n  --build-rust-lexer      Build lexing_lexer_timing via mbx bench --no-run if absent\n  --skip-verify           Skip native/Psi verification before runtime timing\n  --skip-rust-lexer       Skip Rust Psi 00 head-to-head comparison\n  --skip-kernel-build     Reuse prebuilt kernels in <out-dir>/bins/\n  --skip-pillars          Skip the 5-pillar suite during `all`\n  --data-file <path>      Target host JSON under wiki/benchmarks/data/ (collect/all)\n  --compile-tsv <path>    Input # omega-bench-results/1 TSV (collect)\n  --runtime-tsv <path>    Input # omega-runtime-bench-results/1 TSV (collect)\n  --build-wall-s <sec>    Compiler release build wall seconds (collect/all)\n  --revision <sha>        Git revision recorded in JSON (default: HEAD short-11)\n  --date <YYYY-MM-DD>     UTC date recorded in JSON (default: HEAD commit date)\n  --profile <id>          Dashboard profile id (default: omega-in-rust)\n  --profile-name <name>   Dashboard profile display name\n  --app-json <path>       Repeatable app benchmark carveout JSON (collect/all)\n  --replace-apps          Replace existing app carveouts instead of merging\n  --app-dir <id=path>     Override local checkout directory for one app (apps/pillars)\n  --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps/pillars)\n  --list                  List registered real-app benchmarks and exit (apps)\n  --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)\n  --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js\n  --baseline <path>       Baseline TSV or host JSON for `diff`, `runtime-diff`, or `gate`\n  --candidate <path>      Candidate TSV or host JSON for `diff`, `runtime-diff`, or `gate` (gate runs `suite` if omitted)\n  --max-wall-pct <pct>    Max allowed compile wall regression % for `gate` (default: 15.0)\n  --max-rss-pct <pct>     Max allowed peak RSS regression % for `gate` (default: 20.0)\n  --min-wall-ms <ms>      Minimum wall ms before wall % gate applies (default: 5.0)\n  --allow-superlinear     Do not fail `gate` on 16x/1x superlinear scaling regressions\n"
 }
 
 public machine emit_bench_usage()
@@ -488,7 +484,6 @@ public machine parse_bench_args(
                                                                 max_rss_percent_milli: 20000u64,
                                                                 min_wall_ns: 5000000u64,
                                                                 allow_superlinear: false,
-                                                                update_ceilings: false,
                                                                 skip_js_check: false,
                                                                 list_only: false,
                                                                 build_rust_lexer: false,
@@ -509,16 +504,6 @@ public machine parse_bench_args(
     }
 
     machine classify_subcommand(
-        subcommand_text: @[u8]
-    ) -> BenchSubcommand
-        reaches none {
-        transition |byte_text|::bytes_equal(subcommand_text, "stage-gate") {
-            true -> BenchSubcommand::StageGate,
-            false -> classify_benchmark(subcommand_text)
-        }
-    }
-
-    machine classify_benchmark(
         subcommand_text: @[u8]
     ) -> BenchSubcommand
         reaches none {
@@ -657,7 +642,6 @@ public machine parse_bench_args(
             BenchSubcommand::Diff -> false,
             BenchSubcommand::RuntimeDiff -> false,
             BenchSubcommand::Gate -> false,
-            BenchSubcommand::StageGate -> false,
             BenchSubcommand::Collect -> false,
             BenchSubcommand::All -> false,
             BenchSubcommand::Validate -> false
@@ -679,7 +663,6 @@ public machine parse_bench_args(
             BenchSubcommand::Diff -> 3u64,
             BenchSubcommand::RuntimeDiff -> 3u64,
             BenchSubcommand::Gate -> 3u64,
-            BenchSubcommand::StageGate -> 1u64,
             BenchSubcommand::Collect -> 3u64,
             BenchSubcommand::All -> 3u64,
             BenchSubcommand::Validate -> 3u64
@@ -749,19 +732,8 @@ public machine parse_bench_args(
                         BenchParseOutcome::Error { message } -> BenchParseOutcome::Error { message: move message },
                         BenchParseOutcome::Ready { options as current_options } -> {
                             let flag: @[u8] = list_slice_at(args, position);
-                            let stage_gate: bool8 = current_options.subcommand_tag == subcommand_to_tag(BenchSubcommand::StageGate);
-                            let is_bool: bool8 = match stage_gate {
-                                true -> |byte_text|::bytes_equal(flag, "--update"),
-                                false -> is_boolean_flag(flag)
-                            };
-                            let is_value_char: bool8 = match stage_gate {
-                                true ->
-                                    |byte_text|::bytes_equal(flag, "--timings-log") || |byte_text|::bytes_equal(flag, "--ceilings") || |byte_text|::bytes_equal(
-                                        flag,
-                                        "--mode"
-                                    ),
-                                false -> is_known_value_flag(flag)
-                            };
+                            let is_bool: bool8 = is_boolean_flag(flag);
+                            let is_value_char: bool8 = is_known_value_flag(flag);
                             let has_next: bool8 = position + 1u64 < total;
                             let step_advance: u64 = match is_bool {
                                 true -> 1u64,
@@ -801,7 +773,6 @@ public machine parse_bench_args(
             transition is_bool {
                 true -> {
                     mutable updated: BenchCliOptions = move options;
-                    updated.update_ceilings = updated.update_ceilings || |byte_text|::bytes_equal(flag, "--update");
                     updated.allow_superlinear = updated.allow_superlinear || |byte_text|::bytes_equal(flag, "--allow-superlinear");
                     updated.skip_js_check = updated.skip_js_check || |byte_text|::bytes_equal(flag, "--skip-js-check");
                     updated.list_only = updated.list_only || |byte_text|::bytes_equal(flag, "--list");
@@ -855,39 +826,6 @@ public machine parse_bench_args(
         crashes? Trap
         crashes? Abort {
         let value_slice: @[u8] = list_slice_at(args, value_position);
-        transition options.subcommand_tag == subcommand_to_tag(BenchSubcommand::StageGate) {
-            true ->
-                match value_slice.length == 0 || |byte_text|::starts_with(value_slice, "--") {
-                    true -> {
-                        bench_options_close(move options);
-                        make_parse_error_quoted("missing value for `", flag, "`")
-                    },
-                    false ->
-                        match |byte_text|::bytes_equal(flag, "--mode") {
-                            true -> apply_mode_flag(value_slice, move options),
-                            false -> {
-                                let slot: u64 = match |byte_text|::bytes_equal(flag, "--ceilings") {
-                                    true -> 3,
-                                    false -> 4
-                                };
-                                replace_bench_string_slot(value_slice, slot, move options)
-                            }
-                        }
-                },
-            false -> apply_benchmark_value(args, value_position, flag, move options)
-        }
-    }
-
-    machine apply_benchmark_value(
-        args: @|page_arena|::TextList,
-        value_position: u64,
-        flag: @[u8],
-        options: BenchCliOptions
-    ) -> BenchParseOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let value_slice: @[u8] = list_slice_at(args, value_position);
         match |byte_text|::bytes_equal(flag, "--mode") {
             true -> apply_mode_flag(value_slice, move options),
             false ->
@@ -925,18 +863,11 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let stage_gate: bool8 = options.subcommand_tag == subcommand_to_tag(BenchSubcommand::StageGate);
-        let valid_mode: bool8 = |byte_text|::bytes_equal(value_slice, "check") || match stage_gate {
-            true -> |byte_text|::bytes_equal(value_slice, "native"),
-            false -> |byte_text|::bytes_equal(value_slice, "build")
-        };
+        let valid_mode: bool8 = |byte_text|::bytes_equal(value_slice, "build") || |byte_text|::bytes_equal(value_slice, "check");
         match !valid_mode {
             true -> {
                 bench_options_close(move options);
-                match stage_gate {
-                    true -> make_parse_error("--mode must be `native` or `check`"),
-                    false -> make_parse_error("--mode must be `build` or `check`")
-                }
+                make_parse_error("--mode must be `build` or `check`")
             },
             false -> {
                 mutable updated: BenchCliOptions = move options;
@@ -2375,7 +2306,6 @@ public machine run_bench_cli(
                 BenchSubcommand::Diff -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::RuntimeDiff -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::Gate -> blocks? dispatch_with_repo(move options),
-                BenchSubcommand::StageGate -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::Collect -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::All -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::Validate -> blocks? dispatch_with_repo(move options)
@@ -2429,7 +2359,6 @@ public machine run_bench_cli(
             BenchSubcommand::Help -> 0i32,
             BenchSubcommand::Validate -> blocks? run_validate_command(repo_root, options),
             BenchSubcommand::Gate -> blocks? run_gate_command(repo_root, options),
-            BenchSubcommand::StageGate -> blocks? run_stage_gate(repo_root, options),
             BenchSubcommand::Roll -> blocks? |apps|::roll_apps_pins(repo_root, arena_slice(@options.only_filter)),
             BenchSubcommand::Apps -> blocks? run_apps_command(repo_root, options),
             BenchSubcommand::Pillars -> blocks? execute_pillars_command(repo_root, options),
@@ -2684,51 +2613,6 @@ public machine run_bench_cli(
                         }
                     }
             }
-        }
-    }
-
-    machine run_stage_gate(
-        repo_root: @[u8],
-        options: @BenchCliOptions
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
-        crashes? Trap
-        crashes? Abort {
-        let log: @[u8] = arena_slice(@options.candidate_path);
-        let supplied: @[u8] = arena_slice(@options.baseline_path);
-        let native: bool8 = !|page_arena|::arena_bytes_equal(@options.mode_text, "check");
-        transition log.length == 0 {
-            true -> {
-                |stderr|::ErrorConsole::write_line("xtask bench stage-gate requires --timings-log <path>");
-                2i32
-            },
-            false ->
-                match |pillars|::resolve_repo_or_abs_path(repo_root, log) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as log_path } -> {
-                        let resolved: |page_arena|::ArenaOpenOutcome = match supplied.length == 0 {
-                            true -> |pillars|::resolve_repo_or_abs_path(repo_root, "tools/ratchets/stage_ceilings.txt"),
-                            false -> |pillars|::resolve_repo_or_abs_path(repo_root, supplied)
-                        };
-                        let code: i32 = match resolved {
-                            |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as path } -> {
-                                let result_code: i32 = blocks? |gate|::run_stage_gate(
-                                    arena_slice(@log_path),
-                                    arena_slice(@path),
-                                    native,
-                                    options.update_ceilings
-                                );
-                                |page_arena|::arena_close(move path);
-                                result_code
-                            }
-                        };
-                        |page_arena|::arena_close(move log_path);
-                        code
-                    }
-                }
         }
     }
 

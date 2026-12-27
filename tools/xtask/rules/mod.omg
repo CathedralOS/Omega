@@ -999,40 +999,25 @@ machine run_with_repo_root(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? |ratchet|::semantic_id_names(repo_root) {
-        |ratchet|::SemanticIdsOutcome::Failed { error_message } -> {
-            let sem_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
-            let safe_sem_err_length: u64 = |byte_helpers|::min_u64(error_message.length, sem_err_view.length);
-            blocks? print_error_line("check_rules: ", @sem_err_view[0..safe_sem_err_length]);
-            |byte_helpers|::buffer_release(move error_message);
-            1
-        },
-        |ratchet|::SemanticIdsOutcome::Ok { ids as semantic_ids } -> {
-            let code: i32 = match update_flags_mask != 0 {
-                true -> blocks? apply_ratchet_updates(repo_root, @semantic_ids, update_flags_mask, 0),
-                false ->
-                    blocks? run_check_or_dangling_update(
-                        repo_root,
-                        @semantic_ids,
-                        arguments,
-                        has_base,
-                        base_index,
-                        has_title,
-                        title_index,
-                        has_body_file,
-                        body_file_index,
-                        update_dangling
-                    )
-            };
-            |dyn|::string_map_release(move semantic_ids);
-            code
-        }
+    transition update_flags_mask != 0 {
+        true -> blocks? apply_ratchet_updates(repo_root, update_flags_mask, 0),
+        false ->
+            blocks? run_check_or_dangling_update(
+                repo_root,
+                arguments,
+                has_base,
+                base_index,
+                has_title,
+                title_index,
+                has_body_file,
+                body_file_index,
+                update_dangling
+            )
     }
 }
 
 machine apply_ratchet_updates(
     repo_root: @[u8],
-    semantic_ids: @|dyn|::StringMap,
     mask: u64,
     index: u64
 ) -> i32
@@ -1045,9 +1030,9 @@ machine apply_ratchet_updates(
         false -> 0,
         true ->
             match (mask & (1u64 << index)) != 0 {
-                false -> blocks? apply_ratchet_updates(repo_root, semantic_ids, mask, index + 1),
+                false -> blocks? apply_ratchet_updates(repo_root, mask, index + 1),
                 true ->
-                    match blocks? |ratchet|::compute_ratchet_counts(repo_root, index, semantic_ids) {
+                    match blocks? |ratchet|::compute_ratchet_counts(repo_root, index) {
                         |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
                             let r_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                             let safe_r_err_length: u64 = |byte_helpers|::min_u64(error_message.length, r_err_view.length);
@@ -1086,7 +1071,7 @@ machine apply_ratchet_updates(
                                             |stdout_api|::Console::write(@num_b[0..num_l]);
                                             |stdout_api|::Console::write(" files to ");
                                             |stdout_api|::Console::write_line(baseline_rel);
-                                            blocks? apply_ratchet_updates(repo_root, semantic_ids, mask, index + 1)
+                                            blocks? apply_ratchet_updates(repo_root, mask, index + 1)
                                         }
                                     }
                                 }
@@ -1098,7 +1083,6 @@ machine apply_ratchet_updates(
 
 machine run_check_or_dangling_update(
     repo_root: @[u8],
-    semantic_ids: @|dyn|::StringMap,
     arguments: @|dyn|::StringList,
     has_base: bool8,
     base_index: u64,
@@ -1171,7 +1155,6 @@ machine run_check_or_dangling_update(
                                                 false -> {
                                                     let code: i32 = blocks? run_full_checks(
                                                         repo_root,
-                                                        semantic_ids,
                                                         @dangling,
                                                         arguments,
                                                         has_base,
@@ -1342,7 +1325,6 @@ machine write_dangling_baseline(
 
 machine run_full_checks(
     repo_root: @[u8],
-    semantic_ids: @|dyn|::StringMap,
     dangling: @|dyn|::StringMap,
     arguments: @|dyn|::StringList,
     has_base: bool8,
@@ -1357,7 +1339,7 @@ machine run_full_checks(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? |ratchet|::compute_all_ratchet_counts(repo_root, semantic_ids) {
+    transition blocks? |ratchet|::compute_all_ratchet_counts(repo_root) {
         |ratchet|::AllRatchetOutcome::Failed { error_message } -> {
             let ar_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
             let safe_ar_err_length: u64 = |byte_helpers|::min_u64(error_message.length, ar_err_view.length);
@@ -1456,36 +1438,6 @@ machine run_full_checks(
     }
 }
 
-machine get_counts_ref<'a>(
-    all: @'a |ratchet|::AllRatchetMaps,
-    entry_slot_index: u64
-) -> @'a |dyn|::StringMap
-    reaches none {
-    transition entry_slot_index {
-        0 -> @all.patterns.source_reads,
-        1 -> @all.patterns.status_phrases,
-        2 -> @all.patterns.dense_id_maps,
-        3 -> @all.patterns.cache_state,
-        4 -> @all.patterns.place_transport,
-        5 -> @all.patterns.clause_term_readers,
-        6 -> @all.patterns.workspace_crates,
-        7 -> @all.patterns.fail_open_patterns,
-        8 -> @all.patterns.fail_open_silent_drops,
-        9 -> @all.patterns.wildcard_defaults,
-        10 -> @all.nesting_indents,
-        11 -> @all.patterns.data_layout.vec_insert,
-        12 -> @all.patterns.data_layout.bare_vec_fields,
-        13 -> @all.patterns.data_layout.box_recursive_trees,
-        14 -> @all.patterns.data_layout.ir_owned_strings,
-        15 -> @all.patterns.data_layout.hash_and_btree_sets,
-        16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
-        17 -> @all.patterns.data_layout.hot_dyn_dispatch,
-        18 -> @all.fixed_capacity_arrays,
-        19 -> @all.patterns.data_layout.performance_fallbacks,
-        _ -> @all.nesting_indents
-    }
-}
-
 machine check_all_ratchet_baselines(
     repo_root: @[u8],
     all_counts: @|ratchet|::AllRatchetMaps,
@@ -1535,7 +1487,7 @@ machine check_all_ratchet_baselines(
                                 |byte_helpers|::buffer_release(move base_text);
                                 let next_v: |dyn|::StringList = |ratchet|::ratchet_violations(
                                     entry_slot_index,
-                                    get_counts_ref(all_counts, entry_slot_index),
+                                    |ratchet|::counts_for_ratchet(all_counts, entry_slot_index),
                                     @baseline_map,
                                     move violations
                                 );
