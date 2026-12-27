@@ -1366,11 +1366,18 @@ impl DirInner {
                 let is_dot =
                     name_slice == [b'.' as u16] || name_slice == [b'.' as u16, b'.' as u16];
                 if !is_dot {
+                    // Omit cached `$I30` directory-entry metadata for subdirectories:
+                    // NTFS updates a subdirectory's MFT `$STANDARD_INFORMATION`
+                    // `LastWriteTime` when children are created inside it without
+                    // synchronously updating the parent's `$I30` `$FILE_NAME` record,
+                    // so comparing listing metadata against `GetFileInformationByHandle`
+                    // triggers false `LocalSourceChanged` errors on materialized trees.
                     let listing_metadata = match volume_serial_number {
                         Some(volume)
                             if entry.file_id != 0
                                 && entry.end_of_file >= 0
                                 && entry.last_write_time >= 0
+                                && (entry.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0
                                 && (entry.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 =>
                         {
                             filetime_to_system_time([
@@ -1519,11 +1526,14 @@ impl DirInner {
                     } else {
                         ScannedEntryKind::File
                     };
+                    // Omit cached `$I30` directory-entry metadata for subdirectories;
+                    // see `entries_with_volume` above for NTFS `$I30` vs MFT timestamp skew.
                     let listing_metadata = match volume_serial_number {
                         Some(volume)
                             if entry.file_id != 0
                                 && entry.end_of_file >= 0
                                 && entry.last_write_time >= 0
+                                && !is_dir
                                 && !is_reparse =>
                         {
                             filetime_to_system_time([

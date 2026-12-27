@@ -1704,6 +1704,52 @@ pub mod fs {
 
         #[cfg(windows)]
         #[test]
+        fn windows_listing_metadata_omits_directories_and_preserves_files() {
+            let test_directory =
+                TemporaryDirectory::create("capability-win-listing-meta", false).unwrap();
+            let root = test_directory.path();
+            std::fs::create_dir(root.join("subdir")).unwrap();
+            std::fs::write(root.join("subdir").join("child.txt"), b"payload").unwrap();
+            std::fs::write(root.join("regular.omg"), b"source").unwrap();
+
+            let mut dir = Dir::open_ambient_dir(root, super::super::ambient_authority()).unwrap();
+            let volume = dir.dir_metadata().unwrap().volume_serial_number();
+            assert!(volume.is_some());
+
+            let mut entries_dir_meta = None;
+            let mut entries_file_meta = None;
+            for entry in dir.entries_with_volume(volume).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_name() == std::ffi::OsStr::new("subdir") {
+                    entries_dir_meta = Some(entry.listing_metadata().is_some());
+                } else if entry.file_name() == std::ffi::OsStr::new("regular.omg") {
+                    entries_file_meta = Some(entry.listing_metadata().is_some());
+                }
+            }
+            assert_eq!(entries_dir_meta, Some(false));
+            assert_eq!(entries_file_meta, Some(true));
+
+            let mut scratch = DirScanBuffer::default();
+            let mut scan_dir_meta = None;
+            let mut scan_file_meta = None;
+            dir.scan_entries_with_volume(volume, false, &mut scratch, |name, kind, meta| {
+                if name == std::ffi::OsStr::new("subdir") {
+                    assert_eq!(kind, ScannedEntryKind::Directory);
+                    scan_dir_meta = Some(meta.is_some());
+                } else if name == std::ffi::OsStr::new("regular.omg") {
+                    assert_eq!(kind, ScannedEntryKind::File);
+                    scan_file_meta = Some(meta.is_some());
+                }
+                Ok::<(), ()>(())
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(scan_dir_meta, Some(false));
+            assert_eq!(scan_file_meta, Some(true));
+        }
+
+        #[cfg(windows)]
+        #[test]
         fn windows_rejects_alternate_data_stream_components() {
             let test_directory =
                 TemporaryDirectory::create("capability-windows-ads", false).unwrap();
