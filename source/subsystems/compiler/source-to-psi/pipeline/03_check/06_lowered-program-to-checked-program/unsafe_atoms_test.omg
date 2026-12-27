@@ -11,7 +11,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine s06_test_make_program(
 machine s06_test_make_verdict(
 ) -> |cverdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -35,7 +37,8 @@ machine s06_test_make_verdict(
 machine s06_test_make_scratch(
 ) -> |checker|::MachineCheckScratch
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |checker|::machine_check_scratch_create() {
         |checker|::MachineCheckScratchCreateOutcome::Failed -> {
             crash Trap;
@@ -55,7 +58,8 @@ machine require_ok(
 )
     ensures condition
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     match condition {
         true -> {},
         false -> {
@@ -70,7 +74,8 @@ machine seed_core_vocab_symbol(
     tag: u8,
     sub: u8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u64 = (symbol as u64) -| 1u64;
     let entry: |vocabulary|::CoreVocabularyResult = |vocabulary|::CoreVocabularyResult {
         found: true,
@@ -97,7 +102,8 @@ machine seed_boundary_req(
 )
     requires boundary_req > 0u32 && (boundary_req as u64) <= |lowered_types|::MAX_SYMBOLS
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let sig_start: u32 = program.types.pool.args_count;
     let req_sig: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, sig_start, 0u32, |lowered_types|::TYPE_U64);
     transition req_sig <= 65535u32 {
@@ -135,7 +141,8 @@ machine add_const_machine(
     value: u64
 )
     requires slot < |lpir|::MAX_LOWERED_MACHINES
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let block_start: u32 = program.block_count;
     let block: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, block);
@@ -163,7 +170,8 @@ machine add_calling_machine(
     callee_machine: u32
 )
     requires slot < |lpir|::MAX_LOWERED_MACHINES
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let block_start: u32 = program.block_count;
     let block: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, block);
@@ -190,7 +198,8 @@ machine add_calling_machine(
 public machine test_stage06_per_machine_unsafe_atom_export()
     satisfies UnsafeAtomExportTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(|cverdict|::MAX_CHECKED_MACHINES == |lpir|::MAX_LOWERED_MACHINES);
 
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
@@ -300,7 +309,8 @@ public machine test_stage06_per_machine_unsafe_atom_export()
 public machine test_stage06_unsafe_atoms_provider_reuse_and_fail_closed()
     satisfies UnsafeAtomExportTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 2-machine graph: entry (slot 0) calls boundary_req (20) backed by provider (slot 1, RawMemoryRead).
     mutable provider_prog: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable provider_prog.types);
@@ -387,4 +397,134 @@ public machine test_stage06_unsafe_atoms_provider_reuse_and_fail_closed()
     |checker|::machine_check_scratch_release(move scratch);
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move provider_prog);
+}
+
+public machine test_native_borrow_and_upgrade_verdict_twins()
+    satisfies UnsafeAtomExportTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lpir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable prog.types);
+    |lpir|::init_lowered_program(@mutable prog);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // Seed authentic Core UnsafeAtom vocabulary symbols: 10=RawMemoryRead, 11=RawMemoryWrite, 12=BorrowMutabilityUpgrade.
+    seed_core_vocab_symbol(@mutable prog, 10u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_RAW_MEMORY_READ);
+    seed_core_vocab_symbol(@mutable prog, 11u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_RAW_MEMORY_WRITE);
+    seed_core_vocab_symbol(@mutable prog, 12u32, |vocabulary|::CV_UNSAFE_ATOM, |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE);
+    _ = |lowered_types|::set_sym_type_at(@mutable prog.types, 11u64, |lowered_types|::TYPE_NONE);
+
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let shared_u8_ty: u32 = |fixture_types|::intern_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U8,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_u8_ty: u32 = |fixture_types|::intern_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U8,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+
+    // Machine 1 (slot 0): params (base: u64, count: u64, addr: Address, shared_ref: @u8) -> u64.
+    let loc_base: u32 = |lpir|::append_local(@mutable prog, 100u32, |lowered_types|::TYPE_U64, true, false);
+    let loc_count: u32 = |lpir|::append_local(@mutable prog, 101u32, |lowered_types|::TYPE_U64, true, false);
+    let loc_addr: u32 = |lpir|::append_local(@mutable prog, 102u32, |lowered_types|::TYPE_ADDRESS, true, false);
+    let loc_ref: u32 = |lpir|::append_local(@mutable prog, 103u32, shared_u8_ty, true, false);
+    let blk_start: u32 = prog.block_count;
+    let blk0: u32 = |lpir|::append_block(@mutable prog);
+    |lpir|::begin_block_insts(@mutable prog, blk0);
+    let v_base: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, loc_base, 0u32, 0u64);
+    let v_count: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, loc_count, 0u32, 0u64);
+    let v_addr: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_PARAM, |lowered_types|::TYPE_ADDRESS, loc_addr, 0u32, 0u64);
+    let v_ref: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_PARAM, shared_u8_ty, loc_ref, 0u32, 0u64);
+    let v_s_slice: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_BORROW_AT, shared_slice_ty, v_base, v_count, 0u64);
+    let _v_m_slice: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_BORROW_AT, mut_slice_ty, v_base, v_count, 0u64);
+    let _v_single: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_BORROW_AT, shared_u8_ty, v_addr, 0u32, 0u64);
+    let _v_upg: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_UPGRADE_MUTABILITY, mut_u8_ty, v_ref, 0u32, 0u64);
+    let v_len: u32 = |lpir|::append_inst(@mutable prog, blk0, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, v_s_slice, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog, blk0, |lpir|::TERM_RETURN, v_len, 0u32, 0u32, 0u32);
+    _ = |lpir|::set_machines_at(
+        @mutable prog,
+        0u64,
+        |lpir|::LoweredMachine {
+            sym_id: 20u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 4u32,
+            local_start: 0u32,
+            local_count: 4u32,
+            entry_block: blk0,
+            block_start: blk_start,
+            block_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+    prog.machine_count = 1u32;
+
+    // Positive: machine declares RawMemoryRead + RawMemoryWrite + BorrowMutabilityUpgrade -> admitted & all 3 atom bits exported.
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 0u64, 10u64));
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 1u64, 11u64));
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 2u64, 12u64));
+    require_ok(|lpir|::set_service_row_count(@mutable prog.reach, 0u64, 3u64));
+    |checker|::check_lowered_program(@prog, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    let expected_all: u8 = |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE | |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE;
+    require_ok(|cverdict|::machine_unsafe_atoms_at(@verdict, 0u64) == expected_all);
+
+    // Negative twin 1: omitting BorrowMutabilityUpgrade fails closed with CHECK_REFUSAL_PRECONDITION.
+    require_ok(|lpir|::set_service_row_count(@mutable prog.reach, 0u64, 2u64));
+    |checker|::check_lowered_program(@prog, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: omitting RawMemoryWrite while doing mutable slice borrow fails closed with CHECK_REFUSAL_PRECONDITION.
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 1u64, 12u64));
+    require_ok(|lpir|::set_service_row_count(@mutable prog.reach, 0u64, 2u64));
+    |checker|::check_lowered_program(@prog, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 3: `reaches none` fails closed with CHECK_REFUSAL_PRECONDITION.
+    require_ok(|lpir|::set_service_row_count(@mutable prog.reach, 0u64, 0u64));
+    |checker|::check_lowered_program(@prog, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 4: malformed OP_BORROW_AT (address operand on slice borrow instead of u64) fails closed with CHECK_REFUSAL_INVALID_SSA_USE.
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 0u64, 10u64));
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 1u64, 11u64));
+    require_ok(|lpir|::set_service_row_symbol(@mutable prog.reach, 0u64, 2u64, 12u64));
+    require_ok(|lpir|::set_service_row_count(@mutable prog.reach, 0u64, 3u64));
+    require_ok(v_s_slice > 0u32);
+    let s_slot: u64 = (v_s_slice - 1u32) as u64;
+    let insts_mut: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable prog);
+    require_ok(s_slot < insts_mut.length);
+    insts_mut[s_slot].arg_a = v_addr;
+    |checker|::check_lowered_program(@prog, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move prog);
 }

@@ -130,7 +130,7 @@ machine check_block(
     match block.terminator_kind != |lpir|::TERM_CRASH {
         true -> {
             |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict);
-            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, ibase +| icount, workspace, verdict);
+            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, block_local_slot, ibase +| icount, workspace, verdict);
         },
         false -> {}
     };
@@ -379,7 +379,8 @@ machine check_block(
                 let operation: u8 = |lpir|::insts_at(program, ibase + offset).op;
                 match operation == |lpir|::OP_CALL || operation == |lpir|::OP_BOUNDARY_CALL || operation == |lpir|::OP_INDIRECT_CALL || operation == |lpir|::OP_AUTHORED_ASSEMBLY
                         || operation == |lpir|::OP_ATOMIC_OP || operation == |lpir|::OP_FLOAT_OPERATION || operation == |lpir|::OP_BYTE_PREDICATE
-                        || operation == |lpir|::OP_BORROW || operation == |lpir|::OP_COLLECTION_WINDOW || operation == |lpir|::OP_STORE_LOCAL {
+                        || operation == |lpir|::OP_BORROW || operation == |lpir|::OP_BORROW_AT || operation == |lpir|::OP_UPGRADE_MUTABILITY || operation == |lpir|::OP_COLLECTION_WINDOW
+                        || operation == |lpir|::OP_STORE_LOCAL {
                     true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
                     false -> {}
                 };

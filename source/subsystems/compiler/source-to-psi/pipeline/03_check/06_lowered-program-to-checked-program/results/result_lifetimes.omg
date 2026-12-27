@@ -23,7 +23,8 @@ machine contains_value(
     index: u64
 ) -> bool8
     requires index <= count && count <= items.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> false,
         items[index] == needle -> true,
@@ -68,7 +69,8 @@ machine all_args_reference_free(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
+    terminates by args.length - index
+{
     transition index == args.length {
         true -> true,
         false -> {
@@ -127,7 +129,8 @@ machine select_call_args(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
+    terminates by args.length - index
+{
     transition {
         mask == 0u64 -> true,
         index == args.length -> false,
@@ -163,7 +166,8 @@ machine struct_init_dependencies(
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
+        terminates by fields.length - index
+    {
         transition index == fields.length {
             true -> true,
             false -> {
@@ -216,7 +220,8 @@ machine scan_ref_args(
     found_ref: bool8
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
+    terminates by args.length - index
+{
     transition index == args.length {
         true -> found_ref,
         false -> {
@@ -243,7 +248,8 @@ machine block_param_dependencies(
     lens: @mutable BinderLens,
     id: u64
 ) -> bool8
-    requires id > 0u64 && id <= program.insts.length {
+    requires id > 0u64 && id <= program.insts.length
+{
     let slot: u64 = id - 1u64;
     let def_block: u64 = match |check_workspace|::inst_slot_in_window(workspace, slot) {
         true -> |check_workspace|::val_def_block_at(workspace, slot) as u64,
@@ -275,7 +281,8 @@ machine scan_phi_preds(
     found_live: bool8
 ) -> bool8
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by end - edge {
+    terminates by end - edge
+{
     transition edge == end {
         true -> found_live,
         false -> {
@@ -316,7 +323,8 @@ machine find_block_local_store(
     local_id: u32
 ) -> u32
     requires start <= cursor && cursor <= program.insts.length
-    terminates by cursor - start {
+    terminates by cursor - start
+{
     transition cursor == start {
         true -> 0u32,
         false -> {
@@ -341,7 +349,8 @@ machine local_load_dependencies(
     id: u64,
     local_id: u32
 ) -> bool8
-    requires id > 0u64 && id <= program.insts.length {
+    requires id > 0u64 && id <= program.insts.length
+{
     let first_param: u64 = owner.param_start as u64;
     let local: u64 = local_id as u64;
     transition {
@@ -390,13 +399,14 @@ machine check_producer(
     lens: @mutable BinderLens,
     id: u64
 ) -> bool8
-    requires id > 0u64 && id <= program.insts.length {
+    requires id > 0u64 && id <= program.insts.length
+{
     let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1u64);
     transition {
-        inst.op == |lpir|::OP_CONST_BYTES -> true,
+        inst.op == |lpir|::OP_CONST_BYTES || inst.op == |lpir|::OP_BORROW_AT -> true,
         inst.op == |lpir|::OP_CALL -> call_dependencies(program, stack, visited, lens, inst),
         inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, stack, visited, lens, inst),
-        inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ || inst.op == |lpir|::OP_INDEX_READ || inst.op == |lpir|::OP_CAST || inst.op == |lpir|::OP_DEREF ->
+        inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_UPGRADE_MUTABILITY || inst.op == |lpir|::OP_FIELD_READ || inst.op == |lpir|::OP_INDEX_READ || inst.op == |lpir|::OP_CAST || inst.op == |lpir|::OP_DEREF ->
             push_source(program, stack, visited, lens, inst.arg_a),
         inst.op == |lpir|::OP_STRUCT_INIT || inst.op == |lpir|::OP_CASE_INIT -> struct_init_dependencies(program, stack, visited, lens, inst),
         inst.op == |lpir|::OP_BLOCK_PARAM -> block_param_dependencies(program, workspace, owner, stack, visited, lens, id),
@@ -417,7 +427,8 @@ machine drain_worklist(
     lens: @mutable BinderLens,
     budget: u64
 ) -> bool8
-    terminates by budget {
+    terminates by budget
+{
     transition {
         lens.stack_len == 0u64 -> true,
         budget == 0u64 -> {
@@ -492,7 +503,8 @@ public machine satisfies_binder(
         enter: u8
     ) -> bool8
         requires enter <= 1u8
-        terminates by 1u8 - enter {
+        terminates by 1u8 - enter
+    {
         transition enter == 0u8 {
             true -> satisfies_binder_dynamic(program, workspace, row, fallback_start, param_mask, value_id, 1u8),
             false -> {

@@ -34,7 +34,8 @@ public machine collect_missing_root_providers(
     pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
@@ -80,7 +81,8 @@ public machine collect_missing_root_providers(
     ) -> bool8
         reaches |vm|::OsPageMemory
         requires index <= policy.requests.count
-        terminates by policy.requests.count - index {
+        terminates by policy.requests.count - index
+    {
         transition {
             index == policy.requests.count -> true,
             index >= policy_rows.length -> false,
@@ -205,7 +207,8 @@ machine enqueue_missing_operand(
     selected_packages: @[|authored|::PendingPackage],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         selected_header.package_count == 1 && selected_header.count == 0 -> {
             transition selected_packages.length == 0 {
@@ -332,7 +335,8 @@ public machine request_root_providers(
         index: u64
     ) -> bool8
         requires index <= policy.requests.count
-        terminates by policy.requests.count - index {
+        terminates by policy.requests.count - index
+    {
         transition {
             index == policy.requests.count -> true,
             index >= policy_rows.length -> false,
@@ -387,7 +391,8 @@ public machine request_root_providers(
         member: u32,
         remaining: u32
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (member as u64) -| 1u64;
         transition {
             member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
@@ -426,7 +431,8 @@ public machine bind(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
@@ -493,43 +499,68 @@ machine collect(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires index <= policy.requests.count
-    terminates by policy.requests.count - index {
+    terminates by policy.requests.count - index
+{
     transition {
         index == policy.requests.count -> true,
         index >= policy_rows.length -> false,
         _ -> {
             let row: |providers|::Selection = policy_rows[index];
-            let selected: |declarations|::Resolution = lookup(
-                build,
-                build_pool,
-                roots,
-                policy,
-                policy_names,
-                row,
-                pages,
-                packages_bufs,
-                additional_bindings,
-                product_pool,
-                resolved
-            );
-            transition |declarations|::include(choices, policy.target, row, selected) {
+            transition !|providers|::applies(row, policy.target) {
                 true ->
-                    collect(
+                    match |declarations|::row_metadata_valid(policy.target, row) {
+                        true ->
+                            collect(
+                                build,
+                                build_pool,
+                                roots,
+                                policy,
+                                policy_names,
+                                policy_rows,
+                                pages,
+                                packages_bufs,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                choices,
+                                index + 1
+                            ),
+                        false -> false
+                    },
+                false -> {
+                    let selected: |declarations|::Resolution = lookup(
                         build,
                         build_pool,
                         roots,
                         policy,
                         policy_names,
-                        policy_rows,
+                        row,
                         pages,
                         packages_bufs,
                         additional_bindings,
                         product_pool,
-                        resolved,
-                        choices,
-                        index + 1
-                    ),
-                false -> false
+                        resolved
+                    );
+                    transition |declarations|::include(choices, policy.target, row, selected) {
+                        true ->
+                            collect(
+                                build,
+                                build_pool,
+                                roots,
+                                policy,
+                                policy_names,
+                                policy_rows,
+                                pages,
+                                packages_bufs,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                choices,
+                                index + 1
+                            ),
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -543,7 +574,8 @@ machine bind_choices(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> true,
         !|members|::bind(resolved, typed, program, rows[index].subject, rows[index].provider) -> false,
@@ -848,7 +880,8 @@ machine find_unique_page(
     found: u64
 ) -> u64
     requires index <= limit
-    terminates by limit - index {
+    terminates by limit - index
+{
     transition {
         index == limit -> found,
         index >= files.length -> limit,

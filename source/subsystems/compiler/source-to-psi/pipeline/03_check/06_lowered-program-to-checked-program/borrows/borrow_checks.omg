@@ -20,6 +20,7 @@ data LoanQuery [copy] {
     case Write;
     case WriteThrough(receiver: u32);
     case Borrow(incoming: u64);
+    case Upgrade(source: u32);
     case Inherited(incoming: u64);
 }
 
@@ -42,8 +43,8 @@ machine derived_from_loan(
                 peeled == 0u32 || peeled > program.inst_count || (peeled as u64) > program.insts.length -> false,
                 _ -> {
                     let row: |lpir|::LoweredInst = |lpir|::insts_at(program, (peeled - 1u32) as u64);
-                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_CAST
-                            || row.op == |lpir|::OP_DEREF {
+                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_UPGRADE_MUTABILITY || row.op == |lpir|::OP_FIELD_READ
+                            || row.op == |lpir|::OP_CAST || row.op == |lpir|::OP_DEREF {
                         true -> derived_from_loan(program, row.arg_a, loan_inst, remaining - 1u64),
                         false -> false
                     }
@@ -192,7 +193,9 @@ machine matches_loan(
         LoanQuery::Write -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::WriteThrough { .. } -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
-            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
+            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE,
+        LoanQuery::Upgrade { .. } ->
+            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), |s6_loans|::REF_MUTABLE, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
     }
 }
 
@@ -259,6 +262,7 @@ machine classify_ssa_use_shape(
         |lpir|::OP_DEREF -> SsaUseShape::ArgA,
         |lpir|::OP_CAST -> SsaUseShape::ArgA,
         |lpir|::OP_BORROW -> SsaUseShape::ArgA,
+        |lpir|::OP_UPGRADE_MUTABILITY -> SsaUseShape::ArgA,
         |lpir|::OP_COLLECTION_LENGTH -> SsaUseShape::ArgA,
         |lpir|::OP_STORAGE_ALIGNMENT -> SsaUseShape::ArgA,
         |lpir|::OP_STORAGE_ADDRESS -> SsaUseShape::ArgA,
@@ -287,6 +291,7 @@ machine classify_ssa_use_shape(
         |lpir|::OP_FIELD_WRITE -> SsaUseShape::ArgAOrB,
         |lpir|::OP_INDEX_READ -> SsaUseShape::ArgAOrB,
         |lpir|::OP_BYTE_WORD_READ -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_BORROW_AT -> SsaUseShape::ArgAOrB,
         |lpir|::OP_INDEX_WRITE -> SsaUseShape::ArgAOrBOrImm,
         |lpir|::OP_BYTE_WORD_WRITE -> SsaUseShape::ArgAOrBOrImm,
         |lpir|::OP_COLLECTION_WINDOW -> SsaUseShape::ArgAOrBOrImm,
@@ -435,8 +440,8 @@ machine check_derived_use(
         || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
         || (operation == |lpir|::OP_BYTE_WORD_READ && a_in && !b_in);
     let propagates: bool8 = !plain_read && ((operation == |lpir|::OP_FIELD_READ && a_in) || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in)
-        || (operation == |lpir|::OP_BORROW && a_in) || (operation == |lpir|::OP_CAST && a_in) || (operation == |lpir|::OP_COLLECTION_WINDOW && a_in
-        && !b_in && !imm_in));
+        || (operation == |lpir|::OP_BORROW && a_in) || (operation == |lpir|::OP_UPGRADE_MUTABILITY && a_in) || (operation == |lpir|::OP_CAST && a_in)
+        || (operation == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in));
     let terminal_safe: bool8 = plain_read || (operation == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((operation == |lpir|::OP_INDEX_WRITE || operation == |lpir|::OP_BYTE_WORD_WRITE)
         && a_in && !b_in && !imm_in) || ((operation == |lpir|::OP_COLLECTION_LENGTH || operation == |lpir|::OP_STORAGE_ADDRESS || operation == |lpir|::OP_STORAGE_ALIGNMENT
         || operation == |lpir|::OP_BYTE_PREDICATE) && a_in);
@@ -1261,19 +1266,12 @@ machine loan_dead_before(
             transition b_start > b_end || loan_slot < b_start || loan_slot >= b_end || loan_slot + 1u64 > b_end || b_end > program.insts.length
                     || b_end >(program.inst_count as u64) {
                 true ->
-                    (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && multi_block_call_loan_dead_before(
-                        program,
-                        workspace,
-                        machine_entry,
-                        b_slot,
-                        inst_id,
-                        loan_id,
-                        loan_slot
-                    ),
+                    (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW || loan_inst.op == |lpir|::OP_UPGRADE_MUTABILITY)
+                        && multi_block_call_loan_dead_before(program, workspace, machine_entry, b_slot, inst_id, loan_id, loan_slot),
                 false -> {
                     let binding: UniqueLoanStore = match {
                         loan_inst.op == |lpir|::OP_STORE_LOCAL -> UniqueLoanStore { ok: true, storage_id: loan_inst.arg_a, store_id: loan_id },
-                        loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW ->
+                        loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW || loan_inst.op == |lpir|::OP_UPGRADE_MUTABILITY ->
                             find_unique_loan_store(program, loan_slot + 1u64, b_end, loan_id, inst_id, UniqueLoanStore { .. }),
                         _ -> UniqueLoanStore { .. }
                     };
@@ -1283,26 +1281,10 @@ machine loan_dead_before(
                     transition !binding.ok || binding.storage_id == 0u32 || binding.store_id >= inst_id || storage_slot < m_local_start || storage_slot >= m_local_end
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
                         true ->
-                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && (block_loan_dead_before(
-                                program,
-                                machine_entry,
-                                b_slot,
-                                block,
-                                loan_slot + 1u64,
-                                b_end,
-                                loan_id,
-                                inst_id,
-                                0u32,
-                                0u32
-                            ) || ((loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && multi_block_call_loan_dead_before(
-                                program,
-                                workspace,
-                                machine_entry,
-                                b_slot,
-                                inst_id,
-                                loan_id,
-                                loan_slot
-                            ))),
+                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW || loan_inst.op == |lpir|::OP_UPGRADE_MUTABILITY)
+                                && (block_loan_dead_before(program, machine_entry, b_slot, block, loan_slot + 1u64, b_end, loan_id, inst_id, 0u32, 0u32)
+                                || ((loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW || loan_inst.op == |lpir|::OP_UPGRADE_MUTABILITY)
+                                && multi_block_call_loan_dead_before(program, workspace, machine_entry, b_slot, inst_id, loan_id, loan_slot))),
                         false -> {
                             let local: |lpir|::LoweredLocal = |lpir|::locals_at(program, storage_slot);
                             transition local.is_mutable || local.is_param {
@@ -1346,11 +1328,20 @@ machine active_match(
         LoanQuery::Inherited { .. } -> false,
         LoanQuery::Write -> true,
         LoanQuery::WriteThrough { .. } -> true,
-        LoanQuery::Borrow { .. } -> true
+        LoanQuery::Borrow { .. } -> true,
+        LoanQuery::Upgrade { .. } -> true
     };
     let through_inst: u32 = match query {
         LoanQuery::WriteThrough { receiver } -> receiver,
         LoanQuery::Write -> 0u32,
+        LoanQuery::Borrow { .. } -> 0u32,
+        LoanQuery::Upgrade { .. } -> 0u32,
+        LoanQuery::Inherited { .. } -> 0u32
+    };
+    let upgrade_source: u32 = match query {
+        LoanQuery::Upgrade { source } -> source,
+        LoanQuery::Write -> 0u32,
+        LoanQuery::WriteThrough { .. } -> 0u32,
         LoanQuery::Borrow { .. } -> 0u32,
         LoanQuery::Inherited { .. } -> 0u32
     };
@@ -1363,8 +1354,11 @@ machine active_match(
             let previous: u64 = loan.previous as u64;
             let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_MUTABLE
                 && derived_from_loan(program, through_inst, loan.instruction, program.inst_count as u64);
+            let reborrowing_upgrade_source: bool8 = upgrade_source != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_SHARED
+                && derived_from_loan(program, upgrade_source, loan.instruction, program.inst_count as u64);
             let query_win_inst: u32 = match query {
                 LoanQuery::Borrow { .. } -> inst_id,
+                LoanQuery::Upgrade { .. } -> inst_id,
                 LoanQuery::WriteThrough { receiver } -> |bounds|::unique_immutable_init(program, receiver),
                 LoanQuery::Write -> 0u32,
                 LoanQuery::Inherited { .. } -> 0u32
@@ -1388,7 +1382,7 @@ machine active_match(
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
-                !writing_through_self && !disjoint_windows && !deferred_call_non_overlap && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, machine_idx, block_idx, inst_id, loan) ->
+                !writing_through_self && !reborrowing_upgrade_source && !disjoint_windows && !deferred_call_non_overlap && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, machine_idx, block_idx, inst_id, loan) ->
                     true,
                 _ -> active_match(program, workspace, requested, query, machine_idx, block_idx, inst_id, previous)
             }
@@ -1508,6 +1502,54 @@ machine register_and_check_borrow(
                             instruction: inst_id,
                             target: target_val,
                             access: raw_access,
+                            previous: |check_workspace|::loan_head_at(workspace, root - 1)
+                        }
+                    );
+                    |check_workspace|::set_loan_head(workspace, root - 1, (count + 1) as u32);
+                    workspace.loan_count = count + 1;
+                }
+            }
+        }
+    }
+}
+
+// Registers the exclusive reborrow loan created by `upgrade_mutability`.
+// Unlike ordinary `OP_BORROW`, the caller explicitly vouches for writable
+// backing via `BorrowMutabilityUpgrade`, while known conflicting loans are
+// still rejected fail-closed.
+machine register_and_check_upgrade_borrow(
+    program: @|lpir|::LoweredProgram,
+    target_val: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let target: u64 = target_val as u64;
+    transition {
+        !|cverdict|::is_ok(verdict) -> {},
+        target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) -> {},
+        _ -> {
+            let place: Projection = origin(workspace, target -1);
+            let root: u64 = place.root as u64;
+            let count: u64 = workspace.loan_count;
+            transition {
+                place.root == |lpir|::LOCAL_NONE -> {},
+                root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
+                active_match(program, workspace, place, LoanQuery::Upgrade { source: target_val }, machine_idx, block_idx, inst_id, |check_workspace|::loan_head_at(workspace, root - 1) as u64) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, place.root),
+                count >= workspace.loans.length || count >= 4294967294u64 ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
+                _ -> {
+                    |check_workspace|::set_loans(
+                        workspace,
+                        count,
+                        |check_workspace|::ActiveLoan {
+                            instruction: inst_id,
+                            target: target_val,
+                            access: |lowered_types|::REF_ACCESS_MUTABLE,
                             previous: |check_workspace|::loan_head_at(workspace, root - 1)
                         }
                     );
@@ -4252,7 +4294,8 @@ public machine borrow_preserves_opaque_owner(
                 let row: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
                 transition {
                     (row.op == |lpir|::OP_LOAD_LOCAL || row.op == |lpir|::OP_PARAM) && row.arg_a == formal_local -> true,
-                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF -> derived_from_formal(program, facts, row.arg_a, formal_local, steps - 1u64),
+                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_UPGRADE_MUTABILITY || row.op == |lpir|::OP_DEREF ->
+                        derived_from_formal(program, facts, row.arg_a, formal_local, steps - 1u64),
                     row.op == |lpir|::OP_FIELD_READ -> {
                         let parent_slot: u64 = (row.arg_a as u64) -| 1u64;
                         let is_erased: bool8 = row.arg_a > 0u32 && parent_slot < program.insts.length && is_erased_record_field(

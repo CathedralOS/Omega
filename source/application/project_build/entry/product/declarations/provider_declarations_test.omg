@@ -21,10 +21,17 @@ public data ProviderDeclarationTest = machine(product: @mutable |symbols|::Resol
 
 public machine with_product_vm<const Test: ProviderDeclarationTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    mutable product: |symbols|::ResolvedSyntaxSideTable;
+    crashes? Trap
+{
+    mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     |symbols|::init_side_table(@mutable product);
     Test(@mutable product);
+    |symbols|::resolved_syntax_side_table_release(move product);
 }
 
 public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
@@ -32,7 +39,8 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
 )
     satisfies ProviderDeclarationTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -50,7 +58,8 @@ machine run_provider_selection_checks(
     names: @mutable |companion_names|::CompanionNames
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let build: @[u8] = "select::<|app|::Provider, |app|::Actual>";
     mutable request: |types|::ProductOperands;
     request.source_span.source_id = 7;
@@ -121,7 +130,8 @@ machine run_provider_selection_checks(
 machine allocate_test_choices(
 ) -> |declarations|::Choices
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |declarations|::choices_create() {
         |declarations|::ChoicesOutcome::Ok { choices } -> move choices,
         |declarations|::ChoicesOutcome::Failed -> fail_choices()
@@ -130,7 +140,8 @@ machine allocate_test_choices(
 
 machine fail_choices(
 ) -> |declarations|::Choices
-    crashes? Trap {
+    crashes? Trap
+{
     crash Trap;
 }
 
@@ -139,7 +150,8 @@ public machine test_only_matching_fused_providers_contribute_a_unique_choice(
 )
     satisfies ProviderDeclarationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let target: u8 = |catalog|::TARGET_LINUX_X86_64;
     mutable choices: |declarations|::Choices = allocate_test_choices();
     mutable row: |providers|::Selection = |providers|::Selection {
@@ -165,6 +177,18 @@ public machine test_only_matching_fused_providers_contribute_a_unique_choice(
     row.scope = |tickets|::ProviderScope::Product;
     row.target = |catalog|::TARGET_COUNT;
     |fixture|::check(!|declarations|::include(@mutable choices, target, row, other));
+    // Verify non-applicable row metadata validation used before skipping foreign-target lookups.
+    row.scope = |tickets|::ProviderScope::Product;
+    row.target = |catalog|::TARGET_MACOS_X86_64;
+    row.mode = |catalog|::COMP_MODE_FUSED;
+    |fixture|::check(|declarations|::row_metadata_valid(target, row));
+    row.scope = |tickets|::ProviderScope::Group { registration: 0 };
+    |fixture|::check(!|declarations|::row_metadata_valid(target, row));
+    row.scope = |tickets|::ProviderScope::Product;
+    row.target = |catalog|::TARGET_COUNT;
+    |fixture|::check(!|declarations|::row_metadata_valid(target, row));
+    row.target = |catalog|::TARGET_MACOS_X86_64;
+    |fixture|::check(!|declarations|::row_metadata_valid(|catalog|::TARGET_COUNT, row));
     let rows: @[|declarations|::Choice] = |declarations|::choices_slice(@choices);
     let ok: bool8 = rows.length == 1 && rows[0].subject == 2 && rows[0].provider == 3;
     |declarations|::choices_release(move choices);

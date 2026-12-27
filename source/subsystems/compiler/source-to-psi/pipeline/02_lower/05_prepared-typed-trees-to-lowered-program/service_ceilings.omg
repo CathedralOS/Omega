@@ -5,6 +5,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Resolve page handles before the driver restores the next module page.
 use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -407,6 +408,242 @@ machine dynamic_calls_part_b_release(
     |dyn|::release::<|reach|::ReachLink>(move links);
 }
 
+data UnsafeAtomSymbols [copy] {
+    loaded: bool8;
+    raw_read: u64;
+    raw_write: u64;
+    upgrade: u64;
+}
+
+const NEED_RAW_READ: u8 = 1u8;
+const NEED_RAW_WRITE: u8 = 2u8;
+const NEED_UPGRADE: u8 = 4u8;
+
+machine load_unsafe_atom_symbols(
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> UnsafeAtomSymbols {
+    let limit: u64 = match (resolved.symbol_count as u64) <= resolved.core_vocabulary.length {
+        true -> resolved.symbol_count as u64,
+        false -> resolved.core_vocabulary.length
+    };
+    scan(resolved, 0u64, limit, UnsafeAtomSymbols { loaded: true, raw_read: 0u64, raw_write: 0u64, upgrade: 0u64 })
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        acc: UnsafeAtomSymbols
+    ) -> UnsafeAtomSymbols
+        requires slot <= limit && limit <= resolved.core_vocabulary.length
+        terminates by limit - slot
+    {
+        transition slot == limit {
+            true -> acc,
+            false -> {
+                let entry: |vocabulary|::CoreVocabularyResult = |symbols|::core_vocabulary_get(resolved, slot);
+                mutable next: UnsafeAtomSymbols = acc;
+                match entry.found && entry.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM {
+                    true -> {
+                        let sym: u64 = slot + 1u64;
+                        match entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_READ && next.raw_read == 0u64 {
+                            true -> {
+                                next.raw_read = sym;
+                            },
+                            false -> {
+                                match entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_WRITE && next.raw_write == 0u64 {
+                                    true -> {
+                                        next.raw_write = sym;
+                                    },
+                                    false -> {
+                                        match entry.vocab.sub == |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE && next.upgrade == 0u64 {
+                                            true -> {
+                                                next.upgrade = sym;
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                scan(resolved, slot + 1u64, limit, next)
+            }
+        }
+    }
+}
+
+// Seed required native-borrow reach symbols onto unauthored machines before
+// service parent closure and fixed-point reach propagation. Authored ceilings
+// (including `reaches none`) are never modified so Stage 06 enforces them.
+machine seed_native_borrow_reach(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    n: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    mutable atoms: UnsafeAtomSymbols = UnsafeAtomSymbols { .. };
+    seed_machines(resolved, typed, program, @mutable atoms, 0u64, n)
+
+    machine seed_machines(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        atoms: @mutable UnsafeAtomSymbols,
+        slot: u64,
+        n: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        requires slot <= n
+        terminates by n - slot
+    {
+        transition {
+            slot == n -> true,
+            slot >= program.machines.length -> false,
+            |ir|::service_row_authored(@program.reach, slot) -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+            _ -> {
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+                let mask: u8 = scan_blocks(typed, program, row.block_start as u64, row.block_count as u64, 0u8);
+                transition mask == 0u8 {
+                    true -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+                    false -> {
+                        match !atoms.loaded {
+                            true -> {
+                                $atoms = load_unsafe_atom_symbols(resolved);
+                            },
+                            false -> {}
+                        };
+                        let ok: bool8 = append_atoms(@mutable program.reach, slot, $atoms, mask);
+                        transition ok {
+                            true -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        at: u64,
+        remaining: u64,
+        mask: u8
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> mask,
+            at >= program.blocks.length || at >= program.block_count as u64 -> mask,
+            _ -> {
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, at);
+                let next_mask: u8 = scan_insts(typed, program, block.inst_start as u64, block.inst_count as u64, mask);
+                scan_blocks(typed, program, at + 1u64, remaining - 1u64, next_mask)
+            }
+        }
+    }
+
+    machine scan_insts(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        at: u64,
+        remaining: u64,
+        mask: u8
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> mask,
+            at >= program.insts.length || at >= program.inst_count as u64 -> mask,
+            _ -> {
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
+                let added: u8 = match inst.op == |ir|::OP_BORROW_AT {
+                    true ->
+                        match |types|::type_kind(@typed.pool, inst.type_id as u32) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                @typed.pool,
+                                inst.type_id as u32
+                            ) == |types|::REF_ACCESS_MUTABLE {
+                            true -> NEED_RAW_READ | NEED_RAW_WRITE,
+                            false -> NEED_RAW_READ
+                        },
+                    false ->
+                        match inst.op == |ir|::OP_UPGRADE_MUTABILITY {
+                            true -> NEED_UPGRADE,
+                            false -> 0u8
+                        }
+                };
+                scan_insts(typed, program, at + 1u64, remaining - 1u64, mask | added)
+            }
+        }
+    }
+
+    machine append_symbol(
+        rows: @mutable |ir|::ServiceRows,
+        slot: u64,
+        symbol: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+    {
+        transition symbol == 0u64 {
+            true -> false,
+            false -> {
+                let count: u64 = |ir|::service_row_count(rows, slot);
+                let base: u64 = match count > 0u64 {
+                    true -> |ir|::service_row_base(rows, slot),
+                    false -> 0u64
+                };
+                transition {
+                    count > 0u64 && contains_symbol(|ir|::service_row_symbols_slice(rows), base, count, symbol) -> true,
+                    count >= |ir|::MAX_ROW_COUNT -> false,
+                    _ -> |ir|::set_service_row_symbol(rows, slot, count, symbol) && |ir|::set_service_row_count(rows, slot, count + 1u64)
+                }
+            }
+        }
+    }
+
+    machine contains_symbol(
+        pool: @[u64],
+        base: u64,
+        remaining: u64,
+        symbol: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> false,
+            base >= pool.length -> false,
+            pool[base] == symbol -> true,
+            _ -> contains_symbol(pool, base + 1u64, remaining - 1u64, symbol)
+        }
+    }
+
+    machine append_atoms(
+        rows: @mutable |ir|::ServiceRows,
+        slot: u64,
+        atoms: UnsafeAtomSymbols,
+        mask: u8
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+    {
+        let ok_read: bool8 = match (mask & NEED_RAW_READ) != 0u8 {
+            true -> append_symbol(rows, slot, atoms.raw_read),
+            false -> true
+        };
+        let ok_write: bool8 = match ok_read && (mask & NEED_RAW_WRITE) != 0u8 {
+            true -> append_symbol(rows, slot, atoms.raw_write),
+            false -> ok_read
+        };
+        match ok_write && (mask & NEED_UPGRADE) != 0u8 {
+            true -> append_symbol(rows, slot, atoms.upgrade),
+            false -> ok_write
+        }
+    }
+}
+
 // Check failure, service closure, and whether any graph work is needed BEFORE
 // allocating Calls or propagation scratch so pure/empty modules pay 0 B of frame.
 public machine finish(
@@ -421,6 +658,7 @@ public machine finish(
     let derive: bool8 = |private_progress|::needed(|ir|::machine_meta_slice(program), n);
     transition {
         !|ir|::is_ok(program) -> {},
+        !seed_native_borrow_reach(resolved, typed, program, n) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !|service_parents|::close(roots, resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         program.service_closure_count <= |ir|::MAX_SERVICE_REACH && n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->

@@ -135,7 +135,8 @@ machine mark_value_uses(
         left: u64,
         right: u64
     ) -> u64
-        ensures result <= left && result <= right {
+        ensures result <= left && result <= right
+    {
         match left <= right {
             true -> left,
             false -> right
@@ -147,7 +148,8 @@ machine mark_value_uses(
         second: u64,
         third: u64
     ) -> u64
-        ensures result <= first && result <= second && result <= third {
+        ensures result <= first && result <= second && result <= third
+    {
         min_two(min_two(first, second), third)
     }
 
@@ -158,7 +160,8 @@ machine mark_value_uses(
         limit: u64
     )
         requires cursor <= limit && limit <= args.length
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor < limit {
             true -> {
                 mark(needed, args[cursor]);
@@ -176,7 +179,8 @@ machine mark_value_uses(
     )
         requires cursor <= limit && limit <=
         blocks.length
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor < limit {
             true -> {
                 let term_kind: u8 = blocks[cursor].terminator_kind;
@@ -201,7 +205,8 @@ machine mark_value_uses(
         has_callback: bool8
     ) -> bool8
         requires cursor <= limit && limit <= insts.length && limit <= 4294967294u64
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor >= limit {
             true -> has_callback,
             false -> {
@@ -222,10 +227,23 @@ machine mark_value_uses(
         cursor: u64,
         opcode: u8
     ) -> bool8
-        requires cursor < insts.length && cursor < 4294967294u64 {
+        requires cursor < insts.length && cursor < 4294967294u64
+    {
         match opcode {
             |lowered_ir|::OP_BORROW -> {
                 mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_UPGRADE_MUTABILITY -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_BORROW_AT -> {
+                mark(needed, insts[cursor].arg_a);
+                match insts[cursor].arg_b != 0u32 {
+                    true -> mark(needed, insts[cursor].arg_b),
+                    false -> {}
+                };
                 true
             },
             |lowered_ir|::OP_COLLECTION_WINDOW -> {
@@ -293,7 +311,8 @@ machine mark_value_uses(
         cursor: u64,
         opcode: u8
     )
-        requires cursor < insts.length && cursor < 4294967294u64 {
+        requires cursor < insts.length && cursor < 4294967294u64
+    {
         let arg_a: u32 = insts[cursor].arg_a;
         let arg_id: u64 = arg_a as u64;
         let source_slot: u64 = arg_id -| 1u64;
@@ -339,7 +358,8 @@ machine mark_value_uses(
         last_storage_use: @mutable [u32],
         cursor: u64
     )
-        requires cursor < insts.length && cursor < 4294967294u64 {
+        requires cursor < insts.length && cursor < 4294967294u64
+    {
         let instruction: |lowered_ir|::LoweredInst = insts[cursor];
         match instruction.imm_u64 <= 4294967295u64 {
             true -> mark(needed, instruction.imm_u64 as u32),
