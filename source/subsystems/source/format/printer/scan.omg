@@ -232,7 +232,8 @@ public machine compute_delim_match(
         token_index: u64
     )
         requires token_index <= count
-        terminates by count - token_index {
+        terminates by count - token_index
+    {
         transition token_index < count && token_index < table.length {
             true -> {
                 table[token_index] = 0;
@@ -262,7 +263,8 @@ public machine compute_delim_match(
         stack_top: u64
     ) -> bool8
         requires token_index <= token_count
-        terminates by token_count - token_index {
+        terminates by token_count - token_index
+    {
         transition token_index < token_count && token_index < tokens.length && token_index < delim_match.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -319,7 +321,8 @@ public machine compute_generic_brackets(
         token_index: u64
     )
         requires token_index <= count
-        terminates by count - token_index {
+        terminates by count - token_index
+    {
         transition token_index < count && token_index < table.length {
             true -> {
                 table[token_index] = 0;
@@ -338,7 +341,8 @@ public machine compute_generic_brackets(
         token_index: u64
     )
         requires token_index <= token_count
-        terminates by token_count - token_index {
+        terminates by token_count - token_index
+    {
         transition token_index < token_count && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 transition tokens[token_index].kind == |stream|::FK_LT && can_open_generics(source, tokens, token_index) {
@@ -377,7 +381,8 @@ public machine compute_generic_brackets(
         tokens: @[|stream|::CodeToken],
         lt_index: u64
     ) -> bool8
-        requires lt_index > 0, lt_index - 1 < tokens.length {
+        requires lt_index > 0, lt_index - 1 < tokens.length
+    {
         let prev: |stream|::CodeToken = tokens[lt_index - 1];
         let kw_domain: [u8; 6] = "domain";
         transition {
@@ -409,7 +414,8 @@ public machine compute_generic_brackets(
         earliest_index: u64
     ) -> bool8
         requires earliest_index <= scan_index
-        terminates by scan_index - earliest_index {
+        terminates by scan_index - earliest_index
+    {
         transition scan_index > earliest_index && scan_index - 1 < tokens.length {
             true -> {
                 let candidate: |stream|::CodeToken = tokens[scan_index - 1];
@@ -529,7 +535,8 @@ public machine compute_generic_brackets(
         token_count: u64,
         lt_index: u64
     ) -> u64
-        requires lt_index <= token_count {
+        requires lt_index <= token_count
+    {
         scan_generic_close(source, tokens, delim_match, token_count, lt_index, 0, 0, 0)
 
         machine scan_generic_close(
@@ -543,7 +550,8 @@ public machine compute_generic_brackets(
             bracket: u64
         ) -> u64
             requires token_index <= token_count
-            terminates by token_count - token_index {
+            terminates by token_count - token_index
+        {
             transition token_index < token_count && token_index < tokens.length {
                 true -> {
                     let kind: u8 = tokens[token_index].kind;
@@ -627,7 +635,8 @@ public machine compute_generic_brackets(
             tokens: @[|stream|::CodeToken],
             token_index: u64
         ) -> bool8
-            requires token_index < tokens.length {
+            requires token_index < tokens.length
+        {
             let next_token: |stream|::CodeToken = tokens[token_index];
             let kind: u8 = next_token.kind;
             transition {
@@ -683,7 +692,8 @@ machine check_punct_glue_byte(
     prev_kind: u8,
     cur_start: u64
 ) -> bool8
-    requires cur_start < source.length {
+    requires cur_start < source.length
+{
     let cur_byte: u8 = source[cur_start];
     match prev_kind {
         |stream|::FK_PLUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
@@ -740,7 +750,8 @@ public machine needs_space(
         prev_index: u64,
         cur_index: u64
     ) -> bool8
-        requires prev_index < tokens.length, cur_index < tokens.length, prev_index < generic_close.length, cur_index < generic_close.length {
+        requires prev_index < tokens.length, cur_index < tokens.length, prev_index < generic_close.length, cur_index < generic_close.length
+    {
         let prev_kind: u8 = tokens[prev_index].kind;
         let cur_kind: u8 = tokens[cur_index].kind;
         let prev_cls: u8 = token_space_class(prev_kind);
@@ -799,7 +810,8 @@ public machine needs_space(
             tokens: @[|stream|::CodeToken],
             before_index: u64
         ) -> bool8
-            requires before_index < tokens.length {
+            requires before_index < tokens.length
+        {
             let before_token: |stream|::CodeToken = tokens[before_index];
             let before_kind: u8 = before_token.kind;
             transition {
@@ -882,7 +894,8 @@ public machine needs_space(
             cursor: u64
         ) -> bool8
             requires token_limit <= tokens.length, cursor <= token_limit
-            terminates by token_limit - cursor {
+            terminates by token_limit - cursor
+        {
             transition cursor < token_limit {
                 false -> false,
                 true -> {
@@ -991,7 +1004,8 @@ public machine find_top_level(
         brace: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -1128,7 +1142,8 @@ public machine has_top_level_ident(
         brace: u64
     ) -> bool8
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -1264,7 +1279,8 @@ public machine find_decl_body_or_semi(
         end: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -1311,7 +1327,8 @@ public machine find_decl_body_or_semi(
         brace: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -1520,7 +1537,8 @@ public machine find_statement_end(
         brace: u64
     ) -> StmtEnd
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -1658,21 +1676,27 @@ public machine scan_machine_name_and_generics(
         end: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
                 let generic_end: u64 = generic_close[token_index] as u64;
+                // A contextual word immediately after machine or :: names the machine.
+                let previous: u8 = tok_kind(tokens, token_index -| 1);
+                let expects_name: bool8 = previous == |stream|::FK_KW_MACHINE || previous == |stream|::FK_COLON2;
+                let starts_signature: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_ARROW;
+                let ends_header: bool8 = kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI;
+                let clause: bool8 = !expects_name && kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64);
                 transition {
-                    kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI || kind == |stream|::FK_ARROW -> token_index,
+                    starts_signature || ends_header || clause -> token_index,
                     kind == |stream|::FK_LT && generic_end > token_index -> {
                         transition generic_end <= end && end - generic_end < end - token_index {
                             true -> scan_name_and_generics(source, tokens, generic_close, generic_end, end),
                             _ -> generic_end
                         }
                     },
-                    kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64) -> token_index,
                     _ -> scan_name_and_generics(source, tokens, generic_close, token_index + 1, end)
                 }
             },
@@ -1704,7 +1728,8 @@ public machine scan_until_clause_start(
         angle: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -1829,7 +1854,8 @@ public machine find_decl_clause_start(
         angle: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -2005,7 +2031,8 @@ public machine split_header_clauses(
         base: u64
     ) -> SplitSpan
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -2105,7 +2132,8 @@ public machine split_decl_clauses(
         base: u64
     ) -> SplitSpan
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -2222,7 +2250,8 @@ public machine split_comma_list(
         base: u64
     ) -> SplitSpan
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
@@ -2316,7 +2345,8 @@ machine scan_transition_arms(
     base: u64
 ) -> SplitSpan
     requires position <= end
-    terminates by end - position {
+    terminates by end - position
+{
     transition position < end {
         true -> {
             let arrow_pos: u64 = find_top_level(tokens, delim_match, position, end, |stream|::FK_ARROW);
@@ -2417,7 +2447,8 @@ public machine items_are_scalar_literals(
         item_index: u64
     ) -> bool8
         requires item_index <= item_count
-        terminates by item_count - item_index {
+        terminates by item_count - item_index
+    {
         transition item_index < item_count {
             true ->
                 match base <= scratch.length && item_index < scratch.length - base {
@@ -2480,7 +2511,8 @@ public machine measure_inline_width(
         width_acc: u64
     ) -> u64
         requires comment_index <= comment_end
-        terminates by comment_end - comment_index {
+        terminates by comment_end - comment_index
+    {
         transition comment_index < comment_end && comment_index < comments.length {
             true -> {
                 let next_width: u64 = saturating_add(width_acc, saturating_add(comments[comment_index].len as u64, 2));
@@ -2502,7 +2534,8 @@ public machine measure_inline_width(
         width_acc: u64
     ) -> u64
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let space_width: u64 = match token_index > start && needs_space(source, tokens, token_count, generic_close, token_index - 1, token_index) {
@@ -2538,7 +2571,8 @@ public machine range_has_internal_comments(
         end: u64
     ) -> bool8
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
@@ -2585,7 +2619,8 @@ public machine expr_wants_multiline(
         end: u64
     ) -> bool8
         requires token_index <= end
-        terminates by end - token_index {
+        terminates by end - token_index
+    {
         transition token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];

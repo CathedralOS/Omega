@@ -44,6 +44,8 @@ These forms show command routing rather than an exhaustive list of options. See 
 
 `omega source format` formats Omega source under the compiler's canonical rules. It preserves comments and literal spellings and verifies tokens and comments before writing.
 
+When a machine or declaration has one or more header clauses, the opening `{` starts its own line at the declaration's indentation. A return type alone does not count as a clause. Headers without clauses and control flow such as `transition` keep the brace on the same line unless a comment intervenes. A terminating `;` stays with the last clause when possible.
+
 - With one or more paths, it updates files in place and recursively formats `.omg` files under named directories. Use `--` before paths beginning with a dash.
 - With `--stdin`, it reads one source from standard input and writes the formatted text to standard output, including when the text is unchanged. Paths and `--stdin` are mutually exclusive.
 - With `--check`, it leaves files untouched and writes no source to standard output. It reports each input needing formatting on standard error, using `<stdin>` for standard input.

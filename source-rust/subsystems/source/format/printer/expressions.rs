@@ -105,6 +105,7 @@ impl<'a> Printer<'a> {
             open_brace_index,
             indent,
             self.rules.control_flow_brace_style,
+            false,
         );
 
         if open_brace_index + 1 < close_brace_index {

@@ -2,8 +2,10 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BraceStyle {
-    /// Opening `{` stays on the same line as the header or last clause (`transition x {`).
+    /// Opening `{` stays on the same line as the header (`transition x {`).
     SameLine,
+    /// Align the opening brace with the declaration after any header clauses.
+    HybridByClauses,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,9 +58,9 @@ impl Default for FormatRules {
             array_width: 64,
             chain_wrap_width: 64,
             max_blank_lines: 1,
-            machine_brace_style: BraceStyle::SameLine,
+            machine_brace_style: BraceStyle::HybridByClauses,
             control_flow_brace_style: BraceStyle::SameLine,
-            declaration_brace_style: BraceStyle::SameLine,
+            declaration_brace_style: BraceStyle::HybridByClauses,
             parameter_layout: ParameterLayout::Vertical,
             break_empty_parameters_before_return_type: true,
             clause_indent_width: 4,
