@@ -96,7 +96,7 @@ public machine push_frame_slice(
                 true -> 1u64,
                 false -> current_len
             };
-            match (current_slot >= init_len || slots[current_slot].has_saved) {
+            match (init_len > slots.length || current_slot >= init_len || slots[current_slot].has_saved) {
                 true -> PushSliceResult { ok: false, state: state },
                 false -> {
                     let vacant_slot: u64 = state.vacant;
