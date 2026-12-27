@@ -1143,3 +1143,106 @@ public machine test_x86_peephole_pass1b_pass1d_and_rax_and_test()
     assert_true(|xp|::optimize_x86_64_region_core(@mutable and_rax_test[..], @and_evs[..], @live_all2[..], false));
     assert_true(and_rax_test[0u64].len == 6u8 && and_rax_test[1u64].len == 0u8);
 }
+
+public machine test_x86_peephole_pass1b2_copy_forwarding_twins()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    let evs2: [u8; 2] = [0u8, 0u8];
+    let dead_rcx2: [u16; 2] = [1u16 << 1u16, 0u16];
+    let live_rcx2: [u16; 2] = [1u16 << 1u16, 1u16 << 1u16];
+
+    // 1. Copy chain: `mov rdi, rcx; mov rcx, rax` (dead rcx) -> `mov rdi, rax` (`48 89 f8`).
+    mutable chain: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x89u8, 0xc8u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable chain[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(chain[0u64].len == 0u8 && chain[1u64].len == 3u8 && chain[1u64].bytes[0u64] == 0x48u8 && chain[1u64].bytes[1u64] == 0x89u8 && chain[1u64].bytes[2u64] == 0xf8u8);
+
+    // 2. Store value forwarding: `mov rdi, rcx; mov [rsp+8], rcx` -> `mov [rsp+8], rdi` (`48 89 7c 24 08`).
+    mutable store_val: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x89u8, 0x4cu8, 0x24u8, 0x08u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable store_val[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(store_val[0u64].len == 0u8 && store_val[1u64].len == 5u8 && store_val[1u64].bytes[2u64] == 0x7cu8);
+
+    // 3. Memory base forwarding with rbp `mod=0` upgrade: `mov rbp, rcx; mov rax, [rcx]` -> `mov rax, [rbp+0]` (`48 8b 45 00`).
+    mutable rbp_base: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xe9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x8bu8, 0x01u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable rbp_base[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(rbp_base[0u64].len == 0u8 && rbp_base[1u64].len == 4u8 && rbp_base[1u64].bytes[0u64] == 0x48u8 && rbp_base[1u64].bytes[1u64] == 0x8bu8
+        && rbp_base[1u64].bytes[2u64] == 0x45u8 && rbp_base[1u64].bytes[3u64] == 0x00u8);
+
+    // 4. Full overwrite load forwards even when `rcx` is live: `mov rdi, rcx; mov rcx, [rcx]` -> `mov rcx, [rdi]` (`48 8b 0f`).
+    mutable load_overwrite: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x8bu8, 0x09u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable load_overwrite[..], @evs2[..], @live_rcx2[..], false));
+    assert_true(load_overwrite[0u64].len == 0u8 && load_overwrite[1u64].len == 3u8 && load_overwrite[1u64].bytes[0u64] == 0x48u8 && load_overwrite[1u64].bytes[1u64] == 0x8bu8
+        && load_overwrite[1u64].bytes[2u64] == 0x0fu8);
+
+    // 5. `cmp`/`test`/`add` non-modified operand forwarding (flags live so Pass 1d does not fire).
+    mutable cmp_fwd: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x39u8, 0xc8u8, 0u8, 0u8, 0u8, false) // cmp rcx, rax
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable cmp_fwd[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(cmp_fwd[0u64].len == 0u8 && cmp_fwd[1u64].len == 3u8 && cmp_fwd[1u64].bytes[1u64] == 0x39u8 && cmp_fwd[1u64].bytes[2u64] == 0xf8u8);
+
+    mutable add_fwd: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x01u8, 0xc8u8, 0u8, 0u8, 0u8, false) // add rcx, rax
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable add_fwd[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(add_fwd[0u64].len == 0u8 && add_fwd[1u64].len == 3u8 && add_fwd[1u64].bytes[1u64] == 0x01u8 && add_fwd[1u64].bytes[2u64] == 0xf8u8);
+
+    mutable cmp_imm_fwd: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xf9u8, 0x07u8, 0u8, 0u8, false) // cmp rcx, 7
+    ];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable cmp_imm_fwd[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(cmp_imm_fwd[0u64].len == 0u8 && cmp_imm_fwd[1u64].len == 4u8 && cmp_imm_fwd[1u64].bytes[2u64] == 0xffu8);
+
+    // 6. Negative twins:
+    //    (a) live `rcx` blocks forwarding into `mov [rsp+8], rcx`.
+    mutable live_store: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x89u8, 0x4cu8, 0x24u8, 0x08u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable live_store[..], @evs2[..], @live_rcx2[..], false));
+    assert_true(live_store[0u64].len == 3u8 && live_store[1u64].bytes[2u64] == 0x4cu8);
+
+    //    (b) `destination == 4` (`rsp`) refused.
+    let dead_rsp2: [u16; 2] = [1u16 << 4u16, 0u16];
+    mutable rsp_dst: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xfcu8, 0u8, 0u8, 0u8, false), // mov rdi, rsp
+        make_row(3u8, 0x48u8, 0x89u8, 0xe0u8, 0u8, 0u8, 0u8, false) // mov rsp, rax
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable rsp_dst[..], @evs2[..], @dead_rsp2[..], false));
+
+    //    (c) `rsp` cannot be substituted into SIB index (`mov rsp, rcx; mov rax, [rdx + rcx*8]`).
+    mutable rsp_index: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xe1u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x8bu8, 0x04u8, 0xcau8, 0u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable rsp_index[..], @evs2[..], @dead_rcx2[..], false));
+    assert_true(rsp_index[0u64].len == 3u8 && rsp_index[1u64].bytes[3u64] == 0xcau8);
+
+    //    (d) `imul rcx, rax` (destination == rcx) refused; `mov rdi, rcx; add rcx, rax` (modifies rcx) refused.
+    mutable imul_dst: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x0fu8, 0xafu8, 0xc8u8, 0u8, 0u8, false) // imul rcx, rax
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable imul_dst[..], @evs2[..], @dead_rcx2[..], false));
+
+    mutable add_mod_dst: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(3u8, 0x48u8, 0x89u8, 0xf9u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x01u8, 0xc1u8, 0u8, 0u8, 0u8, false) // add rax, rcx
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable add_mod_dst[..], @evs2[..], @dead_rcx2[..], false));
+}

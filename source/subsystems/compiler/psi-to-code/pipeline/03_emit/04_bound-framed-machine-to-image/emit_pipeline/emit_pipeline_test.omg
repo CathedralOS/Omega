@@ -9217,3 +9217,142 @@ public machine test_live_emit_x86_rax_and_pass1b_1d_and_a64_ubfx_twins(
     require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, f1) == 8u64);
     require_ok(checked_word(@bufs.workspace.text_bytes[..], 4u64) == 0xaa05_03e6u32);
 }
+
+// End-to-end live tests for:
+// - `OP_SHL_RI` row admission + Pass 1d `mov rcx, rdi; shl rcx, 1 -> lea rcx, [rdi+rdi]`
+// - Tightened 6-byte RAX logical immediate row verification (`OR`/`XOR` 0x0d/0x35)
+// - AArch64 `subtract_and_test` Case 2 (`SUB X1, X1, #1; CMP X1, #0; FUSED_CMP_BRANCH EQ/NE`)
+public machine test_live_emit_x86_shl_pass1d_logic_op_and_a64_subs_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    // 1a. Live x86 `mov rcx, rdi; shl rcx, 1; test rax, rax` -> `lea rcx, [rdi+rdi]` (saves 2B).
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_X86_64);
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    bufs.bf_terminators[0] = return_register(1u8);
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        source_left_preg: 7u8,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        source_left_preg: 1u8,
+        shift_amount: 1u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    let base_shl: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_shl: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_shl.admitted && opt_shl.admitted && base_shl.text_byte_length >= 2u64 && opt_shl.text_byte_length == base_shl.text_byte_length - 2u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x48u8 && bufs.workspace.text_bytes[5u64] == 0x8du8 && bufs.workspace.text_bytes[6u64] == 0x0cu8
+        && bufs.workspace.text_bytes[7u64] == 0x3fu8);
+
+    // 1b. Negative twin: `sete al` reads flags after `shl rcx, 1`, blocking Pass 1d.
+    bufs.bf_instructions[2] = materialize_boolean(0u8, 0u8);
+    let base_shl_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_shl_live: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_shl_live.admitted && opt_shl_live.admitted && opt_shl_live.text_byte_length == base_shl_live.text_byte_length);
+
+    // 2. Live 6-byte RAX `or` (`48 0d`) and `xor` (`48 35`) both admit and elide trailing `test rax, rax` (3B).
+    bufs.bound.instruction_count = 2u64;
+    bufs.bf_blocks[0].instructions_len = 2u64;
+    bufs.bf_terminators[0] = return_register(0u8);
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_OR_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 4096u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        writes_flags: true,
+        ..
+    };
+    let base_or: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_or: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_or.admitted && opt_or.admitted && base_or.text_byte_length >= 3u64 && opt_or.text_byte_length == base_or.text_byte_length - 3u64);
+
+    bufs.bf_instructions[0].opcode = |machine_forms|::OP_XOR_RI;
+    let base_xor: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, empty_sel);
+    let opt_xor: |emitter|::EmittedNativeImage = emit_program_with_selections(bufs, |target_profile_mod|::PROFILE_LINUX_X64, peep_sel);
+    require_ok(base_xor.admitted && opt_xor.admitted && base_xor.text_byte_length >= 3u64 && opt_xor.text_byte_length == base_xor.text_byte_length - 3u64);
+
+    // 3a. Live AArch64 `subtract_and_test` Case 2:
+    //     Block 1: `SUB X1, X1, #1; CMP X1, #0; FUSED_CMP_BRANCH(EQ=3, taken=2, fall=3)`
+    //     Blocks 2 and 3 return (flags dead at both exits) -> fuses to `SUBS X1, X1, #1` (saves 4B).
+    seed_add_constants(bufs, |bound_ir|::BOUND_ARCH_AARCH64);
+    bufs.bound.block_count = 3u64;
+    bufs.bf_functions[0].blocks_len = 3u64;
+    bufs.bound.instruction_count = 2u64;
+    bufs.bf_blocks[0] = bound_block(1u64, 0u64, 2u64);
+    bufs.bf_blocks[1] = bound_block(2u64, 2u64, 0u64);
+    bufs.bf_blocks[2] = bound_block(3u64, 2u64, 0u64);
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SUB_RI,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        source_left_preg: 1u8,
+        immediate_value: 1u64,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_ZERO,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 1u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 3u64, // ZERO (EQ)
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    bufs.bf_terminators[1] = return_register(1u8);
+    bufs.bf_terminators[2] = return_register(0u8);
+    let eq_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(eq_img.admitted && checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xf100_0421u32);
+
+    // 3b. Negative twin: non-equality predicate (`I64_LT = 5`) must keep separate `SUB` + `CMP`.
+    bufs.bf_terminators[0].branch_condition_kind = 5u64;
+    let lt_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(lt_img.admitted && lt_img.text_byte_length >= 4u64 && eq_img.text_byte_length == lt_img.text_byte_length - 4u64);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xd100_0421u32);
+
+    // 3c. Negative twin: equality predicate when taken block reads flags must keep separate `SUB` + `CMP`.
+    bufs.bf_terminators[0].branch_condition_kind = 3u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[1] = bound_block(2u64, 2u64, 1u64);
+    bufs.bf_blocks[2] = bound_block(3u64, 3u64, 0u64);
+    bufs.bf_instructions[2] = materialize_boolean(0u8, 0u8);
+    let live_flag_img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(live_flag_img.admitted && checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xd100_0421u32);
+}
