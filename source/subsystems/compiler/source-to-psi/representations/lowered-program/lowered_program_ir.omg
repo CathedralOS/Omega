@@ -221,6 +221,60 @@ public const EMBED_GUARD_SELF_ZERO: u8 = 2u8;
 public const MAX_EMBED_TERMS: u64 = 6u64;
 public const MAX_EMBED_EQUATIONS: u64 = MAX_ROW_COUNT;
 
+public const EMBED_FIELD_STEP_MASK: u32 = 1023u32;
+
+public machine embed_field_encode_1(
+    outer_offset: u32
+) -> u32 {
+    match outer_offset < EMBED_FIELD_STEP_MASK {
+        true -> outer_offset + 1u32,
+        false -> 0u32
+    }
+}
+
+public machine embed_field_encode_2(
+    outer_offset: u32,
+    inner_offset: u32
+) -> u32 {
+    match outer_offset < EMBED_FIELD_STEP_MASK && inner_offset < EMBED_FIELD_STEP_MASK {
+        true -> (outer_offset + 1u32) | ((inner_offset + 1u32) << 10u32),
+        false -> 0u32
+    }
+}
+
+public machine embed_field_encode_3(
+    outer_offset: u32,
+    middle_offset: u32,
+    leaf_offset: u32
+) -> u32 {
+    match outer_offset < EMBED_FIELD_STEP_MASK && middle_offset < EMBED_FIELD_STEP_MASK && leaf_offset < EMBED_FIELD_STEP_MASK {
+        true -> (outer_offset + 1u32) | ((middle_offset + 1u32) << 10u32) | ((leaf_offset + 1u32) << 20u32),
+        false -> 0u32
+    }
+}
+
+public machine embed_field_head(
+    packed: u32
+) -> u32 {
+    packed & EMBED_FIELD_STEP_MASK
+}
+
+public machine embed_field_tail(
+    packed: u32
+) -> u32 {
+    packed >> 10u32
+}
+
+public machine embed_field_prepend(
+    outer_one_based: u32,
+    inner_packed: u32
+) -> u32 {
+    match outer_one_based > 0u32 && outer_one_based <= EMBED_FIELD_STEP_MASK && inner_packed < 1048576u32 {
+        true -> outer_one_based | (inner_packed << 10u32),
+        false -> 0u32
+    }
+}
+
 public data EmbedAtom [copy] {
     kind: u8;
     local: u32;

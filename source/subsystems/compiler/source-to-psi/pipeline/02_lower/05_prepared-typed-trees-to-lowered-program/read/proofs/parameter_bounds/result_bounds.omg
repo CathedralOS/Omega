@@ -25,7 +25,8 @@ machine find_result_lower_slot(
     limit: u64
 ) -> u64
     requires offset <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
-    terminates by limit - offset {
+    terminates by limit - offset
+{
     transition offset == limit {
         true -> limit,
         false ->
@@ -44,7 +45,8 @@ machine find_result_lower_slot_for_param(
     limit: u64
 ) -> u64
     requires offset <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
-    terminates by limit - offset {
+    terminates by limit - offset
+{
     transition offset == limit {
         true -> limit,
         false -> {
@@ -478,7 +480,8 @@ public machine retain_result_bool_guard_disjunction(
         program: @mutable |ir|::LoweredProgram,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             count == 0u64 -> true,
             remaining == 0u64 || count > stack.length -> false,
@@ -519,7 +522,11 @@ public machine retain_result_bool_guard_disjunction(
         target: |pb_root|::Target,
         slot: u64
     ) -> |ir|::GuardSubject {
-        let direct: |ir|::GuardSubject = |pb_lin|::unsigned_widening_subject(tables, resolved, typed, prepared, program, target, slot);
+        let raw_direct: |ir|::GuardSubject = |pb_lin|::unsigned_widening_subject(tables, resolved, typed, prepared, program, target, slot);
+        let direct: |ir|::GuardSubject = match (raw_direct.field >> 16u32) == 0u32 {
+            true -> raw_direct,
+            false -> |ir|::GuardSubject { .. }
+        };
         transition {
             direct.local != 0u32 -> direct,
             slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length -> |ir|::GuardSubject { .. },
@@ -553,6 +560,22 @@ public machine retain_result_bool_guard_disjunction(
                     },
                     _ -> |ir|::GuardSubject { .. }
                 }
+        }
+    }
+
+    machine is_mutable_ref_param(
+        program: @|ir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        local: u32
+    ) -> bool8 {
+        let local_slot: u64 = (local as u64) -| 1u64;
+        transition local == 0u32 || local_slot >= program.locals.length || local_slot >= (program.local_count as u64) {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredLocal = |ir|::locals_at(program, local_slot);
+                let local_ty: u32 = row.type_id as u32;
+                row.is_param && |tside|::type_kind(@typed.pool, local_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, local_ty) == |tside|::REF_ACCESS_MUTABLE
+            }
         }
     }
 
@@ -626,8 +649,10 @@ public machine retain_result_bool_guard_disjunction(
                                     prepared,
                                     high_slot
                                 ).kind == |pside|::CONST_UINT;
+                                let lhs_mut_field: bool8 = lhs.field != 0u32 && !lhs.is_length && is_mutable_ref_param(program, typed, lhs.local);
+                                let rhs_mut_field: bool8 = rhs.field != 0u32 && !rhs.is_length && is_mutable_ref_param(program, typed, rhs.local);
                                 match {
-                                    lhs.local != 0u32 && rhs.local != 0u32 ->
+                                    lhs.local != 0u32 && rhs.local != 0u32 && !lhs_mut_field && !rhs_mut_field ->
                                         |ir|::append_result_bool_guard_ext(
                                             program,
                                             owner,
@@ -899,8 +924,8 @@ public machine retain_result_upper_param(
                             index - 1u64
                         );
                         let pid: u64 = subj.local as u64;
-                        match subj.local != 0u32 && subj.field != 0u32 && !subj.is_length && pid <= (program.local_count as u64) && pid <= program.locals.length
-                                && |ir|::locals_at(program, pid - 1u64).is_param && !|ir|::locals_at(program, pid - 1u64).is_mutable {
+                        match subj.local != 0u32 && subj.field != 0u32 && (subj.field >> 16u32) == 0u32 && !subj.is_length && pid <= (program.local_count as u64)
+                                && pid <= program.locals.length && |ir|::locals_at(program, pid - 1u64).is_param && !|ir|::locals_at(program, pid - 1u64).is_mutable {
                             true -> subj,
                             false -> |ir|::GuardSubject { .. }
                         }
@@ -1199,7 +1224,8 @@ public machine retain_result_sentinel_or_upper(
         remaining_steps: u64
     ) -> bool8
         requires pending_count <= 16u64
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         transition {
             pending_count == 0u64 -> true,
             remaining_steps == 0u64 -> false,
@@ -1606,7 +1632,8 @@ public machine walk(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
     requires id <= pending.length
-    terminates by id {
+    terminates by id
+{
     transition id == 0 || !|ir|::is_ok(program) {
         true -> complete,
         false -> {

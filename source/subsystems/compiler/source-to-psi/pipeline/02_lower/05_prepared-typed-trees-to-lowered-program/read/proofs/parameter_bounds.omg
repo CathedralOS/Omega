@@ -862,7 +862,21 @@ public machine collect(
                                         lhs,
                                         rhs,
                                         program
-                                    ),
+                                    ) || (postcondition && expression.operator in |exprs|::BinaryOperator::Equal && |embed_equations|::retain_plain_field_equality(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        true,
+                                        machine_index,
+                                        true,
+                                        0u32,
+                                        0u32,
+                                        generation,
+                                        lhs,
+                                        rhs,
+                                        program
+                                    )),
                                 _ -> false
                             }
                         }
@@ -1525,7 +1539,22 @@ machine compare(
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && |tside|::call_targets_get(typed, comparison - 1) == 0 && operator in |exprs|::BinaryOperator::Equal && target in Target::Record && bound.kind != |pside|::CONST_UINT && bound.kind != |pside|::CONST_INT ->
             match target {
                 Target::Record { symbol, subject } ->
-                    |pb_flt|::retain_field_relation(false, tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program),
+                    |pb_flt|::retain_field_relation(false, tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program)
+                        || |embed_equations|::retain_plain_field_equality(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        false,
+                        0u64,
+                        false,
+                        symbol,
+                        subject,
+                        tables.text.sources[0].generation,
+                        variable,
+                        constant,
+                        program
+                    ),
                 _ -> false
             },
         receiver != 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind != |pside|::CONST_UINT && |pb_bool|::retain_result_length_identity(tables, resolved, typed, prepared, target, receiver, constant, program) ->

@@ -1492,22 +1492,25 @@ machine drain_worklist(
                         match (call_slot as u64) < tables.expressions.call_expressions.length {
                             true -> {
                                 let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                                value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
-                                    && value.evidence_arguments.count == 0 && |calls|::direct_call_group(
-                                    source,
-                                    tables,
-                                    |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64),
-                                    scope,
-                                    resolved
-                                ).symbol != SYMBOL_NONE
+                                let call_sym: u32 = |calls|::direct_call_group(source, tables, value, scope, resolved).symbol;
+                                let unary_call: bool8 = value.arguments.count == 1u32 && value.machine_arguments.count == 0u32;
+                                let layout_call: bool8 = value.arguments.count == 0u32 && value.machine_arguments.count == 1u32 && |rside|::layout_builtin(
+                                    resolved,
+                                    call_sym
+                                );
+                                value.receiver.arena_index == 0u32 && value.lifetime_arguments.count == 0u32 && value.evidence_arguments.count == 0u32
+                                    && call_sym != SYMBOL_NONE && (unary_call || layout_call)
                             },
                             false -> false
                         },
                     |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
-                        (cast_slot as u64) < tables.expressions.cast_expressions.length && |semantics|::cast_form_has_entry(|exprs|::expr_cast_expressions_get(
+                        (cast_slot as u64) < tables.expressions.cast_expressions.length && (|exprs|::expr_cast_expressions_get(
                             @tables.expressions,
                             cast_slot as u64
-                        ).form) && |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
+                        ).form.tag == |semantics|::CAST_FORM_VALUE || (|semantics|::cast_form_has_entry(|exprs|::expr_cast_expressions_get(
+                            @tables.expressions,
+                            cast_slot as u64
+                        ).form) && |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form.entry.kind == |semantics|::CAST_ENTRY_REMOVE)),
                     |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                     |exprs|::ExpressionNode::Binary { .. } -> true,
                     |exprs|::ExpressionNode::Membership { .. } -> true,

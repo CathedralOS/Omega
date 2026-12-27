@@ -307,28 +307,45 @@ machine detect_layout_query(
     transition slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
         true -> absent,
         false -> {
-            let size_sym: u32 = |rside|::find_direct_child_in_namespace(
-                resolved,
-                |rside|::ROOT_SYMBOL,
-                |rside|::lookup_name_id(@resolved.names, "size_of"),
-                |rside|::NS_BUILTIN_FUNCTION
-            );
-            let align_sym: u32 = |rside|::find_direct_child_in_namespace(
-                resolved,
-                |rside|::ROOT_SYMBOL,
-                |rside|::lookup_name_id(@resolved.names, "align_of"),
-                |rside|::NS_BUILTIN_FUNCTION
-            );
-            let callee: u32 = |rside|::expr_syms_get(resolved, slot);
-            let is_size: bool8 = size_sym != 0u32 && callee == size_sym;
-            let is_align: bool8 = align_sym != 0u32 && callee == align_sym;
-            transition !is_size && !is_align {
-                true -> absent,
+            let from_prepared: LayoutQueryInfo = match slot < prepared.calls.length {
+                true ->
+                    match |pside|::calls_get(prepared, slot).target {
+                        |pside|::CallTarget::Layout { type_argument, alignment } ->
+                            resolve_layout_type(resolved, typed, prepared, owner_is_machine, machine_index, type_argument, alignment, program),
+                        _ -> absent
+                    },
+                false -> absent
+            };
+            transition from_prepared.found {
+                true -> from_prepared,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                             let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                            match value.receiver.arena_index == 0 && value.arguments.count == 0 && value.machine_arguments.count == 1 {
+                            let head_sym: u32 = match value.callee.arena_index != 0u32 && ((value.callee.arena_index - 1u32) as u64) < resolved.expr_syms.length {
+                                true -> |rside|::expr_syms_get(resolved, (value.callee.arena_index - 1u32) as u64),
+                                false -> 0u32
+                            };
+                            let direct_sym: u32 = |rside|::expr_syms_get(resolved, slot);
+                            let callee: u32 = match direct_sym != 0u32 {
+                                true -> direct_sym,
+                                false -> head_sym
+                            };
+                            let size_sym: u32 = |rside|::find_direct_child_in_namespace(
+                                resolved,
+                                |rside|::ROOT_SYMBOL,
+                                |rside|::lookup_name_id(@resolved.names, "size_of"),
+                                |rside|::NS_BUILTIN_FUNCTION
+                            );
+                            let align_sym: u32 = |rside|::find_direct_child_in_namespace(
+                                resolved,
+                                |rside|::ROOT_SYMBOL,
+                                |rside|::lookup_name_id(@resolved.names, "align_of"),
+                                |rside|::NS_BUILTIN_FUNCTION
+                            );
+                            let is_size: bool8 = size_sym != 0u32 && callee == size_sym;
+                            let is_align: bool8 = align_sym != 0u32 && callee == align_sym;
+                            match (is_size || is_align) && value.receiver.arena_index == 0 && value.arguments.count == 0 && value.machine_arguments.count == 1 {
                                 true ->
                                     resolve_layout_type(
                                         resolved,
@@ -423,6 +440,18 @@ machine parse_embed_arg_atom(
         }
     }
 
+    machine encode_leaf_to_root_offsets(
+        offsets: @[u32; 16],
+        depth: u64
+    ) -> u32 {
+        match depth {
+            1u64 -> |ir|::embed_field_encode_1(offsets[0]),
+            2u64 -> |ir|::embed_field_encode_2(offsets[1], offsets[0]),
+            3u64 -> |ir|::embed_field_encode_3(offsets[2], offsets[1], offsets[0]),
+            _ -> 0u32
+        }
+    }
+
     machine parse_record_arg_atom(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -433,13 +462,13 @@ machine parse_embed_arg_atom(
         arg_slot: u64
     ) -> |ir|::EmbedAtom {
         mutable path: |ir|::FieldBound = |ir|::FieldBound { owner: record_sym, .. };
-        transition record_sym != 0u32 && |data_bounds|::projection(tables, resolved, typed, prepared, arg_slot, record_subject, @mutable path)
-                && path.depth == 1u64 && path.offsets[0] < 4294967295u32 {
-            true -> |ir|::EmbedAtom {
-                    kind: |ir|::EMBED_ATOM_SELF,
-                    field: path.offsets[0] + 1u32,
-                    ..
-                },
+        let ok: bool8 = record_sym != 0u32 && |data_bounds|::projection(tables, resolved, typed, prepared, arg_slot, record_subject, @mutable path);
+        let packed_field: u32 = match ok {
+            true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
+            false -> 0u32
+        };
+        transition packed_field != 0u32 {
+            true -> |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_SELF, field: packed_field, .. },
             false -> |ir|::EmbedAtom { .. }
         }
     }
@@ -550,12 +579,17 @@ machine parse_embed_arg_atom(
                             true -> len_atom,
                             false -> {
                                 mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
-                                transition |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
-                                        && path.depth == 1u64 && !path.has_index && path.offsets[0] < 4294967295u32 {
+                                let proj_ok: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
+                                    && !path.has_index && is_immutable_param(typed, program, path.param_local);
+                                let packed_field: u32 = match proj_ok {
+                                    true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
+                                    false -> 0u32
+                                };
+                                transition packed_field != 0u32 {
                                     true -> |ir|::EmbedAtom {
                                             kind: |ir|::EMBED_ATOM_PARAM,
                                             local: path.param_local,
-                                            field: path.offsets[0] + 1u32,
+                                            field: packed_field,
                                             ..
                                         },
                                     false -> empty
@@ -565,18 +599,40 @@ machine parse_embed_arg_atom(
                     },
                     _ -> {
                         mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
-                        transition |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path) && path.depth == 1u64
-                                && !path.has_index && path.offsets[0] < 4294967295u32 {
+                        let proj_ok: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
+                            && !path.has_index && is_immutable_param(typed, program, path.param_local);
+                        let packed_field: u32 = match proj_ok {
+                            true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
+                            false -> 0u32
+                        };
+                        transition packed_field != 0u32 {
                             true -> |ir|::EmbedAtom {
                                     kind: |ir|::EMBED_ATOM_PARAM,
                                     local: path.param_local,
-                                    field: path.offsets[0] + 1u32,
+                                    field: packed_field,
                                     ..
                                 },
                             false -> empty
                         }
                     }
                 }
+        }
+
+        machine is_immutable_param(
+            typed: @|tside|::TypedSyntaxSideTable,
+            program: @|ir|::LoweredProgram,
+            local: u32
+        ) -> bool8 {
+            let id: u64 = local as u64;
+            transition id == 0u64 || id > program.locals.length {
+                true -> false,
+                false -> {
+                    let info: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1u64);
+                    let ty: u32 = info.type_id as u32;
+                    let mutating_ref: bool8 = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, ty) != |tside|::REF_ACCESS_SHARED;
+                    info.is_param && !info.is_mutable && !mutating_ref
+                }
+            }
         }
     }
 }
@@ -590,25 +646,17 @@ machine result_member_field_one_based(
     generation: u32,
     slot: u64
 ) -> u32 {
-    transition machine_sym == 0u32 || slot >= tables.expressions.nodes.length || slot >= typed.member_fields.length {
+    transition machine_sym == 0u32 || generation != tables.text.sources[0].generation || slot >= tables.expressions.nodes.length || slot >= typed.member_fields.length {
         true -> 0u32,
         false -> {
-            let field_sym: u32 = |tside|::member_fields_get(typed, slot);
-            let field_id: u64 = field_sym as u64;
-            transition field_id == 0u64 || field_id > prepared.sym_field_offset.length {
-                true -> 0u32,
-                false ->
-                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                        |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
-                            let value: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64);
-                            let recv: u64 = value.receiver.arena_index as u64;
-                            let field_offset: u32 = |pside|::sym_field_offset_get(prepared, field_id - 1u64);
-                            match value.receiver.generation == generation && recv > 0u64 && recv <= slot && recv <= resolved.result_owner.length
-                                    && |rside|::result_owner_get(resolved, recv - 1u64) == machine_sym && field_offset < 4294967295u32 {
-                                true -> field_offset + 1u32,
-                                false -> 0u32
-                            }
-                        },
+            mutable path: |ir|::FieldBound = |ir|::FieldBound { .. };
+            match |data_bounds|::result_projection(tables, resolved, typed, prepared, slot, machine_sym, @mutable path) {
+                false -> 0u32,
+                true ->
+                    match path.depth {
+                        1u64 -> |ir|::embed_field_encode_1(path.offsets[0]),
+                        2u64 -> |ir|::embed_field_encode_2(path.offsets[1], path.offsets[0]),
+                        3u64 -> |ir|::embed_field_encode_3(path.offsets[2], path.offsets[1], path.offsets[0]),
                         _ -> 0u32
                     }
             }
@@ -1095,6 +1143,78 @@ machine try_mod_zero(
                 },
                 _ -> false
             }
+    }
+}
+
+public machine retain_plain_field_equality(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    transition left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length || |tside|::expr_types_get(typed, left_slot) != |tside|::expr_types_get(
+            typed,
+            right_slot
+        ) || !is_unsigned_or_address(@typed.pool, |tside|::expr_types_get(typed, left_slot)) {
+        true -> false,
+        false -> {
+            let left_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                left_slot,
+                program
+            );
+            let right_atom: |ir|::EmbedAtom = parse_embed_arg_atom(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                right_slot,
+                program
+            );
+            transition left_atom.kind == |ir|::EMBED_ATOM_NONE || right_atom.kind == |ir|::EMBED_ATOM_NONE {
+                true -> false,
+                false -> {
+                    let left_poly: ParsedPoly = poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, left_atom, |ir|::EmbedAtom { .. }));
+                    let right_poly: ParsedPoly = poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, right_atom, |ir|::EmbedAtom { .. }));
+                    let diff: ParsedPoly = poly_combine(left_poly, right_poly, -1i64);
+                    emit_equation(
+                        owner_is_machine,
+                        machine_index,
+                        is_postcondition,
+                        record_sym,
+                        |ir|::EMBED_REL_EQ,
+                        |ir|::EMBED_GUARD_NONE,
+                        0u32,
+                        diff,
+                        program
+                    )
+                }
+            }
+        }
     }
 }
 
