@@ -3163,10 +3163,12 @@ fn flow_location_checks_every_projected_origin() {
     let types = [scalar_type(1)];
     let variable = location(2);
     let source = location(1).root;
-    let local = |place| DescriptorPlace::local(place);
     let machine = bare_machine(
         MachineId::new(1).unwrap(),
-        vec![local(source), local(variable.root)],
+        vec![
+            DescriptorPlace::local(source),
+            DescriptorPlace::local(variable.root),
+        ],
         BTreeMap::from([(source, types[0].id), (variable.root, types[0].id)]),
         BTreeSet::new(),
     );

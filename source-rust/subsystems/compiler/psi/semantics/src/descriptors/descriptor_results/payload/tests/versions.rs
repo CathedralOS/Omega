@@ -49,7 +49,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
     let machine = DescriptorMachine {
         places: [original.root, copy.root]
             .into_iter()
-            .map(|place| DescriptorPlace::local(place))
+            .map(DescriptorPlace::local)
             .collect(),
         place_types: FlatIdMap::from([(original.root, carrier), (copy.root, carrier)]),
         flow,
