@@ -1208,10 +1208,13 @@ machine rp_validate_plan_tables(
                 0,
                 0
             );
-            match {
-                row_status != STATUS_OK -> row_status,
-                header.cursor_end != header.bytes_len -> ERR_TRAILING_BYTES,
-                _ -> STATUS_OK
+            match row_status != STATUS_OK {
+                true -> row_status,
+                false ->
+                    match header.cursor_end == header.bytes_len {
+                        true -> STATUS_OK,
+                        false -> ERR_TRAILING_BYTES
+                    }
             }
         }
     }

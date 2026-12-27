@@ -1364,15 +1364,17 @@ machine csr_check_single_receipt(
                                     },
                                 true -> {
                                     let content_claim: CsrContentEntryClaim = cclaims[cc_start + cc_local];
-                                    match {
-                                        required_projection.count > projection_scratch.length -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                        content_claim.proj_start > content_projections.length -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                        content_claim.proj_len > content_projections.length - content_claim.proj_start ->
-                                            VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                        required_projection.count != content_claim.proj_len -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                        !csr_projections_range_equals(@projection_scratch[..], content_projections, content_claim.proj_start, 0, required_projection.count) ->
-                                            VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                        _ -> VALIDATION_OK
+                                    match required_projection.count <= projection_scratch.length && content_claim.proj_start <= content_projections.length
+                                            && content_claim.proj_len <= content_projections.length - content_claim.proj_start && required_projection.count == content_claim.proj_len
+                                            && csr_projections_range_equals(
+                                            @projection_scratch[..],
+                                            content_projections,
+                                            content_claim.proj_start,
+                                            0,
+                                            required_projection.count
+                                        ) {
+                                        true -> VALIDATION_OK,
+                                        false -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH
                                     }
                                 }
                             }
@@ -1619,11 +1621,21 @@ machine csr_validate_boundary_claims(
                 projection_scratch,
                 claim_stamps
             );
-            match {
-                receipt_status != VALIDATION_OK -> receipt_status,
-                !csr_all_content_claims_linked(content_claims, candidate.content_claim_start, 0, candidate.content_claim_len, entry_claims, candidate.entry_claim_start, candidate.entry_claim_len) ->
-                    VALIDATION_ERR_CALL_MISMATCH,
-                _ -> VALIDATION_OK
+            match receipt_status != VALIDATION_OK {
+                true -> receipt_status,
+                false ->
+                    match csr_all_content_claims_linked(
+                            content_claims,
+                            candidate.content_claim_start,
+                            0,
+                            candidate.content_claim_len,
+                            entry_claims,
+                            candidate.entry_claim_start,
+                            candidate.entry_claim_len
+                        ) {
+                        true -> VALIDATION_OK,
+                        false -> VALIDATION_ERR_CALL_MISMATCH
+                    }
             }
         }
     }
