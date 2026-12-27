@@ -1597,7 +1597,6 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
     use source_provenance::DependencyScope;
     use source_symbol_table::source_inputs::SourceMap;
     use std::path::PathBuf;
-    use std::sync::Arc;
     let expected = CheckedFloatMachine {
         file: BundledFile::CoreFloatOperations,
         machine: "FloatSoftware::multiply_then_add_f32",
@@ -1618,7 +1617,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::Toolchain,
             resolution_stratum: SourceResolutionStratum::Base,
-            source: Arc::from(core_text),
+            source: source_admission::SlabStr::from(core_text),
         },
         SourceFile {
             source_id: spoof_id,
@@ -1628,7 +1627,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
             resolution_stratum: SourceResolutionStratum::Base,
-            source: Arc::from("machine add_f32() -> u64 { 0 }"),
+            source: source_admission::SlabStr::from("machine add_f32() -> u64 { 0 }"),
         },
         SourceFile {
             source_id: build_id,
@@ -1638,7 +1637,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
             dependency_scope: DependencyScope::Build,
             origin: SourceOrigin::Toolchain,
             resolution_stratum: SourceResolutionStratum::Base,
-            source: Arc::from(core_text),
+            source: source_admission::SlabStr::from(core_text),
         },
     ]);
 
